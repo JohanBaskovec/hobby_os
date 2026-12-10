@@ -127,7 +127,7 @@ trap_entry:
 
 # -----------------------------------------------------------------------------
 # trap_return: restore everything from the trap frame at sp, and sret.
-# Also used by proc_run to START a program, from a frame it built itself.
+# Also used to START a program, from a frame built by proc_spawn.
 # -----------------------------------------------------------------------------
 trap_return:
     # sstatus first: the saved value has SIE = 0 (the CPU cleared it when the
@@ -222,6 +222,9 @@ trap_handler:
     # and throws the program away.
     la      a0, msg_crash
     call    uart_puts
+    call    proc_print_current
+    la      a0, msg_crash_killed
+    call    uart_puts
     mv      a0, s0
     call    exception_name
     call    uart_puts
@@ -249,6 +252,13 @@ trap_handler:
 
 .Ltimer:
     call    timer_handle_interrupt
+    # Was a program running? Its turn is over: let the next one run. (We
+    # never switch away from KERNEL code here: see proc.s.) yield returns
+    # when this program gets its next turn.
+    ld      t0, F_SSTATUS(s3)
+    andi    t0, t0, SSTATUS_SPP
+    bnez    t0, .Ldone
+    call    yield
     j       .Ldone
 
 .Lexternal:
@@ -306,18 +316,16 @@ trap_handler:
     j       3b                  # sleeps forever.
 
 .Ldone:
-    # About to return to a program? If Ctrl-C was pressed meanwhile, this is
-    # where it gets stopped. The key press is itself an interrupt (from the
-    # UART), so even a program stuck in a loop that never calls the kernel
-    # is stopped at once.
+    # About to return to a program? If it was killed meanwhile (Ctrl-C, or
+    # the kill command), this is where it gets stopped: a safe moment, when
+    # the kernel isn't in the middle of anything for it. A program stuck in
+    # a loop that never calls the kernel still gets here at the next timer
+    # tick (and at once with Ctrl-C, since the key press is an interrupt).
     ld      t0, F_SSTATUS(s3)
     andi    t0, t0, SSTATUS_SPP
     bnez    t0, 1f              # Returning to the kernel: not now.
-    la      t0, kill_requested
-    ld      t0, 0(t0)
-    beqz    t0, 1f
-    la      a0, msg_killed
-    call    uart_puts
+    call    proc_killed
+    beqz    a0, 1f
     li      a0, 255
     call    proc_exit           # Never returns.
 
@@ -352,11 +360,11 @@ msg_close_paren: .asciz ")"
 msg_sepc:        .asciz "\r\n  sepc   = "
 msg_stval:       .asciz "\r\n  stval  = "
 msg_halted:      .asciz "\r\nSystem halted.\r\n"
-msg_crash:       .asciz "\r\n*** Program killed: "
+msg_crash:       .asciz "\r\n*** "
+msg_crash_killed:.asciz " killed: "
 msg_crash_at:    .asciz " at "
 msg_crash_addr:  .asciz ", address "
 msg_crash_end:   .asciz " ***\r\n"
-msg_killed:      .asciz "^C\r\n*** Program stopped (Ctrl-C) ***\r\n"
 exc_unknown:     .asciz "unknown exception"
 
 # Names of the exceptions, from the RISC-V privileged specification.

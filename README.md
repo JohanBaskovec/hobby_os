@@ -43,6 +43,7 @@ Each step has a lesson in `docs/`:
 | 5 | Virtual memory: Sv39 page tables, memory protection | [docs/05-paging.md](docs/05-paging.md) |
 | 6 | A virtio disk driver and HobbyFS, a FAT-style file system | [docs/06-disk.md](docs/06-disk.md) |
 | 7 | User mode: programs on the disk, system calls, protection | [docs/07-user-mode.md](docs/07-user-mode.md) |
+| 8 | Multitasking: processes, a scheduler, background programs | [docs/08-multitasking.md](docs/08-multitasking.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -92,6 +93,13 @@ used by USB sticks and SD cards, minus folders, long names and dates. It's
 small enough to understand in an afternoon, handles fragmentation for free,
 and a Python script on your computer can prepare a disk with your own files.
 
+**Scheduling: round robin, and a kernel that is never preempted.** Programs
+take turns, switched by the timer 100 times per second, so a program that
+never stops computing can't keep the processor. Kernel code, though, runs
+until it chooses to sleep: two pieces of kernel code never interleave, so
+the file system and the drivers need no locks. That's how Linux worked
+until 2003; it's simple and plenty fast with one core.
+
 ## Roadmap
 
 - [x] 1. Hello world on the serial port
@@ -101,7 +109,7 @@ and a Python script on your computer can prepare a disk with your own files.
 - [x] 5. Paging: virtual memory
 - [x] 6. A disk driver (virtio) and a simple file system
 - [x] 7. User mode, programs and system calls
-- [ ] 8. Multitasking: running several programs at once
+- [x] 8. Multitasking: running several programs at once
 - [ ] 9. A text editor inside the OS
 - [ ] 10-13. **hcc**, a C compiler written in assembly, running inside the OS
   (a subset of C: integers, characters, pointers, arrays, functions, control

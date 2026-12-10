@@ -28,7 +28,7 @@ INCS   := $(wildcard src/*.inc)
 
 # The programs (user/*.s), each linked with user/lib.s. They end up as files
 # on the disk, named like the source: user/hello.s -> hello.
-USER_PROGS := hello upper wc cp spin evil
+USER_PROGS := hello upper wc cp spin ticker evil
 USER_BINS  := $(USER_PROGS:%=$(BUILD)/user/%)
 
 # The disk image. It lives outside build/ so that "make clean" doesn't erase

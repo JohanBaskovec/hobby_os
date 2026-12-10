@@ -18,13 +18,15 @@
 #   a7  name        arguments                    result
 #   0   exit        a0 = exit code               (doesn't return)
 #   1   write       a0 = text, a1 = length       length, or < 0
-#   2   getc        -                            a character, or -1 (Ctrl-C)
+#   2   getc        -                            a character, or -1 (Ctrl-C,
+#                                                or not in the foreground)
 #   3   read_file   a0 = name, a1 = buffer,      the file's size, or < 0
 #                   a2 = buffer size
 #   4   write_file  a0 = name, a1 = data,        0, or < 0
 #                   a2 = length
 #   5   uptime      -                            milliseconds since boot
 #   6   sbrk        a0 = bytes                   start of the new memory, or -1
+#   7   sleep       a0 = milliseconds            0
 #
 # Errors are negative numbers: minus the file system's error codes (see
 # fs.s), and -6 for an address that isn't the program's.
@@ -35,7 +37,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         7
+.equ SYS_COUNT,         8
 .equ FS_BAD_ADDRESS,    6       # (Same value as in fs.s.)
 .equ NAME_SIZE,         32      # Longer than any valid name (23 characters)
 
@@ -108,8 +110,19 @@ sys_write:
     ret
 
 # --- 2: getc() ---------------------------------------------------------------
+# Only the foreground process gets keys. A background one gets -1 at once:
+# otherwise two programs would compete for every key you type.
 sys_getc:
-    j       console_getc        # Waits for a key; -1 if Ctrl-C was pressed.
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    proc_is_foreground
+    beqz    a0, 1f
+    call    console_getc        # Waits for a key; -1 if Ctrl-C was pressed.
+    j       2f
+1:  li      a0, -1
+2:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
 
 # --- 3: read_file(name, buffer, size) ----------------------------------------
 sys_read_file:
@@ -183,6 +196,10 @@ sys_uptime:
 sys_sbrk:
     j       proc_sbrk
 
+# --- 7: sleep(milliseconds) --------------------------------------------------
+sys_sleep:
+    j       proc_sleep_ms       # Other processes run meanwhile.
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into name_buf,
 # checking every byte's address.
@@ -231,7 +248,7 @@ copy_name:
 .balign 8
 syscall_table:
     .dword sys_exit, sys_write, sys_getc, sys_read_file
-    .dword sys_write_file, sys_uptime, sys_sbrk
+    .dword sys_write_file, sys_uptime, sys_sbrk, sys_sleep
 
 .section .bss
 name_buf:   .space NAME_SIZE

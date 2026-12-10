@@ -28,3 +28,6 @@
 .equ CAUSE_USER_ECALL,  8       # Exception: ecall from user mode (a system call)
 .equ IRQ_S_TIMER,       5       # Interrupt: supervisor timer
 .equ IRQ_S_EXTERNAL,    9       # Interrupt: supervisor external (a device)
+
+# --- Our own settings ----------------------------------------------------------
+.equ TICK_HZ,           100     # Timer interrupts per second (see timer.s)

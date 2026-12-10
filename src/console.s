@@ -17,9 +17,12 @@
 #
 # Each index is written by only one side, so they never fight over it.
 #
-# Ctrl-C (character 3) is special while a program runs: instead of going
-# into the buffer, it sets kill_requested, and the trap handler stops the
-# program (see trap.s). In the shell, it's an ordinary key.
+# Ctrl-C (character 3) is special while a program runs in the foreground:
+# instead of going into the buffer, it stops that program (see proc_kill).
+# In the shell, it's an ordinary key.
+#
+# Whoever waits for a key SLEEPS (see sleep in proc.s), so the processor can
+# run other programs meanwhile. The interrupt handler wakes them up.
 # =============================================================================
 
 .include "riscv.inc"
@@ -38,55 +41,63 @@
 # dropped (it would take someone typing 255 keys while the shell is busy).
 # -----------------------------------------------------------------------------
 console_input:
-    li      t0, KEY_CTRL_C
-    bne     a0, t0, 2f
-    la      t0, proc_running
-    ld      t0, 0(t0)
-    beqz    t0, 2f
-    la      t0, kill_requested  # Ctrl-C while a program runs.
-    li      t1, 1
-    sd      t1, 0(t0)
-    ret
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
 
-2:  la      t0, input_head
+    li      t0, KEY_CTRL_C
+    bne     s0, t0, 1f
+    call    proc_kill_foreground    # Ctrl-C: stop the foreground program,
+    beqz    a0, 1f                  # if there is one...
+    la      a0, msg_ctrl_c
+    call    uart_puts
+    j       2f                      # ...and don't store the key.
+
+1:  la      t0, input_head
     ld      t1, 0(t0)           # t1 = head
     la      t2, input_tail
     ld      t2, 0(t2)           # t2 = tail
     addi    t3, t1, 1
     andi    t3, t3, BUF_SIZE - 1    # t3 = next head, wrapped around
-    beq     t3, t2, 1f          # Next head would hit tail: full, drop it.
-
+    beq     t3, t2, 2f          # Next head would hit tail: full, drop it.
     la      t4, input_buf
     add     t4, t4, t1
-    sb      a0, 0(t4)           # input_buf[head] = character
+    sb      s0, 0(t4)           # input_buf[head] = character
     sd      t3, 0(t0)           # head = next head
-1:  ret
+    la      a0, input_buf       # Wake up whoever waits for a key.
+    call    wakeup
+
+2:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
 
 # -----------------------------------------------------------------------------
 # console_getc: wait for a typed character and return it.
-#   returns a0 = the character, or -1 if Ctrl-C asked to stop the running
-#   program (so that a program waiting for a key doesn't wait forever)
+#   returns a0 = the character, or -1 if the running process was killed
+#   (so that a program waiting for a key doesn't wait forever)
 #
-# If the buffer is empty, we sleep with wfi until an interrupt arrives. There
-# is a trap here, called a "lost wakeup":
+# Beware of the "lost wakeup":
 #
 #   1. we see the buffer is empty
-#   2. a key interrupt arrives right now and fills the buffer
-#   3. we execute wfi and sleep... although a character is waiting!
+#   2. a key interrupt arrives right now, fills the buffer, calls wakeup...
+#      but we're not sleeping yet, so nobody is woken
+#   3. we go to sleep... although a character is waiting!
 #
-# The fix: turn interrupts off (master switch) BEFORE checking. Then nothing
-# can sneak in between the check and the wfi. And wfi still wakes up when an
-# interrupt is pending, even with the master switch off. Once awake we turn
-# interrupts back on, the pending interrupt is handled immediately, and we
-# check again.
+# The fix: turn interrupts off BEFORE checking, and sleep with them off.
+# Then nothing can sneak in between the check and the sleep. (While nobody
+# can run, the scheduler turns them on for a moment to let interrupts in.)
 # -----------------------------------------------------------------------------
 console_getc:
-    li      t5, SSTATUS_SIE
-1:  csrc    sstatus, t5         # Interrupts off while we look at the buffer.
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    li      s0, SSTATUS_SIE
+1:  csrc    sstatus, s0         # Interrupts off while we look at the buffer.
 
-    la      t0, kill_requested
-    ld      t0, 0(t0)
-    bnez    t0, 3f
+    call    proc_killed
+    bnez    a0, 3f
 
     la      t0, input_tail
     ld      t1, 0(t0)           # t1 = tail
@@ -94,9 +105,9 @@ console_getc:
     ld      t2, 0(t2)           # t2 = head
     bne     t1, t2, 2f          # Not empty: go take a character.
 
-    wfi                         # Empty: sleep until an interrupt is pending.
-    csrs    sstatus, t5         # Interrupts on: the trap handler runs now.
-    j       1b                  # Then look again.
+    la      a0, input_buf       # Empty: sleep until console_input wakes us,
+    call    sleep               # then look again.
+    j       1b
 
 2:  la      t3, input_buf
     add     t3, t3, t1
@@ -104,12 +115,17 @@ console_getc:
     addi    t1, t1, 1
     andi    t1, t1, BUF_SIZE - 1
     sd      t1, 0(t0)           # tail = tail + 1, wrapped around
-    csrs    sstatus, t5         # Interrupts back on.
+    j       4f
+
+3:  li      a0, -1              # Killed: give up waiting.
+4:  csrs    sstatus, s0         # Interrupts back on.
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
     ret
 
-3:  li      a0, -1              # Ctrl-C: give up waiting.
-    csrs    sstatus, t5
-    ret
+.section .rodata
+msg_ctrl_c: .asciz "^C\r\n"
 
 .section .bss
 .balign 8

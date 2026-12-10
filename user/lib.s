@@ -18,6 +18,7 @@
 .equ SYS_WRITE_FILE,    4
 .equ SYS_UPTIME,        5
 .equ SYS_SBRK,          6
+.equ SYS_SLEEP,         7
 
 .section .text.entry            # user.ld puts this first.
 .global _start
@@ -26,7 +27,7 @@ _start:
     j       exit                # a0 = main's return value
 
 .section .text
-.global exit, write, getc, read_file, write_file, uptime, sbrk
+.global exit, write, getc, read_file, write_file, uptime, sbrk, sleep
 .global print, putc, print_dec, strlen
 
 # --- The system calls ----------------------------------------------------------
@@ -41,7 +42,8 @@ write:
     ecall
     ret
 
-# getc() -> a key, or -1 if Ctrl-C was pressed
+# getc() -> a key, or -1 if Ctrl-C was pressed (or if the program runs in
+# the background: only the foreground program gets keys)
 getc:
     li      a7, SYS_GETC
     ecall
@@ -68,6 +70,12 @@ uptime:
 # sbrk(bytes) -> address of that much new memory, or -1
 sbrk:
     li      a7, SYS_SBRK
+    ecall
+    ret
+
+# sleep(milliseconds): wait, letting other programs run
+sleep:
+    li      a7, SYS_SLEEP
     ecall
     ret
 

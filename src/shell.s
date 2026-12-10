@@ -12,6 +12,8 @@
 # the end of this file.
 # =============================================================================
 
+.include "riscv.inc"
+
 .equ LINE_MAX,  128             # Longest line we accept, including the final 0
 .equ HELP_COL,  21              # Column where descriptions start in "help"
 
@@ -154,14 +156,36 @@ read_line:
 #   "  peek   0x80200000"
 #      ^cmd   ^args
 # We write a 0 after the command name, so it becomes a string of its own.
+#
+# A line ending with "&" runs a program in the BACKGROUND: the shell doesn't
+# wait for it to finish.
 # -----------------------------------------------------------------------------
 execute_line:
-    addi    sp, sp, -32
-    sd      ra, 24(sp)
-    sd      s0, 16(sp)
-    sd      s1, 8(sp)
-    sd      s2, 0(sp)
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
 
+    # Remove spaces at the end, and one "&" (remembered in s3).
+    la      a0, line_buf
+    call    str_len
+    la      t0, line_buf
+    add     t1, t0, a0          # t1 = end of the line
+    li      s3, 0               # s3 = 1 if it ended with "&"
+1:  beq     t1, t0, 3f          # Nothing left.
+    lbu     t2, -1(t1)          # The last character.
+    li      t3, ' '
+    beq     t2, t3, 2f
+    li      t3, '&'
+    bne     t2, t3, 3f
+    bnez    s3, 3f              # (Only one "&".)
+    li      s3, 1
+2:  addi    t1, t1, -1          # Cut it off.
+    sb      zero, 0(t1)
+    j       1b
+3:
     la      a0, line_buf
     call    skip_spaces
     lbu     t0, 0(a0)
@@ -202,18 +226,41 @@ execute_line:
     # Not a built-in command: maybe a program on the disk?
     mv      a0, s0
     mv      a1, s1
-    call    proc_run            # Runs it until it exits.
+    mv      a2, s3              # Background or not.
+    call    proc_spawn          # a0 = its PID, or an error (negative).
     li      t0, -1
     beq     a0, t0, 7f          # -1: no such file.
     li      t0, -2
     beq     a0, t0, 8f          # -2: not enough memory.
-    beqz    a0, .Lexec_done     # 0: all went well, nothing to say.
-    mv      s2, a0
+    li      t0, -3
+    beq     a0, t0, 9f          # -3: too many processes.
+    mv      s2, a0              # s2 = PID
+
+    beqz    s3, 10f             # In the background: say so, and carry on.
+    la      a0, msg_started
+    call    uart_puts
+    mv      a0, s2
+    call    print_dec
+    la      a0, msg_started_end
+    call    uart_puts
+    j       .Lexec_done
+
+10: mv      a0, s2              # In the foreground: it gets the keyboard,
+    call    proc_set_foreground # and we wait (sleeping) until it's done.
+    mv      a0, s2
+    call    proc_wait
+    mv      s2, a0              # s2 = exit code
+    li      a0, 0
+    call    proc_set_foreground
+    beqz    s2, .Lexec_done     # 0: all went well, nothing to say.
     la      a0, msg_exit_code   # Anything else: show the exit code.
     call    uart_puts
     mv      a0, s2
     call    print_dec
     la      a0, msg_exit_end
+    call    uart_puts
+    j       .Lexec_done
+9:  la      a0, msg_too_many
     call    uart_puts
     j       .Lexec_done
 8:  la      a0, msg_no_memory
@@ -227,11 +274,12 @@ execute_line:
     call    uart_puts
 
 .Lexec_done:
-    ld      ra, 24(sp)
-    ld      s0, 16(sp)
-    ld      s1, 8(sp)
-    ld      s2, 0(sp)
-    addi    sp, sp, 32
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
     ret
 
 # =============================================================================
@@ -295,7 +343,9 @@ cmd_uptime:
     sd      s0, 0(sp)
 
     la      t0, ticks
-    ld      s0, 0(t0)           # s0 = seconds since boot
+    ld      s0, 0(t0)
+    li      t0, TICK_HZ
+    divu    s0, s0, t0          # s0 = seconds since boot
     la      a0, msg_up
     call    uart_puts
     li      t0, 60
@@ -311,6 +361,31 @@ cmd_uptime:
 
     ld      ra, 8(sp)
     ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- ps: list the processes ---------------------------------------------------
+cmd_ps:
+    j       proc_list
+
+# --- kill: stop a process ------------------------------------------------------
+cmd_kill:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    parse_dec           # a0 = PID, a1 = 0 if it's a valid number
+    bnez    a1, 1f
+    beqz    a0, 3f
+    call    proc_kill
+    beqz    a0, 2f
+    la      a0, msg_no_process
+    call    uart_puts
+    j       2f
+1:  la      a0, msg_kill_usage
+    call    uart_puts
+    j       2f
+3:  la      a0, msg_kill_shell
+    call    uart_puts
+2:  ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
 
@@ -825,6 +900,8 @@ commands:
     .dword name_write,    usage_write,    desc_write,    cmd_write
     .dword name_rm,       usage_rm,       desc_rm,       cmd_rm
     .dword name_sector,   usage_sector,   desc_sector,   cmd_sector
+    .dword name_ps,       name_ps,        desc_ps,       cmd_ps
+    .dword name_kill,     usage_kill,     desc_kill,     cmd_kill
     .dword name_mem,      name_mem,       desc_mem,      cmd_mem
     .dword name_alloc,    name_alloc,     desc_alloc,    cmd_alloc
     .dword name_free,     usage_free,     desc_free,     cmd_free
@@ -864,6 +941,11 @@ desc_poke:      .asciz "write one byte to memory (hex)"
 name_translate: .asciz "translate"
 usage_translate:.asciz "translate <addr>"
 desc_translate: .asciz "show how an address is translated"
+name_ps:        .asciz "ps"
+desc_ps:        .asciz "list the running programs"
+name_kill:      .asciz "kill"
+usage_kill:     .asciz "kill <pid>"
+desc_kill:      .asciz "stop a program"
 name_mem:       .asciz "mem"
 desc_mem:       .asciz "show the memory map and free pages"
 name_alloc:     .asciz "alloc"
@@ -884,10 +966,16 @@ msg_ctrl_c:       .asciz "^C\r\n"
 msg_unknown:      .asciz "Unknown command or program: "
 msg_try_help:     .asciz ". Type 'help' to see the commands.\r\n"
 msg_help_title:   .asciz "Commands:\r\n"
-msg_help_programs:.asciz "To run a program from the disk, type its name, for example: hello\r\n"
+msg_help_programs:.asciz "To run a program from the disk, type its name, for example: hello\r\nAdd & at the end to run it in the background: spin &\r\n"
 msg_exit_code:    .asciz "[exited with code "
 msg_exit_end:     .asciz "]\r\n"
 msg_no_memory:    .asciz "Not enough memory to run it.\r\n"
+msg_too_many:     .asciz "Too many programs running (7 at most).\r\n"
+msg_started:      .asciz "[started in the background: pid "
+msg_started_end:  .asciz "]\r\n"
+msg_no_process:   .asciz "No such process.\r\n"
+msg_kill_shell:   .asciz "PID 0 is the shell itself: it can't be stopped.\r\n"
+msg_kill_usage:   .asciz "Usage: kill <pid> (see ps)\r\n"
 msg_indent:       .asciz "  "
 msg_up:           .asciz "Up for "
 msg_min:          .asciz " min "

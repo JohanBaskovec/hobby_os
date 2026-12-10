@@ -1,15 +1,11 @@
 # =============================================================================
-# proc.s - running programs in user mode
+# proc.s - processes: running programs, several at a time
 # =============================================================================
 #
-# Until now everything ran in SUPERVISOR mode: the kernel can do anything.
-# A program runs in USER mode, where the CPU refuses:
-#   - privileged instructions (reading or writing control registers, sret,
-#     wfi...): they cause an "illegal instruction" exception;
-#   - pages whose entry doesn't have the U bit: they cause a page fault.
-# So a program can only touch its own memory, and it can only get anything
-# else done by asking the kernel, with a SYSTEM CALL (the ecall instruction,
-# see syscall.s).
+# A PROCESS is a running program: its memory (its own page table), its
+# registers, its kernel stack, and its state. The PROCESS TABLE has a slot
+# per process. Slot 0 is the shell: it isn't a user program, it's a
+# "kernel thread", but it takes turns with the programs in the same way.
 #
 # A program's memory (its "address space"), with its own page table:
 #
@@ -21,12 +17,21 @@
 #   0x7fffc000 - 0x7fffffff   the stack, 4 pages (R W U); the top 128 bytes
 #                             hold the arguments typed after its name
 #
-# The kernel's pages are in the program's page table, so a trap doesn't need
-# to switch page tables: the kernel's code is right there. The CPU just won't
-# let user mode use them.
+# TAKING TURNS. There is one processor, so only one process runs at a time.
+# The others wait, either READY (they could run, it's not their turn) or
+# SLEEPING (waiting for something: a key, a moment in time, a program to
+# finish). schedule() picks the next READY process and switches to it:
 #
-# There is only one program at a time for now (multitasking is step 8): the
-# shell runs it and waits for it to finish.
+#   - when the running one goes to sleep (it has nothing to do);
+#   - at each timer tick, if it's a program running in user mode: it has
+#     had its 1/100 s, it goes back in line ("preemption"). A program can't
+#     keep the processor, even if it never calls the kernel.
+#
+# The KERNEL itself is never preempted: kernel code (the shell, a system
+# call) runs until it chooses to sleep. So two pieces of kernel code never
+# run "at the same time", and the disk driver and the file system don't
+# need any protection against that. Simple, at the price of a little
+# reactivity (old Linux versions did the same).
 # =============================================================================
 
 .include "riscv.inc"
@@ -46,194 +51,565 @@
 .equ HEAP_LIMIT,    0x60000000  # sbrk won't grow the heap past this
 .equ ARGS_SIZE,     128         # Room for the arguments, at the top
 
+# --- The process table ----------------------------------------------------------
+.equ MAX_PROCS,     8           # Slot 0 (the shell) + 7 programs
+
+# One slot (offsets):
+.equ P_STATE,       0           # UNUSED, READY, SLEEPING or ZOMBIE
+.equ P_PID,         8           # Process ID: a number that's never reused
+.equ P_KILLED,      16          # 1 = stop it at the next chance
+.equ P_CHAN,        24          # What it's sleeping on (see sleep)
+.equ P_WAKE,        32          # For CHAN_TIMER: when to wake (time counter)
+.equ P_SATP,        40          # Value of satp for its page table
+.equ P_PAGETABLE,   48          # Its root table
+.equ P_KSTACK,      56          # Its kernel stack (one page)
+.equ P_BRK,         64          # End of its heap
+.equ P_MAPPED,      72          # End of its heap's pages (brk rounded up)
+.equ P_EXIT,        80          # Exit code, once it's a zombie
+.equ P_DETACHED,    88          # 1 = background: nobody waits for it
+.equ P_NAME,        96          # Program name, 24 bytes
+.equ P_CONTEXT,     128         # Saved registers, while it's switched out
+.equ PROC_SIZE,     256
+
+# The saved registers ("context"), inside the slot:
+.equ C_RA,          0
+.equ C_SP,          8
+.equ C_S0,          16          # s0..s11 follow, 8 bytes each
+.equ CONTEXT_SIZE,  112
+
+# States:
+.equ UNUSED,        0           # Free slot
+.equ READY,         1           # Can run (or is running)
+.equ SLEEPING,      2           # Waiting for something
+.equ ZOMBIE,        3           # Finished; its slot holds the exit code
+
+.equ CHAN_TIMER,    1           # "Sleeping until P_WAKE" (not an address)
+.equ NAME_SIZE,     24
+
 .section .text
-.global proc_run
+.global proc_init
+.global proc_spawn
+.global proc_wait
 .global proc_exit
+.global proc_kill
+.global proc_kill_foreground
+.global proc_set_foreground
+.global proc_is_foreground
+.global proc_killed
+.global proc_print_current
+.global proc_list
 .global proc_sbrk
+.global proc_sleep_ms
 .global check_user_range
-.global kill_requested
-.global proc_running
+.global yield
+.global sleep
+.global wakeup
 
 # -----------------------------------------------------------------------------
-# proc_run: load a program from the disk and run it until it exits.
-#   a0 = file name, a1 = arguments (a string)
-#   returns a0 = the program's exit code (0 to 255),
-#           or -1 if there's no such file, -2 if there isn't enough memory
-#
-# This function "returns twice", in a way: it enters the program and never
-# comes back by itself. When the program exits (or is killed), proc_exit
-# puts the stack back the way proc_run left it and returns in its place.
+# proc_init: make the code running now (the boot code, soon the shell) the
+# process in slot 0.
 # -----------------------------------------------------------------------------
-proc_run:
-    addi    sp, sp, -112        # Save ra and ALL of s0-s11: proc_exit will
-    sd      ra, 104(sp)         # restore them, and it can't know which ones
-    sd      s0, 96(sp)          # our caller was using.
-    sd      s1, 88(sp)
-    sd      s2, 80(sp)
-    sd      s3, 72(sp)
-    sd      s4, 64(sp)
-    sd      s5, 56(sp)
-    sd      s6, 48(sp)
-    sd      s7, 40(sp)
-    sd      s8, 32(sp)
-    sd      s9, 24(sp)
-    sd      s10, 16(sp)
-    sd      s11, 8(sp)
+proc_init:
+    la      t0, proc_table
+    li      t1, READY
+    sd      t1, P_STATE(t0)
+    sd      zero, P_PID(t0)     # The shell is PID 0.
+    la      t1, kernel_pagetable
+    ld      t1, 0(t1)
+    srli    t1, t1, 12
+    li      t2, SATP_SV39
+    or      t1, t1, t2
+    sd      t1, P_SATP(t0)      # It uses the kernel's page table,
+    sd      zero, P_KSTACK(t0)  # and the boot stack (never freed).
+    la      t1, shell_name
+    addi    t2, t0, P_NAME
+1:  lbu     t3, 0(t1)
+    sb      t3, 0(t2)
+    addi    t1, t1, 1
+    addi    t2, t2, 1
+    bnez    t3, 1b
+    la      t1, current_proc
+    sd      t0, 0(t1)
+    la      t1, next_pid
+    li      t2, 1
+    sd      t2, 0(t1)
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_spawn: create a process for a program on the disk. It doesn't run
+# yet: it's READY, and it gets its turn when the caller sleeps.
+#   a0 = file name, a1 = arguments (a string),
+#   a2 = 1 for a background process (nobody will wait for it), 0 if not
+#   returns a0 = its PID, or -1 if there's no such file, -2 if there isn't
+#   enough memory, -3 if the process table is full
+# -----------------------------------------------------------------------------
+proc_spawn:
+    addi    sp, sp, -80
+    sd      ra, 72(sp)
+    sd      s0, 64(sp)
+    sd      s1, 56(sp)
+    sd      s2, 48(sp)
+    sd      s3, 40(sp)
+    sd      s4, 32(sp)
+    sd      s5, 24(sp)
+    sd      s6, 16(sp)
+    sd      s7, 8(sp)
     mv      s0, a0              # s0 = name
     mv      s1, a1              # s1 = arguments
+    mv      s2, a2              # s2 = background?
 
-    # --- 1. Does the file exist, and how big is it? ---
+    # --- 1. A free slot ---
+    la      s3, proc_table
+    li      t1, PROC_SIZE * MAX_PROCS
+    add     t1, s3, t1
+1:  ld      t0, P_STATE(s3)
+    beqz    t0, 2f              # UNUSED
+    addi    s3, s3, PROC_SIZE
+    bltu    s3, t1, 1b
+    li      a0, -3
+    j       .Lspawn_return
+2:                              # s3 = the slot. It stays UNUSED until the
+                                # end, so the scheduler ignores it meanwhile.
+    # --- 2. Does the file exist, and how big is it? ---
+    mv      a0, s0
     li      a1, 0               # Copy nothing: we only want the size.
     li      a2, 0
     call    fs_read
-    bltz    a0, .Lrun_not_found
-    mv      s2, a0              # s2 = size
+    bltz    a0, .Lspawn_not_found
+    mv      s4, a0              # s4 = size
 
-    # --- 2. A root table: a copy of the kernel's ---
+    # --- 3. A kernel stack, and a root table copied from the kernel's ---
     call    page_alloc
-    beqz    a0, .Lrun_no_memory
-    mv      s3, a0              # s3 = the program's root table
+    beqz    a0, .Lspawn_no_memory
+    sd      a0, P_KSTACK(s3)
+    call    page_alloc
+    beqz    a0, .Lspawn_free_stack
+    mv      s5, a0              # s5 = the program's root table
     la      t0, kernel_pagetable
     ld      t0, 0(t0)
     li      t1, 0
     li      t2, PAGE_SIZE
-1:  add     t3, t0, t1          # Copy the 512 entries. The kernel's entry 1
+3:  add     t3, t0, t1          # Copy the 512 entries. The kernel's entry 1
     ld      t4, 0(t3)           # is empty: that's where the program goes.
-    add     t3, s3, t1
+    add     t3, s5, t1
     sd      t4, 0(t3)
     addi    t1, t1, 8
-    blt     t1, t2, 1b
+    blt     t1, t2, 3b
 
-    # --- 3. Pages for the program's file, rounded up, at least one ---
+    # --- 4. Pages for the program's file, rounded up, at least one ---
     li      t0, PAGE_SIZE - 1
-    add     s4, s2, t0
-    srli    s4, s4, 12
-    slli    s4, s4, 12
-    bnez    s4, 2f
-    li      s4, PAGE_SIZE
-2:  li      t0, USER_BASE
-    add     s4, s4, t0          # s4 = end of those pages
-    li      s5, USER_BASE       # s5 = page to map
-3:  bgeu    s5, s4, 4f
-    mv      a0, s3
-    mv      a1, s5
+    add     s6, s4, t0
+    srli    s6, s6, 12
+    slli    s6, s6, 12
+    bnez    s6, 4f
+    li      s6, PAGE_SIZE
+4:  li      t0, USER_BASE
+    add     s6, s6, t0          # s6 = end of those pages
+    li      s7, USER_BASE       # s7 = page to map
+5:  bgeu    s7, s6, 6f
+    mv      a0, s5
+    mv      a1, s7
     li      a2, PTE_R | PTE_W | PTE_X | PTE_U
     call    vm_map_page
-    bnez    a0, .Lrun_free
+    bnez    a0, .Lspawn_free_all
     li      t0, PAGE_SIZE
-    add     s5, s5, t0
-    j       3b
-
-    # --- 4. Pages for the stack ---
-4:  li      s5, STACK_BOTTOM
-    li      s6, USER_TOP
-5:  bgeu    s5, s6, 6f
-    mv      a0, s3
-    mv      a1, s5
-    li      a2, PTE_R | PTE_W | PTE_U
-    call    vm_map_page
-    bnez    a0, .Lrun_free
-    li      t0, PAGE_SIZE
-    add     s5, s5, t0
+    add     s7, s7, t0
     j       5b
 
-    # --- 5. Switch to the program's page table ---
-6:  la      t0, proc_pagetable
-    sd      s3, 0(t0)
-    la      t0, proc_brk        # The heap starts right after the program.
-    sd      s4, 0(t0)
-    la      t0, proc_mapped_end
-    sd      s4, 0(t0)
-    srli    t0, s3, 12
+    # --- 5. Pages for the stack ---
+6:  li      s7, STACK_BOTTOM
+7:  li      t0, USER_TOP
+    bgeu    s7, t0, 8f
+    mv      a0, s5
+    mv      a1, s7
+    li      a2, PTE_R | PTE_W | PTE_U
+    call    vm_map_page
+    bnez    a0, .Lspawn_free_all
+    li      t0, PAGE_SIZE
+    add     s7, s7, t0
+    j       7b
+
+    # --- 6. Fill in the slot ---
+8:  sd      s5, P_PAGETABLE(s3)
+    srli    t0, s5, 12
     li      t1, SATP_SV39
     or      t0, t0, t1
+    sd      t0, P_SATP(s3)
+    sd      s6, P_BRK(s3)       # The heap starts right after the program.
+    sd      s6, P_MAPPED(s3)
+    sd      zero, P_KILLED(s3)
+    sd      zero, P_CHAN(s3)
+    sd      zero, P_EXIT(s3)
+    sd      s2, P_DETACHED(s3)
+    mv      t0, s0              # The name (it was found on the disk, so it
+    addi    t1, s3, P_NAME      # fits: 23 characters at most).
+9:  lbu     t2, 0(t0)
+    sb      t2, 0(t1)
+    addi    t0, t0, 1
+    addi    t1, t1, 1
+    bnez    t2, 9b
+
+    # --- 7. Load the file and the arguments ---
+    # They go to the program's addresses, which only exist in ITS page
+    # table: switch to it for a moment. (The kernel is mapped in it too, so
+    # we keep running. And the kernel can write to pages marked U because
+    # sstatus.SUM is on.)
+    ld      t0, P_SATP(s3)
     csrw    satp, t0
     sfence.vma zero, zero
-
-    # --- 6. Load the file at USER_BASE, copy the arguments to the top ---
-    # (The kernel can write to pages marked U because sstatus.SUM is on.)
     mv      a0, s0
     li      a1, USER_BASE
-    mv      a2, s2
+    mv      a2, s4
     call    fs_read
     li      t0, USER_TOP - ARGS_SIZE
     li      t2, ARGS_SIZE - 1   # At most 127 characters, then the 0.
-7:  lbu     t1, 0(s1)
-    beqz    t1, 8f
-    beqz    t2, 8f
+10: lbu     t1, 0(s1)
+    beqz    t1, 11f
+    beqz    t2, 11f
     sb      t1, 0(t0)
     addi    t0, t0, 1
     addi    s1, s1, 1
     addi    t2, t2, -1
-    j       7b
-8:  sb      zero, 0(t0)
+    j       10b
+11: sb      zero, 0(t0)
+    la      t0, current_proc    # Back to our own page table.
+    ld      t0, 0(t0)
+    ld      t0, P_SATP(t0)
+    csrw    satp, t0
+    sfence.vma zero, zero
 
-    la      t0, kill_requested
-    sd      zero, 0(t0)
-    la      t0, proc_running
-    li      t1, 1
-    sd      t1, 0(t0)
-    la      t0, kernel_sp       # Where proc_exit will find our saved
-    sd      sp, 0(t0)           # registers.
-
-    # --- 7. Enter the program: build a trap frame, and "return" to it ---
-    li      t0, SSTATUS_SIE     # No interrupts while we set this up.
-    csrc    sstatus, t0
-    addi    sp, sp, -FRAME_SIZE
-    mv      t0, sp              # All registers start at 0...
-    addi    t1, sp, FRAME_SIZE
-9:  sd      zero, 0(t0)
+    # --- 8. A trap frame at the top of its kernel stack ---
+    # As if the program had been interrupted just before its first
+    # instruction: "returning" from that trap will start it.
+    ld      t0, P_KSTACK(s3)
+    li      t1, PAGE_SIZE - FRAME_SIZE
+    add     s7, t0, t1          # s7 = the frame
+    mv      t0, s7              # All registers start at 0...
+    addi    t1, s7, FRAME_SIZE
+12: sd      zero, 0(t0)
     addi    t0, t0, 8
-    bltu    t0, t1, 9b
+    bltu    t0, t1, 12b
     li      t0, USER_BASE       # ...except: sepc = the program's first
-    sd      t0, F_SEPC(sp)      # instruction,
+    sd      t0, F_SEPC(s7)      # instruction,
     li      t0, USER_TOP - ARGS_SIZE
-    sd      t0, F_SP(sp)        # sp = just below the arguments,
-    sd      t0, F_A0(sp)        # a0 = the address of the arguments,
+    sd      t0, F_SP(s7)        # sp = just below the arguments,
+    sd      t0, F_A0(s7)        # a0 = the address of the arguments,
     csrr    t0, sstatus         # and sstatus with SPP = 0 (sret goes to user
-    li      t1, ~SSTATUS_SPP    # mode) and SPIE = 1 (interrupts on there).
-    and     t0, t0, t1
+    li      t1, ~(SSTATUS_SPP | SSTATUS_SIE)    # mode) and SPIE = 1
+    and     t0, t0, t1                          # (interrupts on there).
     ori     t0, t0, SSTATUS_SPIE
-    sd      t0, F_SSTATUS(sp)
+    sd      t0, F_SSTATUS(s7)
+
+    # --- 9. A context, for the first switch to it ---
+    # schedule() will "resume" it in proc_first_run, with sp = the frame.
+    addi    t0, s3, P_CONTEXT
+    addi    t1, t0, CONTEXT_SIZE
+13: sd      zero, 0(t0)
+    addi    t0, t0, 8
+    bltu    t0, t1, 13b
+    la      t0, proc_first_run
+    sd      t0, P_CONTEXT + C_RA(s3)
+    sd      s7, P_CONTEXT + C_SP(s3)
+
+    # --- 10. A PID, and it's ready ---
+    la      t0, next_pid
+    ld      a0, 0(t0)
+    addi    t1, a0, 1
+    sd      t1, 0(t0)
+    sd      a0, P_PID(s3)
+    li      t0, READY
+    sd      t0, P_STATE(s3)
+    j       .Lspawn_return
+
+.Lspawn_free_all:               # Out of memory halfway: undo it all.
+    mv      a0, s5
+    call    vm_free_user
+.Lspawn_free_stack:
+    ld      a0, P_KSTACK(s3)
+    call    page_free
+    sd      zero, P_KSTACK(s3)
+.Lspawn_no_memory:
+    li      a0, -2
+    j       .Lspawn_return
+.Lspawn_not_found:
+    li      a0, -1
+.Lspawn_return:
+    ld      ra, 72(sp)
+    ld      s0, 64(sp)
+    ld      s1, 56(sp)
+    ld      s2, 48(sp)
+    ld      s3, 40(sp)
+    ld      s4, 32(sp)
+    ld      s5, 24(sp)
+    ld      s6, 16(sp)
+    ld      s7, 8(sp)
+    addi    sp, sp, 80
+    ret
+
+# A new process starts here, on its first turn, with sp = its trap frame.
+proc_first_run:
     j       trap_return
 
-.Lrun_free:                     # Out of memory halfway: undo it all.
-    mv      a0, s3
-    call    vm_free_user
-.Lrun_no_memory:
-    li      a0, -2
-    j       .Lrun_return
-.Lrun_not_found:
-    li      a0, -1
-.Lrun_return:
-    ld      ra, 104(sp)
-    ld      s0, 96(sp)
-    ld      s1, 88(sp)
-    ld      s2, 80(sp)
-    ld      s3, 72(sp)
-    ld      s4, 64(sp)
-    ld      s5, 56(sp)
-    ld      s6, 48(sp)
-    ld      s7, 40(sp)
-    ld      s8, 32(sp)
-    ld      s9, 24(sp)
-    ld      s10, 16(sp)
-    ld      s11, 8(sp)
-    addi    sp, sp, 112
+# -----------------------------------------------------------------------------
+# context_switch: save the running code's registers, and resume other code.
+#   a0 = where to save ours, a1 = where to load the others from
+#
+# Only ra, sp and s0-s11 are saved: the calling convention lets any function
+# destroy the other registers, so the caller of context_switch doesn't
+# expect them to survive anyway. (A program's registers are all safe in its
+# trap frame, on its kernel stack.)
+#
+# The trick: we load another ra and sp, so `ret` returns into another
+# process, where IT called context_switch earlier. Each process sees a call
+# that took a while to return.
+# -----------------------------------------------------------------------------
+context_switch:
+    sd      ra, C_RA(a0)
+    sd      sp, C_SP(a0)
+    sd      s0, C_S0 + 0*8(a0)
+    sd      s1, C_S0 + 1*8(a0)
+    sd      s2, C_S0 + 2*8(a0)
+    sd      s3, C_S0 + 3*8(a0)
+    sd      s4, C_S0 + 4*8(a0)
+    sd      s5, C_S0 + 5*8(a0)
+    sd      s6, C_S0 + 6*8(a0)
+    sd      s7, C_S0 + 7*8(a0)
+    sd      s8, C_S0 + 8*8(a0)
+    sd      s9, C_S0 + 9*8(a0)
+    sd      s10, C_S0 + 10*8(a0)
+    sd      s11, C_S0 + 11*8(a0)
+
+    ld      ra, C_RA(a1)
+    ld      sp, C_SP(a1)
+    ld      s0, C_S0 + 0*8(a1)
+    ld      s1, C_S0 + 1*8(a1)
+    ld      s2, C_S0 + 2*8(a1)
+    ld      s3, C_S0 + 3*8(a1)
+    ld      s4, C_S0 + 4*8(a1)
+    ld      s5, C_S0 + 5*8(a1)
+    ld      s6, C_S0 + 6*8(a1)
+    ld      s7, C_S0 + 7*8(a1)
+    ld      s8, C_S0 + 8*8(a1)
+    ld      s9, C_S0 + 9*8(a1)
+    ld      s10, C_S0 + 10*8(a1)
+    ld      s11, C_S0 + 11*8(a1)
     ret
 
 # -----------------------------------------------------------------------------
-# proc_exit: end the running program, free its memory, and return from
-# proc_run with its exit code.
-#   a0 = exit code
-# Called from the trap handler (exit system call, crash, Ctrl-C). Never
-# returns to its caller: whatever is on the stack below proc_run's saved
-# registers (the trap frame, the handler's own registers) is thrown away.
+# schedule: give the processor to the next READY process, in turn ("round
+# robin"). Returns when it's the caller's turn again.
+#
+# If nobody is READY, it waits for an interrupt (which may wake someone up).
+# Called with interrupts off, and returns with interrupts off.
+#
+# It also does some cleaning: background processes that finished (zombies
+# nobody will wait for) get their kernel stack freed. Not the running one:
+# we may be on its stack right now!
 # -----------------------------------------------------------------------------
-proc_exit:
-    mv      s0, a0              # (s0 is restored from proc_run's save below.)
+schedule:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
     li      t0, SSTATUS_SIE
     csrc    sstatus, t0
+
+    la      t0, current_proc
+    ld      s0, 0(t0)           # s0 = the current process
+    la      t0, proc_table
+    sub     t1, s0, t0
+    li      t2, PROC_SIZE
+    divu    s1, t1, t2          # s1 = its slot number
+
+.Lsched_scan:
+    rdtime  s3                  # s3 = now
+    li      s2, 1               # Look at slots s1+1, s1+2, ... wrapping
+1:  li      t0, MAX_PROCS       # around, ending with s1 itself.
+    bgt     s2, t0, .Lsched_idle
+    add     t1, s1, s2
+    remu    t1, t1, t0
+    li      t0, PROC_SIZE
+    mul     t1, t1, t0
+    la      a0, proc_table
+    add     a0, a0, t1          # a0 = the slot
+    ld      t2, P_STATE(a0)
+
+    li      t3, ZOMBIE          # A finished background process?
+    bne     t2, t3, 2f
+    beq     a0, s0, 4f
+    ld      t3, P_DETACHED(a0)
+    beqz    t3, 4f
+    call    reap                # Free its kernel stack and its slot.
+    j       4f
+
+2:  li      t3, SLEEPING        # Sleeping until a time that has come?
+    bne     t2, t3, 3f
+    ld      t3, P_CHAN(a0)
+    li      t4, CHAN_TIMER
+    bne     t3, t4, 4f
+    ld      t3, P_WAKE(a0)
+    bltu    s3, t3, 4f
+    li      t2, READY           # Wake it up.
+    sd      t2, P_STATE(a0)
+    sd      zero, P_CHAN(a0)
+
+3:  li      t3, READY
+    beq     t2, t3, .Lsched_found
+4:  addi    s2, s2, 1
+    j       1b
+
+.Lsched_idle:
+    # Nobody can run. Wait for an interrupt: wfi wakes up when one is
+    # pending, even with interrupts off. Then we turn them on for a moment,
+    # to let the trap handler deal with it, and look again.
+    wfi
+    li      t0, SSTATUS_SIE
+    csrs    sstatus, t0
+    csrc    sstatus, t0
+    j       .Lsched_scan
+
+.Lsched_found:
+    beq     a0, s0, .Lsched_done    # Our own turn again: nothing to switch.
+    la      t0, current_proc
+    sd      a0, 0(t0)
+    ld      t0, P_SATP(a0)      # Its page table. The kernel is mapped in
+    csrw    satp, t0            # all of them, so we keep running.
+    sfence.vma zero, zero
+    addi    a1, a0, P_CONTEXT
+    addi    a0, s0, P_CONTEXT
+    call    context_switch      # Returns when someone switches back to us.
+
+.Lsched_done:
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
+    ret
+
+# reap: a0 = a zombie's slot. Free its kernel stack and the slot.
+reap:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    ld      a0, P_KSTACK(s0)
+    call    page_free
+    sd      zero, P_KSTACK(s0)
+    sd      zero, P_PID(s0)
+    sd      zero, P_STATE(s0)   # UNUSED
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# yield: let the other READY processes have a turn. Called by the trap
+# handler at each timer tick, when a program was running.
+# -----------------------------------------------------------------------------
+yield:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    schedule            # We stay READY: we'll get another turn.
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# sleep: wait until someone calls wakeup with the same "channel".
+#   a0 = the channel: any address that names what we're waiting for (the
+#        keyboard buffer, a process slot...)
+#
+# Call it with interrupts OFF, after checking that what you're waiting for
+# hasn't happened yet. Otherwise the wakeup could come between your check
+# and the sleep, and you'd sleep forever (the "lost wakeup" of step 2).
+# Then check again after it returns: something else may have woken you.
+# -----------------------------------------------------------------------------
+sleep:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    la      t0, current_proc
+    ld      s0, 0(t0)
+    sd      a0, P_CHAN(s0)
+    li      t0, SLEEPING
+    sd      t0, P_STATE(s0)
+    call    schedule            # Someone else's turn, until we're READY.
+    sd      zero, P_CHAN(s0)
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# wakeup: make every process sleeping on a channel READY.
+#   a0 = the channel
+# Safe to call from an interrupt handler: it just changes states.
+# -----------------------------------------------------------------------------
+wakeup:
+    la      t0, proc_table
+    li      t1, PROC_SIZE * MAX_PROCS
+    add     t1, t0, t1
+1:  ld      t2, P_STATE(t0)
+    li      t3, SLEEPING
+    bne     t2, t3, 2f
+    ld      t2, P_CHAN(t0)
+    bne     t2, a0, 2f
+    li      t2, READY
+    sd      t2, P_STATE(t0)
+2:  addi    t0, t0, PROC_SIZE
+    bltu    t0, t1, 1b
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_sleep_ms: the sleep system call.
+#   a0 = milliseconds
+# The process sleeps on CHAN_TIMER; schedule() wakes it when the time comes.
+# -----------------------------------------------------------------------------
+proc_sleep_ms:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    la      t0, current_proc
+    ld      s0, 0(t0)
+    li      t0, 10000           # 10000 time counts = 1 millisecond.
+    mul     a0, a0, t0
+    rdtime  t0
+    add     a0, a0, t0
+    sd      a0, P_WAKE(s0)
+1:  ld      t0, P_KILLED(s0)    # Killed meanwhile: stop sleeping.
+    bnez    t0, 2f
+    rdtime  t0
+    ld      t1, P_WAKE(s0)
+    bgeu    t0, t1, 2f          # Time's up.
+    li      t0, CHAN_TIMER
+    sd      t0, P_CHAN(s0)
+    li      t0, SLEEPING
+    sd      t0, P_STATE(s0)
+    call    schedule
+    sd      zero, P_CHAN(s0)
+    j       1b
+2:  li      a0, 0
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_exit: end the running process.
+#   a0 = exit code
+# Called from the trap handler (exit system call, crash, kill). Never
+# returns: the process becomes a ZOMBIE, and a zombie never runs again.
+# -----------------------------------------------------------------------------
+proc_exit:
+    li      t0, SSTATUS_SIE
+    csrc    sstatus, t0
+    andi    s0, a0, 255         # s0 = exit code (no need to save s
+    la      t0, current_proc    # registers: we never return)
+    ld      s1, 0(t0)           # s1 = the process
 
     la      t0, kernel_pagetable    # Back to the kernel's page table, so we
     ld      t0, 0(t0)               # aren't using the one we're freeing.
@@ -242,86 +618,294 @@ proc_exit:
     or      t0, t0, t1
     csrw    satp, t0
     sfence.vma zero, zero
+    sd      t0, P_SATP(s1)
 
-    la      t0, proc_pagetable
-    ld      a0, 0(t0)
-    sd      zero, 0(t0)
+    ld      a0, P_PAGETABLE(s1) # Free its memory and page table. Not its
+    sd      zero, P_PAGETABLE(s1)   # kernel stack: we're running on it.
     call    vm_free_user
-    la      t0, proc_running
-    sd      zero, 0(t0)
-    la      t0, kill_requested
-    sd      zero, 0(t0)
-    csrw    sscratch, zero      # The kernel runs: sscratch = 0.
+    sd      s0, P_EXIT(s1)
+    li      t0, ZOMBIE
+    sd      t0, P_STATE(s1)
 
-    andi    a0, s0, 255         # The return value of proc_run.
-    la      t0, kernel_sp       # Jump back to proc_run's stack...
-    ld      sp, 0(t0)
-    ld      ra, 104(sp)         # ...and finish it the way it would have.
-    ld      s0, 96(sp)
-    ld      s1, 88(sp)
-    ld      s2, 80(sp)
-    ld      s3, 72(sp)
-    ld      s4, 64(sp)
-    ld      s5, 56(sp)
-    ld      s6, 48(sp)
-    ld      s7, 40(sp)
-    ld      s8, 32(sp)
-    ld      s9, 24(sp)
-    ld      s10, 16(sp)
-    ld      s11, 8(sp)
-    addi    sp, sp, 112
-    li      t0, SSTATUS_SIE     # Interrupts back on.
-    csrs    sstatus, t0
-    ret                         # To proc_run's caller (the shell).
+    ld      t0, P_DETACHED(s1)
+    bnez    t0, 1f
+    mv      a0, s1              # Someone (the shell) waits for us: wake it.
+    call    wakeup              # It will free our slot.
+    j       2f
+1:  la      a0, msg_bg_done     # In the background: say it's over. The
+    call    uart_puts           # scheduler will free the slot.
+    call    proc_print_current
+    la      a0, msg_bg_code
+    call    uart_puts
+    mv      a0, s0
+    call    print_dec
+    la      a0, msg_bg_end
+    call    uart_puts
+2:  call    schedule            # Never returns.
 
 # -----------------------------------------------------------------------------
-# proc_sbrk: grow the program's heap.
+# proc_wait: wait for a process to finish, then free its slot.
+#   a0 = PID
+#   returns a0 = its exit code, or -1 if there's no such process
+# -----------------------------------------------------------------------------
+proc_wait:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    li      t0, SSTATUS_SIE
+    csrc    sstatus, t0
+    call    find_pid
+    mv      s0, a0
+    li      a0, -1
+    beqz    s0, 3f
+1:  ld      t0, P_STATE(s0)
+    li      t1, ZOMBIE
+    beq     t0, t1, 2f
+    mv      a0, s0              # The channel: the process's slot.
+    call    sleep
+    j       1b
+2:  mv      a0, s0
+    call    reap
+    ld      a0, P_EXIT(s0)
+3:  li      t0, SSTATUS_SIE
+    csrs    sstatus, t0
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# find_pid: a0 = PID -> a0 = its slot, or 0 (not the shell's: PID 0 is
+# never found, it can't be waited for or killed)
+find_pid:
+    beqz    a0, 3f
+    la      t0, proc_table
+    li      t1, PROC_SIZE * MAX_PROCS
+    add     t1, t0, t1
+1:  ld      t2, P_STATE(t0)
+    beqz    t2, 2f
+    ld      t2, P_PID(t0)
+    beq     t2, a0, 4f
+2:  addi    t0, t0, PROC_SIZE
+    bltu    t0, t1, 1b
+3:  li      a0, 0
+    ret
+4:  mv      a0, t0
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_kill: ask a process to stop.
+#   a0 = PID
+#   returns a0 = 0, or -1 if there's no such process (or it's finished)
+#
+# We can't stop it right away: it may be in the middle of something. We set
+# its "killed" flag; the trap handler stops it next time it would return to
+# user mode. If it's sleeping, we wake it up so that this happens soon.
+# Safe to call from an interrupt handler.
+# -----------------------------------------------------------------------------
+proc_kill:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    find_pid
+    beqz    a0, 1f
+    ld      t0, P_STATE(a0)
+    li      t1, ZOMBIE
+    beq     t0, t1, 1f
+    li      t1, 1
+    sd      t1, P_KILLED(a0)
+    li      t1, SLEEPING
+    bne     t0, t1, 2f
+    li      t1, READY
+    sd      t1, P_STATE(a0)
+2:  li      a0, 0
+    j       3f
+1:  li      a0, -1
+3:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# The FOREGROUND process is the one the shell is waiting for: it gets the
+# keyboard, and Ctrl-C stops it. Background processes get no keys.
+# -----------------------------------------------------------------------------
+
+# proc_set_foreground: a0 = PID, or 0 for none
+proc_set_foreground:
+    la      t0, fg_pid
+    sd      a0, 0(t0)
+    ret
+
+# proc_kill_foreground: -> a0 = 1 if there was a foreground process to kill
+proc_kill_foreground:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    la      t0, fg_pid
+    ld      a0, 0(t0)
+    beqz    a0, 1f
+    call    proc_kill
+    li      a0, 1
+1:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# proc_is_foreground: -> a0 = 1 if the running process is the foreground one
+proc_is_foreground:
+    la      t0, fg_pid
+    ld      t0, 0(t0)
+    la      t1, current_proc
+    ld      t1, 0(t1)
+    ld      t1, P_PID(t1)
+    li      a0, 0
+    bne     t0, t1, 1f
+    beqz    t0, 1f
+    li      a0, 1
+1:  ret
+
+# proc_killed: -> a0 = 1 if the running process has been killed
+proc_killed:
+    la      t0, current_proc
+    ld      t0, 0(t0)
+    ld      a0, P_KILLED(t0)
+    ret
+
+# proc_print_current: print "name (pid N)" for the running process
+proc_print_current:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    la      t0, current_proc
+    ld      s0, 0(t0)
+    addi    a0, s0, P_NAME
+    call    uart_puts
+    la      a0, msg_pid_open
+    call    uart_puts
+    ld      a0, P_PID(s0)
+    call    print_dec
+    li      a0, ')'
+    call    uart_putc
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_list: print the process table (the shell's "ps" command).
+# -----------------------------------------------------------------------------
+proc_list:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    la      a0, msg_ps_header
+    call    uart_puts
+    la      s0, proc_table
+    li      s1, PROC_SIZE * MAX_PROCS
+    add     s1, s0, s1
+1:  ld      t0, P_STATE(s0)
+    beqz    t0, 4f              # Free slot: skip.
+    ld      a0, P_PID(s0)       # PID, right-aligned in 5 columns.
+    li      a1, 5
+    call    print_dec_padded
+    la      a0, msg_two_spaces
+    call    uart_puts
+    ld      t0, P_STATE(s0)     # State. The one running "ps" is the shell.
+    la      t1, current_proc
+    ld      t1, 0(t1)
+    la      a0, state_running
+    beq     t1, s0, 3f
+    la      t1, state_names
+    slli    t0, t0, 3
+    add     t1, t1, t0
+    ld      a0, 0(t1)
+3:  call    uart_puts
+    addi    a0, s0, P_NAME
+    call    uart_puts
+    ld      t0, P_DETACHED(s0)
+    beqz    t0, 2f
+    la      a0, msg_background
+    call    uart_puts
+2:  la      a0, msg_newline
+    call    uart_puts
+4:  addi    s0, s0, PROC_SIZE
+    bltu    s0, s1, 1b
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# print_dec_padded: a0 = number, a1 = width. Print it right-aligned.
+print_dec_padded:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    mv      t0, a0              # Count the digits.
+    li      t1, 10
+1:  addi    s1, s1, -1
+    divu    t0, t0, t1
+    bnez    t0, 1b
+2:  blez    s1, 3f              # Spaces for the rest of the width.
+    li      a0, ' '
+    call    uart_putc
+    addi    s1, s1, -1
+    j       2b
+3:  mv      a0, s0
+    call    print_dec
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_sbrk: grow the running program's heap.
 #   a0 = number of bytes to add
 #   returns a0 = the start of the new bytes (the old end of the heap),
 #           or -1 if that's too much
 # -----------------------------------------------------------------------------
 proc_sbrk:
-    addi    sp, sp, -32
-    sd      ra, 24(sp)
-    sd      s0, 16(sp)
-    sd      s1, 8(sp)
-    sd      s2, 0(sp)
-    la      t0, proc_brk
-    ld      s0, 0(t0)           # s0 = old end
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    la      t0, current_proc
+    ld      s3, 0(t0)           # s3 = the process
+    ld      s0, P_BRK(s3)       # s0 = old end
     add     s1, s0, a0          # s1 = new end
     bltu    s1, s0, .Lsbrk_fail # Wrapped around (or a negative size).
     li      t0, HEAP_LIMIT
     bgtu    s1, t0, .Lsbrk_fail
-    la      t0, proc_mapped_end
-    ld      s2, 0(t0)           # s2 = end of the pages mapped so far
+    ld      s2, P_MAPPED(s3)    # s2 = end of the pages mapped so far
 1:  bgeu    s2, s1, 2f          # Map pages until they cover the new end.
-    la      t0, proc_pagetable
-    ld      a0, 0(t0)
+    ld      a0, P_PAGETABLE(s3)
     mv      a1, s2
     li      a2, PTE_R | PTE_W | PTE_U
     call    vm_map_page
     bnez    a0, .Lsbrk_fail     # (Pages mapped so far stay; freed at exit.)
     li      t0, PAGE_SIZE
     add     s2, s2, t0
-    la      t0, proc_mapped_end
-    sd      s2, 0(t0)
+    sd      s2, P_MAPPED(s3)
     j       1b
 2:  sfence.vma zero, zero       # Forget any cached "not mapped" answers.
-    la      t0, proc_brk
-    sd      s1, 0(t0)
+    sd      s1, P_BRK(s3)
     mv      a0, s0
     j       3f
 .Lsbrk_fail:
     li      a0, -1
-3:  ld      ra, 24(sp)
-    ld      s0, 16(sp)
-    ld      s1, 8(sp)
-    ld      s2, 0(sp)
-    addi    sp, sp, 32
+3:  ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
     ret
 
 # -----------------------------------------------------------------------------
-# check_user_range: is this memory the program's own?
+# check_user_range: is this memory the running program's own?
 #   a0 = address, a1 = length
 #   returns a0 = 1 if all of it is in the program's file+heap or its stack
 #           (or if the length is 0: then nothing will be touched), 0 if not
@@ -338,8 +922,9 @@ check_user_range:
     bltu    t0, a0, 1f          # Wrapped around: certainly not OK.
     li      t1, USER_BASE
     bltu    a0, t1, 1f
-    la      t2, proc_brk        # Inside the program and its heap?
+    la      t2, current_proc    # Inside the program and its heap?
     ld      t2, 0(t2)
+    ld      t2, P_BRK(t2)
     bleu    t0, t2, 2f
     li      t1, STACK_BOTTOM    # Inside the stack?
     bltu    a0, t1, 1f
@@ -350,11 +935,27 @@ check_user_range:
 1:  li      a0, 0
     ret
 
+.section .rodata
+shell_name:     .asciz "shell (kernel)"
+msg_bg_done:    .asciz "\r\n["
+msg_bg_code:    .asciz " exited with code "
+msg_bg_end:     .asciz "]\r\n"
+msg_pid_open:   .asciz " (pid "
+msg_ps_header:  .asciz "  PID  STATE     NAME\r\n"
+msg_two_spaces: .asciz "  "
+msg_background: .asciz "  (background)"
+msg_newline:    .asciz "\r\n"
+state_running:  .asciz "running   "
+state_unused:   .asciz "unused    "
+state_ready:    .asciz "ready     "
+state_sleeping: .asciz "sleeping  "
+state_zombie:   .asciz "zombie    "
+.balign 8
+state_names:    .dword state_unused, state_ready, state_sleeping, state_zombie
+
 .section .bss
 .balign 8
-proc_pagetable:  .dword 0       # The running program's root table
-proc_brk:        .dword 0       # End of its heap
-proc_mapped_end: .dword 0       # End of the heap's pages (brk rounded up)
-kernel_sp:       .dword 0       # sp inside proc_run, for proc_exit
-proc_running:    .dword 0       # 1 while a program runs
-kill_requested:  .dword 0       # Set by Ctrl-C (see console.s)
+proc_table:     .space PROC_SIZE * MAX_PROCS
+current_proc:   .dword 0        # The running process's slot
+next_pid:       .dword 0        # PID for the next process
+fg_pid:         .dword 0        # The foreground process, 0 if none

@@ -11,7 +11,7 @@
 #   2. install the trap handler (first, so any later mistake gets reported)
 #   3. find the RAM in the device tree and set up the page allocator
 #   4. build the page tables and turn on virtual memory
-#   5. start the timer and the UART interrupts
+#   5. start the timer and the UART interrupts, set up the process table
 #   6. turn interrupts on
 #   7. find the disk and load the file system (the disk driver waits for
 #      the disk's interrupts, so interrupts must be on)
@@ -129,9 +129,10 @@ _start:
     call    uart_puts
 
     # --- 5. Start the timer and device interrupts ------------------------------
-    call    timer_init          # Timer: one tick per second
+    call    timer_init          # Timer: 100 ticks per second
     call    uart_init           # UART: interrupt when a key is typed
     call    plic_init           # PLIC: forward UART interrupts to us
+    call    proc_init           # This code becomes process 0 (the shell).
 
     # --- 6. Interrupts on -------------------------------------------------------
     li      t0, SSTATUS_SIE     # The master switch: from the next instruction
@@ -146,7 +147,7 @@ _start:
 
 # --- Messages ----------------------------------------------------------------
 .section .rodata
-msg_banner:     .asciz "\r\nhobby_os 0.7 - booted on hart "
+msg_banner:     .asciz "\r\nhobby_os 0.8 - booted on hart "
 msg_no_memory:  .asciz "no memory found in the device tree"
 msg_ram:        .asciz "RAM: "
 msg_mib_at:     .asciz " MiB at "
