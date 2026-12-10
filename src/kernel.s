@@ -50,6 +50,14 @@ _start:
     # a trap (see trap.s).
     la      t0, trap_entry
     csrw    stvec, t0
+    csrw    sscratch, zero      # 0 = "the kernel is running" (see trap.s).
+
+    # Let the kernel read and write pages marked U (user), which the CPU
+    # otherwise forbids, to stop a buggy kernel from following a pointer a
+    # program gave it by mistake. We check those pointers ourselves (see
+    # check_user_range in proc.s), and we need to copy data in and out.
+    li      t0, SSTATUS_SUM
+    csrs    sstatus, t0
 
     # --- 3. Memory ---------------------------------------------------------------
     # Ask the device tree where the RAM is and how big it is.
@@ -138,7 +146,7 @@ _start:
 
 # --- Messages ----------------------------------------------------------------
 .section .rodata
-msg_banner:     .asciz "\r\nhobby_os 0.6 - booted on hart "
+msg_banner:     .asciz "\r\nhobby_os 0.7 - booted on hart "
 msg_no_memory:  .asciz "no memory found in the device tree"
 msg_ram:        .asciz "RAM: "
 msg_mib_at:     .asciz " MiB at "

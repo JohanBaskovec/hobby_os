@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""mkfs.py - create a HobbyFS disk image, and copy files onto it.
+"""mkfs.py - create a HobbyFS disk image, or copy files onto one.
 
 This runs on your computer, not in hobby_os. It's how files get onto the
 OS's disk in the first place.
 
-    python3 tools/mkfs.py disk.img [files to copy...]
+    python3 tools/mkfs.py disk.img [files...]        add or replace files
+    python3 tools/mkfs.py --new disk.img [files...]  start from an empty disk
+
+Without --new, an existing image is updated: each file given replaces the
+file of the same name (if any), and every other file is kept. If the image
+doesn't exist yet, it's created.
 
 HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
 
@@ -37,47 +42,97 @@ NAME_MAX = 23
 END_OF_CHAIN = 0xFFFF
 
 
-def main():
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    image_path, files = sys.argv[1], sys.argv[2:]
+ENTRIES = DIR_BLOCKS * BLOCK_SIZE // ENTRY_SIZE      # 64
 
+
+def empty_image():
     image = bytearray(BLOCK_COUNT * BLOCK_SIZE)
     fat = [0] * BLOCK_COUNT
     for block in range(DATA_START):                 # Superblock, FAT and
         fat[block] = END_OF_CHAIN                   # directory: never free.
-    entries = []
-    next_free = DATA_START
+    entries = [None] * ENTRIES
+    return image, fat, entries
 
-    for path in files:
-        name = os.path.basename(path).encode()
-        if len(name) > NAME_MAX:
-            sys.exit(f"{path}: name longer than {NAME_MAX} characters")
-        if len(entries) == DIR_BLOCKS * BLOCK_SIZE // ENTRY_SIZE:
-            sys.exit("too many files")
-        data = open(path, "rb").read()
-        count = (len(data) + BLOCK_SIZE - 1) // BLOCK_SIZE
-        if next_free + count > BLOCK_COUNT:
-            sys.exit("disk full")
-        blocks = list(range(next_free, next_free + count))
-        next_free += count
-        for i, block in enumerate(blocks):          # Chain the blocks.
-            fat[block] = blocks[i + 1] if i + 1 < count else END_OF_CHAIN
-            chunk = data[i * BLOCK_SIZE:(i + 1) * BLOCK_SIZE]
-            image[block * BLOCK_SIZE:block * BLOCK_SIZE + len(chunk)] = chunk
-        entries.append((name, blocks[0] if blocks else 0, len(data)))
+
+def load_image(path):
+    image = bytearray(open(path, "rb").read())
+    magic, count, *_ = struct.unpack_from("<8sIIIIII", image, 0)
+    if magic != b"HOBBYFS\0" or count != BLOCK_COUNT:
+        sys.exit(f"{path} isn't a HobbyFS disk made by this tool "
+                 "(use --new to start over)")
+    fat = list(struct.unpack_from(f"<{BLOCK_COUNT}H", image,
+                                  FAT_START * BLOCK_SIZE))
+    entries = []
+    for i in range(ENTRIES):
+        name, first, size = struct.unpack_from(
+            "<24sII", image, DIR_START * BLOCK_SIZE + i * ENTRY_SIZE)
+        name = name.split(b"\0")[0]
+        entries.append((name, first, size) if name else None)
+    return image, fat, entries
+
+
+def delete(fat, entries, name):
+    for i, entry in enumerate(entries):
+        if entry and entry[0] == name:
+            block = entry[1]
+            while DATA_START <= block < BLOCK_COUNT:  # Free the chain.
+                next_block = fat[block]
+                fat[block] = 0
+                block = next_block
+            entries[i] = None
+
+
+def add(image, fat, entries, path):
+    name = os.path.basename(path).encode()
+    if not 0 < len(name) <= NAME_MAX:
+        sys.exit(f"{path}: name longer than {NAME_MAX} characters")
+    data = open(path, "rb").read()
+    delete(fat, entries, name)
+    if None not in entries:
+        sys.exit("too many files")
+    count = (len(data) + BLOCK_SIZE - 1) // BLOCK_SIZE
+    free = [b for b in range(DATA_START, BLOCK_COUNT) if fat[b] == 0]
+    if count > len(free):
+        sys.exit("disk full")
+    blocks = free[:count]
+    for i, block in enumerate(blocks):              # Chain the blocks.
+        fat[block] = blocks[i + 1] if i + 1 < count else END_OF_CHAIN
+        chunk = data[i * BLOCK_SIZE:(i + 1) * BLOCK_SIZE]
+        image[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = \
+            chunk.ljust(BLOCK_SIZE, b"\0")
+    entries[entries.index(None)] = (name, blocks[0] if blocks else 0, len(data))
+    return name.decode()
+
+
+def main():
+    args = sys.argv[1:]
+    new = "--new" in args
+    args = [a for a in args if a != "--new"]
+    if not args:
+        sys.exit(__doc__)
+    image_path, files = args[0], args[1:]
+
+    if new or not os.path.exists(image_path):
+        image, fat, entries = empty_image()
+    else:
+        image, fat, entries = load_image(image_path)
+
+    added = [add(image, fat, entries, path) for path in files]
 
     struct.pack_into("<8sIIIIII", image, 0, b"HOBBYFS", BLOCK_COUNT,
                      FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START)
     struct.pack_into(f"<{BLOCK_COUNT}H", image, FAT_START * BLOCK_SIZE, *fat)
-    for i, (name, first, size) in enumerate(entries):
+    for i, entry in enumerate(entries):
+        name, first, size = entry or (b"", 0, 0)
         struct.pack_into("<24sII", image, DIR_START * BLOCK_SIZE + i * ENTRY_SIZE,
                          name, first, size)
 
     with open(image_path, "wb") as f:
         f.write(image)
-    print(f"{image_path}: HobbyFS, {BLOCK_COUNT} blocks, {len(entries)} files, "
-          f"{BLOCK_COUNT - next_free} blocks free")
+    used = sum(1 for e in entries if e)
+    free = sum(1 for b in range(DATA_START, BLOCK_COUNT) if fat[b] == 0)
+    print(f"{image_path}: HobbyFS, {used} files, {free} blocks free"
+          + (f" (wrote: {', '.join(added)})" if added else ""))
 
 
 if __name__ == "__main__":

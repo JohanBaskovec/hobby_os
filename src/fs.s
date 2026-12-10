@@ -50,18 +50,20 @@
 .equ MAX_FAT_BLOCKS,    16      # Room we reserve for the in-memory copies
 .equ MAX_DIR_BLOCKS,    4
 
-# Error codes returned by fs_cat, fs_write, fs_delete
+# Error codes returned by fs_cat, fs_read, fs_write, fs_delete
 .equ FS_OK,             0
 .equ FS_NOT_FOUND,      1
 .equ FS_BAD_NAME,       2
 .equ FS_DIR_FULL,       3
 .equ FS_DISK_FULL,      4
 .equ FS_NO_FS,          5
+.equ FS_BAD_ADDRESS,    6       # (Used by system calls: a bad pointer.)
 
 .section .text
 .global fs_init
 .global fs_list
 .global fs_cat
+.global fs_read
 .global fs_write
 .global fs_delete
 .global fs_print_error
@@ -499,6 +501,73 @@ fs_cat:
     ret
 
 # -----------------------------------------------------------------------------
+# fs_read: copy a file's contents into memory.
+#   a0 = file name, a1 = destination, a2 = maximum number of bytes to copy
+#   returns a0 = the file's FULL size (even if only "maximum" bytes were
+#   copied), or a negative error code: -FS_NOT_FOUND or -FS_NO_FS
+#
+# Returning the full size lets a caller ask "how big is it?" with a maximum
+# of 0, make room, then call again.
+# -----------------------------------------------------------------------------
+fs_read:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    sd      s4, 0(sp)
+    mv      s2, a1              # s2 = where to copy next
+    mv      s3, a2              # s3 = bytes still to copy
+
+    la      t0, fs_ready
+    ld      t0, 0(t0)
+    li      s4, -FS_NO_FS
+    beqz    t0, .Lread_return
+    call    find_file
+    li      s4, -FS_NOT_FOUND
+    beqz    a0, .Lread_return
+    lwu     s0, E_FIRST(a0)     # s0 = current block
+    lwu     s4, E_SIZE(a0)      # s4 = the size, our return value
+    bleu    s3, s4, .Lread_block
+    mv      s3, s4              # Never copy more than the file holds.
+
+.Lread_block:
+    beqz    s3, .Lread_return
+    mv      a0, s0
+    call    is_data_block       # Damaged chain: stop, return what we have.
+    beqz    a0, .Lread_return
+    mv      a0, s0
+    la      a1, fs_buf          # The disk writes into fs_buf, then we copy.
+    call    disk_read
+    li      t2, BLOCK_SIZE      # t2 = bytes from this block: 512 or fewer.
+    bleu    t2, s3, 1f
+    mv      t2, s3
+1:  sub     s3, s3, t2
+    la      t0, fs_buf
+2:  lbu     t1, 0(t0)
+    sb      t1, 0(s2)
+    addi    t0, t0, 1
+    addi    s2, s2, 1
+    addi    t2, t2, -1
+    bnez    t2, 2b
+    mv      a0, s0              # Follow the chain.
+    call    fat_get
+    mv      s0, a0
+    j       .Lread_block
+
+.Lread_return:
+    mv      a0, s4
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    ld      s4, 0(sp)
+    addi    sp, sp, 48
+    ret
+
+# -----------------------------------------------------------------------------
 # fs_delete: delete a file.
 #   a0 = file name
 #   returns a0 = FS_OK, FS_NOT_FOUND or FS_NO_FS
@@ -697,9 +766,11 @@ err_bad_name:       .asciz "File names must be 1 to 23 characters long.\r\n"
 err_dir_full:       .asciz "The directory is full (64 files).\r\n"
 err_disk_full:      .asciz "Not enough free space on the disk.\r\n"
 err_no_fs:          .asciz "There's no file system (no disk, or not HobbyFS).\r\n"
+err_bad_address:    .asciz "Bad memory address.\r\n"
 .balign 8
 error_messages:     .dword err_ok, err_not_found, err_bad_name
                     .dword err_dir_full, err_disk_full, err_no_fs
+                    .dword err_bad_address
 
 .section .bss
 .balign 8

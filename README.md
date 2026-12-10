@@ -24,8 +24,11 @@ Type `help` to see the commands. Quit with `shutdown`, or with
 **Ctrl-A, then X**.
 
 The first `make run` creates `disk.img`, the OS's disk, with the files from
-the `disk/` folder. What you write on it from inside hobby_os is kept across
-runs. `make newdisk` recreates it from `disk/` (erasing what you wrote).
+the `disk/` folder and the programs from `user/`. Type a program's name to
+run it (`ls` lists them). What you write on the disk from inside hobby_os is
+kept across runs; when you change a program, `make run` replaces just that
+file. `make newdisk` recreates the disk from scratch (erasing what you
+wrote).
 
 ## The lessons
 
@@ -39,6 +42,7 @@ Each step has a lesson in `docs/`:
 | 4 | Memory: reading the device tree, a page allocator | [docs/04-memory.md](docs/04-memory.md) |
 | 5 | Virtual memory: Sv39 page tables, memory protection | [docs/05-paging.md](docs/05-paging.md) |
 | 6 | A virtio disk driver and HobbyFS, a FAT-style file system | [docs/06-disk.md](docs/06-disk.md) |
+| 7 | User mode: programs on the disk, system calls, protection | [docs/07-user-mode.md](docs/07-user-mode.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -95,7 +99,7 @@ and a Python script on your computer can prepare a disk with your own files.
 - [x] 4. Memory management: a page allocator
 - [x] 5. Paging: virtual memory
 - [x] 6. A disk driver (virtio) and a simple file system
-- [ ] 7. User mode, programs and system calls
+- [x] 7. User mode, programs and system calls
 - [ ] 8. Multitasking: running several programs at once
 - [ ] 9. A text editor inside the OS
 - [ ] 10-13. **hcc**, a C compiler written in assembly, running inside the OS

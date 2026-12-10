@@ -19,9 +19,11 @@
 # =============================================================================
 
 .include "riscv.inc"
+.include "trap.inc"
 
 .section .text
 .global trap_entry
+.global trap_return
 .global panic
 
 # -----------------------------------------------------------------------------
@@ -51,15 +53,31 @@ panic:
 # be using, and restore them all before returning, so that it never notices
 # it was interrupted.
 #
+# Since step 7, traps also come from USER MODE (a program). Then we can't
+# trust sp: the program may have set it to anything, even to an address of
+# the kernel. So we switch to the kernel's own stack first, using sscratch, a
+# register that the CPU doesn't use itself and that only the kernel can see:
+#
+#   - while a program runs, sscratch holds the top of the kernel stack;
+#   - while the kernel runs, sscratch holds 0.
+#
+# `csrrw sp, sscratch, sp` swaps the two in a single instruction, without
+# needing a free register. If sp is 0 afterwards, the trap came from the
+# kernel: we swap back and keep using the kernel stack we were on.
+#
 # stvec requires this address to be a multiple of 4 (its low 2 bits are used
 # for a mode setting), hence .balign 4.
 # -----------------------------------------------------------------------------
 .balign 4
 trap_entry:
-    addi    sp, sp, -256        # Room for 32 registers of 8 bytes.
+    csrrw   sp, sscratch, sp    # Swap sp and sscratch.
+    bnez    sp, 1f              # Non-zero: from user mode, sp = kernel stack.
+    csrrw   sp, sscratch, sp    # Zero: from the kernel. Swap back: sp is the
+                                # kernel's sp again, sscratch is 0 again.
+1:  addi    sp, sp, -FRAME_SIZE # Room for the trap frame (see trap.inc).
     sd      x1,   1*8(sp)       # Register xN goes at offset N*8. (x0 is
-    sd      x3,   3*8(sp)       # always zero and x2 is sp itself, so we
-    sd      x4,   4*8(sp)       # skip those.)
+    sd      x3,   3*8(sp)       # always zero, and x2, sp, is dealt with
+    sd      x4,   4*8(sp)       # below.)
     sd      x5,   5*8(sp)
     sd      x6,   6*8(sp)
     sd      x7,   7*8(sp)
@@ -88,12 +106,45 @@ trap_entry:
     sd      x30, 30*8(sp)
     sd      x31, 31*8(sp)
 
+    # Now that the registers are safe, we can use t0 and t1. Where was sp?
+    csrrw   t0, sscratch, zero  # From user: sscratch holds the program's sp.
+    csrr    t1, sstatus         # (And sscratch = 0 now: we're in the kernel.)
+    andi    t1, t1, SSTATUS_SPP # SPP = 1: the trap came from the kernel, and
+    beqz    t1, 2f              # its sp was just above our frame.
+    addi    t0, sp, FRAME_SIZE
+2:  sd      t0, F_SP(sp)
+
+    csrr    t0, sepc            # Save sepc and sstatus too: another trap
+    sd      t0, F_SEPC(sp)      # inside this one (or a switch to another
+    csrr    t0, sstatus         # program, later) would overwrite them.
+    sd      t0, F_SSTATUS(sp)
+
     csrr    a0, scause          # Read the control registers that describe
-    csrr    a1, sepc            # the trap, and pass them as arguments.
-    csrr    a2, stval
+    csrr    a1, sepc            # the trap, and pass them as arguments, with
+    csrr    a2, stval           # the address of the frame.
+    mv      a3, sp
     call    trap_handler
 
-    ld      x1,   1*8(sp)
+# -----------------------------------------------------------------------------
+# trap_return: restore everything from the trap frame at sp, and sret.
+# Also used by proc_run to START a program, from a frame it built itself.
+# -----------------------------------------------------------------------------
+trap_return:
+    # sstatus first: the saved value has SIE = 0 (the CPU cleared it when the
+    # trap arrived), so this turns interrupts off for the rest of the way.
+    ld      t0, F_SSTATUS(sp)
+    csrw    sstatus, t0
+    ld      t1, F_SEPC(sp)
+    csrw    sepc, t1
+
+    # Going back to user mode? Then the next trap will need the kernel stack:
+    # put its top (just above this frame) in sscratch.
+    andi    t0, t0, SSTATUS_SPP
+    bnez    t0, 1f
+    addi    t0, sp, FRAME_SIZE
+    csrw    sscratch, t0
+
+1:  ld      x1,   1*8(sp)
     ld      x3,   3*8(sp)
     ld      x4,   4*8(sp)
     ld      x5,   5*8(sp)
@@ -123,31 +174,69 @@ trap_entry:
     ld      x29, 29*8(sp)
     ld      x30, 30*8(sp)
     ld      x31, 31*8(sp)
-    addi    sp, sp, 256
-    sret                        # Return to the interrupted code (at sepc).
+    ld      x2,   2*8(sp)       # sp last: we were using it to find the rest.
+    sret                        # Return to sepc, in the mode SPP says.
 
 # -----------------------------------------------------------------------------
 # trap_handler: decide what kind of trap this is and deal with it.
-#   a0 = scause, a1 = sepc, a2 = stval
+#   a0 = scause, a1 = sepc, a2 = stval, a3 = the trap frame
 # -----------------------------------------------------------------------------
 trap_handler:
-    addi    sp, sp, -32
-    sd      ra, 24(sp)
-    sd      s0, 16(sp)
-    sd      s1, 8(sp)
-    sd      s2, 0(sp)
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
     mv      s0, a0              # s0 = scause
     mv      s1, a1              # s1 = sepc
     mv      s2, a2              # s2 = stval
+    mv      s3, a3              # s3 = trap frame
 
     # Top bit of scause set means interrupt. As a signed number, a value with
     # its top bit set is negative, so "branch if less than zero" tests it.
     bltz    s0, .Linterrupt
 
     # --- Exceptions ---
+    ld      t0, F_SSTATUS(s3)   # Who caused it: a program, or the kernel?
+    andi    t0, t0, SSTATUS_SPP
+    beqz    t0, .Luser_exception
     li      t0, CAUSE_BREAKPOINT
     beq     s0, t0, .Lbreakpoint
-    j       .Lpanic             # Any other exception is a bug: stop.
+    j       .Lpanic             # Any other exception in the kernel is a bug.
+
+.Luser_exception:
+    li      t0, CAUSE_USER_ECALL
+    bne     s0, t0, .Lcrash
+    # A system call. sepc points AT the ecall: resume after it (ecall is
+    # always 4 bytes), or the program would make the same call forever.
+    addi    t0, s1, 4
+    sd      t0, F_SEPC(s3)
+    mv      a0, s3
+    call    syscall_handle
+    j       .Ldone
+
+.Lcrash:
+    # A program did something forbidden: touched memory that isn't its own,
+    # ran a privileged instruction... The kernel doesn't stop: it explains,
+    # and throws the program away.
+    la      a0, msg_crash
+    call    uart_puts
+    mv      a0, s0
+    call    exception_name
+    call    uart_puts
+    la      a0, msg_crash_at
+    call    uart_puts
+    mv      a0, s1
+    call    print_hex
+    la      a0, msg_crash_addr
+    call    uart_puts
+    mv      a0, s2
+    call    print_hex
+    la      a0, msg_crash_end
+    call    uart_puts
+    li      a0, 255
+    call    proc_exit           # Never returns.
 
 .Linterrupt:
     slli    t0, s0, 1           # Shift left then right by 1 to clear the
@@ -185,7 +274,7 @@ trap_handler:
     beq     t0, t1, 1f
     li      t2, 2               # ...or 2 if compressed.
 1:  add     t0, s1, t2
-    csrw    sepc, t0            # sret will now continue after the ebreak.
+    sd      t0, F_SEPC(s3)      # trap_return will now continue after it.
     j       .Ldone
 
 .Lpanic:
@@ -195,20 +284,14 @@ trap_handler:
     call    uart_puts
     mv      a0, s0
     call    print_hex
-
     bltz    s0, 2f              # Interrupts have no name in our table.
-    li      t0, 16
-    bgeu    s0, t0, 2f          # Neither do exception numbers >= 16.
     la      a0, msg_open_paren
     call    uart_puts
-    la      t0, exception_names # Look up the name: exception_names is an
-    slli    t1, s0, 3           # array of 8-byte addresses, so entry N is
-    add     t0, t0, t1          # at exception_names + N*8.
-    ld      a0, 0(t0)
+    mv      a0, s0
+    call    exception_name
     call    uart_puts
     la      a0, msg_close_paren
     call    uart_puts
-
 2:  la      a0, msg_sepc
     call    uart_puts
     mv      a0, s1
@@ -223,11 +306,39 @@ trap_handler:
     j       3b                  # sleeps forever.
 
 .Ldone:
-    ld      ra, 24(sp)
-    ld      s0, 16(sp)
-    ld      s1, 8(sp)
-    ld      s2, 0(sp)
-    addi    sp, sp, 32
+    # About to return to a program? If Ctrl-C was pressed meanwhile, this is
+    # where it gets stopped. The key press is itself an interrupt (from the
+    # UART), so even a program stuck in a loop that never calls the kernel
+    # is stopped at once.
+    ld      t0, F_SSTATUS(s3)
+    andi    t0, t0, SSTATUS_SPP
+    bnez    t0, 1f              # Returning to the kernel: not now.
+    la      t0, kill_requested
+    ld      t0, 0(t0)
+    beqz    t0, 1f
+    la      a0, msg_killed
+    call    uart_puts
+    li      a0, 255
+    call    proc_exit           # Never returns.
+
+1:  ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
+    ret
+
+# exception_name: a0 = exception number -> a0 = its name (a string)
+exception_name:
+    li      t0, 16
+    bltu    a0, t0, 1f
+    la      a0, exc_unknown     # Numbers >= 16 aren't in our table.
+    ret
+1:  la      t0, exception_names # exception_names is an array of 8-byte
+    slli    t1, a0, 3           # addresses, so entry N is at
+    add     t0, t0, t1          # exception_names + N*8.
+    ld      a0, 0(t0)
     ret
 
 # --- Messages ----------------------------------------------------------------
@@ -241,6 +352,12 @@ msg_close_paren: .asciz ")"
 msg_sepc:        .asciz "\r\n  sepc   = "
 msg_stval:       .asciz "\r\n  stval  = "
 msg_halted:      .asciz "\r\nSystem halted.\r\n"
+msg_crash:       .asciz "\r\n*** Program killed: "
+msg_crash_at:    .asciz " at "
+msg_crash_addr:  .asciz ", address "
+msg_crash_end:   .asciz " ***\r\n"
+msg_killed:      .asciz "^C\r\n*** Program stopped (Ctrl-C) ***\r\n"
+exc_unknown:     .asciz "unknown exception"
 
 # Names of the exceptions, from the RISC-V privileged specification.
 exc0:  .asciz "instruction address misaligned"

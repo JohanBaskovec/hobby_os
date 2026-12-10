@@ -43,7 +43,7 @@
 # address = physical address), so nothing moves. What we gain right away is
 # PROTECTION: code becomes read-only, data non-executable, and addresses we
 # don't map at all (like 0) fault instead of silently reading something.
-# Later (step 7), each program gets its own page tables.
+# Since step 7, each program also gets its own page tables (see proc.s).
 # =============================================================================
 
 .equ PAGE_SIZE,     4096
@@ -65,6 +65,9 @@
 
 .section .text
 .global vm_init
+.global vm_walk
+.global vm_map_page
+.global vm_free_user
 .global vm_translate
 .global vm_print_walk
 .global kernel_pagetable
@@ -192,6 +195,121 @@ vm_map:
 .Lmap_twice:
     la      a0, msg_map_twice
     j       panic
+
+# -----------------------------------------------------------------------------
+# vm_map_page: give a virtual page a fresh physical page. For programs: unlike
+# vm_map, it doesn't panic when memory runs out, because a program asking for
+# too much memory is not a kernel bug.
+#   a0 = root table, a1 = virtual address (page-aligned),
+#   a2 = permissions (PTE_R / PTE_W / PTE_X / PTE_U)
+#   returns a0 = 0 if it worked, -1 if there was no memory left
+# -----------------------------------------------------------------------------
+vm_map_page:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    mv      s2, a2
+
+    call    page_alloc          # The page itself (zeroed: a program must
+    beqz    a0, 2f              # never see what an earlier one left there).
+    mv      s3, a0
+    mv      a0, s0
+    mv      a1, s1
+    li      a2, 1
+    call    vm_walk             # Its entry, creating tables if needed.
+    bnez    a0, 1f
+    mv      a0, s3              # No memory for a table: give the page back.
+    call    page_free
+    j       2f
+1:  srli    t0, s3, 12          # Entry = PPN << 10 | permissions
+    slli    t0, t0, 10
+    or      t0, t0, s2
+    ori     t0, t0, PTE_V | PTE_A | PTE_D
+    sd      t0, 0(a0)
+    li      a0, 0
+    j       3f
+2:  li      a0, -1
+3:  ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
+    ret
+
+# -----------------------------------------------------------------------------
+# vm_free_user: free a program's page table and all of its memory.
+#   a0 = the program's root table
+#
+# A program's root table shares the kernel's entries (which we must NOT
+# free: the kernel still uses them), plus entry 1, the program's own part
+# (addresses 0x40000000 to 0x7fffffff). We free everything below entry 1:
+# the pages marked U, the level 0 tables, the level 1 table. Then the root.
+# -----------------------------------------------------------------------------
+vm_free_user:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    sd      s4, 0(sp)
+    mv      s0, a0              # s0 = root table
+
+    ld      t0, 8(s0)           # Entry 1 of the root.
+    andi    t1, t0, PTE_V
+    beqz    t1, .Lfree_root
+    srli    t0, t0, 10
+    slli    s1, t0, 12          # s1 = level 1 table
+    li      s2, 0               # s2 = index in it
+.Lfree_l1:
+    slli    t0, s2, 3
+    add     t0, s1, t0
+    ld      t0, 0(t0)
+    andi    t1, t0, PTE_V
+    beqz    t1, .Lfree_l1_next
+    srli    t0, t0, 10
+    slli    s3, t0, 12          # s3 = level 0 table
+    li      s4, 0               # s4 = index in it
+.Lfree_l0:
+    slli    t0, s4, 3
+    add     t0, s3, t0
+    ld      t0, 0(t0)
+    andi    t1, t0, PTE_V
+    beqz    t1, 1f
+    andi    t1, t0, PTE_U       # Only the program's own pages.
+    beqz    t1, 1f
+    srli    t0, t0, 10
+    slli    a0, t0, 12
+    call    page_free
+1:  addi    s4, s4, 1
+    li      t0, 512
+    blt     s4, t0, .Lfree_l0
+    mv      a0, s3              # The level 0 table itself.
+    call    page_free
+.Lfree_l1_next:
+    addi    s2, s2, 1
+    li      t0, 512
+    blt     s2, t0, .Lfree_l1
+    mv      a0, s1              # The level 1 table.
+    call    page_free
+.Lfree_root:
+    mv      a0, s0
+    call    page_free
+
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    ld      s4, 0(sp)
+    addi    sp, sp, 48
+    ret
 
 # -----------------------------------------------------------------------------
 # vm_init: build the kernel's page table and turn paging on.

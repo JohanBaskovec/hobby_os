@@ -4,14 +4,15 @@
 #   make run      boot it in QEMU; the serial console is your terminal.
 #                 Quit with the shell command "shutdown", or Ctrl-A then X.
 #   make dump     show the machine code next to each instruction
-#   make newdisk  recreate disk.img from the files in disk/ (this ERASES
-#                 whatever you wrote on the disk from inside hobby_os)
+#   make newdisk  recreate disk.img from the files in disk/ and the programs
+#                 (this ERASES whatever you wrote on the disk from hobby_os)
 #   make clean    delete build outputs (disk.img is kept)
 
 CROSS  := riscv64-unknown-elf-
 AS     := $(CROSS)as
 LD     := $(CROSS)ld
 OBJDUMP:= $(CROSS)objdump
+OBJCOPY:= $(CROSS)objcopy
 
 # rv64imac: 64-bit base integer instructions + multiply (m), atomics (a),
 # compressed 16-bit encodings (c). zicsr: the instructions that read and
@@ -21,12 +22,18 @@ ASFLAGS := -march=rv64imac_zicsr -mabi=lp64
 BUILD  := build
 KERNEL := $(BUILD)/kernel.elf
 SRCS   := kernel trap dtb page vm timer plic uart console disk fs \
-          shell string print sbi
+          proc syscall shell string print sbi
 OBJS   := $(SRCS:%=$(BUILD)/%.o)
 INCS   := $(wildcard src/*.inc)
 
+# The programs (user/*.s), each linked with user/lib.s. They end up as files
+# on the disk, named like the source: user/hello.s -> hello.
+USER_PROGS := hello upper wc cp spin evil
+USER_BINS  := $(USER_PROGS:%=$(BUILD)/user/%)
+
 # The disk image. It lives outside build/ so that "make clean" doesn't erase
-# your files, and it's only created if it doesn't exist yet.
+# your files. When a program or a file of disk/ changes, only that file is
+# replaced on the disk: what you wrote from inside hobby_os is kept.
 DISK       := disk.img
 DISK_FILES := $(wildcard disk/*)
 
@@ -48,10 +55,13 @@ QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(KERNEL)
 
 .PHONY: all run dump newdisk clean
 
-all: $(KERNEL)
+all: $(KERNEL) $(USER_BINS)
 
 $(BUILD):
 	mkdir -p $(BUILD)
+
+$(BUILD)/user:
+	mkdir -p $(BUILD)/user
 
 # Each .s file is assembled separately into an object file (.o); the linker
 # then joins them. Labels marked .global in one file can be used in others.
@@ -62,8 +72,22 @@ $(BUILD)/%.o: src/%.s $(INCS) | $(BUILD)
 $(KERNEL): $(OBJS) src/linker.ld
 	$(LD) -T src/linker.ld $(OBJS) -o $@
 
-$(DISK):
-	python3 tools/mkfs.py $(DISK) $(DISK_FILES)
+# A program: assemble, link at 0x40000000 (see user/user.ld), then keep only
+# the raw bytes ("flat binary"): our kernel doesn't read ELF files.
+$(BUILD)/user/%.o: user/%.s | $(BUILD)/user
+	$(AS) $(ASFLAGS) $< -o $@
+
+$(BUILD)/user/%.elf: $(BUILD)/user/lib.o $(BUILD)/user/%.o user/user.ld
+	$(LD) -T user/user.ld $(BUILD)/user/lib.o $(BUILD)/user/$*.o -o $@
+
+$(USER_BINS): $(BUILD)/user/%: $(BUILD)/user/%.elf
+	$(OBJCOPY) -O binary $< $@
+
+.PRECIOUS: $(BUILD)/user/%.o $(BUILD)/user/%.elf
+
+# $? = the prerequisites that changed (all of them if disk.img is missing).
+$(DISK): $(USER_BINS) $(DISK_FILES)
+	python3 tools/mkfs.py $(DISK) $?
 
 run: $(KERNEL) $(DISK)
 	$(QEMU) $(QEMU_FLAGS)
@@ -71,9 +95,8 @@ run: $(KERNEL) $(DISK)
 dump: $(KERNEL)
 	$(OBJDUMP) -d $(KERNEL)
 
-newdisk:
-	rm -f $(DISK)
-	python3 tools/mkfs.py $(DISK) $(DISK_FILES)
+newdisk: $(USER_BINS)
+	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS)
 
 clean:
 	rm -rf $(BUILD)

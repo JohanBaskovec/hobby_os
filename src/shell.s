@@ -199,7 +199,27 @@ execute_line:
     j       .Lexec_done
 
 .Lunknown:
-    la      a0, msg_unknown
+    # Not a built-in command: maybe a program on the disk?
+    mv      a0, s0
+    mv      a1, s1
+    call    proc_run            # Runs it until it exits.
+    li      t0, -1
+    beq     a0, t0, 7f          # -1: no such file.
+    li      t0, -2
+    beq     a0, t0, 8f          # -2: not enough memory.
+    beqz    a0, .Lexec_done     # 0: all went well, nothing to say.
+    mv      s2, a0
+    la      a0, msg_exit_code   # Anything else: show the exit code.
+    call    uart_puts
+    mv      a0, s2
+    call    print_dec
+    la      a0, msg_exit_end
+    call    uart_puts
+    j       .Lexec_done
+8:  la      a0, msg_no_memory
+    call    uart_puts
+    j       .Lexec_done
+7:  la      a0, msg_unknown
     call    uart_puts
     mv      a0, s0
     call    uart_puts
@@ -249,7 +269,9 @@ cmd_help:
     addi    s0, s0, CMD_SIZE
     j       1b
 
-3:  ld      ra, 24(sp)
+3:  la      a0, msg_help_programs
+    call    uart_puts
+    ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     addi    sp, sp, 32
@@ -859,9 +881,13 @@ msg_prompt:       .asciz "hobby> "
 msg_newline:      .asciz "\r\n"
 msg_erase:        .asciz "\b \b"
 msg_ctrl_c:       .asciz "^C\r\n"
-msg_unknown:      .asciz "Unknown command: "
+msg_unknown:      .asciz "Unknown command or program: "
 msg_try_help:     .asciz ". Type 'help' to see the commands.\r\n"
 msg_help_title:   .asciz "Commands:\r\n"
+msg_help_programs:.asciz "To run a program from the disk, type its name, for example: hello\r\n"
+msg_exit_code:    .asciz "[exited with code "
+msg_exit_end:     .asciz "]\r\n"
+msg_no_memory:    .asciz "Not enough memory to run it.\r\n"
 msg_indent:       .asciz "  "
 msg_up:           .asciz "Up for "
 msg_min:          .asciz " min "

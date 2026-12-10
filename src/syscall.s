@@ -1,0 +1,237 @@
+# =============================================================================
+# syscall.s - system calls: the services the kernel offers to programs
+# =============================================================================
+#
+# A program asks for a service like this:
+#
+#     li    a7, 1           # which service: 1 = write
+#     la    a0, message     # its arguments in a0, a1, a2
+#     li    a1, 6
+#     ecall                 # trap into the kernel
+#     # the result is now in a0
+#
+# ecall causes an exception ("ecall from user mode"). The trap handler saves
+# the registers in the trap frame and calls syscall_handle, which reads the
+# arguments from the frame, does the work, and writes the result into the
+# frame's a0. When the trap returns, the program finds the result in a0.
+#
+#   a7  name        arguments                    result
+#   0   exit        a0 = exit code               (doesn't return)
+#   1   write       a0 = text, a1 = length       length, or < 0
+#   2   getc        -                            a character, or -1 (Ctrl-C)
+#   3   read_file   a0 = name, a1 = buffer,      the file's size, or < 0
+#                   a2 = buffer size
+#   4   write_file  a0 = name, a1 = data,        0, or < 0
+#                   a2 = length
+#   5   uptime      -                            milliseconds since boot
+#   6   sbrk        a0 = bytes                   start of the new memory, or -1
+#
+# Errors are negative numbers: minus the file system's error codes (see
+# fs.s), and -6 for an address that isn't the program's.
+#
+# RULE: never trust what a program passes. Every address is checked with
+# check_user_range before the kernel touches it.
+# =============================================================================
+
+.include "trap.inc"
+
+.equ SYS_COUNT,         7
+.equ FS_BAD_ADDRESS,    6       # (Same value as in fs.s.)
+.equ NAME_SIZE,         32      # Longer than any valid name (23 characters)
+
+.section .text
+.global syscall_handle
+
+# -----------------------------------------------------------------------------
+# syscall_handle: run the system call described by a trap frame.
+#   a0 = the trap frame
+# -----------------------------------------------------------------------------
+syscall_handle:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0              # s0 = frame
+
+    ld      t0, F_A7(s0)        # t0 = system call number
+    li      a0, -1
+    li      t1, SYS_COUNT       # Unknown number: return -1. (Unsigned
+    bgeu    t0, t1, 1f          # compare: a "negative" number is huge.)
+    la      t1, syscall_table   # Same trick as the shell's command table:
+    slli    t0, t0, 3           # an array of function addresses.
+    add     t1, t1, t0
+    ld      t1, 0(t1)
+    ld      a0, F_A0(s0)        # The arguments, as the program left them.
+    ld      a1, F_A1(s0)
+    ld      a2, F_A2(s0)
+    jalr    t1
+1:  sd      a0, F_A0(s0)        # The result goes into the program's a0.
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- 0: exit(code) -----------------------------------------------------------
+sys_exit:
+    j       proc_exit           # Never returns.
+
+# --- 1: write(text, length) --------------------------------------------------
+sys_write:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    mv      s0, a0              # s0 = text
+    mv      s1, a1              # s1 = length
+    mv      s2, a1              # s2 = characters left
+    call    check_user_range
+    li      t0, -FS_BAD_ADDRESS
+    beqz    a0, 3f
+1:  beqz    s2, 2f
+    lbu     a0, 0(s0)
+    li      t0, '\n'            # "\n" becomes "\r\n" for the terminal.
+    bne     a0, t0, 4f
+    li      a0, '\r'
+    call    uart_putc
+    li      a0, '\n'
+4:  call    uart_putc
+    addi    s0, s0, 1
+    addi    s2, s2, -1
+    j       1b
+2:  mv      t0, s1
+3:  mv      a0, t0
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- 2: getc() ---------------------------------------------------------------
+sys_getc:
+    j       console_getc        # Waits for a key; -1 if Ctrl-C was pressed.
+
+# --- 3: read_file(name, buffer, size) ----------------------------------------
+sys_read_file:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    mv      s1, a1              # s1 = buffer
+    mv      s2, a2              # s2 = size
+    call    copy_name
+    mv      s0, a0              # s0 = name, now in kernel memory
+    li      a0, -FS_BAD_ADDRESS
+    beqz    s0, 1f
+    mv      a0, s1
+    mv      a1, s2
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 1f
+    mv      a0, s0
+    mv      a1, s1
+    mv      a2, s2
+    call    fs_read
+1:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- 4: write_file(name, data, length) ---------------------------------------
+sys_write_file:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    mv      s1, a1              # s1 = data
+    mv      s2, a2              # s2 = length
+    call    copy_name
+    mv      s0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    s0, 1f
+    mv      a0, s1
+    mv      a1, s2
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 1f
+    mv      a0, s0
+    mv      a1, s1
+    mv      a2, s2
+    call    fs_write            # Returns an error code, 0 = OK...
+    neg     a0, a0              # ...that we make negative.
+1:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- 5: uptime() -------------------------------------------------------------
+sys_uptime:
+    rdtime  a0                  # The timer counts at 10 MHz:
+    li      t0, 10000           # 10000 counts = 1 millisecond.
+    divu    a0, a0, t0
+    ret
+
+# --- 6: sbrk(bytes) ----------------------------------------------------------
+sys_sbrk:
+    j       proc_sbrk
+
+# -----------------------------------------------------------------------------
+# copy_name: copy a file name from the program's memory into name_buf,
+# checking every byte's address.
+#   a0 = the name's address, in the program's memory
+#   returns a0 = name_buf, or 0 if the name isn't in the program's memory
+#
+# Why copy it, rather than use it where it is? Because then nothing can
+# change it while the kernel is using it, and the file system functions only
+# ever see kernel memory. A name too long to be valid is cut at 31
+# characters: the file system will reject it anyway (or not find it).
+# -----------------------------------------------------------------------------
+copy_name:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0              # s0 = source
+    li      s1, 0               # s1 = index
+1:  li      t0, NAME_SIZE - 1
+    beq     s1, t0, 3f          # Long enough: cut it here.
+    add     a0, s0, s1
+    li      a1, 1
+    call    check_user_range
+    beqz    a0, 4f
+    add     t0, s0, s1
+    lbu     t1, 0(t0)
+    la      t2, name_buf
+    add     t2, t2, s1
+    sb      t1, 0(t2)
+    beqz    t1, 2f              # Copied the terminating 0: done.
+    addi    s1, s1, 1
+    j       1b
+3:  la      t2, name_buf
+    add     t2, t2, s1
+    sb      zero, 0(t2)
+2:  la      a0, name_buf
+    j       5f
+4:  li      a0, 0
+5:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+.section .rodata
+.balign 8
+syscall_table:
+    .dword sys_exit, sys_write, sys_getc, sys_read_file
+    .dword sys_write_file, sys_uptime, sys_sbrk
+
+.section .bss
+name_buf:   .space NAME_SIZE

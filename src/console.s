@@ -16,11 +16,16 @@
 #     is a power of two, wrapping is just "AND (size - 1)".
 #
 # Each index is written by only one side, so they never fight over it.
+#
+# Ctrl-C (character 3) is special while a program runs: instead of going
+# into the buffer, it sets kill_requested, and the trap handler stops the
+# program (see trap.s). In the shell, it's an ordinary key.
 # =============================================================================
 
 .include "riscv.inc"
 
 .equ BUF_SIZE, 256              # Must be a power of two.
+.equ KEY_CTRL_C, 3
 
 .section .text
 .global console_input
@@ -33,7 +38,17 @@
 # dropped (it would take someone typing 255 keys while the shell is busy).
 # -----------------------------------------------------------------------------
 console_input:
-    la      t0, input_head
+    li      t0, KEY_CTRL_C
+    bne     a0, t0, 2f
+    la      t0, proc_running
+    ld      t0, 0(t0)
+    beqz    t0, 2f
+    la      t0, kill_requested  # Ctrl-C while a program runs.
+    li      t1, 1
+    sd      t1, 0(t0)
+    ret
+
+2:  la      t0, input_head
     ld      t1, 0(t0)           # t1 = head
     la      t2, input_tail
     ld      t2, 0(t2)           # t2 = tail
@@ -49,7 +64,8 @@ console_input:
 
 # -----------------------------------------------------------------------------
 # console_getc: wait for a typed character and return it.
-#   returns a0 = the character
+#   returns a0 = the character, or -1 if Ctrl-C asked to stop the running
+#   program (so that a program waiting for a key doesn't wait forever)
 #
 # If the buffer is empty, we sleep with wfi until an interrupt arrives. There
 # is a trap here, called a "lost wakeup":
@@ -68,6 +84,10 @@ console_getc:
     li      t5, SSTATUS_SIE
 1:  csrc    sstatus, t5         # Interrupts off while we look at the buffer.
 
+    la      t0, kill_requested
+    ld      t0, 0(t0)
+    bnez    t0, 3f
+
     la      t0, input_tail
     ld      t1, 0(t0)           # t1 = tail
     la      t2, input_head
@@ -85,6 +105,10 @@ console_getc:
     andi    t1, t1, BUF_SIZE - 1
     sd      t1, 0(t0)           # tail = tail + 1, wrapped around
     csrs    sstatus, t5         # Interrupts back on.
+    ret
+
+3:  li      a0, -1              # Ctrl-C: give up waiting.
+    csrs    sstatus, t5
     ret
 
 .section .bss
