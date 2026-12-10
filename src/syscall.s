@@ -27,6 +27,8 @@
 #   5   uptime      -                            milliseconds since boot
 #   6   sbrk        a0 = bytes                   start of the new memory, or -1
 #   7   sleep       a0 = milliseconds            0
+#   8   getc_timeout a0 = milliseconds           a character, -1 (as getc),
+#                                                or -2 if none came in time
 #
 # Errors are negative numbers: minus the file system's error codes (see
 # fs.s), and -6 for an address that isn't the program's.
@@ -37,7 +39,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         8
+.equ SYS_COUNT,         9
 .equ FS_BAD_ADDRESS,    6       # (Same value as in fs.s.)
 .equ NAME_SIZE,         32      # Longer than any valid name (23 characters)
 
@@ -200,6 +202,26 @@ sys_sbrk:
 sys_sleep:
     j       proc_sleep_ms       # Other processes run meanwhile.
 
+# --- 8: getc_timeout(milliseconds) -------------------------------------------
+sys_getc_timeout:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    call    proc_is_foreground
+    beqz    a0, 1f
+    mv      a0, s0
+    li      t0, -1              # (-1 would mean "forever" for the kernel's
+    bne     a0, t0, 2f          # function: a program wanting that calls
+    li      a0, 0               # getc. Treat it as 0.)
+2:  call    console_getc_timeout
+    j       3f
+1:  li      a0, -1
+3:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into name_buf,
 # checking every byte's address.
@@ -249,6 +271,7 @@ copy_name:
 syscall_table:
     .dword sys_exit, sys_write, sys_getc, sys_read_file
     .dword sys_write_file, sys_uptime, sys_sbrk, sys_sleep
+    .dword sys_getc_timeout
 
 .section .bss
 name_buf:   .space NAME_SIZE

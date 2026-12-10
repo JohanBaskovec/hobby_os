@@ -25,7 +25,7 @@ Type `help` to see the commands. Quit with `shutdown`, or with
 
 The first `make run` creates `disk.img`, the OS's disk, with the files from
 the `disk/` folder and the programs from `user/`. Type a program's name to
-run it (`ls` lists them). What you write on the disk from inside hobby_os is
+run it (`ls` lists them); `edit <file>` opens the text editor. What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
 wrote).
@@ -44,6 +44,7 @@ Each step has a lesson in `docs/`:
 | 6 | A virtio disk driver and HobbyFS, a FAT-style file system | [docs/06-disk.md](docs/06-disk.md) |
 | 7 | User mode: programs on the disk, system calls, protection | [docs/07-user-mode.md](docs/07-user-mode.md) |
 | 8 | Multitasking: processes, a scheduler, background programs | [docs/08-multitasking.md](docs/08-multitasking.md) |
+| 9 | A full-screen text editor (escape sequences, a gap buffer) | [docs/09-editor.md](docs/09-editor.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -111,7 +112,7 @@ until 2003; it's simple and plenty fast with one core.
 - [x] 6. A disk driver (virtio) and a simple file system
 - [x] 7. User mode, programs and system calls
 - [x] 8. Multitasking: running several programs at once
-- [ ] 9. A text editor inside the OS
+- [x] 9. A text editor inside the OS
 - [ ] 10-13. **hcc**, a C compiler written in assembly, running inside the OS
   (a subset of C: integers, characters, pointers, arrays, functions, control
   flow), built in stages: tokens, expressions, statements, code generation

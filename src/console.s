@@ -33,6 +33,7 @@
 .section .text
 .global console_input
 .global console_getc
+.global console_getc_timeout
 
 # -----------------------------------------------------------------------------
 # console_input: store one received character in the buffer.
@@ -77,6 +78,10 @@ console_input:
 # console_getc: wait for a typed character and return it.
 #   returns a0 = the character, or -1 if the running process was killed
 #   (so that a program waiting for a key doesn't wait forever)
+# console_getc_timeout: the same, but give up after a while.
+#   a0 = how long to wait, in milliseconds (0 = don't wait, just look;
+#        -1 = forever)
+#   returns a0 = the character, -1 if killed, or -2 if the time ran out
 #
 # Beware of the "lost wakeup":
 #
@@ -90,38 +95,57 @@ console_input:
 # can run, the scheduler turns them on for a moment to let interrupts in.)
 # -----------------------------------------------------------------------------
 console_getc:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    sd      s0, 0(sp)
-    li      s0, SSTATUS_SIE
-1:  csrc    sstatus, s0         # Interrupts off while we look at the buffer.
+    li      a0, -1              # Wait forever.
+console_getc_timeout:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    li      s1, 0               # s1 = deadline, 0 for none
+    li      t0, -1
+    beq     a0, t0, 1f
+    li      t0, 10000           # 10000 time counts = 1 millisecond.
+    mul     a0, a0, t0
+    rdtime  t0
+    add     s1, a0, t0
+1:  li      s0, SSTATUS_SIE
+2:  csrc    sstatus, s0         # Interrupts off while we look at the buffer.
 
     call    proc_killed
-    bnez    a0, 3f
+    bnez    a0, .Lgetc_killed
 
     la      t0, input_tail
     ld      t1, 0(t0)           # t1 = tail
     la      t2, input_head
     ld      t2, 0(t2)           # t2 = head
-    bne     t1, t2, 2f          # Not empty: go take a character.
+    bne     t1, t2, .Lgetc_take # Not empty: go take a character.
 
-    la      a0, input_buf       # Empty: sleep until console_input wakes us,
-    call    sleep               # then look again.
-    j       1b
+    beqz    s1, 3f              # Empty. Is the time up?
+    rdtime  t0
+    bgeu    t0, s1, .Lgetc_timeout
+3:  la      a0, input_buf       # Sleep until console_input wakes us (or
+    mv      a1, s1              # until the deadline), then look again.
+    call    sleep_until
+    j       2b
 
-2:  la      t3, input_buf
+.Lgetc_take:
+    la      t3, input_buf
     add     t3, t3, t1
     lbu     a0, 0(t3)           # a0 = input_buf[tail]
     addi    t1, t1, 1
     andi    t1, t1, BUF_SIZE - 1
     sd      t1, 0(t0)           # tail = tail + 1, wrapped around
     j       4f
-
-3:  li      a0, -1              # Killed: give up waiting.
+.Lgetc_timeout:
+    li      a0, -2
+    j       4f
+.Lgetc_killed:
+    li      a0, -1              # Killed: give up waiting.
 4:  csrs    sstatus, s0         # Interrupts back on.
-    ld      ra, 8(sp)
-    ld      s0, 0(sp)
-    addi    sp, sp, 16
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
 
 .section .rodata

@@ -19,6 +19,7 @@
 .equ SYS_UPTIME,        5
 .equ SYS_SBRK,          6
 .equ SYS_SLEEP,         7
+.equ SYS_GETC_TIMEOUT,  8
 
 .section .text.entry            # user.ld puts this first.
 .global _start
@@ -28,6 +29,7 @@ _start:
 
 .section .text
 .global exit, write, getc, read_file, write_file, uptime, sbrk, sleep
+.global getc_timeout
 .global print, putc, print_dec, strlen
 
 # --- The system calls ----------------------------------------------------------
@@ -70,6 +72,13 @@ uptime:
 # sbrk(bytes) -> address of that much new memory, or -1
 sbrk:
     li      a7, SYS_SBRK
+    ecall
+    ret
+
+# getc_timeout(milliseconds) -> a key, -1 (as getc), or -2 if no key came
+# in time (0 milliseconds: just look, don't wait)
+getc_timeout:
+    li      a7, SYS_GETC_TIMEOUT
     ecall
     ret
 

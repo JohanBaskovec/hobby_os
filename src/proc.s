@@ -59,7 +59,7 @@
 .equ P_PID,         8           # Process ID: a number that's never reused
 .equ P_KILLED,      16          # 1 = stop it at the next chance
 .equ P_CHAN,        24          # What it's sleeping on (see sleep)
-.equ P_WAKE,        32          # For CHAN_TIMER: when to wake (time counter)
+.equ P_WAKE,        32          # Wake up at this time, if not 0 (time counter)
 .equ P_SATP,        40          # Value of satp for its page table
 .equ P_PAGETABLE,   48          # Its root table
 .equ P_KSTACK,      56          # Its kernel stack (one page)
@@ -103,6 +103,7 @@
 .global check_user_range
 .global yield
 .global sleep
+.global sleep_until
 .global wakeup
 
 # -----------------------------------------------------------------------------
@@ -444,16 +445,13 @@ schedule:
     call    reap                # Free its kernel stack and its slot.
     j       4f
 
-2:  li      t3, SLEEPING        # Sleeping until a time that has come?
+2:  li      t3, SLEEPING        # Sleeping with a deadline that has come?
     bne     t2, t3, 3f
-    ld      t3, P_CHAN(a0)
-    li      t4, CHAN_TIMER
-    bne     t3, t4, 4f
     ld      t3, P_WAKE(a0)
+    beqz    t3, 4f              # (0: no deadline.)
     bltu    s3, t3, 4f
     li      t2, READY           # Wake it up.
     sd      t2, P_STATE(a0)
-    sd      zero, P_CHAN(a0)
 
 3:  li      t3, READY
     beq     t2, t3, .Lsched_found
@@ -522,23 +520,29 @@ yield:
 # sleep: wait until someone calls wakeup with the same "channel".
 #   a0 = the channel: any address that names what we're waiting for (the
 #        keyboard buffer, a process slot...)
+# sleep_until: the same, but the scheduler also wakes us at a deadline.
+#   a0 = the channel, a1 = the deadline (a value of the time counter), or 0
 #
-# Call it with interrupts OFF, after checking that what you're waiting for
+# Call them with interrupts OFF, after checking that what you're waiting for
 # hasn't happened yet. Otherwise the wakeup could come between your check
 # and the sleep, and you'd sleep forever (the "lost wakeup" of step 2).
 # Then check again after it returns: something else may have woken you.
 # -----------------------------------------------------------------------------
 sleep:
+    li      a1, 0               # No deadline.
+sleep_until:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     sd      s0, 0(sp)
     la      t0, current_proc
     ld      s0, 0(t0)
     sd      a0, P_CHAN(s0)
+    sd      a1, P_WAKE(s0)
     li      t0, SLEEPING
     sd      t0, P_STATE(s0)
     call    schedule            # Someone else's turn, until we're READY.
     sd      zero, P_CHAN(s0)
+    sd      zero, P_WAKE(s0)
     ld      ra, 8(sp)
     ld      s0, 0(sp)
     addi    sp, sp, 16
@@ -567,35 +571,33 @@ wakeup:
 # -----------------------------------------------------------------------------
 # proc_sleep_ms: the sleep system call.
 #   a0 = milliseconds
-# The process sleeps on CHAN_TIMER; schedule() wakes it when the time comes.
+# The process sleeps on CHAN_TIMER, a channel nobody wakes up: only the
+# deadline (or kill) ends the sleep.
 # -----------------------------------------------------------------------------
 proc_sleep_ms:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    sd      s0, 0(sp)
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
     la      t0, current_proc
     ld      s0, 0(t0)
     li      t0, 10000           # 10000 time counts = 1 millisecond.
     mul     a0, a0, t0
     rdtime  t0
-    add     a0, a0, t0
-    sd      a0, P_WAKE(s0)
+    add     s1, a0, t0          # s1 = deadline
 1:  ld      t0, P_KILLED(s0)    # Killed meanwhile: stop sleeping.
     bnez    t0, 2f
     rdtime  t0
-    ld      t1, P_WAKE(s0)
-    bgeu    t0, t1, 2f          # Time's up.
-    li      t0, CHAN_TIMER
-    sd      t0, P_CHAN(s0)
-    li      t0, SLEEPING
-    sd      t0, P_STATE(s0)
-    call    schedule
-    sd      zero, P_CHAN(s0)
+    bgeu    t0, s1, 2f          # Time's up.
+    li      a0, CHAN_TIMER
+    mv      a1, s1
+    call    sleep_until
     j       1b
 2:  li      a0, 0
-    ld      ra, 8(sp)
-    ld      s0, 0(sp)
-    addi    sp, sp, 16
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
 
 # -----------------------------------------------------------------------------

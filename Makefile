@@ -28,7 +28,7 @@ INCS   := $(wildcard src/*.inc)
 
 # The programs (user/*.s), each linked with user/lib.s. They end up as files
 # on the disk, named like the source: user/hello.s -> hello.
-USER_PROGS := hello upper wc cp spin ticker evil
+USER_PROGS := hello upper wc cp spin ticker edit evil
 USER_BINS  := $(USER_PROGS:%=$(BUILD)/user/%)
 
 # The disk image. It lives outside build/ so that "make clean" doesn't erase
@@ -77,8 +77,11 @@ $(KERNEL): $(OBJS) src/linker.ld
 $(BUILD)/user/%.o: user/%.s | $(BUILD)/user
 	$(AS) $(ASFLAGS) $< -o $@
 
+# (--no-warn-rwx-segments: yes, a program is one block that's readable,
+# writable and executable; the kernel maps its pages R W X. Separating code
+# and data, as the kernel does for itself, is a possible improvement.)
 $(BUILD)/user/%.elf: $(BUILD)/user/lib.o $(BUILD)/user/%.o user/user.ld
-	$(LD) -T user/user.ld $(BUILD)/user/lib.o $(BUILD)/user/$*.o -o $@
+	$(LD) --no-warn-rwx-segments -T user/user.ld $(BUILD)/user/lib.o $(BUILD)/user/$*.o -o $@
 
 $(USER_BINS): $(BUILD)/user/%: $(BUILD)/user/%.elf
 	$(OBJCOPY) -O binary $< $@
