@@ -19,7 +19,8 @@ make run
 ```
 
 The OS talks to you through the serial console, which is your terminal.
-Quit QEMU with **Ctrl-A, then X**.
+Type `help` to see the commands. Quit with `shutdown`, or with
+**Ctrl-A, then X**.
 
 ## The lessons
 
@@ -29,6 +30,7 @@ Each step has a lesson in `docs/`:
 |------|--------------|--------|
 | 1 | A kernel that prints a message on the serial port | [docs/01-hello-riscv.md](docs/01-hello-riscv.md) |
 | 2 | Traps: exceptions, a timer interrupt, keyboard input | [docs/02-traps.md](docs/02-traps.md) |
+| 3 | A shell: line editing, a command table, exploring memory | [docs/03-shell.md](docs/03-shell.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -76,7 +78,7 @@ sticks and SD cards, so that files can be prepared on your computer.
 
 - [x] 1. Hello world on the serial port
 - [x] 2. Traps: exceptions and interrupts, the timer, keyboard input
-- [ ] 3. A small shell
+- [x] 3. A small shell
 - [ ] 4. Memory management: a page allocator
 - [ ] 5. Paging: virtual memory
 - [ ] 6. A disk driver (virtio) and a simple file system

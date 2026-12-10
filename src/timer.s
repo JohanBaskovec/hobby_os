@@ -4,24 +4,20 @@
 #
 # RISC-V has a clock counter called "time" that counts up at a fixed rate
 # (10 MHz on QEMU's virt board), and a comparator: when time reaches the
-# value we set, a timer interrupt fires.
+# value we set, a timer interrupt fires. Setting the comparator is a
+# machine-mode job, so we ask OpenSBI to do it (see sbi.s).
 #
-# Setting the comparator is a machine-mode job, so we ask the firmware
-# (OpenSBI) to do it through the SBI interface: put the arguments in
-# registers and execute `ecall`, the instruction to call the level above.
-# It's like a system call, from the kernel to the firmware.
+# Each tick adds 1 to `ticks`, so ticks = seconds since boot.
 # =============================================================================
 
 .include "riscv.inc"
 
 .equ TIMER_HZ,      10000000    # The time counter ticks 10 million times a second.
-.equ SBI_EXT_TIME,  0x54494D45  # SBI "Timer" extension (the letters "TIME" in ASCII)
-.equ SBI_SET_TIMER, 0           # Its function 0: set the next timer deadline
-.equ REPORT_EVERY,  10          # Print the uptime every 10 ticks
 
 .section .text
 .global timer_init
 .global timer_handle_interrupt
+.global ticks
 
 # -----------------------------------------------------------------------------
 # timer_init: schedule the first tick one second from now and enable timer
@@ -68,38 +64,11 @@ timer_handle_interrupt:
     addi    t1, t1, 1
     sd      t1, 0(t0)
 
-    # Every REPORT_EVERY ticks, print the uptime.
-    li      t2, REPORT_EVERY
-    remu    t2, t1, t2
-    bnez    t2, 1f
-    la      a0, msg_uptime_start
-    call    uart_puts
-    la      t0, ticks
-    ld      a0, 0(t0)
-    call    print_dec
-    la      a0, msg_uptime_end
-    call    uart_puts
-
-1:  ld      ra, 8(sp)
+    ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
-
-# -----------------------------------------------------------------------------
-# sbi_set_timer: ask OpenSBI to fire a timer interrupt when time reaches a0.
-#   a0 = the deadline (an absolute value of the time counter)
-# SBI calling convention: a7 = extension id, a6 = function id, a0.. = args.
-# -----------------------------------------------------------------------------
-sbi_set_timer:
-    li      a7, SBI_EXT_TIME
-    li      a6, SBI_SET_TIMER
-    ecall                       # Trap into OpenSBI (machine mode) and back.
-    ret
-
-.section .rodata
-msg_uptime_start: .asciz "\r\n[timer: "
-msg_uptime_end:   .asciz " seconds]\r\n"
 
 .section .bss
 .balign 8
 next_deadline:  .dword 0        # When the next tick is due
-ticks:          .dword 0        # Number of ticks since timer_init
+ticks:          .dword 0        # Number of ticks (seconds) since timer_init

@@ -1,0 +1,453 @@
+# =============================================================================
+# shell.s - a small command shell
+# =============================================================================
+#
+# The shell loops forever:
+#   1. print a prompt
+#   2. read a line, letting the user edit it (backspace, Ctrl-C)
+#   3. split it into a command name and its arguments
+#   4. look the name up in the command table and run the matching function
+#
+# Adding a command = writing its function + adding one line to the table at
+# the end of this file.
+# =============================================================================
+
+.equ LINE_MAX,  128             # Longest line we accept, including the final 0
+.equ HELP_COL,  18              # Column where descriptions start in "help"
+
+# Command table: one record of 4 addresses (32 bytes) per command.
+.equ CMD_NAME,      0           # What the user types
+.equ CMD_USAGE,     8           # How "help" shows it, with its arguments
+.equ CMD_DESC,      16          # What "help" says it does
+.equ CMD_FUNC,      24          # The function to run (receives a0 = arguments)
+.equ CMD_SIZE,      32
+
+.section .text
+.global shell_run
+
+# -----------------------------------------------------------------------------
+# shell_run: the shell's main loop. Never returns.
+# -----------------------------------------------------------------------------
+shell_run:
+    la      a0, msg_welcome
+    call    uart_puts
+1:  la      a0, msg_prompt
+    call    uart_puts
+    call    read_line
+    call    execute_line
+    j       1b
+
+# -----------------------------------------------------------------------------
+# read_line: read a line of text into line_buf, echoing and editing it.
+#
+# Keys handled:
+#   Enter       finish the line
+#   Backspace   erase the last character
+#   Ctrl-C      abandon the line
+#   arrows etc. ignored (see below)
+#
+# Arrow keys and some others don't send one character: they send an "escape
+# sequence" like ESC [ A (up arrow). We skip those: after ESC and '[', we
+# ignore everything up to the sequence's last character, which is always
+# between '@' and '~'.
+# -----------------------------------------------------------------------------
+.equ KEY_CTRL_C,    3
+.equ KEY_BS,        8
+.equ KEY_LF,        10
+.equ KEY_CR,        13
+.equ KEY_ESC,       27
+.equ KEY_DEL,       127
+
+.equ ESC_NONE,      0           # Normal typing
+.equ ESC_GOT_ESC,   1           # Just received ESC
+.equ ESC_IN_SEQ,    2           # Inside ESC [ ... : waiting for the final character
+
+read_line:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+
+    la      s0, line_buf        # s0 = the buffer
+    li      s1, 0               # s1 = number of characters in it
+    li      s2, ESC_NONE        # s2 = escape-sequence state
+
+.Lread_key:
+    call    console_getc        # a0 = next key (sleeps until there is one)
+
+    # --- Escape sequences ---
+    li      t0, ESC_GOT_ESC
+    bne     s2, t0, 1f
+    li      s2, ESC_NONE        # After ESC: a '[' starts a sequence,
+    li      t0, '['             # anything else ends it.
+    bne     a0, t0, .Lread_key
+    li      s2, ESC_IN_SEQ
+    j       .Lread_key
+1:  li      t0, ESC_IN_SEQ
+    bne     s2, t0, 2f
+    li      t0, '@'             # Inside a sequence: skip until its final
+    blt     a0, t0, .Lread_key  # character, '@'..'~'.
+    li      t0, '~'
+    bgt     a0, t0, .Lread_key
+    li      s2, ESC_NONE
+    j       .Lread_key
+2:  li      t0, KEY_ESC
+    bne     a0, t0, 3f
+    li      s2, ESC_GOT_ESC
+    j       .Lread_key
+
+    # --- Special keys ---
+3:  li      t0, KEY_CR
+    beq     a0, t0, .Lenter
+    li      t0, KEY_LF
+    beq     a0, t0, .Lenter
+    li      t0, KEY_DEL
+    beq     a0, t0, .Lbackspace
+    li      t0, KEY_BS
+    beq     a0, t0, .Lbackspace
+    li      t0, KEY_CTRL_C
+    beq     a0, t0, .Lcancel
+
+    # --- Ordinary characters ---
+    li      t0, ' '             # Ignore other control characters
+    blt     a0, t0, .Lread_key  # (anything below space).
+    li      t0, LINE_MAX - 1
+    bge     s1, t0, .Lread_key  # Line full: ignore the key.
+    add     t0, s0, s1
+    sb      a0, 0(t0)           # line_buf[length] = key
+    addi    s1, s1, 1
+    call    uart_putc           # Echo it, so the user sees it.
+    j       .Lread_key
+
+.Lbackspace:
+    beqz    s1, .Lread_key      # Nothing to erase.
+    addi    s1, s1, -1
+    la      a0, msg_erase       # Back one column, overwrite with a space,
+    call    uart_puts           # back again.
+    j       .Lread_key
+
+.Lcancel:
+    li      s1, 0               # Forget the line.
+    la      a0, msg_ctrl_c
+    call    uart_puts
+    j       .Lfinish
+
+.Lenter:
+    la      a0, msg_newline
+    call    uart_puts
+
+.Lfinish:
+    add     t0, s0, s1
+    sb      zero, 0(t0)         # Terminate the string.
+
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
+# execute_line: split line_buf into a command and its arguments, then run it.
+#
+#   "  peek   0x80200000"
+#      ^cmd   ^args
+# We write a 0 after the command name, so it becomes a string of its own.
+# -----------------------------------------------------------------------------
+execute_line:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+
+    la      a0, line_buf
+    call    skip_spaces
+    lbu     t0, 0(a0)
+    beqz    t0, .Lexec_done     # Empty line: nothing to do.
+    mv      s0, a0              # s0 = start of the command name
+
+    # Find the end of the command name: a space or the end of the line.
+    mv      t0, s0
+    li      t2, ' '
+1:  lbu     t1, 0(t0)
+    beqz    t1, 2f              # End of line: there are no arguments.
+    beq     t1, t2, 3f          # A space: arguments may follow.
+    addi    t0, t0, 1
+    j       1b
+2:  mv      s1, t0              # s1 = arguments = the empty string at the end
+    j       4f
+3:  sb      zero, 0(t0)         # Cut the name off here...
+    addi    a0, t0, 1
+    call    skip_spaces
+    mv      s1, a0              # ...arguments start after the spaces.
+
+    # Look the name up in the command table.
+4:  la      s2, commands        # s2 = current record
+5:  ld      a1, CMD_NAME(s2)
+    beqz    a1, .Lunknown       # A zero name marks the end of the table.
+    mv      a0, s0
+    call    str_equal
+    bnez    a0, 6f
+    addi    s2, s2, CMD_SIZE    # Next record.
+    j       5b
+
+6:  ld      t0, CMD_FUNC(s2)
+    mv      a0, s1              # Pass the arguments...
+    jalr    t0                  # ...and call the function whose address is in t0.
+    j       .Lexec_done
+
+.Lunknown:
+    la      a0, msg_unknown
+    call    uart_puts
+    mv      a0, s0
+    call    uart_puts
+    la      a0, msg_try_help
+    call    uart_puts
+
+.Lexec_done:
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
+# =============================================================================
+# The commands. Each receives a0 = its arguments (possibly an empty string).
+# =============================================================================
+
+# --- help: list all commands, straight from the command table ----------------
+cmd_help:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+
+    la      a0, msg_help_title
+    call    uart_puts
+    la      s0, commands
+1:  ld      t0, CMD_NAME(s0)
+    beqz    t0, 3f              # End of the table.
+    la      a0, msg_indent
+    call    uart_puts
+    ld      a0, CMD_USAGE(s0)
+    call    uart_puts
+    ld      a0, CMD_USAGE(s0)   # Pad with spaces up to HELP_COL, so the
+    call    str_len             # descriptions line up.
+    li      s1, HELP_COL
+    sub     s1, s1, a0
+2:  li      a0, ' '
+    call    uart_putc
+    addi    s1, s1, -1
+    bgtz    s1, 2b
+    ld      a0, CMD_DESC(s0)
+    call    uart_puts
+    la      a0, msg_newline
+    call    uart_puts
+    addi    s0, s0, CMD_SIZE
+    j       1b
+
+3:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- echo: print the arguments back ------------------------------------------
+cmd_echo:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    uart_puts           # a0 is already the arguments.
+    la      a0, msg_newline
+    call    uart_puts
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- uptime: time since boot, from the timer's tick counter ------------------
+cmd_uptime:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+
+    la      t0, ticks
+    ld      s0, 0(t0)           # s0 = seconds since boot
+    la      a0, msg_up
+    call    uart_puts
+    li      t0, 60
+    divu    a0, s0, t0          # minutes = seconds / 60
+    call    print_dec
+    la      a0, msg_min
+    call    uart_puts
+    li      t0, 60
+    remu    a0, s0, t0          # remaining seconds = seconds % 60
+    call    print_dec
+    la      a0, msg_sec
+    call    uart_puts
+
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- clear: ask the terminal to clear its window -----------------------------
+# The OS draws nothing itself: it sends an escape sequence that the terminal
+# understands. ESC [2J = clear the screen, ESC [H = cursor to the top left.
+cmd_clear:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    la      a0, msg_clear
+    call    uart_puts
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- peek: show 64 bytes of memory as hex and as text ------------------------
+#   0x0000000080200000: 17 21 00 00 13 01 01 6c  .!.....l
+.equ PEEK_LINES,    8
+.equ PEEK_PER_LINE, 8
+
+cmd_peek:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+
+    call    parse_hex           # a0 = address, a1 = 0 if it was valid
+    bnez    a1, .Lpeek_usage
+    mv      s0, a0              # s0 = address of the current line
+    li      s1, PEEK_LINES      # s1 = lines left
+
+.Lpeek_line:
+    mv      a0, s0
+    call    print_hex
+    la      a0, msg_colon
+    call    uart_puts
+
+    li      s2, 0               # The bytes in hex
+1:  add     t0, s0, s2
+    lbu     a0, 0(t0)
+    call    print_hex_byte
+    li      a0, ' '
+    call    uart_putc
+    addi    s2, s2, 1
+    li      t0, PEEK_PER_LINE
+    blt     s2, t0, 1b
+
+    li      a0, ' '
+    call    uart_putc
+    li      s2, 0               # The same bytes as characters
+2:  add     t0, s0, s2
+    lbu     a0, 0(t0)
+    li      t0, ' '             # Unprintable bytes are shown as '.'
+    blt     a0, t0, 3f
+    li      t0, '~'
+    bgt     a0, t0, 3f
+    j       4f
+3:  li      a0, '.'
+4:  call    uart_putc
+    addi    s2, s2, 1
+    li      t0, PEEK_PER_LINE
+    blt     s2, t0, 2b
+
+    la      a0, msg_newline
+    call    uart_puts
+    addi    s0, s0, PEEK_PER_LINE
+    addi    s1, s1, -1
+    bnez    s1, .Lpeek_line
+    j       .Lpeek_done
+
+.Lpeek_usage:
+    la      a0, msg_peek_usage
+    call    uart_puts
+
+.Lpeek_done:
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- reboot / shutdown: ask the firmware ---------------------------------------
+cmd_reboot:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    la      a0, msg_rebooting
+    call    uart_puts
+    call    sbi_reboot          # Doesn't return if it worked.
+    j       .Lreset_failed
+
+cmd_shutdown:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    la      a0, msg_powering_off
+    call    uart_puts
+    call    sbi_shutdown        # Doesn't return if it worked.
+
+.Lreset_failed:
+    la      a0, msg_reset_failed
+    call    uart_puts
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# =============================================================================
+# Data
+# =============================================================================
+.section .rodata
+
+# The command table. Order here = order in "help". Ends with a zero.
+.balign 8
+commands:
+    .dword name_help,     name_help,      desc_help,     cmd_help
+    .dword name_echo,     usage_echo,     desc_echo,     cmd_echo
+    .dword name_uptime,   name_uptime,    desc_uptime,   cmd_uptime
+    .dword name_clear,    name_clear,     desc_clear,    cmd_clear
+    .dword name_peek,     usage_peek,     desc_peek,     cmd_peek
+    .dword name_reboot,   name_reboot,    desc_reboot,   cmd_reboot
+    .dword name_shutdown, name_shutdown,  desc_shutdown, cmd_shutdown
+    .dword 0
+
+name_help:      .asciz "help"
+desc_help:      .asciz "show this list"
+name_echo:      .asciz "echo"
+usage_echo:     .asciz "echo <text>"
+desc_echo:      .asciz "print the text"
+name_uptime:    .asciz "uptime"
+desc_uptime:    .asciz "time since boot"
+name_clear:     .asciz "clear"
+desc_clear:     .asciz "clear the screen"
+name_peek:      .asciz "peek"
+usage_peek:     .asciz "peek <address>"
+desc_peek:      .asciz "show 64 bytes of memory (hex address)"
+name_reboot:    .asciz "reboot"
+desc_reboot:    .asciz "restart the computer"
+name_shutdown:  .asciz "shutdown"
+desc_shutdown:  .asciz "power off (this quits QEMU)"
+
+msg_welcome:      .asciz "\r\nWelcome to hobby_os! Type 'help' to see the commands.\r\n\r\n"
+msg_prompt:       .asciz "hobby> "
+msg_newline:      .asciz "\r\n"
+msg_erase:        .asciz "\b \b"
+msg_ctrl_c:       .asciz "^C\r\n"
+msg_unknown:      .asciz "Unknown command: "
+msg_try_help:     .asciz ". Type 'help' to see the commands.\r\n"
+msg_help_title:   .asciz "Commands:\r\n"
+msg_indent:       .asciz "  "
+msg_up:           .asciz "Up for "
+msg_min:          .asciz " min "
+msg_sec:          .asciz " s\r\n"
+msg_clear:        .asciz "\033[2J\033[H"
+msg_colon:        .asciz ": "
+msg_peek_usage:   .asciz "Usage: peek <address>, for example: peek 0x80200000\r\n"
+msg_rebooting:    .asciz "Rebooting...\r\n"
+msg_powering_off: .asciz "Powering off. Bye!\r\n"
+msg_reset_failed: .asciz "The firmware refused.\r\n"
+
+# --- The line being typed ------------------------------------------------------
+.section .bss
+line_buf:   .space LINE_MAX

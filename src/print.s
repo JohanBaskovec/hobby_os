@@ -4,7 +4,35 @@
 
 .section .text
 .global print_hex
+.global print_hex_byte
 .global print_dec
+
+# -----------------------------------------------------------------------------
+# print_hex_byte: print the low 8 bits of a0 as two hex digits, like 3f.
+#   a0 = the value
+# -----------------------------------------------------------------------------
+print_hex_byte:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+
+    mv      s0, a0
+    srli    t0, s0, 4           # High digit: bits 4-7
+    andi    t0, t0, 0xf
+    la      t1, hex_digits
+    add     t1, t1, t0
+    lbu     a0, 0(t1)
+    call    uart_putc
+    andi    t0, s0, 0xf         # Low digit: bits 0-3
+    la      t1, hex_digits
+    add     t1, t1, t0
+    lbu     a0, 0(t1)
+    call    uart_putc
+
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
 
 # -----------------------------------------------------------------------------
 # print_hex: print a 64-bit value in hexadecimal, like 0x0000000080200000.

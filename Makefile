@@ -2,7 +2,7 @@
 #
 #   make        build build/kernel.elf
 #   make run    boot it in QEMU; the serial console is your terminal.
-#               Quit QEMU with Ctrl-A, then X.
+#               Quit with the shell command "shutdown", or Ctrl-A then X.
 #   make dump   show the machine code next to each instruction
 #   make clean  delete build outputs
 
@@ -18,7 +18,7 @@ ASFLAGS := -march=rv64imac_zicsr -mabi=lp64
 
 BUILD  := build
 KERNEL := $(BUILD)/kernel.elf
-SRCS   := kernel uart print trap timer plic
+SRCS   := kernel trap timer plic uart console shell string print sbi
 OBJS   := $(SRCS:%=$(BUILD)/%.o)
 INCS   := $(wildcard src/*.inc)
 
