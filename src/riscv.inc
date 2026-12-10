@@ -1,0 +1,21 @@
+# =============================================================================
+# riscv.inc - constants for the RISC-V control registers (CSRs) we use.
+# Included by other files with: .include "riscv.inc"
+# =============================================================================
+
+# --- sstatus: supervisor status register -------------------------------------
+.equ SSTATUS_SIE,   1 << 1      # Supervisor Interrupt Enable: the master switch.
+                                # While it is 0, no interrupt reaches the kernel.
+
+# --- sie: supervisor interrupt enable register ------------------------------
+# One bit per kind of interrupt. An interrupt is taken only if its bit here
+# AND the master switch in sstatus are both 1.
+.equ SIE_STIE,      1 << 5      # Timer interrupts
+.equ SIE_SEIE,      1 << 9      # External interrupts (devices, through the PLIC)
+
+# --- scause: why did we trap? -------------------------------------------------
+# If the top bit (bit 63) is 1, it was an interrupt; the rest is its number.
+# If the top bit is 0, it was an exception; the rest is the exception number.
+.equ CAUSE_BREAKPOINT,  3       # Exception: the ebreak instruction
+.equ IRQ_S_TIMER,       5       # Interrupt: supervisor timer
+.equ IRQ_S_EXTERNAL,    9       # Interrupt: supervisor external (a device)

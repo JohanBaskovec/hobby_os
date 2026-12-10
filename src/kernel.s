@@ -1,79 +1,129 @@
 # =============================================================================
-# kernel.s - Step 1: the smallest possible RISC-V kernel
+# kernel.s - kernel entry point and start-up sequence
 # =============================================================================
 #
-# How we get here: QEMU emulates a RISC-V board called "virt". When it starts,
-# the CPU first runs firmware called OpenSBI (it plays the role a BIOS plays
-# on a PC). OpenSBI sets up the machine, switches the CPU to "supervisor
-# mode" (the privilege level meant for an OS kernel) and jumps to address
-# 0x80200000, where QEMU has loaded our kernel.
-#
-# On arrival, OpenSBI leaves us two values:
+# OpenSBI jumps here (address 0x80200000) in supervisor mode, with:
 #   a0 = the id of the CPU core ("hart") running this code
-#   a1 = the address of the "device tree", a description of the hardware
-# We don't need either yet.
+#   a1 = the address of the device tree (a description of the hardware)
 #
-# All we do is print a message on the serial port (UART), then sleep forever.
+# Start-up sequence:
+#   1. set up a stack and clear the .bss section
+#   2. install the trap handler
+#   3. test it with a deliberate exception (ebreak)
+#   4. start the timer and the UART interrupts
+#   5. turn interrupts on and sleep; from then on, the kernel only runs when
+#      an interrupt wakes it up
 # =============================================================================
 
-# --- Constants: where the hardware is ----------------------------------------
-# On the "virt" board, the UART (a 16550-compatible serial port) appears at
-# address 0x10000000. "Memory-mapped I/O": its registers look like bytes of
-# memory, so we talk to it with ordinary load and store instructions.
-.equ UART_BASE,     0x10000000
-.equ UART_THR,      0           # Transmit Holding Register: write a byte here to send it
-.equ UART_LSR,      5           # Line Status Register: tells us if the UART is busy
-.equ LSR_TX_IDLE,   0x20        # LSR bit 5: set when the UART can accept a new byte
+.include "riscv.inc"
 
-# --- Code --------------------------------------------------------------------
 .section .text.entry            # The linker script puts this section first,
 .global _start                  # so _start is exactly at 0x80200000.
 _start:
-    # 1. Set up a stack. "la" (load address) puts the address of a label in a
-    #    register. The stack grows downward, so sp starts at the top.
+    # --- 1. Stack and .bss ---------------------------------------------------
     la      sp, stack_top
+    mv      s0, a0              # Keep the hart id; a0 is about to be reused.
 
-    # 2. Print our message. Arguments go in a0, a1, ... by convention.
-    la      a0, message
-    call    print_string
+    # .bss holds variables that must start at zero (like the timer's tick
+    # counter). It takes no room in the kernel file, so nobody has written
+    # those zeros into memory: we do it ourselves. The linker script gives us
+    # the start and end addresses.
+    la      t0, __bss_start
+    la      t1, __bss_end
+1:  bgeu    t0, t1, 2f          # Stop when t0 reaches the end.
+    sd      zero, 0(t0)         # Write 8 zero bytes.
+    addi    t0, t0, 8
+    j       1b
+2:
+    la      a0, msg_banner
+    call    uart_puts
+    mv      a0, s0
+    call    print_dec
+    la      a0, msg_newline
+    call    uart_puts
 
-    # 3. Nothing else to do: sleep forever.
-hang:
-    wfi                         # "Wait For Interrupt": pause the core.
-    j       hang                # If something wakes us, go back to sleep.
+    # --- 2. Install the trap handler ------------------------------------------
+    # stvec ("supervisor trap vector") holds the address the CPU jumps to on
+    # a trap. csrw writes a control register.
+    la      t0, trap_entry
+    csrw    stvec, t0
+    la      a0, msg_stvec
+    call    uart_puts
+    la      a0, trap_entry
+    call    print_hex
+    la      a0, msg_newline
+    call    uart_puts
+
+    # --- 3. Test it: cause an exception on purpose ----------------------------
+    # ebreak is the "breakpoint" instruction debuggers use. It always traps.
+    la      a0, msg_test
+    call    uart_puts
+    ebreak
+    la      a0, msg_survived
+    call    uart_puts
+
+    # --- 4. Start the timer and device interrupts ------------------------------
+    call    timer_init          # Timer: one tick per second
+    call    uart_init           # UART: interrupt when a key is typed
+    call    plic_init           # PLIC: forward UART interrupts to us
+
+    # --- 5. Interrupts on, then sleep forever ----------------------------------
+    la      a0, msg_ready
+    call    uart_puts
+    li      t0, SSTATUS_SIE     # The master switch: from the next instruction
+    csrs    sstatus, t0         # on, interrupts can arrive at any moment.
+idle:
+    wfi                         # Sleep until an interrupt. The trap handler
+    j       idle                # runs, returns here, and we sleep again.
 
 # -----------------------------------------------------------------------------
-# print_string: send a zero-terminated string to the UART.
-#   a0 = address of the string
-# Uses t0-t3 ("temporary" registers: a function may change them freely).
+# console_input: called (from the UART interrupt) for each character typed.
+#   a0 = the character
+# For now we just echo it back, so you can see what you type.
 # -----------------------------------------------------------------------------
-print_string:
-    li      t1, UART_BASE       # t1 = address of the UART
-.Lnext_char:
-    lbu     t0, 0(a0)           # t0 = the byte at address a0 ("load byte unsigned")
-    beqz    t0, .Ldone          # A zero byte ends the string.
-.Lwait:
-    lbu     t2, UART_LSR(t1)    # Read the line status register...
-    andi    t2, t2, LSR_TX_IDLE # ...keep only the "ready to send" bit...
-    beqz    t2, .Lwait          # ...and loop while the UART is still busy.
-    sb      t0, UART_THR(t1)    # Store the byte: the UART sends it.
-    addi    a0, a0, 1           # Move to the next character.
-    j       .Lnext_char
-.Ldone:
-    ret                         # Return to the address saved in ra by "call".
+.section .text
+.global console_input
+console_input:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
 
-# --- Read-only data ----------------------------------------------------------
+    li      t0, '\r'            # Enter sends a carriage return:
+    beq     a0, t0, .Lenter     # move to the start of a new line.
+    li      t0, 127             # Backspace sends 127 (DEL) on most terminals,
+    beq     a0, t0, .Lbackspace
+    li      t0, 8               # or 8 (BS) on some.
+    beq     a0, t0, .Lbackspace
+    call    uart_putc           # Anything else: print it as is.
+    j       .Lout
+
+.Lenter:
+    la      a0, msg_newline
+    call    uart_puts
+    j       .Lout
+
+.Lbackspace:
+    la      a0, msg_erase       # Back one column, overwrite with a space,
+    call    uart_puts           # then back again.
+
+.Lout:
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- Messages ----------------------------------------------------------------
 .section .rodata
-message:
-    # \r = carriage return (back to column 0), \n = new line.
-    # .asciz adds the terminating zero byte for us.
-    .asciz "Hello from hobby_os!\r\nI am a RISC-V kernel written in assembly, running in supervisor mode.\r\n"
+msg_banner:   .asciz "\r\nhobby_os - step 2: traps\r\nRunning on hart "
+msg_stvec:    .asciz "Trap handler installed at "
+msg_test:     .asciz "Testing the trap handler with an ebreak instruction...\r\n"
+msg_survived: .asciz "Back in the kernel: the exception was handled.\r\n"
+msg_ready:    .asciz "Timer and keyboard interrupts on. Type something!\r\n(Quit QEMU with Ctrl-A, then X.)\r\n\r\n"
+msg_newline:  .asciz "\r\n"
+msg_erase:    .asciz "\b \b"
 
 # --- The stack ---------------------------------------------------------------
-# .bss holds memory that needs no initial value, so it takes no space in the
-# file. We reserve 4 KiB for the stack. RISC-V wants sp aligned to 16 bytes.
+# 16 KiB. RISC-V wants sp aligned to 16 bytes.
 .section .bss
 .balign 16
 stack_bottom:
-    .space  4096
+    .space  16384
 stack_top:

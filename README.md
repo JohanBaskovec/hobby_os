@@ -23,11 +23,16 @@ Quit QEMU with **Ctrl-A, then X**.
 
 ## The lessons
 
-Each step is a commit in this repository and has a lesson in `docs/`:
+Each step has a lesson in `docs/`:
 
 | Step | What it adds | Lesson |
 |------|--------------|--------|
 | 1 | A kernel that prints a message on the serial port | [docs/01-hello-riscv.md](docs/01-hello-riscv.md) |
+| 2 | Traps: exceptions, a timer interrupt, keyboard input | [docs/02-traps.md](docs/02-traps.md) |
+
+The code keeps growing, so each step is also tagged: `git checkout step-1`
+shows the code exactly as the step 1 lesson describes it (`git checkout main`
+to come back).
 
 ## Design decisions (and why)
 
@@ -66,8 +71,8 @@ sticks and SD cards, so that files can be prepared on your computer.
 ## Roadmap
 
 - [x] 1. Hello world on the serial port
-- [ ] 2. Traps: exceptions and interrupts, the timer
-- [ ] 3. Reading the keyboard (serial input) and a small shell
+- [x] 2. Traps: exceptions and interrupts, the timer, keyboard input
+- [ ] 3. A small shell
 - [ ] 4. Memory management: a page allocator
 - [ ] 5. Paging: virtual memory
 - [ ] 6. A disk driver (virtio) and a simple file system

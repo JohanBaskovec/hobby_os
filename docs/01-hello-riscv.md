@@ -5,6 +5,9 @@ nothing else underneath: no Linux, no libraries.
 
 **Code:** [`src/kernel.s`](../src/kernel.s), [`src/linker.ld`](../src/linker.ld)
 
+The code has grown since this step. To see it exactly as described here, run
+`git checkout step-1` (and `git checkout main` to come back).
+
 ## The machine we're programming
 
 QEMU emulates a RISC-V board called **virt**. It's not a copy of a real

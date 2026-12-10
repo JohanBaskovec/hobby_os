@@ -22,5 +22,13 @@ SECTIONS
 
     .rodata : { *(.rodata .rodata.*) }   /* Constants, like our message. */
     .data   : { *(.data .data.*) }       /* Variables with an initial value. */
-    .bss    : { *(.bss .bss.*) }         /* Variables without one (the stack). */
+    /* Variables that start at zero, and the stack. The kernel clears this
+     * region itself at start-up, using these two symbols to find it. */
+    .bss : {
+        . = ALIGN(8);
+        __bss_start = .;
+        *(.bss .bss.*)
+        . = ALIGN(8);
+        __bss_end = .;
+    }
 }

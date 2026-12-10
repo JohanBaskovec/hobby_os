@@ -18,7 +18,9 @@ ASFLAGS := -march=rv64imac_zicsr -mabi=lp64
 
 BUILD  := build
 KERNEL := $(BUILD)/kernel.elf
-OBJS   := $(BUILD)/kernel.o
+SRCS   := kernel uart print trap timer plic
+OBJS   := $(SRCS:%=$(BUILD)/%.o)
+INCS   := $(wildcard src/*.inc)
 
 QEMU       := qemu-system-riscv64
 # -machine virt  : a simple generic RISC-V board
@@ -34,7 +36,9 @@ all: $(KERNEL)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/%.o: src/%.s | $(BUILD)
+# Each .s file is assembled separately into an object file (.o); the linker
+# then joins them. Labels marked .global in one file can be used in others.
+$(BUILD)/%.o: src/%.s $(INCS) | $(BUILD)
 	$(AS) $(ASFLAGS) -I src $< -o $@
 
 # --no-warn-rwx-segments: the linker warns that our memory is readable,

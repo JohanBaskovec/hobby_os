@@ -1,0 +1,75 @@
+# =============================================================================
+# plic.s - the PLIC, the interrupt controller for devices
+# =============================================================================
+#
+# Many devices can raise interrupts, but the CPU has a single "external
+# interrupt" input. The PLIC (Platform-Level Interrupt Controller) sits in
+# between: each device is wired to it with a number (the UART is number 10
+# on QEMU's virt board), and it forwards interrupts to the CPU cores.
+#
+# When the CPU gets an external interrupt, the kernel asks the PLIC "who was
+# it?" by reading the claim register, handles that device, then writes the
+# same number back to say "done".
+#
+# The PLIC has separate settings for each core and privilege level, called
+# "contexts". On the virt board, context 1 is core 0 in supervisor mode,
+# which is us. (We assume we run on core 0, which is the case with QEMU's
+# default of one core.)
+# =============================================================================
+
+.include "riscv.inc"
+
+.equ PLIC_BASE,         0x0c000000
+.equ PLIC_PRIORITY,     PLIC_BASE               # One 32-bit priority per device
+.equ PLIC_ENABLE,       PLIC_BASE + 0x2080      # Context 1: which devices may interrupt us
+.equ PLIC_THRESHOLD,    PLIC_BASE + 0x201000    # Context 1: ignore priorities <= this
+.equ PLIC_CLAIM,        PLIC_BASE + 0x201004    # Context 1: claim / complete register
+
+.equ UART_IRQ,          10      # The UART's interrupt number on the virt board
+
+.section .text
+.global plic_init
+.global plic_handle_interrupt
+
+# -----------------------------------------------------------------------------
+# plic_init: route UART interrupts to us and enable external interrupts.
+# -----------------------------------------------------------------------------
+plic_init:
+    li      t0, PLIC_PRIORITY + UART_IRQ * 4
+    li      t1, 1
+    sw      t1, 0(t0)           # UART priority = 1 (0 would mean "never")
+
+    li      t0, PLIC_ENABLE
+    li      t1, 1 << UART_IRQ
+    sw      t1, 0(t0)           # Enable device 10 for our context
+
+    li      t0, PLIC_THRESHOLD
+    sw      zero, 0(t0)         # Accept any priority above 0
+
+    li      t0, SIE_SEIE        # Allow external interrupts on the CPU side.
+    csrs    sie, t0
+    ret
+
+# -----------------------------------------------------------------------------
+# plic_handle_interrupt: called by the trap handler on an external interrupt.
+# -----------------------------------------------------------------------------
+plic_handle_interrupt:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+
+    li      t0, PLIC_CLAIM
+    lw      s0, 0(t0)           # s0 = number of the device that interrupted
+    beqz    s0, 2f              # 0 means nobody (someone else claimed it).
+
+    li      t1, UART_IRQ
+    bne     s0, t1, 1f
+    call    uart_handle_interrupt
+
+1:  li      t0, PLIC_CLAIM
+    sw      s0, 0(t0)           # "Complete": we're done with this device.
+
+2:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
