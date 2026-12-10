@@ -12,7 +12,10 @@
 #   3. find the RAM in the device tree and set up the page allocator
 #   4. build the page tables and turn on virtual memory
 #   5. start the timer and the UART interrupts
-#   6. turn interrupts on and start the shell
+#   6. turn interrupts on
+#   7. find the disk and load the file system (the disk driver waits for
+#      the disk's interrupts, so interrupts must be on)
+#   8. start the shell
 # =============================================================================
 
 .include "riscv.inc"
@@ -122,14 +125,20 @@ _start:
     call    uart_init           # UART: interrupt when a key is typed
     call    plic_init           # PLIC: forward UART interrupts to us
 
-    # --- 6. Interrupts on, then hand over to the shell -------------------------
+    # --- 6. Interrupts on -------------------------------------------------------
     li      t0, SSTATUS_SIE     # The master switch: from the next instruction
     csrs    sstatus, t0         # on, interrupts can arrive at any moment.
+
+    # --- 7. Disk and file system ---------------------------------------------
+    call    disk_init
+    call    fs_init
+
+    # --- 8. Hand over to the shell ---------------------------------------------
     call    shell_run           # Never returns.
 
 # --- Messages ----------------------------------------------------------------
 .section .rodata
-msg_banner:     .asciz "\r\nhobby_os 0.5 - booted on hart "
+msg_banner:     .asciz "\r\nhobby_os 0.6 - booted on hart "
 msg_no_memory:  .asciz "no memory found in the device tree"
 msg_ram:        .asciz "RAM: "
 msg_mib_at:     .asciz " MiB at "

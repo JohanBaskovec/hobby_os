@@ -26,22 +26,25 @@
 .equ PLIC_CLAIM,        PLIC_BASE + 0x201004    # Context 1: claim / complete register
 
 .equ UART_IRQ,          10      # The UART's interrupt number on the virt board
+.equ DISK_IRQ,          1       # The first virtio slot (our disk)
 
 .section .text
 .global plic_init
 .global plic_handle_interrupt
 
 # -----------------------------------------------------------------------------
-# plic_init: route UART interrupts to us and enable external interrupts.
+# plic_init: route UART and disk interrupts to us, enable external interrupts.
 # -----------------------------------------------------------------------------
 plic_init:
-    li      t0, PLIC_PRIORITY + UART_IRQ * 4
     li      t1, 1
+    li      t0, PLIC_PRIORITY + UART_IRQ * 4
     sw      t1, 0(t0)           # UART priority = 1 (0 would mean "never")
+    li      t0, PLIC_PRIORITY + DISK_IRQ * 4
+    sw      t1, 0(t0)           # Disk priority = 1
 
-    li      t0, PLIC_ENABLE
-    li      t1, 1 << UART_IRQ
-    sw      t1, 0(t0)           # Enable device 10 for our context
+    li      t0, PLIC_ENABLE     # One bit per device: enable 10 and 1
+    li      t1, (1 << UART_IRQ) | (1 << DISK_IRQ)
+    sw      t1, 0(t0)
 
     li      t0, PLIC_THRESHOLD
     sw      zero, 0(t0)         # Accept any priority above 0
@@ -62,11 +65,15 @@ plic_handle_interrupt:
     lw      s0, 0(t0)           # s0 = number of the device that interrupted
     beqz    s0, 2f              # 0 means nobody (someone else claimed it).
 
-    li      t1, UART_IRQ
+    li      t1, UART_IRQ        # Call the driver of the device that interrupted.
     bne     s0, t1, 1f
     call    uart_handle_interrupt
+    j       3f
+1:  li      t1, DISK_IRQ
+    bne     s0, t1, 3f
+    call    disk_handle_interrupt
 
-1:  li      t0, PLIC_CLAIM
+3:  li      t0, PLIC_CLAIM
     sw      s0, 0(t0)           # "Complete": we're done with this device.
 
 2:  ld      ra, 8(sp)

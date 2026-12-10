@@ -5,7 +5,8 @@ one step at a time, with a lesson for every step.
 
 ## Running it
 
-You need the RISC-V GNU assembler and linker, and QEMU:
+You need the RISC-V GNU assembler and linker, QEMU, and Python 3 (to create
+the disk image):
 
 ```bash
 sudo apt install binutils-riscv64-unknown-elf qemu-system-misc   # Debian/Ubuntu
@@ -22,6 +23,10 @@ The OS talks to you through the serial console, which is your terminal.
 Type `help` to see the commands. Quit with `shutdown`, or with
 **Ctrl-A, then X**.
 
+The first `make run` creates `disk.img`, the OS's disk, with the files from
+the `disk/` folder. What you write on it from inside hobby_os is kept across
+runs. `make newdisk` recreates it from `disk/` (erasing what you wrote).
+
 ## The lessons
 
 Each step has a lesson in `docs/`:
@@ -33,6 +38,7 @@ Each step has a lesson in `docs/`:
 | 3 | A shell: line editing, a command table, exploring memory | [docs/03-shell.md](docs/03-shell.md) |
 | 4 | Memory: reading the device tree, a page allocator | [docs/04-memory.md](docs/04-memory.md) |
 | 5 | Virtual memory: Sv39 page tables, memory protection | [docs/05-paging.md](docs/05-paging.md) |
+| 6 | A virtio disk driver and HobbyFS, a FAT-style file system | [docs/06-disk.md](docs/06-disk.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -74,10 +80,11 @@ message system before anything else works. For a learning OS written in
 assembly, monolithic is the right start: far less code before you see
 results. We'll keep the parts cleanly separated so the design stays readable.
 
-**File system: later, and simple first.** We'll start with a tiny flat file
-system of our own (a table of names, sizes and start blocks), which takes an
-afternoon to understand. Afterwards we can implement FAT, the format of USB
-sticks and SD cards, so that files can be prepared on your computer.
+**File system: HobbyFS, a simplified FAT.** Files are chains of 512-byte
+blocks, linked by a File Allocation Table, the design of the FAT file system
+used by USB sticks and SD cards, minus folders, long names and dates. It's
+small enough to understand in an afternoon, handles fragmentation for free,
+and a Python script on your computer can prepare a disk with your own files.
 
 ## Roadmap
 
@@ -86,7 +93,7 @@ sticks and SD cards, so that files can be prepared on your computer.
 - [x] 3. A small shell
 - [x] 4. Memory management: a page allocator
 - [x] 5. Paging: virtual memory
-- [ ] 6. A disk driver (virtio) and a simple file system
+- [x] 6. A disk driver (virtio) and a simple file system
 - [ ] 7. User mode, programs and system calls
 - [ ] 8. Multitasking: running several programs at once
 - [ ] 9. A text editor inside the OS

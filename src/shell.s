@@ -13,7 +13,7 @@
 # =============================================================================
 
 .equ LINE_MAX,  128             # Longest line we accept, including the final 0
-.equ HELP_COL,  18              # Column where descriptions start in "help"
+.equ HELP_COL,  21              # Column where descriptions start in "help"
 
 # Command table: one record of 4 addresses (32 bytes) per command.
 .equ CMD_NAME,      0           # What the user types
@@ -386,6 +386,188 @@ cmd_peek:
     addi    sp, sp, 32
     ret
 
+# --- ls: list the files on the disk ---------------------------------------------
+cmd_ls:
+    j       fs_list             # Tail call: fs_list returns to our caller.
+
+# --- cat: print a file ------------------------------------------------------------
+cmd_cat:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    lbu     t0, 0(a0)
+    beqz    t0, 1f              # No name given.
+    call    fs_cat
+    beqz    a0, 2f
+    call    fs_print_error
+    j       2f
+1:  la      a0, msg_cat_usage
+    call    uart_puts
+2:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- rm: delete a file ------------------------------------------------------------
+cmd_rm:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    lbu     t0, 0(a0)
+    beqz    t0, 1f
+    call    fs_delete
+    beqz    a0, 2f
+    call    fs_print_error
+    j       2f
+1:  la      a0, msg_rm_usage
+    call    uart_puts
+2:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- write: create a file containing one line of text --------------------------
+#   write notes.txt Buy milk      ->   notes.txt = "Buy milk\n"
+cmd_write:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+
+    mv      s0, a0              # s0 = name
+    lbu     t0, 0(s0)
+    beqz    t0, .Lwrite_usage
+
+    mv      t0, s0              # Find the end of the name.
+    li      t2, ' '
+1:  lbu     t1, 0(t0)
+    beqz    t1, 2f              # No text: an empty file.
+    beq     t1, t2, 3f
+    addi    t0, t0, 1
+    j       1b
+2:  mv      s1, t0              # s1 = text (empty), s2 = size 0
+    li      s2, 0
+    j       4f
+3:  sb      zero, 0(t0)         # Cut the name off; the text starts after
+    addi    a0, t0, 1           # the spaces.
+    call    skip_spaces
+    mv      s1, a0
+    call    str_len
+    mv      s2, a0
+    beqz    s2, 4f
+    add     t0, s1, s2          # Replace the text's terminating zero with a
+    li      t1, '\n'            # new line: files end their lines with "\n".
+    sb      t1, 0(t0)
+    addi    s2, s2, 1
+
+4:  mv      a0, s0
+    mv      a1, s1
+    mv      a2, s2
+    call    fs_write
+    beqz    a0, 5f
+    call    fs_print_error
+    j       .Lwrite_done
+5:  la      a0, msg_wrote
+    call    uart_puts
+    mv      a0, s2
+    call    print_dec
+    la      a0, msg_bytes_to
+    call    uart_puts
+    mv      a0, s0
+    call    uart_puts
+    la      a0, msg_newline
+    call    uart_puts
+    j       .Lwrite_done
+
+.Lwrite_usage:
+    la      a0, msg_write_usage
+    call    uart_puts
+.Lwrite_done:
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- sector: show a raw 512-byte sector of the disk -----------------------------
+#   0000: 48 4f 42 42 59 46 53 00 00 10 00 00 01 00 00 00  HOBBYFS.........
+.equ SECTOR_SIZE,       512
+.equ DUMP_PER_LINE,     16
+
+cmd_sector:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+
+    la      t0, disk_present
+    ld      t0, 0(t0)
+    beqz    t0, .Lsector_no_disk
+    call    parse_dec           # Sector numbers are in decimal.
+    bnez    a1, .Lsector_usage
+    la      t0, disk_sectors
+    ld      t0, 0(t0)
+    bgeu    a0, t0, .Lsector_usage
+    la      a1, sector_buf
+    call    disk_read
+
+    li      s0, 0               # s0 = offset of the current line
+.Lsector_line:
+    srli    a0, s0, 8           # Offset as 4 hex digits
+    call    print_hex_byte
+    mv      a0, s0
+    call    print_hex_byte
+    la      a0, msg_colon
+    call    uart_puts
+
+    li      s1, 0               # The bytes in hex
+1:  la      t0, sector_buf
+    add     t0, t0, s0
+    add     t0, t0, s1
+    lbu     a0, 0(t0)
+    call    print_hex_byte
+    li      a0, ' '
+    call    uart_putc
+    addi    s1, s1, 1
+    li      t0, DUMP_PER_LINE
+    blt     s1, t0, 1b
+
+    li      a0, ' '
+    call    uart_putc
+    li      s1, 0               # The same bytes as characters
+2:  la      t0, sector_buf
+    add     t0, t0, s0
+    add     t0, t0, s1
+    lbu     a0, 0(t0)
+    li      t0, ' '
+    blt     a0, t0, 3f
+    li      t0, '~'
+    bleu    a0, t0, 4f
+3:  li      a0, '.'
+4:  call    uart_putc
+    addi    s1, s1, 1
+    li      t0, DUMP_PER_LINE
+    blt     s1, t0, 2b
+
+    la      a0, msg_newline
+    call    uart_puts
+    addi    s0, s0, DUMP_PER_LINE
+    li      t0, SECTOR_SIZE
+    blt     s0, t0, .Lsector_line
+    j       .Lsector_done
+
+.Lsector_no_disk:
+    la      a0, msg_no_disk
+    call    uart_puts
+    j       .Lsector_done
+.Lsector_usage:
+    la      a0, msg_sector_usage
+    call    uart_puts
+.Lsector_done:
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
 # --- poke: write one byte to memory -------------------------------------------
 # It checks that the address is mapped, but NOT that it's writable: writing
 # to read-only memory is how you see the hardware protection at work.
@@ -616,6 +798,11 @@ commands:
     .dword name_peek,     usage_peek,     desc_peek,     cmd_peek
     .dword name_poke,     usage_poke,     desc_poke,     cmd_poke
     .dword name_translate,usage_translate,desc_translate,cmd_translate
+    .dword name_ls,       name_ls,        desc_ls,       cmd_ls
+    .dword name_cat,      usage_cat,      desc_cat,      cmd_cat
+    .dword name_write,    usage_write,    desc_write,    cmd_write
+    .dword name_rm,       usage_rm,       desc_rm,       cmd_rm
+    .dword name_sector,   usage_sector,   desc_sector,   cmd_sector
     .dword name_mem,      name_mem,       desc_mem,      cmd_mem
     .dword name_alloc,    name_alloc,     desc_alloc,    cmd_alloc
     .dword name_free,     usage_free,     desc_free,     cmd_free
@@ -635,6 +822,20 @@ desc_clear:     .asciz "clear the screen"
 name_peek:      .asciz "peek"
 usage_peek:     .asciz "peek <address>"
 desc_peek:      .asciz "show 64 bytes of memory (hex address)"
+name_ls:        .asciz "ls"
+desc_ls:        .asciz "list the files on the disk"
+name_cat:       .asciz "cat"
+usage_cat:      .asciz "cat <file>"
+desc_cat:       .asciz "print a file"
+name_write:     .asciz "write"
+usage_write:    .asciz "write <file> <text>"
+desc_write:     .asciz "create a file with a line of text"
+name_rm:        .asciz "rm"
+usage_rm:       .asciz "rm <file>"
+desc_rm:        .asciz "delete a file"
+name_sector:    .asciz "sector"
+usage_sector:   .asciz "sector <number>"
+desc_sector:    .asciz "show a raw sector of the disk"
 name_poke:      .asciz "poke"
 usage_poke:     .asciz "poke <addr> <byte>"
 desc_poke:      .asciz "write one byte to memory (hex)"
@@ -683,6 +884,13 @@ msg_allocated:    .asciz "Allocated a page at "
 msg_out_of_memory:.asciz "Out of memory!\r\n"
 msg_freed:        .asciz "Freed the page at "
 msg_free_usage:   .asciz "Usage: free <address>, with an address given by alloc\r\n"
+msg_cat_usage:    .asciz "Usage: cat <file>. Type 'ls' to see the files.\r\n"
+msg_rm_usage:     .asciz "Usage: rm <file>\r\n"
+msg_write_usage:  .asciz "Usage: write <file> <text>, for example: write notes.txt Buy milk\r\n"
+msg_wrote:        .asciz "Wrote "
+msg_bytes_to:     .asciz " bytes to "
+msg_no_disk:      .asciz "There's no disk.\r\n"
+msg_sector_usage: .asciz "Usage: sector <number>, a decimal number below the disk's size in sectors\r\n"
 msg_not_mapped:   .asciz "That address is not mapped in the page table.\r\n"
 msg_poked:        .asciz "Done.\r\n"
 msg_poke_usage:   .asciz "Usage: poke <address> <byte>, for example on a page given by alloc\r\n"
@@ -694,3 +902,4 @@ msg_reset_failed: .asciz "The firmware refused.\r\n"
 # --- The line being typed ------------------------------------------------------
 .section .bss
 line_buf:   .space LINE_MAX
+sector_buf: .space 512           # For the "sector" command

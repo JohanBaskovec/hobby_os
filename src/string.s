@@ -8,6 +8,7 @@
 .global str_len
 .global skip_spaces
 .global parse_hex
+.global parse_dec
 
 # -----------------------------------------------------------------------------
 # str_equal: compare two strings.
@@ -127,4 +128,33 @@ parse_hex:
     ret
 .Lerror:
     li      a1, 1
+    ret
+
+# -----------------------------------------------------------------------------
+# parse_dec: read a decimal number, like "17". Stops at a space or the end.
+#   a0 = address of the text
+#   returns a0 = the value, a1 = 0 on success or 1 if the text isn't a number,
+#           a2 = address where the number ended
+# -----------------------------------------------------------------------------
+parse_dec:
+    mv      t0, a0              # t0 = current character's address
+    li      a0, 0               # a0 = value so far
+    li      t3, 0               # t3 = number of digits seen
+    li      t4, 10
+1:  lbu     t1, 0(t0)
+    beqz    t1, 2f              # End of the string or a space: done.
+    li      t2, ' '
+    beq     t1, t2, 2f
+    addi    t1, t1, -'0'        # '0'..'9' -> 0..9. Anything else becomes a
+    bgeu    t1, t4, 3f          # huge unsigned number, caught here.
+    mul     a0, a0, t4          # value = value * 10 + digit
+    add     a0, a0, t1
+    addi    t3, t3, 1
+    addi    t0, t0, 1
+    j       1b
+2:  beqz    t3, 3f              # No digits at all: not a number.
+    li      a1, 0
+    mv      a2, t0
+    ret
+3:  li      a1, 1
     ret
