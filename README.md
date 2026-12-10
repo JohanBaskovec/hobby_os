@@ -30,9 +30,13 @@ Each step has a lesson in `docs/`:
 | 1 | A kernel that prints a message on the serial port | [docs/01-hello-riscv.md](docs/01-hello-riscv.md) |
 | 2 | Traps: exceptions, a timer interrupt, keyboard input | [docs/02-traps.md](docs/02-traps.md) |
 
-The code keeps growing, so each step is also tagged: `git checkout step-1`
-shows the code exactly as the step 1 lesson describes it (`git checkout main`
-to come back).
+The code keeps growing. To see it exactly as a lesson describes it, check out
+that step's commit (`git checkout main` to come back):
+
+| Step | Commit |
+|------|--------|
+| 1 | `git checkout 9e5e7bc` |
+| 2 | `git checkout 781d4e3` |
 
 ## Design decisions (and why)
 
