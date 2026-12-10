@@ -1,24 +1,25 @@
 # hobby_os
 
-A small operating system written from scratch in x86 assembly, one step at a
-time, with a lesson for every step.
+A small operating system for 64-bit RISC-V, written from scratch in assembly,
+one step at a time, with a lesson for every step.
 
 ## Running it
 
-You need [NASM](https://nasm.us) (the assembler) and
-[QEMU](https://www.qemu.org) (the virtual machine):
+You need the RISC-V GNU assembler and linker, and QEMU:
 
 ```bash
-sudo apt install nasm qemu-system-x86     # Debian/Ubuntu
-brew install nasm qemu                    # macOS
+sudo apt install binutils-riscv64-unknown-elf qemu-system-misc   # Debian/Ubuntu
+brew tap riscv-software-src/riscv && brew install riscv-tools qemu   # macOS
 ```
 
 Then:
 
 ```bash
-make run          # build and boot in a QEMU window
-make run-term     # same, but inside your terminal
+make run
 ```
+
+The OS talks to you through the serial console, which is your terminal.
+Quit QEMU with **Ctrl-A, then X**.
 
 ## The lessons
 
@@ -26,15 +27,25 @@ Each step is a commit in this repository and has a lesson in `docs/`:
 
 | Step | What it adds | Lesson |
 |------|--------------|--------|
-| 1 | A 512-byte boot sector that prints a message | [docs/01-boot-sector.md](docs/01-boot-sector.md) |
+| 1 | A kernel that prints a message on the serial port | [docs/01-hello-riscv.md](docs/01-hello-riscv.md) |
 
 ## Design decisions (and why)
 
-**32-bit x86 (i386), booted by the BIOS.** It's the best-documented platform
-for hobby OSes, and it's the only one the in-browser emulator
-[v86](https://github.com/copy/v86) supports, which is what lets this OS run on
-a phone. 64-bit (x86-64) and UEFI could come later; they add complexity
-without teaching much more at the start.
+**64-bit RISC-V (RV64), on QEMU's `virt` board.** RISC-V is a modern, open
+instruction set with none of x86's backward-compatibility baggage: no 16-bit
+start-up mode, no segments, one simple mechanism for all interrupts and
+exceptions. That lets the lessons spend their time on operating-system ideas
+rather than history. The `virt` board is simple and well documented.
+
+**Booted by OpenSBI, kernel in supervisor mode.** OpenSBI is the standard
+RISC-V firmware (the equivalent of a PC's BIOS). It runs in machine mode,
+then starts our kernel in supervisor mode, the privilege level designed for
+kernels. Linux on RISC-V boots the same way, so the OS could later move to a
+real board.
+
+**Serial console instead of a screen.** The `virt` board has no text display
+or keyboard. Everything goes through the serial port, which is far simpler to
+drive than a graphics card.
 
 **Monolithic kernel.** A *monolithic* kernel (Linux, the BSDs) runs the
 drivers, the file system and the scheduler in one program with full
@@ -48,19 +59,17 @@ assembly, monolithic is the right start: far less code before you see
 results. We'll keep the parts cleanly separated so the design stays readable.
 
 **File system: later, and simple first.** We'll start with a tiny flat file
-system of our own (a table of names, sizes and start sectors), which takes an
-afternoon to understand. Afterwards we can implement FAT12/16, the format of
-floppies and USB sticks, so that files can be prepared on your computer.
+system of our own (a table of names, sizes and start blocks), which takes an
+afternoon to understand. Afterwards we can implement FAT, the format of USB
+sticks and SD cards, so that files can be prepared on your computer.
 
 ## Roadmap
 
-- [x] 1. Boot sector: hello world (BIOS, real mode)
-- [ ] 2. Bootloader: load a kernel from disk, enter 32-bit protected mode
-- [ ] 3. Run in the browser (v86), including on a phone
-- [ ] 4. Interrupts: IDT, CPU exceptions, the timer
-- [ ] 5. Keyboard driver
-- [ ] 6. A small shell (type commands)
-- [ ] 7. Memory management: physical page allocator, paging
-- [ ] 8. A simple file system
-- [ ] 9. User mode and system calls
-- [ ] 10. Multitasking: running several programs at once
+- [x] 1. Hello world on the serial port
+- [ ] 2. Traps: exceptions and interrupts, the timer
+- [ ] 3. Reading the keyboard (serial input) and a small shell
+- [ ] 4. Memory management: a page allocator
+- [ ] 5. Paging: virtual memory
+- [ ] 6. A disk driver (virtio) and a simple file system
+- [ ] 7. User mode and system calls
+- [ ] 8. Multitasking: running several programs at once

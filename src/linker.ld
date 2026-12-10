@@ -1,0 +1,26 @@
+/*
+ * linker.ld - tells the linker where each part of the kernel goes in memory.
+ *
+ * The assembler turns each .s file into an "object file" whose addresses are
+ * not final yet. The linker combines object files and assigns real addresses,
+ * following this script.
+ */
+
+OUTPUT_ARCH(riscv)
+ENTRY(_start)               /* Recorded in the ELF file: where execution starts. */
+
+SECTIONS
+{
+    /* RAM on QEMU's "virt" board starts at 0x80000000. OpenSBI occupies the
+     * beginning, and by convention jumps to 0x80200000 for the kernel. */
+    . = 0x80200000;
+
+    .text : {
+        *(.text.entry)      /* _start first, so it lands exactly at 0x80200000. */
+        *(.text .text.*)    /* Then all other code. */
+    }
+
+    .rodata : { *(.rodata .rodata.*) }   /* Constants, like our message. */
+    .data   : { *(.data .data.*) }       /* Variables with an initial value. */
+    .bss    : { *(.bss .bss.*) }         /* Variables without one (the stack). */
+}

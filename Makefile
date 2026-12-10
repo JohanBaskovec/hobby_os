@@ -1,37 +1,53 @@
 # hobby_os build file.
 #
-#   make        build build/os.img (a raw disk image)
-#   make run    boot it in QEMU (opens a window)
-#   make run-term  boot it in QEMU inside your terminal (no window)
+#   make        build build/kernel.elf
+#   make run    boot it in QEMU; the serial console is your terminal.
+#               Quit QEMU with Ctrl-A, then X.
+#   make dump   show the machine code next to each instruction
 #   make clean  delete build outputs
 
-BUILD := build
-IMG   := $(BUILD)/os.img
+CROSS  := riscv64-unknown-elf-
+AS     := $(CROSS)as
+LD     := $(CROSS)ld
+OBJDUMP:= $(CROSS)objdump
 
-QEMU  := qemu-system-i386
-QEMU_FLAGS := -drive format=raw,file=$(IMG)
+# rv64imac: 64-bit base integer instructions + multiply (m), atomics (a),
+# compressed 16-bit encodings (c). zicsr: the instructions that read and
+# write control registers, which a kernel needs.
+ASFLAGS := -march=rv64imac_zicsr -mabi=lp64
 
-.PHONY: all run run-term clean
+BUILD  := build
+KERNEL := $(BUILD)/kernel.elf
+OBJS   := $(BUILD)/kernel.o
 
-all: $(IMG)
+QEMU       := qemu-system-riscv64
+# -machine virt  : a simple generic RISC-V board
+# -bios default  : run QEMU's built-in OpenSBI firmware first
+# -nographic     : no window; connect the serial port to this terminal
+# -kernel        : load our ELF file into memory
+QEMU_FLAGS := -machine virt -bios default -nographic -kernel $(KERNEL)
+
+.PHONY: all run dump clean
+
+all: $(KERNEL)
 
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/boot.bin: src/boot.asm | $(BUILD)
-	nasm -f bin $< -o $@
+$(BUILD)/%.o: src/%.s | $(BUILD)
+	$(AS) $(ASFLAGS) -I src $< -o $@
 
-# The disk image is just the boot sector, padded to 1 MiB so that emulators
-# see a reasonably sized hard disk.
-$(IMG): $(BUILD)/boot.bin
-	cp $< $@
-	truncate -s 1M $@
+# --no-warn-rwx-segments: the linker warns that our memory is readable,
+# writable and executable all at once. That's true and fine for now; we'll
+# separate permissions when we set up paging.
+$(KERNEL): $(OBJS) src/linker.ld
+	$(LD) --no-warn-rwx-segments -T src/linker.ld $(OBJS) -o $@
 
-run: $(IMG)
+run: $(KERNEL)
 	$(QEMU) $(QEMU_FLAGS)
 
-run-term: $(IMG)
-	$(QEMU) $(QEMU_FLAGS) -display curses
+dump: $(KERNEL)
+	$(OBJDUMP) -d $(KERNEL)
 
 clean:
 	rm -rf $(BUILD)
