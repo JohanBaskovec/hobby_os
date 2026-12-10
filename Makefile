@@ -18,7 +18,7 @@ ASFLAGS := -march=rv64imac_zicsr -mabi=lp64
 
 BUILD  := build
 KERNEL := $(BUILD)/kernel.elf
-SRCS   := kernel trap timer plic uart console shell string print sbi
+SRCS   := kernel trap dtb page timer plic uart console shell string print sbi
 OBJS   := $(SRCS:%=$(BUILD)/%.o)
 INCS   := $(wildcard src/*.inc)
 
@@ -27,7 +27,10 @@ QEMU       := qemu-system-riscv64
 # -bios default  : run QEMU's built-in OpenSBI firmware first
 # -nographic     : no window; connect the serial port to this terminal
 # -kernel        : load our ELF file into memory
-QEMU_FLAGS := -machine virt -bios default -nographic -kernel $(KERNEL)
+# -m             : amount of RAM. Try "make run MEM=512M": the kernel finds
+#                  out by itself, from the device tree.
+MEM        ?= 128M
+QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(KERNEL)
 
 .PHONY: all run dump clean
 

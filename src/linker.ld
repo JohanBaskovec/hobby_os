@@ -14,6 +14,7 @@ SECTIONS
     /* RAM on QEMU's "virt" board starts at 0x80000000. OpenSBI occupies the
      * beginning, and by convention jumps to 0x80200000 for the kernel. */
     . = 0x80200000;
+    __kernel_start = .;     /* Symbols defined here can be used in the code. */
 
     .text : {
         *(.text.entry)      /* _start first, so it lands exactly at 0x80200000. */
@@ -31,4 +32,9 @@ SECTIONS
         . = ALIGN(8);
         __bss_end = .;
     }
+
+    /* End of the kernel, rounded up to a page (4 KiB) boundary. Memory from
+     * here to the end of RAM is free for the page allocator. */
+    . = ALIGN(4096);
+    __kernel_end = .;
 }

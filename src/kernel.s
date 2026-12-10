@@ -8,9 +8,10 @@
 #
 # Start-up sequence:
 #   1. set up a stack and clear the .bss section
-#   2. install the trap handler
-#   3. start the timer and the UART interrupts
-#   4. turn interrupts on and start the shell
+#   2. install the trap handler (first, so any later mistake gets reported)
+#   3. find the RAM in the device tree and set up the page allocator
+#   4. start the timer and the UART interrupts
+#   5. turn interrupts on and start the shell
 # =============================================================================
 
 .include "riscv.inc"
@@ -37,10 +38,6 @@ _start:
     call    uart_puts
     mv      a0, s0
     call    print_dec
-    la      a0, msg_dtb
-    call    uart_puts
-    mv      a0, s1
-    call    print_hex
     la      a0, msg_newline
     call    uart_puts
 
@@ -50,25 +47,93 @@ _start:
     la      t0, trap_entry
     csrw    stvec, t0
 
-    # --- 3. Start the timer and device interrupts ------------------------------
+    # --- 3. Memory ---------------------------------------------------------------
+    # Ask the device tree where the RAM is and how big it is.
+    mv      a0, s1
+    call    dtb_find_memory     # a0 = base, a1 = size
+    bnez    a1, 3f
+    la      a0, msg_no_memory
+    call    panic
+3:  la      t0, ram_start
+    sd      a0, 0(t0)
+    add     t1, a0, a1
+    la      t0, ram_end
+    sd      t1, 0(t0)
+
+    # The device tree itself sits in RAM: remember where, so that we don't
+    # hand its pages out.
+    la      t0, dtb_start
+    sd      s1, 0(t0)
+    mv      a0, s1
+    call    dtb_total_size
+    add     t1, s1, a0
+    la      t0, dtb_end
+    sd      t1, 0(t0)
+
+    # Everything from the end of the kernel to the end of RAM is free, except
+    # the device tree.
+    la      a0, __kernel_end
+    la      t0, ram_end
+    ld      a1, 0(t0)
+    la      t0, dtb_start
+    ld      a2, 0(t0)
+    la      t0, dtb_end
+    ld      a3, 0(t0)
+    call    page_init
+
+    la      a0, msg_ram         # "RAM: 128 MiB at 0x..., 32245 pages free"
+    call    uart_puts
+    la      t0, ram_start
+    ld      t1, 0(t0)
+    la      t0, ram_end
+    ld      a0, 0(t0)
+    sub     a0, a0, t1
+    srli    a0, a0, 20          # Bytes -> MiB: divide by 2^20.
+    call    print_dec
+    la      a0, msg_mib_at
+    call    uart_puts
+    la      t0, ram_start
+    ld      a0, 0(t0)
+    call    print_hex
+    la      a0, msg_comma
+    call    uart_puts
+    la      t0, pages_free
+    ld      a0, 0(t0)
+    call    print_dec
+    la      a0, msg_pages_free
+    call    uart_puts
+
+    # --- 4. Start the timer and device interrupts ------------------------------
     call    timer_init          # Timer: one tick per second
     call    uart_init           # UART: interrupt when a key is typed
     call    plic_init           # PLIC: forward UART interrupts to us
 
-    # --- 4. Interrupts on, then hand over to the shell -------------------------
+    # --- 5. Interrupts on, then hand over to the shell -------------------------
     li      t0, SSTATUS_SIE     # The master switch: from the next instruction
     csrs    sstatus, t0         # on, interrupts can arrive at any moment.
     call    shell_run           # Never returns.
 
 # --- Messages ----------------------------------------------------------------
 .section .rodata
-msg_banner:   .asciz "\r\nhobby_os 0.3 - booted on hart "
-msg_dtb:      .asciz ", device tree at "
-msg_newline:  .asciz "\r\n"
+msg_banner:     .asciz "\r\nhobby_os 0.4 - booted on hart "
+msg_no_memory:  .asciz "no memory found in the device tree"
+msg_ram:        .asciz "RAM: "
+msg_mib_at:     .asciz " MiB at "
+msg_comma:      .asciz ", "
+msg_pages_free: .asciz " pages of 4 KiB free\r\n"
+msg_newline:    .asciz "\r\n"
+
+# --- The memory map, filled in at start-up (used by the shell's "mem") -------
+.section .bss
+.balign 8
+.global ram_start, ram_end, dtb_start, dtb_end
+ram_start:  .dword 0
+ram_end:    .dword 0
+dtb_start:  .dword 0
+dtb_end:    .dword 0
 
 # --- The stack ---------------------------------------------------------------
 # 16 KiB. RISC-V wants sp aligned to 16 bytes.
-.section .bss
 .balign 16
 stack_bottom:
     .space  16384

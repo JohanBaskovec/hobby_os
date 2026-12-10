@@ -372,6 +372,142 @@ cmd_peek:
     addi    sp, sp, 32
     ret
 
+# --- mem: show the memory map and the page allocator's state -----------------
+cmd_mem:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+
+    la      a0, label_ram
+    la      a1, ram_start
+    ld      a1, 0(a1)
+    la      a2, ram_end
+    ld      a2, 0(a2)
+    call    print_range
+    la      a0, label_firmware  # Firmware: from the start of RAM to us.
+    la      a1, ram_start
+    ld      a1, 0(a1)
+    la      a2, __kernel_start
+    call    print_range
+    la      a0, label_kernel    # The kernel: symbols from the linker script.
+    la      a1, __kernel_start
+    la      a2, __kernel_end
+    call    print_range
+    la      a0, label_dtb
+    la      a1, dtb_start
+    ld      a1, 0(a1)
+    la      a2, dtb_end
+    ld      a2, 0(a2)
+    call    print_range
+
+    la      a0, label_pages     # "Pages: 32000 free of 32245 (125 MiB free)"
+    call    uart_puts
+    la      a0, pages_free
+    ld      a0, 0(a0)
+    call    print_dec
+    la      a0, msg_free_of
+    call    uart_puts
+    la      a0, pages_total
+    ld      a0, 0(a0)
+    call    print_dec
+    la      a0, msg_open_paren
+    call    uart_puts
+    la      a0, pages_free
+    ld      a0, 0(a0)
+    srli    a0, a0, 8           # 256 pages of 4 KiB = 1 MiB
+    call    print_dec
+    la      a0, msg_mib_free
+    call    uart_puts
+
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# print_range: print "<label>0x... - 0x...  (size)".
+#   a0 = label, a1 = start address, a2 = end address
+print_range:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a1
+    mv      s1, a2
+
+    call    uart_puts           # The label
+    mv      a0, s0
+    call    print_hex
+    la      a0, msg_dash
+    call    uart_puts
+    mv      a0, s1
+    call    print_hex
+    la      a0, msg_open_paren
+    call    uart_puts
+
+    sub     s0, s1, s0          # s0 = size in bytes
+    srli    a0, s0, 20          # At least 1 MiB? Show MiB, else KiB.
+    beqz    a0, 1f
+    call    print_dec
+    la      a0, msg_mib
+    j       2f
+1:  srli    a0, s0, 10
+    call    print_dec
+    la      a0, msg_kib
+2:  call    uart_puts
+
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- alloc: take a page from the page allocator -------------------------------
+cmd_alloc:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+
+    call    page_alloc
+    mv      s0, a0
+    bnez    s0, 1f
+    la      a0, msg_out_of_memory
+    call    uart_puts
+    j       2f
+1:  la      a0, msg_allocated
+    call    uart_puts
+    mv      a0, s0
+    call    print_hex
+    la      a0, msg_newline
+    call    uart_puts
+
+2:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- free: give a page back to the page allocator -----------------------------
+cmd_free:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+
+    call    parse_hex           # a0 = address, a1 = 0 if valid
+    bnez    a1, 1f
+    mv      s0, a0
+    call    page_free           # Panics if it isn't a page we manage.
+    la      a0, msg_freed
+    call    uart_puts
+    mv      a0, s0
+    call    print_hex
+    la      a0, msg_newline
+    call    uart_puts
+    j       2f
+1:  la      a0, msg_free_usage
+    call    uart_puts
+
+2:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
 # --- reboot / shutdown: ask the firmware ---------------------------------------
 cmd_reboot:
     addi    sp, sp, -16
@@ -408,6 +544,9 @@ commands:
     .dword name_uptime,   name_uptime,    desc_uptime,   cmd_uptime
     .dword name_clear,    name_clear,     desc_clear,    cmd_clear
     .dword name_peek,     usage_peek,     desc_peek,     cmd_peek
+    .dword name_mem,      name_mem,       desc_mem,      cmd_mem
+    .dword name_alloc,    name_alloc,     desc_alloc,    cmd_alloc
+    .dword name_free,     usage_free,     desc_free,     cmd_free
     .dword name_reboot,   name_reboot,    desc_reboot,   cmd_reboot
     .dword name_shutdown, name_shutdown,  desc_shutdown, cmd_shutdown
     .dword 0
@@ -424,6 +563,13 @@ desc_clear:     .asciz "clear the screen"
 name_peek:      .asciz "peek"
 usage_peek:     .asciz "peek <address>"
 desc_peek:      .asciz "show 64 bytes of memory (hex address)"
+name_mem:       .asciz "mem"
+desc_mem:       .asciz "show the memory map and free pages"
+name_alloc:     .asciz "alloc"
+desc_alloc:     .asciz "allocate a page of memory"
+name_free:      .asciz "free"
+usage_free:     .asciz "free <address>"
+desc_free:      .asciz "give a page back"
 name_reboot:    .asciz "reboot"
 desc_reboot:    .asciz "restart the computer"
 name_shutdown:  .asciz "shutdown"
@@ -444,6 +590,21 @@ msg_sec:          .asciz " s\r\n"
 msg_clear:        .asciz "\033[2J\033[H"
 msg_colon:        .asciz ": "
 msg_peek_usage:   .asciz "Usage: peek <address>, for example: peek 0x80200000\r\n"
+label_ram:        .asciz "RAM          "
+label_firmware:   .asciz "  firmware   "
+label_kernel:     .asciz "  kernel     "
+label_dtb:        .asciz "  dev. tree  "
+label_pages:      .asciz "Pages        "
+msg_dash:         .asciz " - "
+msg_open_paren:   .asciz "  ("
+msg_mib:          .asciz " MiB)\r\n"
+msg_kib:          .asciz " KiB)\r\n"
+msg_free_of:      .asciz " free of "
+msg_mib_free:     .asciz " MiB free)\r\n"
+msg_allocated:    .asciz "Allocated a page at "
+msg_out_of_memory:.asciz "Out of memory!\r\n"
+msg_freed:        .asciz "Freed the page at "
+msg_free_usage:   .asciz "Usage: free <address>, with an address given by alloc\r\n"
 msg_rebooting:    .asciz "Rebooting...\r\n"
 msg_powering_off: .asciz "Powering off. Bye!\r\n"
 msg_reset_failed: .asciz "The firmware refused.\r\n"

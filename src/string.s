@@ -4,6 +4,7 @@
 
 .section .text
 .global str_equal
+.global str_starts_with
 .global str_len
 .global skip_spaces
 .global parse_hex
@@ -24,6 +25,24 @@ str_equal:
 2:  li      a0, 0
     ret
 3:  li      a0, 1
+    ret
+
+# -----------------------------------------------------------------------------
+# str_starts_with: does a string begin with a given prefix?
+#   a0 = address of the string, a1 = address of the prefix
+#   returns a0 = 1 if it does, 0 otherwise
+# -----------------------------------------------------------------------------
+str_starts_with:
+1:  lbu     t1, 0(a1)
+    beqz    t1, 2f              # Reached the end of the prefix: it matches.
+    lbu     t0, 0(a0)
+    bne     t0, t1, 3f          # A difference: it doesn't.
+    addi    a0, a0, 1
+    addi    a1, a1, 1
+    j       1b
+2:  li      a0, 1
+    ret
+3:  li      a0, 0
     ret
 
 # -----------------------------------------------------------------------------

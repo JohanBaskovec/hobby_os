@@ -22,6 +22,26 @@
 
 .section .text
 .global trap_entry
+.global panic
+
+# -----------------------------------------------------------------------------
+# panic: print a message and stop the system. For situations that mean the
+# kernel has a bug and carrying on would only make things worse.
+#   a0 = the message
+# Never returns.
+# -----------------------------------------------------------------------------
+panic:
+    li      t0, SSTATUS_SIE     # No more interrupts: nothing else should run.
+    csrc    sstatus, t0
+    mv      s0, a0              # (No need to save s0: we never return.)
+    la      a0, msg_panic_title
+    call    uart_puts
+    mv      a0, s0
+    call    uart_puts
+    la      a0, msg_halted
+    call    uart_puts
+1:  wfi
+    j       1b
 
 # -----------------------------------------------------------------------------
 # trap_entry: the address we put in stvec.
@@ -214,6 +234,7 @@ trap_handler:
 .section .rodata
 msg_breakpoint:  .asciz "  -> Trap! Breakpoint (ebreak) at "
 msg_resume:      .asciz "\r\n  -> Moving sepc past it and returning with sret.\r\n"
+msg_panic_title: .asciz "\r\n*** KERNEL PANIC: "
 msg_panic:       .asciz "\r\n*** KERNEL PANIC: unexpected trap ***\r\n  scause = "
 msg_open_paren:  .asciz " ("
 msg_close_paren: .asciz ")"
