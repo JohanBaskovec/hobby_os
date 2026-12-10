@@ -32,6 +32,7 @@ Each step has a lesson in `docs/`:
 | 2 | Traps: exceptions, a timer interrupt, keyboard input | [docs/02-traps.md](docs/02-traps.md) |
 | 3 | A shell: line editing, a command table, exploring memory | [docs/03-shell.md](docs/03-shell.md) |
 | 4 | Memory: reading the device tree, a page allocator | [docs/04-memory.md](docs/04-memory.md) |
+| 5 | Virtual memory: Sv39 page tables, memory protection | [docs/05-paging.md](docs/05-paging.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -83,7 +84,18 @@ sticks and SD cards, so that files can be prepared on your computer.
 - [x] 2. Traps: exceptions and interrupts, the timer, keyboard input
 - [x] 3. A small shell
 - [x] 4. Memory management: a page allocator
-- [ ] 5. Paging: virtual memory
+- [x] 5. Paging: virtual memory
 - [ ] 6. A disk driver (virtio) and a simple file system
-- [ ] 7. User mode and system calls
+- [ ] 7. User mode, programs and system calls
 - [ ] 8. Multitasking: running several programs at once
+- [ ] 9. A text editor inside the OS
+- [ ] 10-13. **hcc**, a C compiler written in assembly, running inside the OS
+  (a subset of C: integers, characters, pointers, arrays, functions, control
+  flow), built in stages: tokens, expressions, statements, code generation
+- [ ] 14. Rewrite parts of the OS in C, compiled inside the OS itself
+- [ ] 15. Rewrite hcc in C: the compiler compiles itself
+
+The end goal: a **self-hosting** OS, able to rebuild itself from its own
+source code with nothing but itself. Each generation is built by the previous
+one: the GNU assembler builds the first OS and the first compiler (written in
+assembly); from then on, the OS and the compiler are rebuilt inside the OS.

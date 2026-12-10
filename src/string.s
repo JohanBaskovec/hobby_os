@@ -76,7 +76,8 @@ skip_spaces:
 # parse_hex: read a hexadecimal number, like "80200000" or "0x80200000".
 # Stops at a space or at the end of the string.
 #   a0 = address of the text
-#   returns a0 = the value, a1 = 0 on success or 1 if the text isn't a number
+#   returns a0 = the value, a1 = 0 on success or 1 if the text isn't a number,
+#           a2 = address where the number ended (to read what follows)
 # -----------------------------------------------------------------------------
 parse_hex:
     mv      t0, a0              # t0 = current character's address
@@ -122,6 +123,7 @@ parse_hex:
 .Lend:
     beqz    t3, .Lerror         # No digits at all: not a number.
     li      a1, 0
+    mv      a2, t0
     ret
 .Lerror:
     li      a1, 1

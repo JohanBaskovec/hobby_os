@@ -10,8 +10,9 @@
 #   1. set up a stack and clear the .bss section
 #   2. install the trap handler (first, so any later mistake gets reported)
 #   3. find the RAM in the device tree and set up the page allocator
-#   4. start the timer and the UART interrupts
-#   5. turn interrupts on and start the shell
+#   4. build the page tables and turn on virtual memory
+#   5. start the timer and the UART interrupts
+#   6. turn interrupts on and start the shell
 # =============================================================================
 
 .include "riscv.inc"
@@ -103,24 +104,39 @@ _start:
     la      a0, msg_pages_free
     call    uart_puts
 
-    # --- 4. Start the timer and device interrupts ------------------------------
+    # --- 4. Virtual memory -------------------------------------------------------
+    la      t0, pages_free      # Remember the free pages, to show how much
+    ld      s2, 0(t0)           # the page tables cost.
+    call    vm_init
+    la      a0, msg_paging
+    call    uart_puts
+    la      t0, pages_free
+    ld      t0, 0(t0)
+    sub     a0, s2, t0          # Pages used by page tables
+    call    print_dec
+    la      a0, msg_tables
+    call    uart_puts
+
+    # --- 5. Start the timer and device interrupts ------------------------------
     call    timer_init          # Timer: one tick per second
     call    uart_init           # UART: interrupt when a key is typed
     call    plic_init           # PLIC: forward UART interrupts to us
 
-    # --- 5. Interrupts on, then hand over to the shell -------------------------
+    # --- 6. Interrupts on, then hand over to the shell -------------------------
     li      t0, SSTATUS_SIE     # The master switch: from the next instruction
     csrs    sstatus, t0         # on, interrupts can arrive at any moment.
     call    shell_run           # Never returns.
 
 # --- Messages ----------------------------------------------------------------
 .section .rodata
-msg_banner:     .asciz "\r\nhobby_os 0.4 - booted on hart "
+msg_banner:     .asciz "\r\nhobby_os 0.5 - booted on hart "
 msg_no_memory:  .asciz "no memory found in the device tree"
 msg_ram:        .asciz "RAM: "
 msg_mib_at:     .asciz " MiB at "
 msg_comma:      .asciz ", "
 msg_pages_free: .asciz " pages of 4 KiB free\r\n"
+msg_paging:     .asciz "Virtual memory on (Sv39), page tables use "
+msg_tables:     .asciz " pages\r\n"
 msg_newline:    .asciz "\r\n"
 
 # --- The memory map, filled in at start-up (used by the shell's "mem") -------

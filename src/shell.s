@@ -319,6 +319,15 @@ cmd_peek:
     call    parse_hex           # a0 = address, a1 = 0 if it was valid
     bnez    a1, .Lpeek_usage
     mv      s0, a0              # s0 = address of the current line
+
+    # Check in the page tables that the first and last bytes are mapped:
+    # reading an unmapped address would be a page fault (a kernel panic).
+    call    vm_translate
+    bltz    a0, .Lpeek_unmapped
+    addi    a0, s0, PEEK_LINES * PEEK_PER_LINE - 1
+    call    vm_translate
+    bltz    a0, .Lpeek_unmapped
+
     li      s1, PEEK_LINES      # s1 = lines left
 
 .Lpeek_line:
@@ -360,6 +369,11 @@ cmd_peek:
     bnez    s1, .Lpeek_line
     j       .Lpeek_done
 
+.Lpeek_unmapped:
+    la      a0, msg_not_mapped
+    call    uart_puts
+    j       .Lpeek_done
+
 .Lpeek_usage:
     la      a0, msg_peek_usage
     call    uart_puts
@@ -370,6 +384,62 @@ cmd_peek:
     ld      s1, 8(sp)
     ld      s2, 0(sp)
     addi    sp, sp, 32
+    ret
+
+# --- poke: write one byte to memory -------------------------------------------
+# It checks that the address is mapped, but NOT that it's writable: writing
+# to read-only memory is how you see the hardware protection at work.
+cmd_poke:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+
+    call    parse_hex           # The address...
+    bnez    a1, .Lpoke_usage
+    mv      s0, a0
+    mv      a0, a2              # ...then, after spaces, the value.
+    call    skip_spaces
+    call    parse_hex
+    bnez    a1, .Lpoke_usage
+    li      t0, 255
+    bgtu    a0, t0, .Lpoke_usage
+    mv      s1, a0
+
+    mv      a0, s0
+    call    vm_translate
+    bltz    a0, .Lpoke_unmapped
+    sb      s1, 0(s0)           # The write itself.
+    la      a0, msg_poked
+    call    uart_puts
+    j       .Lpoke_done
+
+.Lpoke_unmapped:
+    la      a0, msg_not_mapped
+    call    uart_puts
+    j       .Lpoke_done
+.Lpoke_usage:
+    la      a0, msg_poke_usage
+    call    uart_puts
+.Lpoke_done:
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- translate: show how the page tables translate an address -----------------
+cmd_translate:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    parse_hex
+    bnez    a1, 1f
+    call    vm_print_walk
+    j       2f
+1:  la      a0, msg_translate_usage
+    call    uart_puts
+2:  ld      ra, 8(sp)
+    addi    sp, sp, 16
     ret
 
 # --- mem: show the memory map and the page allocator's state -----------------
@@ -544,6 +614,8 @@ commands:
     .dword name_uptime,   name_uptime,    desc_uptime,   cmd_uptime
     .dword name_clear,    name_clear,     desc_clear,    cmd_clear
     .dword name_peek,     usage_peek,     desc_peek,     cmd_peek
+    .dword name_poke,     usage_poke,     desc_poke,     cmd_poke
+    .dword name_translate,usage_translate,desc_translate,cmd_translate
     .dword name_mem,      name_mem,       desc_mem,      cmd_mem
     .dword name_alloc,    name_alloc,     desc_alloc,    cmd_alloc
     .dword name_free,     usage_free,     desc_free,     cmd_free
@@ -563,6 +635,12 @@ desc_clear:     .asciz "clear the screen"
 name_peek:      .asciz "peek"
 usage_peek:     .asciz "peek <address>"
 desc_peek:      .asciz "show 64 bytes of memory (hex address)"
+name_poke:      .asciz "poke"
+usage_poke:     .asciz "poke <addr> <byte>"
+desc_poke:      .asciz "write one byte to memory (hex)"
+name_translate: .asciz "translate"
+usage_translate:.asciz "translate <addr>"
+desc_translate: .asciz "show how an address is translated"
 name_mem:       .asciz "mem"
 desc_mem:       .asciz "show the memory map and free pages"
 name_alloc:     .asciz "alloc"
@@ -605,6 +683,10 @@ msg_allocated:    .asciz "Allocated a page at "
 msg_out_of_memory:.asciz "Out of memory!\r\n"
 msg_freed:        .asciz "Freed the page at "
 msg_free_usage:   .asciz "Usage: free <address>, with an address given by alloc\r\n"
+msg_not_mapped:   .asciz "That address is not mapped in the page table.\r\n"
+msg_poked:        .asciz "Done.\r\n"
+msg_poke_usage:   .asciz "Usage: poke <address> <byte>, for example on a page given by alloc\r\n"
+msg_translate_usage: .asciz "Usage: translate <address>, for example: translate 80200000\r\n"
 msg_rebooting:    .asciz "Rebooting...\r\n"
 msg_powering_off: .asciz "Powering off. Bye!\r\n"
 msg_reset_failed: .asciz "The firmware refused.\r\n"

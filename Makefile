@@ -18,7 +18,7 @@ ASFLAGS := -march=rv64imac_zicsr -mabi=lp64
 
 BUILD  := build
 KERNEL := $(BUILD)/kernel.elf
-SRCS   := kernel trap dtb page timer plic uart console shell string print sbi
+SRCS   := kernel trap dtb page vm timer plic uart console shell string print sbi
 OBJS   := $(SRCS:%=$(BUILD)/%.o)
 INCS   := $(wildcard src/*.inc)
 
@@ -44,11 +44,9 @@ $(BUILD):
 $(BUILD)/%.o: src/%.s $(INCS) | $(BUILD)
 	$(AS) $(ASFLAGS) -I src $< -o $@
 
-# --no-warn-rwx-segments: the linker warns that our memory is readable,
-# writable and executable all at once. That's true and fine for now; we'll
-# separate permissions when we set up paging.
+# The linker joins the object files, placing everything as linker.ld says.
 $(KERNEL): $(OBJS) src/linker.ld
-	$(LD) --no-warn-rwx-segments -T src/linker.ld $(OBJS) -o $@
+	$(LD) -T src/linker.ld $(OBJS) -o $@
 
 run: $(KERNEL)
 	$(QEMU) $(QEMU_FLAGS)
