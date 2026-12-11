@@ -7,3 +7,7 @@
 say:
     call    uart_putc
     call    uart_putc
+.global two_pages
+two_pages:
+    call    page_alloc
+    call    page_alloc

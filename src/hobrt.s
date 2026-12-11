@@ -87,6 +87,7 @@ hp_line:                        # ", line 27 (in Hob code)"
     call    print_dec
     la      a0, msg_end
     call    uart_puts
+    call    display_flush
 1:  wfi
     j       1b
 

@@ -59,7 +59,8 @@
 .equ SATP_SV39,     8 << 60     # satp MODE field: 8 = Sv39
 
 .equ UART_BASE,     0x10000000
-.equ VIRTIO0,       0x10001000  # The disk's registers
+.equ VIRTIO0,       0x10001000  # The virtio devices' registers: the disk,
+.equ VIRTIO_SLOTS,  8           # then (step 31) the GPU, the keyboard
 .equ PLIC_BASE,     0x0c000000
 .equ PLIC_SIZE,     0x400000    # 4 MiB covers all the PLIC registers we use
 
@@ -336,7 +337,7 @@ vm_init:
     mv      a0, s0
     li      a1, VIRTIO0
     li      a2, VIRTIO0
-    li      a3, PAGE_SIZE
+    li      a3, PAGE_SIZE * VIRTIO_SLOTS
     li      a4, PTE_R | PTE_W
     call    vm_map
 

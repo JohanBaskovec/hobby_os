@@ -37,6 +37,14 @@ The OS talks to you through the serial console, which is your terminal.
 Type `help` to see the commands. Quit with `shutdown`, or with
 **Ctrl-A, then X**.
 
+```bash
+make screen
+```
+
+does the same with a screen and a keyboard: QEMU opens a window, and
+hobby_os shows there what it shows in the terminal (see
+[docs/31-screen.md](docs/31-screen.md)).
+
 The first `make run` creates `disk.img`, the OS's disk, with the files from
 the `disk/` folder and the programs from `user/`. Most of those are written
 in Hob, the OS's own language, and `make` compiles them **inside hobby_os**:
@@ -106,6 +114,7 @@ Each step has a lesson in `docs/`:
 | 28 | A boot loader: the kernel loaded from HobbyFS, position-independent code, polling the disk | [docs/28-boot-loader.md](docs/28-boot-loader.md) |
 | 29 | Folders: entries with a type, paths normalized as text, a current folder per process | [docs/29-folders.md](docs/29-folders.md) |
 | 30 | Parts of the kernel in Hob: `hobc -k`, a `.s` file instead of an object file, calling conventions, panics in the kernel | [docs/30-kernel-in-hob.md](docs/30-kernel-in-hob.md) |
+| 31 | A screen: a virtio GPU driver in Hob, a framebuffer, a font, a text console that draws later, escape sequences | [docs/31-screen.md](docs/31-screen.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -250,6 +259,11 @@ assembled.
     per process
   - [x] 30. Parts of the kernel in Hob: `hobc -k`, and the device tree
     reader, `dtb.hob`, checked by Hob's bounds
+- [ ] 31-34. A screen, a keyboard, and a game:
+  - [x] 31. A screen: the virtio GPU, a font, the console on the screen
+  - [ ] 32. A keyboard: the virtio keyboard, typing in the window
+  - [ ] 33. Graphics for programs: the screen and the keys, as system calls
+  - [ ] 34. A game: two paddles and a ball
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

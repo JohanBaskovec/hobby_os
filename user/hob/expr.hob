@@ -1458,7 +1458,9 @@ fn compile_name(e: *Expr) {
         return;
     }
     if kind == SYM_FUNC || kind == SYM_BUILTIN {
-        if g.value == BUILTIN_SIZE_OF {     // size_of(T)
+        if kind == SYM_BUILTIN && g.value == BUILTIN_SIZE_OF {  // size_of(T)
+                                            // (A function's value can be
+                                            // -2 too: OUTSIDE. Step 31.)
             lex_next();
             expect(T_LPAREN, err_call_lparen);
             size: i64 = type_size(parse_type());

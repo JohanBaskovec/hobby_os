@@ -35,6 +35,8 @@ uart_init:
 # -----------------------------------------------------------------------------
 # uart_putc: send one character.
 #   a0 = the character
+# Changes t0 and t1 only. Since step 31, the character goes to the screen
+# too, if there is one (display_putc, which keeps that promise).
 # -----------------------------------------------------------------------------
 uart_putc:
     li      t0, UART_BASE
@@ -42,7 +44,7 @@ uart_putc:
     andi    t1, t1, LSR_TX_IDLE # "the nearest label 1 going backwards".
     beqz    t1, 1b              # Wait until the UART is ready...
     sb      a0, UART_THR(t0)    # ...then send the byte.
-    ret
+    j       display_putc        # (Which returns to our caller.)
 
 # -----------------------------------------------------------------------------
 # uart_puts: send a zero-terminated string.

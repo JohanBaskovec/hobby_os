@@ -5,16 +5,24 @@ types commands into its shell as you would, and returns what they printed.
 The compiler's tests (tests/run.py) and the build of the programs written in
 Hob (tools/hobbuild.py) both use it.
 
+With screen=True, the machine gets a screen and a keyboard (step 31):
+screen_text() reads what the screen shows, as text, and key() presses a
+key on the keyboard, as tests/screen.py does.
+
 It boots build/kernel, the kernel hobby_os assembled (step 26), or the one
 named by the environment variable HOBBY_KERNEL: make builds everything on
 the seed kernel, with HOBBY_KERNEL=seed/kernel. Or, by hand,
     HOBBY_KERNEL=seed/kernel python3 tests/run.py
 """
 
+import json
 import os
 import re
 import select
+import shutil
+import socket
 import subprocess
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,6 +33,23 @@ STD = os.path.join(ROOT, "disk", "std.hob")      # the library, for import "std"
 TIMEOUT = 30            # seconds for one command, at most
 PROMPT = re.compile(rb"hobby(:/[^\r\n>]*)?> ")  # "hobby> ", or "hobby:/src> " in a folder
 
+# The screen and the keyboard, in the slots after the disk's (make screen
+# adds the same).
+SCREEN_DEVICES = ["-device", "virtio-gpu-device,bus=virtio-mmio-bus.1",
+                  "-device", "virtio-keyboard-device,bus=virtio-mmio-bus.2"]
+
+# How src/screen.hob draws characters: cells of 12 x 18 pixels, each pixel
+# of the font a 2 x 2 square, the grid centred on the screen.
+CELL_W, CELL_H = 12, 18
+FOREGROUND, BACKGROUND = (0xd8, 0xd8, 0xd0), (0x10, 0x18, 0x20)
+
+
+def read_font():
+    """src/font.s's characters: {the 8 rows of bits: the character}."""
+    rows = [int(m, 2) for m in re.findall(r"\.byte\s+0b([01]+)",
+                                          open(os.path.join(ROOT, "src", "font.s")).read())]
+    return {tuple(rows[i * 8:i * 8 + 8]): chr(32 + i) for i in range(len(rows) // 8)}
+
 
 class Machine:
     """hobby_os running in QEMU, on its own disk image (qemu_args: more
@@ -33,7 +58,12 @@ class Machine:
     boot_text is what it printed before the first prompt, and prompt the
     last prompt: "hobby> ", or "hobby:/work> " in a folder."""
 
-    def __init__(self, image, qemu_args=(), boot=None):
+    def __init__(self, image, qemu_args=(), boot=None, screen=False):
+        self.qmp_socket = None
+        if screen:                      # QMP: QEMU's control socket, for
+            self.tmp = tempfile.mkdtemp(prefix="hobby_qmp_")    # screenshots
+            path = os.path.join(self.tmp, "qmp")                # and keys
+            qemu_args = [*SCREEN_DEVICES, "-qmp", f"unix:{path},server,nowait", *qemu_args]
         self.p = subprocess.Popen(
             ["qemu-system-riscv64", "-machine", "virt", "-bios", "default",
              "-nographic", "-m", "128M", "-kernel", boot or KERNEL,
@@ -45,6 +75,17 @@ class Machine:
             stderr=subprocess.DEVNULL)
         os.set_blocking(self.p.stdout.fileno(), False)
         self.out = b""
+        if screen:
+            self.qmp_socket = socket.socket(socket.AF_UNIX)
+            for _ in range(100):        # (QEMU makes the socket as it starts.)
+                try:
+                    self.qmp_socket.connect(path)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            self.qmp_file = self.qmp_socket.makefile("rw")
+            self.qmp_file.readline()            # QEMU's greeting
+            self.qmp("qmp_capabilities")
         text = self.wait_prompt(0)
         self.boot_text = None if text is None else text.decode(errors="replace")
 
@@ -79,6 +120,68 @@ class Machine:
         text = text.decode(errors="replace").replace("\r\n", "\n")
         return text.split("\n", 1)[1] if "\n" in text else ""
 
+    def qmp(self, command, **arguments):
+        """Send a QMP command to QEMU; returns its answer."""
+        self.qmp_file.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
+        self.qmp_file.flush()
+        while True:
+            answer = json.loads(self.qmp_file.readline())
+            if "return" in answer or "error" in answer:     # (Not an event.)
+                return answer
+
+    def screenshot(self):
+        """The screen: (width, height, its pixels as RGB bytes)."""
+        path = os.path.join(self.tmp, "screen.ppm")
+        self.qmp("screendump", filename=path)
+        data = open(path, "rb").read()
+        # A PPM file: "P6", width, height, 255, each in text, then the bytes.
+        header = data.split(maxsplit=4)
+        return int(header[1]), int(header[2]), header[4]
+
+    def screen_cells(self):
+        """What the screen shows, read back with the font: a list of rows,
+        each a list of (character, reverse video?)."""
+        font = read_font()
+        # The screen shows the output a moment after the serial port: the
+        # kernel draws it when the output pauses. Wait until it stops
+        # changing.
+        width, height, rgb = self.screenshot()
+        for _ in range(40):
+            time.sleep(0.05)
+            before, (width, height, rgb) = rgb, self.screenshot()
+            if rgb == before:
+                break
+        cols, rows = width // CELL_W, height // CELL_H
+        left, top = (width - cols * CELL_W) // 2, (height - rows * CELL_H) // 2
+
+        def pixel(x, y):
+            i = (y * width + x) * 3
+            return tuple(rgb[i:i + 3])
+
+        grid = []
+        for row in range(rows):
+            line = []
+            for col in range(cols):
+                x, y = left + col * CELL_W, top + row * CELL_H
+                reverse = pixel(x + 10, y) == FOREGROUND    # (The space column.)
+                bits = tuple(sum(16 >> fx for fx in range(5)
+                                 if (pixel(x + fx * 2, y + fy * 2) == FOREGROUND) != reverse)
+                             for fy in range(8))
+                line.append((font.get(bits, "?"), reverse))
+            grid.append(line)
+        return grid
+
+    def screen_text(self):
+        """What the screen shows, as lines of text (without the spaces at
+        their ends)."""
+        return ["".join(c for c, _ in line).rstrip() for line in self.screen_cells()]
+
+    def key(self, name, down=True):
+        """Press (or release, down=False) a key of the keyboard: QEMU's name
+        for it, like "a", "ret", "up", "shift"."""
+        self.qmp("input-send-event", events=[
+            {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}])
+
     def stop(self):
         try:
             self.p.stdin.write(b"\x01x")    # Ctrl-A x: QEMU's "quit".
@@ -87,3 +190,6 @@ class Machine:
         except Exception:
             self.p.kill()
             self.p.wait()
+        if self.qmp_socket:
+            self.qmp_socket.close()
+            shutil.rmtree(self.tmp, ignore_errors=True)

@@ -99,6 +99,8 @@ console_getc:
 console_getc_timeout:
     addi    sp, sp, -32
     sd      ra, 24(sp)
+    call    display_flush       # Step 31: the screen shows the output so
+                                # far, before we wait. (It keeps a0.)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
     li      s1, 0               # s1 = deadline, 0 for none

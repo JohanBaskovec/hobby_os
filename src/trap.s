@@ -42,6 +42,7 @@ panic:
     call    uart_puts
     la      a0, msg_halted
     call    uart_puts
+    call    display_flush       # (On the screen too, if there's one.)
 1:  wfi
     j       1b
 
@@ -258,6 +259,7 @@ trap_handler:
     ld      t0, F_SSTATUS(s3)
     andi    t0, t0, SSTATUS_SPP
     bnez    t0, .Ldone
+    call    display_flush_soon  # (Step 31: what it printed, on the screen.)
     call    yield
     j       .Ldone
 
@@ -312,6 +314,7 @@ trap_handler:
     call    print_hex
     la      a0, msg_halted
     call    uart_puts
+    call    display_flush
 3:  wfi                         # Interrupts are off inside a trap, so this
     j       3b                  # sleeps forever.
 

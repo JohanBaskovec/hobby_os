@@ -110,7 +110,8 @@ sys_write:
     addi    s0, s0, 1
     addi    s2, s2, -1
     j       1b
-2:  mv      t0, s1
+2:  call    display_flush_soon  # Step 31: show it on the screen too.
+    mv      t0, s1
 3:  mv      a0, t0
     ld      ra, 24(sp)
     ld      s0, 16(sp)
@@ -200,6 +201,11 @@ sys_sbrk:
 
 # --- 7: sleep(milliseconds) --------------------------------------------------
 sys_sleep:
+    addi    sp, sp, -16         # Step 31: show the screen's changes before
+    sd      ra, 8(sp)           # a pause (a program often draws, then
+    call    display_flush       # sleeps). display_flush keeps a0.
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
     j       proc_sleep_ms       # Other processes run meanwhile.
 
 # --- 8: getc_timeout(milliseconds) -------------------------------------------

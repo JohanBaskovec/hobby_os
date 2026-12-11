@@ -1,8 +1,13 @@
 // hobc -k
-// A part of the kernel: no main, and calls of one of the kernel's
-// functions. It compiles: nothing is printed but hobc's "wrote" line.
+// A part of the kernel: no main, and calls of the kernel's functions. The
+// test shows kernel_part.s's labels and calls (see tests/run.py).
 fn uart_putc(c: u8);
+fn page_alloc() -> i64;                 // (A result: step 31's fix.)
 fn say(s: []const u8) {
     for i: i64 in 0..s.len { uart_putc(s[i]); }
     uart_putc(10);
+}
+
+fn two_pages() -> i64 {
+    return page_alloc() + page_alloc();
 }

@@ -1,0 +1,355 @@
+// virtio.hob - drivers for virtio devices, in Hob: the screen (a GPU).
+//
+// A part of the kernel, compiled by "hobc -k virtio.hob" (step 30). The disk
+// has its own driver, in assembly (disk.s); this file does what it does in
+// a form any device can use: find the device, the start-up handshake, a
+// queue of requests. Then the GPU's commands. (docs/31-screen.md)
+//
+// QEMU's virt board has 8 virtio slots, at 0x10001000, 0x10002000... Each
+// holds a device, or nothing (device ID 0). The Makefile puts the disk in
+// the first one; "make screen" adds a GPU and a keyboard, and we find them
+// by looking at every slot's device ID.
+//
+// The kernel's assembly (display.s) keeps the drivers' state in its .bss,
+// and hands it to us as a pointer: a part of the kernel has no global
+// variables.
+
+const VIRTIO_FIRST: i64 = 0x10001000;   // The first slot's registers
+const VIRTIO_SLOT_SIZE: i64 = 0x1000;
+const VIRTIO_SLOTS: i64 = 8;
+const VIRTIO_MAGIC_VALUE: i64 = 0x74726976;     // "virt"
+
+// The registers (offsets), as in disk.s.
+const VIO_MAGIC: i64 = 0x000;
+const VIO_VERSION: i64 = 0x004;
+const VIO_DEVICE_ID: i64 = 0x008;
+const VIO_DRV_FEATURES: i64 = 0x020;
+const VIO_DRV_FEAT_SEL: i64 = 0x024;
+const VIO_QUEUE_SEL: i64 = 0x030;
+const VIO_QUEUE_NUM_MAX: i64 = 0x034;
+const VIO_QUEUE_NUM: i64 = 0x038;
+const VIO_QUEUE_READY: i64 = 0x044;
+const VIO_QUEUE_NOTIFY: i64 = 0x050;
+const VIO_INT_STATUS: i64 = 0x060;
+const VIO_INT_ACK: i64 = 0x064;
+const VIO_STATUS: i64 = 0x070;
+const VIO_QUEUE_DESC: i64 = 0x080;
+const VIO_QUEUE_DRIVER: i64 = 0x090;
+const VIO_QUEUE_DEVICE: i64 = 0x0a0;
+const VIO_CONFIG: i64 = 0x100;
+
+const STATUS_ACKNOWLEDGE: i64 = 1;
+const STATUS_DRIVER: i64 = 2;
+const STATUS_DRIVER_OK: i64 = 4;
+const STATUS_FEATURES_OK: i64 = 8;
+const STATUS_FAILED: i64 = 128;
+
+const DESC_F_NEXT: u16 = 1;             // The chain goes on, in next
+const DESC_F_WRITE: u16 = 2;            // The DEVICE writes this buffer
+
+// --- A queue -------------------------------------------------------------------
+//
+// The same three parts as the disk's (see disk.s), as Hob structures: the
+// descriptors, the available ring (driver -> device: "here's a request")
+// and the used ring (device -> driver: "done"). Hob lays out a structure's
+// fields in order, each aligned to its size, as C does: so this is exactly
+// the layout the device expects. All of it fits in one page.
+
+const QUEUE_SIZE: i64 = 16;
+
+struct Desc {
+    addr: u64,                          // the buffer's physical address
+    len: u32,                           // its length
+    flags: u16,                         // DESC_F_NEXT, DESC_F_WRITE
+    next: u16,                          // the next descriptor in the chain
+}
+
+struct UsedElem {
+    id: u32,                            // the first descriptor of the chain
+    len: u32,                           // how many bytes the device wrote
+}
+
+struct Queue {
+    desc: [QUEUE_SIZE]Desc,             // offset 0
+    avail_flags: u16,                   // 256
+    avail_idx: u16,                     // how many requests we've offered
+    avail_ring: [QUEUE_SIZE]u16,
+    used_flags: u16,                    // 292
+    used_idx: u16,                      // how many the device has finished
+    used_ring: [QUEUE_SIZE]UsedElem,    // 296
+}
+
+// A device: where its registers are, and its queue 0.
+struct Device {
+    base: i64,                          // its registers
+    irq: i64,                           // its interrupt: slot + 1
+    queue: *Queue,
+    seen: u16,                          // how many used entries we've taken
+}
+
+// The kernel's functions, in assembly.
+fn page_alloc() -> i64;                 // a zeroed page, or 0 (page.s)
+fn memory_barrier();                    // fence rw, rw (display.s)
+
+fn vio_read(base: i64, offset: i64) -> i64 {
+    return *((base + offset) as *u32) as i64;
+}
+
+fn vio_write(base: i64, offset: i64, value: i64) {
+    *((base + offset) as *u32) = value as u32;
+}
+
+// virtio_find: the registers of the first device with this ID, or 0.
+fn virtio_find(device_id: i64) -> i64 {
+    for slot: i64 in 0..VIRTIO_SLOTS {
+        base: i64 = VIRTIO_FIRST + slot * VIRTIO_SLOT_SIZE;
+        if vio_read(base, VIO_MAGIC) == VIRTIO_MAGIC_VALUE && vio_read(base, VIO_VERSION) == 2
+            && vio_read(base, VIO_DEVICE_ID) == device_id {
+            return base;
+        }
+    }
+    return 0;
+}
+
+// virtio_start: the start-up handshake, as in disk.s, then queue 0.
+// -> false if the device refused, or if there's no memory for the queue.
+fn virtio_start(d: *Device, base: i64) -> bool {
+    d.base = base;
+    d.irq = (base - VIRTIO_FIRST) / VIRTIO_SLOT_SIZE + 1;
+    vio_write(base, VIO_STATUS, 0);                     // 1. Reset.
+    status: i64 = STATUS_ACKNOWLEDGE;                   // 2. "I see you."
+    vio_write(base, VIO_STATUS, status);
+    status |= STATUS_DRIVER;                            // 3. "I can drive you."
+    vio_write(base, VIO_STATUS, status);
+    vio_write(base, VIO_DRV_FEAT_SEL, 0);               // 4. No features but
+    vio_write(base, VIO_DRV_FEATURES, 0);               // VERSION_1 (bit 32).
+    vio_write(base, VIO_DRV_FEAT_SEL, 1);
+    vio_write(base, VIO_DRV_FEATURES, 1);
+    status |= STATUS_FEATURES_OK;                       // 5. "My features."
+    vio_write(base, VIO_STATUS, status);
+    if vio_read(base, VIO_STATUS) & STATUS_FEATURES_OK == 0 {   // 6. Agreed?
+        vio_write(base, VIO_STATUS, STATUS_FAILED);
+        return false;
+    }
+
+    vio_write(base, VIO_QUEUE_SEL, 0);                  // 7. Queue 0.
+    if vio_read(base, VIO_QUEUE_NUM_MAX) < QUEUE_SIZE {
+        vio_write(base, VIO_STATUS, STATUS_FAILED);
+        return false;
+    }
+    vio_write(base, VIO_QUEUE_NUM, QUEUE_SIZE);
+    page: i64 = page_alloc();
+    if page == 0 {
+        vio_write(base, VIO_STATUS, STATUS_FAILED);
+        return false;
+    }
+    q: *Queue = page as *Queue;
+    d.queue = q;
+    d.seen = 0;
+    vio_write_address(base, VIO_QUEUE_DESC, &q.desc[0] as i64);
+    vio_write_address(base, VIO_QUEUE_DRIVER, &q.avail_flags as i64);
+    vio_write_address(base, VIO_QUEUE_DEVICE, &q.used_flags as i64);
+    vio_write(base, VIO_QUEUE_READY, 1);
+
+    status |= STATUS_DRIVER_OK;                         // 8. "Ready."
+    vio_write(base, VIO_STATUS, status);
+    return true;
+}
+
+// A 64-bit address, written as two 32-bit halves.
+fn vio_write_address(base: i64, offset: i64, address: i64) {
+    vio_write(base, offset, address & 0xffffffff);
+    vio_write(base, offset + 4, address >> 32);
+}
+
+// virtio_submit: offer the chain of descriptors that starts at `first`,
+// and tell the device. The barriers keep the CPU from reordering the
+// writes: the descriptors, then the ring, then idx, then the notify.
+fn virtio_submit(d: *Device, first: i64) {
+    q: *Queue = d.queue;
+    q.avail_ring[(q.avail_idx as i64) % QUEUE_SIZE] = first as u16;
+    memory_barrier();
+    q.avail_idx += 1;                                   // (A u16: it wraps.)
+    memory_barrier();
+    vio_write(d.base, VIO_QUEUE_NOTIFY, 0);
+}
+
+// virtio_take: the next chain the device has finished with: its first
+// descriptor, and how many bytes the device wrote. -1 if there's none yet.
+fn virtio_take(d: *Device) -> (i64, i64) {
+    q: *Queue = d.queue;
+    memory_barrier();
+    if q.used_idx == d.seen {
+        return -1, 0;
+    }
+    e: *UsedElem = &q.used_ring[(d.seen as i64) % QUEUE_SIZE];
+    d.seen += 1;
+    return e.id as i64, e.len as i64;
+}
+
+// virtio_wait: wait for the device to finish a chain. We spin: the GPU
+// answers in microseconds, and its interrupt isn't worth the trouble. -1 if
+// it never answers.
+fn virtio_wait(d: *Device) -> i64 {
+    for tries: i64 in 0..100_000_000 {
+        id: i64, _: i64 = virtio_take(d);
+        if id >= 0 {
+            return id;
+        }
+    }
+    return -1;
+}
+
+// Little-endian numbers in a buffer: what the devices speak.
+fn vio_put32(b: []u8, at: i64, value: i64) {
+    for i: i64 in 0..4 {
+        b[at + i] = (value >> (i * 8)) as u8;
+    }
+}
+
+fn vio_put64(b: []u8, at: i64, value: i64) {
+    vio_put32(b, at, value & 0xffffffff);
+    vio_put32(b, at + 4, value >> 32);
+}
+
+fn vio_get32(b: []const u8, at: i64) -> i64 {
+    return b[at] as i64 | (b[at + 1] as i64) << 8 | (b[at + 2] as i64) << 16
+        | (b[at + 3] as i64) << 24;
+}
+
+// --- The GPU ---------------------------------------------------------------------
+//
+// virtio's GPU, in its simplest form ("2D"): we draw into memory of our
+// own, the framebuffer, and send the GPU commands. Each is a structure that
+// starts with a 24-byte header (its type, then zeros), and gets an answer:
+// a header too, whose type says if it worked.
+//
+//   RESOURCE_CREATE_2D       "make image 1: 1024 x 768 pixels, B G R X"
+//   RESOURCE_ATTACH_BACKING  "its pixels are in our memory, at ..."
+//   SET_SCANOUT              "show image 1 on the screen"
+//   TRANSFER_TO_HOST_2D      "copy this rectangle of our memory into it"
+//   RESOURCE_FLUSH           "and show that rectangle again"
+//
+// The image the GPU shows is its own copy, so after drawing, the last two
+// commands make the changes visible (gpu_update). The pixels are 32 bits:
+// in memory, blue, green, red, then an unused byte. As a u32 (little-
+// endian), that's 0x00RRGGBB, the way colours are written on the web.
+
+const VIRTIO_ID_GPU: i64 = 16;
+
+const GPU_CMD_RESOURCE_CREATE_2D: i64 = 0x0101;
+const GPU_CMD_SET_SCANOUT: i64 = 0x0103;
+const GPU_CMD_RESOURCE_FLUSH: i64 = 0x0104;
+const GPU_CMD_TRANSFER_TO_HOST_2D: i64 = 0x0105;
+const GPU_CMD_RESOURCE_ATTACH_BACKING: i64 = 0x0106;
+const GPU_RESP_OK_NODATA: i64 = 0x1100;
+
+const GPU_FORMAT_B8G8R8X8: i64 = 2;
+const GPU_RESOURCE: i64 = 1;            // Our image's number (0 = none)
+const GPU_HEADER_SIZE: i64 = 24;
+
+struct Gpu {
+    dev: Device,
+    pixels: i64,                        // the framebuffer's address
+    width: i64,
+    height: i64,
+    request: [64]u8,                    // a command, as the device reads it
+    response: [24]u8,                   // the answer's header
+}
+
+// gpu_init: find the GPU, and show our framebuffer on its screen (all of
+// it black, as the kernel's .bss starts). -> false if there's no GPU, or if
+// it refuses.
+fn gpu_init(g: *Gpu, pixels: i64, width: i64, height: i64) -> bool {
+    base: i64 = virtio_find(VIRTIO_ID_GPU);
+    if base == 0 || !virtio_start(&g.dev, base) {
+        return false;
+    }
+    g.pixels = pixels;
+    g.width = width;
+    g.height = height;
+    r: []u8 = g.request[..];
+
+    gpu_header(g, GPU_CMD_RESOURCE_CREATE_2D);
+    vio_put32(r, 24, GPU_RESOURCE);
+    vio_put32(r, 28, GPU_FORMAT_B8G8R8X8);
+    vio_put32(r, 32, width);
+    vio_put32(r, 36, height);
+    if !gpu_command(g, 40) {
+        return false;
+    }
+
+    gpu_header(g, GPU_CMD_RESOURCE_ATTACH_BACKING);
+    vio_put32(r, 24, GPU_RESOURCE);
+    vio_put32(r, 28, 1);                // One piece of memory:
+    vio_put64(r, 32, pixels);           // its address,
+    vio_put32(r, 40, width * height * 4);   // its length.
+    if !gpu_command(g, 48) {
+        return false;
+    }
+
+    gpu_header(g, GPU_CMD_SET_SCANOUT);
+    gpu_rect(g, 0, 0, width, height);
+    vio_put32(r, 40, 0);                // Screen 0,
+    vio_put32(r, 44, GPU_RESOURCE);     // shows our image.
+    if !gpu_command(g, 48) {
+        return false;
+    }
+    return gpu_update(g, 0, 0, width, height);
+}
+
+// gpu_update: make a rectangle of the framebuffer visible. -> false if the
+// GPU refused (or the rectangle isn't on the screen).
+fn gpu_update(g: *Gpu, x: i64, y: i64, w: i64, h: i64) -> bool {
+    if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > g.width || y + h > g.height {
+        return false;
+    }
+    r: []u8 = g.request[..];
+    gpu_header(g, GPU_CMD_TRANSFER_TO_HOST_2D);
+    gpu_rect(g, x, y, w, h);
+    vio_put64(r, 40, (y * g.width + x) * 4);    // Where the rectangle starts
+    vio_put32(r, 48, GPU_RESOURCE);             // in our memory.
+    if !gpu_command(g, 56) {
+        return false;
+    }
+    gpu_header(g, GPU_CMD_RESOURCE_FLUSH);
+    gpu_rect(g, x, y, w, h);
+    vio_put32(r, 40, GPU_RESOURCE);
+    return gpu_command(g, 48);
+}
+
+// gpu_header: start a command: its type, and zeros.
+fn gpu_header(g: *Gpu, type: i64) {
+    for i: i64 in 0..g.request.len {
+        g.request[i] = 0;
+    }
+    vio_put32(g.request[..], 0, type);
+}
+
+// gpu_rect: the rectangle that follows the header in most commands.
+fn gpu_rect(g: *Gpu, x: i64, y: i64, w: i64, h: i64) {
+    vio_put32(g.request[..], 24, x);
+    vio_put32(g.request[..], 28, y);
+    vio_put32(g.request[..], 32, w);
+    vio_put32(g.request[..], 36, h);
+}
+
+// gpu_command: send the command in g.request (its first `length` bytes),
+// wait for the answer. Two descriptors: the command, which the device
+// reads, and the answer, which it writes. -> true if the GPU said OK.
+fn gpu_command(g: *Gpu, length: i64) -> bool {
+    q: *Queue = g.dev.queue;
+    q.desc[0].addr = &g.request[0] as u64;
+    q.desc[0].len = length as u32;
+    q.desc[0].flags = DESC_F_NEXT;
+    q.desc[0].next = 1;
+    q.desc[1].addr = &g.response[0] as u64;
+    q.desc[1].len = GPU_HEADER_SIZE as u32;
+    q.desc[1].flags = DESC_F_WRITE;
+    q.desc[1].next = 0;
+    virtio_submit(&g.dev, 0);
+    if virtio_wait(&g.dev) < 0 {
+        return false;
+    }
+    return vio_get32(g.response[..], 0) == GPU_RESP_OK_NODATA;
+}

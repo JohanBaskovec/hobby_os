@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader and the file system
+# Tests for the Hob compiler, the assembler, the boot loader, the file system and the screen
 
 ```bash
 make test
@@ -8,8 +8,8 @@ make test
 each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds. Then
 it tests the assembler, asm (see [below](#the-assembler)), the boot
-loader (see [further](#the-boot-loader)), and the file system's folders (see
-[the end](#folders)).
+loader (see [further](#the-boot-loader)), the file system's folders (see
+[folders](#folders)), and the screen (see [the end](#the-screen)).
 
 ```
 Running 294 tests...
@@ -25,6 +25,10 @@ python3 tests/fs.py
 ok   mkdir work
 ...
 All the file system tests passed
+python3 tests/screen.py
+ok   the boot messages, printed before the screen was set up
+...
+All the screen tests passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -222,4 +226,20 @@ on folders, both ways.
 
 ```bash
 python3 tests/fs.py
+```
+
+## The screen
+
+[`screen.py`](screen.py) tests the screen of step 31
+([docs/31-screen.md](../docs/31-screen.md)). It boots hobby_os with a GPU
+and reads the screen back as text: `tools/machine.py` takes a screenshot
+through QEMU's control socket (QMP), and compares each character's cell
+with the characters of `src/font.s`. It checks that the screen shows what
+the serial port shows (the boot messages, printed before the screen was set
+up, then the shell), every character of the font, scrolling, `clear`, the
+escape sequences a program sends (moving the cursor, clearing a line,
+reverse video), and a kernel without a GPU.
+
+```bash
+python3 tests/screen.py
 ```

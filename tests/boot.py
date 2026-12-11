@@ -113,12 +113,14 @@ def main():
         files = [os.path.join(src, w) for w in words if w.endswith(".s") or w.endswith(".ld")]
         files = [f for f in files if os.path.exists(f)]  # (not dtb.s: hobc -k writes it)
         files += [os.path.join(src, f) for f in os.listdir(src) if f.endswith(".inc")]
-        files += [os.path.join(src, "dtb.hob"), HOBC, STD]
+        parts = sorted(f for f in os.listdir(src) if f.endswith(".hob"))   # dtb.hob...
+        files += [os.path.join(src, f) for f in parts] + [HOBC, STD]
         mkfs(image, [KERNEL, ASM, os.path.join(src, "kernel.args")] + files)
         m = Machine(image, boot=BOOT)
-        out = m.command("hobc -k dtb.hob") or ""
-        check("hobc -k dtb.hob", re.search(r"^hobc: wrote dtb\.s \(\d+ bytes\)$", out, re.M),
-              out)
+        out = "".join(m.command("hobc -k " + f) or "" for f in parts)
+        check("hobc -k dtb.hob (and the other parts in Hob)",
+              all(re.search(rf"^hobc: wrote {f[:-4]}\.s \(\d+ bytes\)$", out, re.M)
+                  for f in parts), out)
         out = m.command("asm @kernel.args") or ""
         check("asm @kernel.args", re.search(r"^asm: wrote kernel \(\d+ bytes\)$", out, re.M),
               out)
@@ -139,7 +141,8 @@ def main():
         open(dtb_hob, "w").write(s)
         mkfs(image, [KERNEL, ASM, os.path.join(src, "kernel.args")] + files)
         m = Machine(image, boot=BOOT)
-        out = (m.command("hobc -k dtb.hob") or "") + (m.command("asm @kernel.args") or "")
+        out = "".join(m.command("hobc -k " + f) or "" for f in parts)
+        out += m.command("asm @kernel.args") or ""
         m.stop()
         out += boot_until(image, "System halted")
         check("a panic in Hob code, in the kernel",

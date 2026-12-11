@@ -1,0 +1,393 @@
+// screen.hob - a text console on the screen. (docs/31-screen.md)
+//
+// Everything the kernel sends to the serial port, it also sends here
+// (uart_putc -> display_putc -> screen_putc), so the screen shows what the
+// terminal shows: the boot messages, the shell, the programs. A part of the
+// kernel in Hob, compiled by "hobc -k screen.hob".
+//
+// The screen is a grid of characters: 85 columns and 42 rows on a 1024 x
+// 768 screen. Each character is drawn from the font of font.s: 5 x 8
+// pixels, each one a 2 x 2 square, in a 12 x 18 cell.
+//
+// Drawing is slow (216 pixels a character, and a scroll moves 3 MiB), and
+// telling the GPU about it is slower still. So screen_putc doesn't draw: it
+// writes the character in the grid, s.text, and notes which rows changed.
+// screen_flush draws those rows, all at once, and sends them to the GPU.
+// The kernel calls it when there's a pause in the output: when the shell
+// waits for a key, when a program sleeps (display.s). A command that
+// prints 100 lines costs one flush, not 100.
+//
+// It understands the escape sequences the shell and the editor send to the
+// terminal: ESC [ 2 J (clear the screen), ESC [ row ; col H (move the
+// cursor), ESC [ K (clear to the end of the line), ESC [ 7 m (reverse
+// video: the editor's status line), and a few more (scr_escape).
+
+const CELL_W: i64 = 12;                 // A character's cell, in pixels
+const CELL_H: i64 = 18;
+const FONT_W: i64 = 5;                  // A character in font.s
+const FONT_H: i64 = 8;
+const FONT_FIRST: i64 = 32;             // ' ', the first character in font.s
+const FONT_COUNT: i64 = 95;             // up to '~'
+const GRID_SIZE: i64 = 4096;            // characters at most
+
+const FOREGROUND: u32 = 0xd8d8d0;       // Light grey, a little warm,
+const BACKGROUND: u32 = 0x101820;       // on a very dark blue.
+const MAX_PARAMS: i64 = 4;              // numbers in an escape sequence
+
+struct Screen {
+    pixels: i64,                        // the framebuffer: width x height
+    width: i64,                         // pixels of 32 bits (0x00RRGGBB)
+    height: i64,
+    font: i64,                          // font.s's characters
+    cols: i64,                          // the grid's size
+    rows: i64,
+    left: i64,                          // where it starts on the screen (the
+    top: i64,                           // margins: what's left, halved)
+    x: i64,                             // the cursor: where the next
+    y: i64,                             // character goes (x can be cols:
+                                        // the next one starts a new line)
+    reverse: bool,                      // ESC [ 7 m: draw in reverse
+    cursor_visible: bool,               // ESC [ ? 25 l hides it
+    cursor_x: i64,                      // where the cursor was drawn (-1:
+    cursor_y: i64,                      // nowhere)
+    graphics: bool,                     // a program draws on the screen
+                                        // (step 33): leave it alone
+    first: i64,                         // the rows to draw, first to last
+    last: i64,                          // (none if first > last)
+    scrolled: i64,                      // lines scrolled since the flush
+    escape: i64,                        // 0, 1 after ESC, 2 after ESC [
+    params: [MAX_PARAMS]i64,            // the escape sequence's numbers
+    nparams: i64,
+    private: bool,                      // ESC [ ? ...
+    text: [GRID_SIZE]u8,                // the characters, row after row
+    attr: [GRID_SIZE]u8,                // 1: in reverse video
+}
+
+fn display_update(x: i64, y: i64, w: i64, h: i64);  // to the GPU (display.s)
+
+// screen_init: a blank screen of `width` x `height` pixels, at `pixels`.
+// `room` is the size of the memory at s: -> false if a Screen doesn't fit.
+fn screen_init(s: *Screen, room: i64, pixels: i64, width: i64, height: i64,
+               font: i64) -> bool {
+    if size_of(Screen) > room {
+        return false;
+    }
+    s.pixels = pixels;
+    s.width = width;
+    s.height = height;
+    s.font = font;
+    s.cols = width / CELL_W;
+    s.rows = height / CELL_H;
+    if s.cols * s.rows > GRID_SIZE {
+        s.rows = GRID_SIZE / s.cols;
+    }
+    s.left = (width - s.cols * CELL_W) / 2;
+    s.top = (height - s.rows * CELL_H) / 2;
+    s.cursor_visible = true;
+    s.cursor_x = -1;
+    s.cursor_y = -1;
+    scr_clear(s, 0, s.cols * s.rows);
+    scr_fill(s, 0, 0, width, height, BACKGROUND);
+    display_update(0, 0, width, height);
+    return true;
+}
+
+// screen_putc: one more character, as the terminal would take it.
+fn screen_putc(s: *Screen, c: u8) {
+    if s.escape == 1 {                  // After ESC: only ESC [ is known.
+        s.escape = 0;
+        if c == '[' {
+            s.escape = 2;
+            s.nparams = 0;
+            s.private = false;
+            for i: i64 in 0..MAX_PARAMS {
+                s.params[i] = 0;
+            }
+        }
+        return;
+    }
+    if s.escape == 2 {                  // ESC [ numbers ; numbers letter
+        if c >= '0' && c <= '9' {
+            if s.nparams == 0 {
+                s.nparams = 1;
+            }
+            p: i64 = s.nparams - 1;
+            if s.params[p] < 10000 {
+                s.params[p] = s.params[p] * 10 + (c - '0') as i64;
+            }
+        } else if c == ';' {
+            if s.nparams == 0 {
+                s.nparams = 1;
+            }
+            if s.nparams < MAX_PARAMS {
+                s.nparams += 1;
+            }
+        } else if c == '?' {
+            s.private = true;
+        } else {                        // The letter: what to do.
+            s.escape = 0;
+            scr_escape(s, c);
+        }
+        return;
+    }
+    if c == 27 {                        // ESC
+        s.escape = 1;
+    } else if c == '\r' {
+        s.x = 0;
+    } else if c == '\n' {
+        scr_newline(s);
+    } else if c == 8 {                  // Backspace: back one column.
+        if s.x > 0 {
+            s.x -= 1;
+        }
+    } else if c == '\t' {
+        s.x = (s.x / 8 + 1) * 8;
+        if s.x > s.cols {
+            s.x = s.cols;
+        }
+    } else if c >= ' ' && c <= '~' {
+        if s.x >= s.cols {              // The line is full: a new one.
+            scr_newline(s);
+        }
+        i: i64 = s.y * s.cols + s.x;
+        s.text[i] = c;
+        s.attr[i] = s.reverse as u8;
+        scr_dirty(s, s.y);
+        s.x += 1;
+    }
+}
+
+// scr_escape: ESC [ params letter, the letter being c.
+fn scr_escape(s: *Screen, c: u8) {
+    p0: i64 = s.params[0];
+    n: i64 = p0;                        // A count: 1 if not given.
+    if n == 0 {
+        n = 1;
+    }
+    here: i64 = s.y * s.cols + scr_min(s.x, s.cols - 1);
+    if c == 'H' || c == 'f' {           // ESC [ row ; col H (from 1)
+        s.y = scr_clamp(p0 - 1, 0, s.rows - 1);
+        s.x = scr_clamp(s.params[1] - 1, 0, s.cols - 1);
+    } else if c == 'A' {                // Cursor up, down, right, left.
+        s.y = scr_clamp(s.y - n, 0, s.rows - 1);
+    } else if c == 'B' {
+        s.y = scr_clamp(s.y + n, 0, s.rows - 1);
+    } else if c == 'C' {
+        s.x = scr_clamp(s.x + n, 0, s.cols - 1);
+    } else if c == 'D' {
+        s.x = scr_clamp(s.x - n, 0, s.cols - 1);
+    } else if c == 'J' {                // Clear: 0 to the end, 1 to the
+        if p0 == 0 {                    // cursor, 2 everything.
+            scr_clear(s, here, s.cols * s.rows);
+        } else if p0 == 1 {
+            scr_clear(s, 0, here + 1);
+        } else {
+            scr_clear(s, 0, s.cols * s.rows);
+        }
+    } else if c == 'K' {                // The same, in the cursor's line.
+        start: i64 = s.y * s.cols;
+        if p0 == 0 {
+            scr_clear(s, here, start + s.cols);
+        } else if p0 == 1 {
+            scr_clear(s, start, here + 1);
+        } else {
+            scr_clear(s, start, start + s.cols);
+        }
+    } else if c == 'm' {                // Attributes: 7 = reverse, 0 = none.
+        if s.nparams == 0 {
+            s.reverse = false;
+        }
+        for i: i64 in 0..s.nparams {
+            if s.params[i] == 0 || s.params[i] == 27 {
+                s.reverse = false;
+            } else if s.params[i] == 7 {
+                s.reverse = true;
+            }
+        }
+    } else if (c == 'l' || c == 'h') && s.private && p0 == 25 {
+        s.cursor_visible = c == 'h';    // ESC [ ? 25 l / h: hide / show
+    }                                   // the cursor. Others: ignored.
+}
+
+fn scr_min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn scr_clamp(n: i64, low: i64, high: i64) -> i64 {
+    if n < low {
+        return low;
+    }
+    if n > high {
+        return high;
+    }
+    return n;
+}
+
+// scr_dirty: the row has changed: draw it at the next flush.
+fn scr_dirty(s: *Screen, row: i64) {
+    if row < s.first {
+        s.first = row;
+    }
+    if row > s.last {
+        s.last = row;
+    }
+}
+
+// scr_clear: blanks in the grid, from text[from] to text[to - 1].
+fn scr_clear(s: *Screen, from: i64, to: i64) {
+    for i: i64 in from..to {
+        s.text[i] = ' ';
+        s.attr[i] = 0;
+    }
+    if from < to {
+        for row: i64 in from / s.cols..(to - 1) / s.cols + 1 {
+            scr_dirty(s, row);
+        }
+    }
+}
+
+// scr_newline: to the start of the next line; at the bottom, scroll.
+fn scr_newline(s: *Screen) {
+    s.x = 0;
+    if s.y + 1 < s.rows {
+        s.y += 1;
+        return;
+    }
+    // Scroll: every line moves up one, in the grid. The pixels move at the
+    // next flush, once for all the lines scrolled meanwhile.
+    n: i64 = (s.rows - 1) * s.cols;
+    for i: i64 in 0..n {
+        s.text[i] = s.text[i + s.cols];
+        s.attr[i] = s.attr[i + s.cols];
+    }
+    s.scrolled += 1;
+    if s.first <= s.last {              // The rows to draw moved up too.
+        if s.first > 0 {
+            s.first -= 1;
+        }
+        s.last -= 1;
+    }
+    scr_clear(s, n, n + s.cols);        // (Marks the last row.)
+}
+
+// screen_flush: draw what changed since the last flush, and show it.
+fn screen_flush(s: *Screen) {
+    if s.graphics {                     // A program has the screen.
+        return;
+    }
+    fb: []u32 = (s.pixels as *u32)[0..s.width * s.height];
+    moved: bool = false;
+    if s.scrolled > 0 {                 // Lines scrolled: move the pixels up.
+        if s.scrolled >= s.rows {
+            s.first = 0;
+            s.last = s.rows - 1;
+        } else {
+            scr_move_up(s, s.scrolled * CELL_H);
+        }
+        s.cursor_y -= s.scrolled;       // (The cursor drawn moved up too.)
+        s.scrolled = 0;
+        moved = true;
+    }
+    if s.cursor_y >= 0 {                // Erase the cursor where it was...
+        scr_dirty(s, s.cursor_y);
+    }
+    s.cursor_y = -1;
+    if s.cursor_visible {               // ...and draw it where it is.
+        scr_dirty(s, s.y);
+    }
+    if s.first > s.last && !moved {
+        return;
+    }
+    for row: i64 in s.first..s.last + 1 {
+        for col: i64 in 0..s.cols {
+            scr_draw(s, fb, col, row);
+        }
+    }
+    if s.cursor_visible {               // The cursor: a line under the cell.
+        s.cursor_x = scr_min(s.x, s.cols - 1);
+        s.cursor_y = s.y;
+        scr_fill(s, s.left + s.cursor_x * CELL_W, s.top + s.cursor_y * CELL_H + CELL_H - 2,
+                 CELL_W, 2, FOREGROUND);
+    }
+    if moved {
+        display_update(0, s.top, s.width, s.rows * CELL_H);
+    } else {
+        display_update(0, s.top + s.first * CELL_H, s.width, (s.last - s.first + 1) * CELL_H);
+    }
+    s.first = s.rows;
+    s.last = -1;
+}
+
+// scr_draw: draw the character at (col, row) of the grid, from the font.
+// Each pixel of the font becomes a 2 x 2 square; the cell's last column
+// and last row are the space between characters.
+fn scr_draw(s: *Screen, fb: []u32, col: i64, row: i64) {
+    i: i64 = row * s.cols + col;
+    c: i64 = s.text[i] as i64;
+    if c < FONT_FIRST || c >= FONT_FIRST + FONT_COUNT {
+        c = '?' as i64;
+    }
+    fg: u32 = FOREGROUND;
+    bg: u32 = BACKGROUND;
+    if s.attr[i] != 0 {
+        fg = BACKGROUND;
+        bg = FOREGROUND;
+    }
+    font: []const u8 = (s.font as *u8)[0..FONT_COUNT * FONT_H];
+    glyph: i64 = (c - FONT_FIRST) * FONT_H;
+    for fy: i64 in 0..FONT_H + 1 {
+        bits: i64 = 0;
+        if fy < FONT_H {
+            bits = font[glyph + fy] as i64;
+        }
+        at: i64 = (s.top + row * CELL_H + fy * 2) * s.width + s.left + col * CELL_W;
+        for fx: i64 in 0..FONT_W + 1 {
+            color: u32 = bg;
+            if fx < FONT_W && bits & (16 >> fx) != 0 {  // Bit 4: the left.
+                color = fg;
+            }
+            fb[at] = color;             // The 2 x 2 square.
+            fb[at + 1] = color;
+            fb[at + s.width] = color;
+            fb[at + s.width + 1] = color;
+            at += 2;
+        }
+    }
+}
+
+// scr_move_up: move the grid's pixels up by `by` pixel rows. Two pixels at
+// a time, as u64s: it's the slowest thing the console does.
+fn scr_move_up(s: *Screen, by: i64) {
+    words: []u64 = (s.pixels as *u64)[0..s.width * s.height / 2];
+    distance: i64 = by * s.width / 2;
+    start: i64 = s.top * s.width / 2;   // (The width is even: 2 pixels
+    for i: i64 in start..start + (s.rows * CELL_H - by) * s.width / 2 {    // a u64.)
+        words[i] = words[i + distance];
+    }
+}
+
+// scr_fill: a rectangle of one colour.
+fn scr_fill(s: *Screen, x: i64, y: i64, w: i64, h: i64, color: u32) {
+    fb: []u32 = (s.pixels as *u32)[0..s.width * s.height];
+    for row: i64 in y..y + h {
+        for i: i64 in row * s.width + x..row * s.width + x + w {
+            fb[i] = color;
+        }
+    }
+}
+
+// screen_graphics: a program takes the screen (on), or gives it back. Then
+// everything is drawn again: the program drew over it.
+fn screen_graphics(s: *Screen, on: bool) {
+    s.graphics = on;
+    if !on {
+        scr_fill(s, 0, 0, s.width, s.height, BACKGROUND);
+        s.first = 0;
+        s.last = s.rows - 1;
+        s.cursor_y = -1;
+        display_update(0, 0, s.width, s.height);
+    }
+}

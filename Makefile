@@ -7,6 +7,8 @@
 #                 terminal. Quit with the shell command "shutdown", or
 #                 Ctrl-A then X. (make run BOOT=seed/kernel: QEMU loads that
 #                 kernel itself, without the loader.)
+#   make screen   the same, with a screen and a keyboard, in a window: the
+#                 shell shows there too, and on the terminal
 #   make dump     show the kernel's machine code (needs GNU's objdump)
 #   make kernel-out
 #                 copy the kernel you assembled in hobby_os's shell (with
@@ -17,8 +19,8 @@
 #                 example one that hobc compiled inside hobby_os
 #   make newdisk  recreate disk.img from the files in disk/ and the programs
 #                 (this ERASES whatever you wrote on the disk from hobby_os)
-#   make test     run the compiler's, the assembler's, the boot loader's and
-#                 the file system's tests (see tests/README.md)
+#   make test     run the compiler's, the assembler's, the boot loader's,
+#                 the file system's and the screen's tests (tests/README.md)
 #   make fuzz     compile random programs with hobc and with seed/hobc, and
 #                 compare what they print (FUZZ="--count 500 --seed 7")
 #   make seed     make the compiler and the kernel just built the new seeds,
@@ -105,12 +107,20 @@ QEMU       := qemu-system-riscv64
 # -global ...    : use modern virtio (version 2) rather than the legacy one
 MEM        ?= 128M
 BOOT       ?= $(LOADER)
-QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(BOOT) \
+MACHINE    := -machine virt -bios default -m $(MEM) -kernel $(BOOT) \
               -global virtio-mmio.force-legacy=false \
               -drive file=$(DISK),if=none,format=raw,id=disk0 \
               -device virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0
+QEMU_FLAGS := $(MACHINE) -nographic
+# make screen: the same machine with a screen (a virtio GPU, step 31) and a
+# keyboard (step 32), in the next two virtio slots, shown in a window.
+# -serial mon:stdio: the serial port (and QEMU's Ctrl-A commands) stay in
+# the terminal.
+SCREEN_FLAGS := $(MACHINE) -serial mon:stdio \
+              -device virtio-gpu-device,bus=virtio-mmio-bus.1 \
+              -device virtio-keyboard-device,bus=virtio-mmio-bus.2
 
-.PHONY: all run dump disasm kernel-out test fuzz seed newdisk clean
+.PHONY: all run screen dump disasm kernel-out test fuzz seed newdisk clean
 
 # A rule that fails leaves no half-made file behind.
 .DELETE_ON_ERROR:
@@ -205,6 +215,10 @@ run: $(BOOT) $(KERNEL) $(DISK)
 	@python3 tools/mkfs.py $(DISK) --if-missing $(KERNEL) >/dev/null
 	$(QEMU) $(QEMU_FLAGS)
 
+screen: $(BOOT) $(KERNEL) $(DISK)
+	@python3 tools/mkfs.py $(DISK) --if-missing $(KERNEL) >/dev/null
+	$(QEMU) $(SCREEN_FLAGS)
+
 # A flat binary has no labels or sections: just bytes. -b binary -m
 # riscv:rv64 tells objdump to read it as raw RISC-V code, from its address
 # (0x80200000 for the kernel, 0x40000000 for a program). (After the code,
@@ -231,6 +245,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 	python3 tests/asm.py $(TESTS)
 	python3 tests/boot.py
 	python3 tests/fs.py
+	python3 tests/screen.py
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)

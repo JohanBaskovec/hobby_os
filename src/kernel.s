@@ -128,6 +128,9 @@ _start:
     la      a0, msg_tables
     call    uart_puts
 
+    # --- 4b. The screen (step 31) -----------------------------------------------
+    call    display_init        # A GPU? Then everything printed shows on it.
+
     # --- 5. Start the timer and device interrupts ------------------------------
     call    timer_init          # Timer: 100 ticks per second
     call    uart_init           # UART: interrupt when a key is typed
