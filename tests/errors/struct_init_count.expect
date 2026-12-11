@@ -1,0 +1,2 @@
+struct_init_count.hob:2:20: error: too many values for this structure
+[exited with code 1]

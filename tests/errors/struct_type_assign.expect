@@ -1,0 +1,2 @@
+struct_type_assign.hob:3:5: error: this is a structure's name, a type: it can't be assigned
+[exited with code 1]

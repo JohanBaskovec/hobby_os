@@ -9,8 +9,8 @@ each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds.
 
 ```
-Running 232 tests...
-232/232 passed
+Running 251 tests...
+251/251 passed
 ```
 
 ## The three kinds of tests

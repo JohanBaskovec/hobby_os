@@ -1404,6 +1404,8 @@ access_at:
     call    type_kind
     li      t0, TK_ARRAY
     beq     a0, t0, 4f
+    li      t0, TK_STRUCT
+    beq     a0, t0, 4f
     li      t0, TK_SLICE
     beq     a0, t0, 2f
     li      t0, TK_CONST_SLICE
@@ -1442,9 +1444,11 @@ access_at:
     addi    a3, s3, 8
     call    emit_s
     j       9f
-4:  li      t0, MODE_LOAD       # An array's value: its address.
-    bne     s4, t0, 9f
-5:  li      a0, ADDI            # addi rd, base, offset
+4:  li      t0, MODE_LOAD       # An array's or a structure's value: its
+    bne     s4, t0, 9f          # address.
+5:  bne     s1, s2, 6f          # (Already there: addi a0, a0, 0 is
+    beqz    s3, 9f              # useless.)
+6:  li      a0, ADDI            # addi rd, base, offset
     mv      a1, s1
     mv      a2, s2
     mv      a3, s3
@@ -2025,7 +2029,24 @@ compile_field:
     ld      t0, 0(t0)
     li      t1, T_NAME
     bne     t0, t1, .Lbad_field
-    la      t0, tok_start       # s1 = 1 for len, 0 for ptr
+    mv      a0, s0              # A structure's field?
+    call    is_struct
+    bnez    a0, .Lstruct_field
+    mv      a0, s0              # Or through a pointer to a structure?
+    call    is_pointer
+    beqz    a0, 0f
+    mv      a0, s0
+    call    pointee
+    call    is_struct
+    bnez    a0, .Lpointer_field
+0:  mv      a0, s0              # Otherwise: .len or .ptr, of a slice or
+    call    type_kind           # an array.
+    mv      s2, a0
+    call    kind_is_slice
+    bnez    a0, 0f
+    li      t0, TK_ARRAY
+    bne     s2, t0, .Lno_fields
+0:  la      t0, tok_start       # s1 = 1 for len, 0 for ptr
     ld      a0, 0(t0)
     la      t0, tok_len
     ld      a1, 0(t0)
@@ -2041,14 +2062,10 @@ compile_field:
     la      a2, name_ptr
     li      a3, 3
     call    same_name
-    beqz    a0, .Lbad_field
-1:  mv      a0, s0
-    call    type_kind
-    mv      s2, a0
+    beqz    a0, .Llen_ptr
+1:  mv      a0, s2
     call    kind_is_slice
     bnez    a0, 3f
-    li      t0, TK_ARRAY
-    bne     s2, t0, .Lbad_field
     beqz    s1, 4f              # An array's .len: N...
     mv      a0, s0
     call    array_len
@@ -2099,6 +2116,81 @@ compile_field:
 .Lbad_field:
     la      a0, err_field
     call    tok_error
+.Llen_ptr:
+    la      a0, err_len_ptr
+    call    tok_error
+.Lno_fields:                    # "i64 has no fields"
+    mv      a1, s0
+    la      a0, err_no_fields_before
+    la      a2, err_no_fields
+    j       1f
+.Lno_field:                     # "Point has no field with this name"
+    mv      a1, s0
+    li      a0, 0
+    la      a2, err_no_field
+1:  li      a3, 0
+    la      t0, tok_line
+    ld      a4, 0(t0)
+    la      t0, tok_col
+    ld      a5, 0(t0)
+    call    type_error
+
+# p.x, with p a pointer to a structure: the structure it points to (not
+# null), then like s.x below.
+.Lpointer_field:
+    call    field_base_value    # a0 = the pointer
+    li      a0, A0
+    la      t0, tok_line
+    ld      a1, 0(t0)
+    la      a2, rt_null_offset
+    call    emit_check
+    mv      a0, s0
+    call    pointee
+    mv      s0, a0
+    li      s3, K_ADDR
+    j       .Lfield_of
+
+# s.x: the field is a place, at the structure's address + the field's
+# offset. (A structure's value is its address, like an array's.)
+.Lstruct_field:
+    li      t0, K_VAR
+    bne     s3, t0, 1f
+    mv      a0, s0              # A variable: its address first.
+    li      a1, 0
+    li      a2, 0
+    mv      a3, s3
+    ld      a4, 32(sp)
+    ld      a5, 24(sp)
+    call    to_address
+    li      s3, K_ADDR
+1:  li      t0, K_CONST_ADDR    # In a []const: read only. Anything else
+    beq     s3, t0, .Lfield_of  # is at the address in a0.
+    li      s3, K_ADDR
+.Lfield_of:
+    mv      a0, s0
+    call    struct_entry
+    la      t0, tok_start
+    ld      a1, 0(t0)
+    la      t0, tok_len
+    ld      a2, 0(t0)
+    call    find_field
+    beqz    a0, .Lno_field
+    mv      s1, a0              # s1 = the field
+    li      a0, A0              # addi a0, a0, offset
+    ld      a1, FD_OFFSET(s1)
+    call    emit_add_imm
+    call    lex_next            # (the field's name)
+    ld      a0, FD_TYPE(s1)
+    li      a1, 0
+    li      a2, 0
+    mv      a3, s3
+    ld      ra, 72(sp)
+    ld      s0, 64(sp)
+    ld      s1, 56(sp)
+    ld      s2, 48(sp)
+    ld      s3, 40(sp)
+    addi    sp, sp, 80
+    ret
 
 # field_base_value: (in compile_field) emit the base's value
 field_base_value:
@@ -2221,6 +2313,8 @@ compile_name:
     beq     a1, t0, 3f
     li      t0, SYM_BUILTIN
     beq     a1, t0, 3f
+    li      t0, SYM_STRUCT
+    beq     a1, t0, .Lstruct_value
     call    lex_next            # A variable: a place.
     ld      a0, G_TYPE(s0)
     li      t0, SYM_LOCAL
@@ -2277,6 +2371,9 @@ compile_name:
     ret
 .Lunknown:
     la      a0, err_unknown
+    call    tok_error
+.Lstruct_value:
+    la      a0, err_struct_value
     call    tok_error
 
 # -----------------------------------------------------------------------------
@@ -2688,6 +2785,7 @@ err_expected_rparen:    .asciz "expected ) to close the ("
 err_chained:            .asciz "comparisons don't chain: write a < b && b < c"
 err_too_deep:           .asciz "this is nested too deeply"
 err_unknown:            .asciz "unknown name"
+err_struct_value:       .asciz "this is a structure's name, a type: it has no value (size_of(T) gives its size)"
 err_no_value:           .asciz "this function returns nothing: it can't be used as a value"
 err_values:             .asciz "this function returns several values: assign them (a, b = f(...);)"
 err_call_lparen:        .asciz "a function can only be called: expected ( after its name"
@@ -2711,7 +2809,11 @@ err_index_pointer:      .asciz "a pointer has no length to check: slice it first
 err_pointer_end:        .asciz "a pointer has no length: give the slice's end (p[i..j])"
 err_out_of_bounds:      .asciz "this index is out of the array's bounds"
 err_index_type:         .asciz "an index must be an integer, found "
-err_field:              .asciz "expected len or ptr after the . (structures come in step 15)"
+err_field:              .asciz "expected a field's name after the ."
+err_len_ptr:            .asciz "a slice or an array has two fields: .len and .ptr"
+err_no_fields_before:   .asciz ""
+err_no_fields:          .asciz " has no fields"
+err_no_field:           .asciz " has no field with this name"
 name_len:               .ascii "len"
 name_ptr:               .ascii "ptr"
 slice_panic_regs:       .byte T0, A0, T2

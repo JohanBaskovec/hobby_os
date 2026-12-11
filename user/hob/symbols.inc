@@ -6,7 +6,7 @@
 # first pass and live for the whole compilation. Each one has an entry of
 # 256 bytes in the global table:
 #
-#   G_KIND      SYM_FUNC, SYM_CONST, SYM_GLOBAL or SYM_BUILTIN
+#   G_KIND      SYM_FUNC, SYM_CONST, SYM_GLOBAL, SYM_BUILTIN or SYM_STRUCT
 #   G_NAME      where its name is, in the source
 #   G_LEN       the name's length
 #   G_VALUE     a function: the position of its code
@@ -57,6 +57,28 @@
 .equ SYM_CONST,     3
 .equ SYM_FUNC,      4
 .equ SYM_BUILTIN,   5
+.equ SYM_STRUCT,    6
+
+# A structure's entry uses the global entry's fields its own way:
+#   G_TYPE      its type (made by the first round: TK_STRUCT)
+#   S_FIRST     where its fields start in the table of fields
+#   S_FIELDS    how many fields
+#   S_SIZE      its size in bytes (a multiple of S_ALIGN)
+#   S_ALIGN     its alignment: its largest field's
+#   S_DONE      1 once all this is known (decl_layout)
+.equ S_FIRST,       G_VALUE
+.equ S_FIELDS,      G_PARAMS
+.equ S_SIZE,        G_RESULTS
+.equ S_ALIGN,       G_BSS
+.equ S_DONE,        G_PTYPES
+
+# A field, in the table of fields (32 bytes):
+.equ FD_NAME,       0
+.equ FD_LEN,        8
+.equ FD_OFFSET,     16          # from the start of the structure
+.equ FD_TYPE,       24
+.equ FD_SIZE,       32
+.equ FD_SHIFT,      5
 
 # The built-in functions that aren't calls: their G_VALUE.
 .equ BUILTIN_SYSCALL, -1

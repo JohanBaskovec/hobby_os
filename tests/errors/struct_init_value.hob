@@ -1,0 +1,5 @@
+struct Point { x: i64, y: i64, }
+fn main() -> i64 {
+    p: Point = 5;
+    return 0;
+}

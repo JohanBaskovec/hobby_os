@@ -1,0 +1,2 @@
+struct_const_write.hob:3:5: error: this is in a []const: it can't be changed
+[exited with code 1]

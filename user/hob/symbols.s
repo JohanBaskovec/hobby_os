@@ -30,12 +30,13 @@
 
 .equ MAX_GLOBALS,   256
 .equ MAX_LOCALS,    128
+.equ MAX_FIELDS,    1024        # the fields of every structure, together
 .equ MAX_FRAME,     12288       # A program's stack is 16 KiB: a function's
                                 # variables can take 12 KiB of it, at most.
 
 .section .text
 .global sym_init, sym_add_global, find_global, find_name, same_name
-.global name_taken
+.global name_taken, field_add, find_field, fields, fields_count
 .global locals_reset, local_add, slot_alloc, scope_enter, scope_leave
 .global frame_max, globals, globals_count
 
@@ -244,6 +245,67 @@ name_taken:
     addi    sp, sp, 16
     ret
 
+# -----------------------------------------------------------------------------
+# The fields of structures: one table for all of them. A structure's fields
+# are together in it, in order: S_FIRST is the first one's index, S_FIELDS
+# how many (see symbols.inc).
+#
+#   field_add(name, len, type, offset)   -> a0 = the new field's index
+#   find_field(structure, name, len)     -> a0 = the field's entry, or 0
+# -----------------------------------------------------------------------------
+field_add:
+    la      t0, fields_count
+    ld      t1, 0(t0)
+    li      t2, MAX_FIELDS
+    bgeu    t1, t2, 1f
+    addi    t2, t1, 1
+    sd      t2, 0(t0)
+    slli    t2, t1, FD_SHIFT
+    la      t0, fields
+    add     t0, t0, t2
+    sd      a0, FD_NAME(t0)
+    sd      a1, FD_LEN(t0)
+    sd      a2, FD_TYPE(t0)
+    sd      a3, FD_OFFSET(t0)
+    mv      a0, t1
+    ret
+1:  la      a0, err_too_many_fields
+    j       tok_error
+
+find_field:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    mv      s0, a1              # s0, s1 = the name
+    mv      s1, a2
+    ld      t0, S_FIRST(a0)
+    slli    t0, t0, FD_SHIFT
+    la      s2, fields
+    add     s2, s2, t0          # s2 = the field being looked at
+    ld      s3, S_FIELDS(a0)    # s3 = how many are left
+1:  beqz    s3, 2f
+    ld      a0, FD_NAME(s2)
+    ld      a1, FD_LEN(s2)
+    mv      a2, s0
+    mv      a3, s1
+    call    same_name
+    bnez    a0, 3f
+    addi    s2, s2, FD_SIZE
+    addi    s3, s3, -1
+    j       1b
+2:  li      s2, 0
+3:  mv      a0, s2
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
+    ret
+
 # find_local: a0 = name, a1 = length -> a0 = the entry, or 0
 find_local:
     addi    sp, sp, -48
@@ -416,6 +478,7 @@ err_twice:          .asciz "this name is already declared"
 err_twice_in:       .asciz "this name is already declared in "
 err_globals_full:   .asciz "too many functions, constants and globals (256 at most)"
 err_shadow:         .asciz "this name is already used (Hob doesn't let a name hide another)"
+err_too_many_fields: .asciz "too many fields in this program's structures (1024 at most)"
 err_too_many_locals: .asciz "too many variables in this function (128 at most)"
 err_frame_full:     .asciz "this function's variables take more than 12 KiB (the stack has 16): use a global, or alloc"
 
@@ -427,3 +490,5 @@ locals:         .space MAX_LOCALS * L_SIZE
 locals_count:   .dword 0
 frame_used:     .dword 0        # bytes of the frame used right now
 frame_max:      .dword 0        # the most ever used: the frame's size
+fields:         .space MAX_FIELDS * FD_SIZE
+fields_count:   .dword 0

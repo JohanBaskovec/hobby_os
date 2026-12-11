@@ -1,0 +1,2 @@
+struct_param.hob:2:14: error: an array or a structure can't be passed or returned: use a slice (a[..]) or a pointer (&s)
+[exited with code 1]

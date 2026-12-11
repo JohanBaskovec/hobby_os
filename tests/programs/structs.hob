@@ -1,0 +1,117 @@
+import "std";
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+// A field of a type declared further down: the layout round handles it.
+struct Line {
+    from: Point,
+    to: Point,
+    style: Style,
+}
+
+struct Style {
+    width: u8,
+    name: []const u8,
+}
+
+// Padding: a u32 goes at a multiple of 4, an i64 at a multiple of 8.
+struct Packet {
+    kind: u8,           // 0
+    length: u32,        // 4
+    flag: bool,         // 8
+    id: i64,            // 16
+    data: [3]u8,        // 24
+}                       // size 32: a multiple of 8
+
+origin: Point = { 5, 6 };
+corners: [2]Point = { { 1, 2 }, { 3, 4 }, };
+pen: Style = { 3, "thick" };
+last: Point;                            // bss: zeros
+
+fn move_by(p: *Point, dx: i64, dy: i64) {
+    p.x += dx;
+    p.y += dy;
+}
+
+fn length2(l: *Line) -> i64 {
+    dx: i64 = l.to.x - l.from.x;
+    dy: i64 = l.to.y - l.from.y;
+    return dx * dx + dy * dy;
+}
+
+fn sum_x(points: []const Point) -> i64 {
+    total: i64 = 0;
+    for i: i64 in 0..points.len {
+        total += points[i].x;
+    }
+    return total;
+}
+
+fn show(p: *Point) {
+    print("(");
+    print_int(p.x);
+    print(", ");
+    print_int(p.y);
+    print(")\n");
+}
+
+fn main() -> i64 {
+    a: Point;
+    show(&a);                                   // (0, 0): zeroed
+    move_by(&a, 3, 4);
+    a.y *= 10;
+    show(&a);                                   // (3, 40)
+
+    l: Line;
+    l.from.x = 1;
+    l.to.x = 4;
+    l.to.y = 4;
+    l.style.name = pen.name;
+    print_int(length2(&l));                     // 9 + 16 = 25
+    print_char(' ');
+    print(l.style.name);
+    print_char(' ');
+    print_int(pen.width as i64);
+    print_char('\n');
+
+    show(&origin);                              // (5, 6)
+    show(&corners[1]);                          // (3, 4)
+    print_int(sum_x(corners[..]));              // 4
+    print_char('\n');
+    last.y = 9;
+    p: *Point = &last;
+    (*p).x = 8;
+    show(p);                                    // (8, 9)
+
+    print_int(size_of(Point));                  // 16
+    print_char(' ');
+    print_int(size_of(Packet));                 // 32
+    print_char(' ');
+    print_int(size_of(Line));                   // 56: Style is 24 (u8, padding, slice)
+    print_char('\n');
+    k: Packet;
+    k.data[2] = 'z';
+    k.length = 70000;
+    kp: *Packet = &k;
+    print_int(kp.length as i64 + kp.data[2] as i64);    // 70122
+    print_char('\n');
+    // Where the fields are: their addresses, from the start.
+    start: i64 = &k as i64;
+    print_int(&k.length as i64 - start); print_char(' ');
+    print_int(&k.flag as i64 - start); print_char(' ');
+    print_int(&k.id as i64 - start); print_char(' ');
+    print_int(&k.data as i64 - start);
+    print_char('\n');                           // 4 8 16 24
+
+    many: []Point = (alloc(3 * size_of(Point)).ptr as *Point)[0..3];
+    for i: i64 in 0..many.len {
+        many[i].x = i * 100;
+        move_by(&many[i], 1, 1);
+    }
+    print_int(sum_x(many));                     // 0+1 + 100+1 + 200+1 = 303
+    print_char('\n');
+    return 0;
+}

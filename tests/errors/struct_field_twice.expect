@@ -1,0 +1,2 @@
+struct_field_twice.hob:1:24: error: this structure already has a field with this name
+[exited with code 1]

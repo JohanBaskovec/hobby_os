@@ -5,11 +5,12 @@
 # Step 12: functions, variables, constants, globals and statements
 # (docs/12-statements.md). Step 13: types, checked: i8 ... u64, bool and
 # pointers (docs/13-types.md). Step 14: arrays, slices, strings, import
-# (docs/14-slices.md).
+# (docs/14-slices.md). Step 15: structures (docs/15-structs.md).
 #
 # It reads the source, and the files it imports, twice:
-#   1. decl_first, decl_pass: every declaration (imports and constants,
-#      then functions and globals)
+#   1. decl_first, decl_layout, decl_pass: every declaration (imports,
+#      constants and structures' names, then the structures' fields, then
+#      functions and globals)
 #   2. compile_program: every function's body, into machine code
 #
 # The program it writes:
@@ -128,7 +129,8 @@ compile_file:
 
     call    types_init          # No types made yet.
     call    sym_init            # The built-in names.
-    call    decl_first          # Pass 1: imports and constants...
+    call    decl_first          # Pass 1: imports, constants, structures...
+    call    decl_layout         # ...the structures' fields...
     call    decl_pass           # ...functions and globals.
 
     la      t0, data_start      # The runtime ends on a multiple of 4: pad

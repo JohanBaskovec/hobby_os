@@ -338,12 +338,12 @@ keep pointers to the code that needs them.
 
 **There's no `void *`.** In C, a `void *` turns into any other pointer type
 without a word, so a mistake compiles silently. Hob uses `*u8`, "a pointer to
-raw bytes", for memory whose type isn't known yet (what `alloc` returns, what
-a copy function takes), and turning it into another pointer type always takes
+raw bytes", for memory whose type isn't known yet (the `.ptr` of what
+`alloc` returns, what a copy function takes), and turning it into another pointer type always takes
 an `as` that you can see:
 
 ```
-p: *Point = alloc(size_of(Point)) as *Point;
+p: *Point = alloc(size_of(Point)).ptr as *Point;
 ```
 
 There's no `void` return type either: a function without `->` returns
@@ -376,9 +376,20 @@ fn main(args: []u8) -> i64 {
 Fields are laid out in order, each aligned to its size, as in C. The size
 of the structure is rounded up to its largest field's alignment, so that in
 an array, every element's fields stay aligned too. That's predictable, which
-the kernel needs (the trap frame, the disk's request header). In the core,
-structures are passed around by pointer; copying a whole structure with `=`
-comes later.
+the kernel needs (the trap frame, the disk's request header).
+
+A field can be of any type: a number, a pointer (`next: *Node`, even to its
+own structure), an array, a slice, another structure. A structure can't
+contain itself, directly or through another one: its size would be
+infinite. Structures can be declared in any order, and in any file.
+
+In the core, structures follow the arrays' rules:
+
+- they're passed around by pointer: copying a whole structure with `=`, or
+  passing or returning one, comes later;
+- a local structure starts with zeros; a global one can have a value, its
+  fields in order: `origin: Point = { 0, 0 };`;
+- `==` doesn't compare them: compare the fields.
 
 Arrays and slices of structures work like any others:
 
@@ -387,7 +398,7 @@ points: [10]Point;              // 10 × 16 bytes, all zeros
 some: []Point = points[2..5];   // 3 elements
 some[0].x = 7;                  // checked index, then the field
 p: *Point = &some[1];           // a pointer to one element
-many: []Point = (alloc(100 * size_of(Point)) as *Point)[0..100];
+many: []Point = (alloc(100 * size_of(Point)).ptr as *Point)[0..100];
 ```
 
 `some[i]` is at `some.ptr + i * size_of(Point)`: the compiler multiplies the
@@ -580,7 +591,7 @@ next:
 4. **Types**: integer sizes, checking that types match, pointers.
 5. **Arrays, slices and strings**, and the small standard library,
    written in Hob.
-6. **Structures**.
+6. **Structures**: fields, their layout, pointers to them.
 
 To stay small, the compiler generates machine code **while it reads**,
 without first building a full tree of the program in memory. Small-C (a C

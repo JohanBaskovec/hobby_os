@@ -66,8 +66,12 @@ compile_program:
     ld      t0, 0(t0)
     beqz    t0, 8f
     li      t1, T_FN
-    bne     t0, t1, 3f
+    bne     t0, t1, 4f
     call    compile_function
+    j       2b
+4:  li      t1, T_STRUCT
+    bne     t0, t1, 3f
+    call    skip_struct         # A structure: the first pass did it.
     j       2b
 3:  call    lex_next            # An import, a constant or a global: the
     la      t0, tok_kind        # first pass did it all. Skip to after its ;.
@@ -864,7 +868,7 @@ compile_name_statement:
 # -----------------------------------------------------------------------------
 # compile_declaration:
 #   x: i64 = e;          a new variable, with a value
-#   x: i64;              with 0 (a slice: empty; an array: every element 0)
+#   x: i64;              with 0 (a slice: empty; an array, a structure: zeros)
 #   q: i64, r: i64 = f();    several, from a function's results
 #   _: i64, r: i64 = f();    _ throws a value away
 #
@@ -920,9 +924,9 @@ compile_declaration:
 
 3:  li      t0, 1
     bne     s0, t0, 6f
-    la      t0, decl_types      # One variable. An array?
+    la      t0, decl_types      # One variable. An array, a structure?
     ld      a0, 0(t0)
-    call    is_array
+    call    is_aggregate
     bnez    a0, .Ldecl_array
     li      t1, T_ASSIGN        # = e, or nothing.
     la      t0, tok_kind
@@ -991,7 +995,7 @@ compile_declaration:
     addi    sp, sp, 48
     ret
 
-.Ldecl_array:                   # x: [N]T;  zeroed. No = here.
+.Ldecl_array:                   # x: [N]T;  p: Point;  zeroed. No = here.
     la      t0, tok_kind
     ld      t0, 0(t0)
     li      t1, T_ASSIGN
@@ -1014,7 +1018,7 @@ compile_declaration:
 
 # -----------------------------------------------------------------------------
 # emit_zero_local: a0 = a local's entry. Emit the code that fills it with
-# zeros (an array):
+# zeros (an array, a structure):
 #
 #   addi a0, s0, offset             its address
 #   sd zero, 0(a0); sd zero, 8(a0)...      64 bytes at most: one by one
@@ -1352,7 +1356,7 @@ compile_assign:
     li      t0, 1
     bne     a0, t0, .Lop_assign_type
     mv      a0, s0
-    call    is_array
+    call    is_aggregate
     bnez    a0, .Lop_assign_type
     li      t0, K_VAR           # x op= e: x's value...
     bne     s1, t0, 2f
@@ -1378,7 +1382,7 @@ compile_assign:
     call    compile_op_assign
     j       4f
 3:  mv      a0, s0              # place = e. Not a whole array.
-    call    is_array
+    call    is_aggregate
     bnez    a0, .Larray_assign
     call    lex_next            # (=)
     li      t0, K_VAR
@@ -1489,6 +1493,9 @@ find_variable:
     beqz    a1, 2f
     la      a0, err_constant
     li      t0, SYM_CONST
+    beq     a1, t0, 2f
+    la      a0, err_type_name
+    li      t0, SYM_STRUCT
     beq     a1, t0, 2f
     la      a0, err_function
 2:  call    tok_error
@@ -1641,8 +1648,9 @@ err_results_type:       .asciz "this function's results have other types: expect
 msg_found:              .asciz ", found "
 err_for_type:           .asciz "a for loop's variable must have an integer type"
 err_expected_assign:    .asciz "expected = or an op= (+=, -=...)"
-err_array_value:        .asciz "an array starts with every element 0: set them one by one (a[0] = ...;)"
-err_array_assign:       .asciz "an array can't be assigned whole: copy its elements"
+err_array_value:        .asciz "an array or a structure starts with zeros: set its elements or fields one by one"
+err_array_assign:       .asciz "an array or a structure can't be assigned whole: copy its elements or fields"
+err_type_name:          .asciz "this is a structure's name, a type: it can't be assigned"
 err_not_place:          .asciz "this can't be assigned: only a variable, a[i] or *p"
 err_const_place:        .asciz "this is in a []const: it can't be changed"
 err_op_assign_type:     .asciz "op= works on integers and pointers, found "

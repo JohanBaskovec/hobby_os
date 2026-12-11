@@ -3,11 +3,15 @@
 # =============================================================================
 #
 # Before compiling any code, the compiler reads every file and records the
-# top-level declarations, in two rounds:
+# top-level declarations, in three rounds:
 #
-#   decl_first: imports and constants
+#   decl_first: imports, constants, and the structures' names
 #     import "std";                      read std.hob too (once)
 #     const NAME: type = value;          its value
+#     struct Name { ... }                Name is a type now
+#
+#   decl_layout: the structures' fields: their offsets, the sizes
+#     struct Name { x: i64, y: i64 }
 #
 #   decl_pass: functions and globals
 #     fn name(params) -> results { ... } its parameters and results; the body
@@ -32,10 +36,11 @@
 .equ IMPORT_MAX, 27             # a name, then ".hob": 31 characters at most
 
 .section .text
-.global decl_first, decl_pass, parse_const_value, skip_results
+.global decl_first, decl_layout, decl_pass, parse_const_value, skip_results
+.global skip_struct
 
 # -----------------------------------------------------------------------------
-# decl_first: the imports and constants of every file. An import adds a
+# decl_first: the imports, constants and structures' names of every file. An import adds a
 # file at the end of the table: the loop reaches it too.
 # -----------------------------------------------------------------------------
 decl_first:
@@ -61,9 +66,11 @@ decl_first:
     li      t1, T_NAME
     beq     t0, t1, 6f
     li      t1, T_STRUCT
-    beq     t0, t1, .Lstruct
+    beq     t0, t1, 7f
     la      a0, err_top_level
     call    tok_error
+7:  call    decl_struct_name
+    j       2b
 3:  call    decl_import
     j       2b
 4:  call    decl_const
@@ -78,9 +85,6 @@ decl_first:
     ld      s0, 0(sp)
     addi    sp, sp, 16
     ret
-.Lstruct:
-    la      a0, err_struct
-    call    tok_error
 
 # -----------------------------------------------------------------------------
 # decl_pass: the functions and globals of every file.
@@ -109,7 +113,11 @@ decl_pass:
     beq     t0, t1, 3f
     li      t1, T_NAME
     beq     t0, t1, 4f
+    li      t1, T_STRUCT
+    beq     t0, t1, 5f
     call    skip_to_semicolon   # import, const: done in the first round.
+    j       2b
+5:  call    skip_struct         # Done in decl_layout.
     j       2b
 3:  call    decl_function
     j       2b
@@ -138,6 +146,282 @@ decl_pass:
     bnez    t0, 1b
     la      a0, err_no_main
     call    tok_error
+
+# -----------------------------------------------------------------------------
+# decl_struct_name: struct Name { ... }  Name becomes a type. Its fields are
+# read later (decl_layout): they can use structures declared further down.
+# -----------------------------------------------------------------------------
+decl_struct_name:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    call    lex_next            # (struct)
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_NAME
+    bne     t0, t1, .Lstruct_name
+    li      a0, SYM_STRUCT
+    la      t0, tok_start
+    ld      a1, 0(t0)
+    la      t0, tok_len
+    ld      a2, 0(t0)
+    call    sym_add_global
+    mv      s0, a0
+    li      a0, TK_STRUCT       # Its type: "the structure of this entry".
+    mv      a1, s0
+    li      a2, 0
+    call    make_type
+    sd      a0, G_TYPE(s0)
+    call    lex_next            # (name)
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_LBRACE
+    bne     t0, t1, .Lstruct_lbrace
+    call    skip_block
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+.Lstruct_name:
+    la      a0, err_struct_name
+    call    tok_error
+.Lstruct_lbrace:
+    la      a0, err_struct_lbrace
+    call    tok_error
+
+# skip_struct: struct Name { ... }: skip it all
+skip_struct:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    lex_next            # (struct)
+    call    lex_next            # (name)
+    call    skip_block
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# decl_layout: lay out every structure: where each field goes, and the
+# structure's size.
+#
+#   struct Packet {             offset
+#       kind: u8,               0
+#       length: u32,            4    (a u32 goes at a multiple of 4: 3
+#       data: [8]u8,            8     bytes are left empty, "padding")
+#   }                           size 16
+#
+# A structure that CONTAINS another one (not a pointer to it) needs the
+# other's size first. So this goes round all the files again and again: each
+# time, every structure whose fields' sizes are all known is laid out. One
+# that contains a structure not laid out yet waits for the next round. When
+# a round lays out nothing new, those left are waiting for each other:
+# A contains B, B contains A, an infinitely big structure. The last round
+# reports it.
+# -----------------------------------------------------------------------------
+decl_layout:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    li      s2, 0               # s2 = 1: the last round, report what waits
+1:  li      s1, 0               # s1 = bit 0: laid out one; bit 1: one waits
+    li      s0, 0               # s0 = the file
+2:  la      t0, files_count
+    ld      t0, 0(t0)
+    bgeu    s0, t0, 7f
+    mv      a0, s0
+    call    lex_select
+    call    lex_next
+3:  la      t0, tok_kind
+    ld      t0, 0(t0)
+    beqz    t0, 6f
+    li      t1, T_STRUCT
+    beq     t0, t1, 4f
+    li      t1, T_FN
+    beq     t0, t1, 5f
+    call    skip_to_semicolon   # import, const, a global
+    j       3b
+4:  mv      a0, s2
+    call    layout_struct       # -> 0: done before, 1: now, 2: waits
+    or      s1, s1, a0
+    j       3b
+5:  call    skip_function
+    j       3b
+6:  addi    s0, s0, 1
+    j       2b
+7:  andi    t0, s1, 2           # None waits: done.
+    beqz    t0, 9f
+    andi    t0, s1, 1           # Some were laid out: another round.
+    bnez    t0, 1b
+    li      s2, 1               # Nothing moves: the last round reports.
+    j       1b
+9:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
+# layout_struct: struct Name { field: T, ... } (the current token is
+# struct). a0 = 1 to report a field whose size isn't known yet.
+#   returns a0 = 0 if it was laid out before, 1 if it is now, 2 if it waits
+layout_struct:
+    addi    sp, sp, -80
+    sd      ra, 72(sp)
+    sd      s0, 64(sp)
+    sd      s1, 56(sp)
+    sd      s2, 48(sp)
+    sd      s3, 40(sp)
+    sd      s4, 32(sp)
+    sd      s5, 24(sp)
+    sd      s6, 16(sp)
+    mv      s6, a0              # s6 = report?
+    call    lex_next            # (struct)
+    la      t0, tok_start
+    ld      a0, 0(t0)
+    la      t0, tok_len
+    ld      a1, 0(t0)
+    call    find_global
+    mv      s0, a0              # s0 = its entry
+    call    lex_next            # (name)
+    ld      t0, S_DONE(s0)
+    beqz    t0, 1f
+    call    skip_block          # Done in an earlier round.
+    li      a0, 0
+    j       .Llayout_end
+1:  call    lex_next            # ({)
+    la      t0, fields_count
+    ld      s1, 0(t0)           # s1 = its first field
+    li      s2, 0               # s2 = the offset so far
+    li      s3, 1               # s3 = the largest alignment so far
+2:  la      t0, tok_kind        # A field: name: type
+    ld      t0, 0(t0)
+    li      t1, T_RBRACE
+    beq     t0, t1, 5f
+    li      t1, T_NAME
+    bne     t0, t1, .Lfield_name
+    la      t0, tok_start
+    ld      a1, 0(t0)
+    la      t0, tok_len
+    ld      a2, 0(t0)
+    sd      a1, 8(sp)           # 8(sp), 0(sp) = its name
+    sd      a2, 0(sp)
+    la      t0, fields_count    # Not twice in the same structure: look
+    ld      t0, 0(t0)           # among the fields so far.
+    sub     t0, t0, s1
+    sd      t0, S_FIELDS(s0)
+    sd      s1, S_FIRST(s0)
+    mv      a0, s0
+    call    find_field
+    bnez    a0, .Lfield_twice
+    call    lex_next            # (name)
+    li      a0, T_COLON
+    la      a1, err_colon
+    call    expect
+    la      t0, tok_line        # (s5 = where the type starts, for an
+    ld      s5, 0(t0)           # error: the line << 20, then the column)
+    la      t0, tok_col
+    ld      t0, 0(t0)
+    slli    s5, s5, 20
+    or      s5, s5, t0
+    call    parse_type
+    mv      s4, a0              # s4 = its type
+    call    type_ready
+    beqz    a0, .Lwaits
+    mv      a0, s4              # Its place: the offset rounded up to its
+    call    type_align          # alignment.
+    bleu    a0, s3, 3f
+    mv      s3, a0
+3:  addi    t0, a0, -1
+    add     s2, s2, t0
+    not     t0, t0
+    and     s2, s2, t0
+    ld      a0, 8(sp)
+    ld      a1, 0(sp)
+    mv      a2, s4
+    mv      a3, s2
+    call    field_add
+    mv      a0, s4
+    call    type_size
+    add     s2, s2, a0
+    li      t0, ARRAY_MAX
+    bgtu    s2, t0, .Lstruct_too_big
+    la      t0, tok_kind        # , or }
+    ld      t0, 0(t0)
+    li      t1, T_COMMA
+    bne     t0, t1, 4f
+    call    lex_next
+    j       2b
+4:  li      t1, T_RBRACE
+    bne     t0, t1, .Lfield_end
+5:  la      t0, fields_count    # The end. At least one field.
+    ld      t0, 0(t0)
+    sub     t0, t0, s1
+    beqz    t0, .Lstruct_empty
+    sd      t0, S_FIELDS(s0)
+    sd      s1, S_FIRST(s0)
+    addi    t0, s3, -1          # The size: rounded up to the alignment,
+    add     s2, s2, t0          # so that in an array, every element's
+    not     t0, t0              # fields are aligned too.
+    and     s2, s2, t0
+    sd      s2, S_SIZE(s0)
+    sd      s3, S_ALIGN(s0)
+    li      t0, 1
+    sd      t0, S_DONE(s0)
+    call    lex_next            # (})
+    li      a0, 1
+    j       .Llayout_end
+
+.Lwaits:                        # A field's size isn't known yet: forget
+    bnez    s6, .Lcontains      # this round's fields, skip to the }.
+    la      t0, fields_count
+    sd      s1, 0(t0)
+    li      s1, 1               # (depth)
+6:  la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_LBRACE
+    bne     t0, t1, 7f
+    addi    s1, s1, 1
+7:  li      t1, T_RBRACE
+    bne     t0, t1, 8f
+    addi    s1, s1, -1
+8:  call    lex_next
+    bnez    s1, 6b
+    li      a0, 2
+
+.Llayout_end:
+    ld      ra, 72(sp)
+    ld      s0, 64(sp)
+    ld      s1, 56(sp)
+    ld      s2, 48(sp)
+    ld      s3, 40(sp)
+    ld      s4, 32(sp)
+    ld      s5, 24(sp)
+    ld      s6, 16(sp)
+    addi    sp, sp, 80
+    ret
+.Lfield_name:
+    la      a0, err_field_name
+    call    tok_error
+.Lfield_twice:
+    la      a0, err_field_twice
+    call    tok_error
+.Lfield_end:
+    la      a0, err_field_end
+    call    tok_error
+.Lstruct_empty:
+    la      a0, err_struct_empty
+    call    tok_error
+.Lstruct_too_big:
+    la      a0, err_struct_too_big
+    call    tok_error
+.Lcontains:
+    la      a0, err_contains
+    srli    a1, s5, 20
+    li      t0, 0xfffff
+    and     a2, s5, t0
+    call    report_error
 
 # skip_to_semicolon: skip tokens up to and including the next ; (or to the
 # end of the file). A global's value can hold { } but never a ;.
@@ -379,12 +663,12 @@ decl_function:
     call    tok_error
 
 # no_array_here: a0 = the type just read (for a parameter or a result). An
-# array can't be passed or returned: it can be big, and copying it silently
-# would be slow. A slice of it can: a[..].
+# array or a structure can't be passed or returned: it can be big, and
+# copying it silently would be slow. A slice (a[..]) or a pointer (&s) can.
 no_array_here:
     addi    sp, sp, -16
     sd      ra, 8(sp)
-    call    is_array
+    call    is_aggregate
     bnez    a0, 1f
     ld      ra, 8(sp)
     addi    sp, sp, 16
@@ -604,6 +888,8 @@ parse_init:
     call    type_kind
     li      t0, TK_ARRAY
     beq     a0, t0, .Linit_array
+    li      t0, TK_STRUCT
+    beq     a0, t0, .Linit_struct
     li      t0, TK_SLICE
     beq     a0, t0, .Linit_slice
     li      t0, TK_CONST_SLICE
@@ -645,6 +931,35 @@ parse_init:
     call    data_string
     call    lex_next
     j       9f
+
+.Linit_struct:                  # { value, value, ... }: the fields, in order
+    mv      a0, s0
+    call    struct_entry
+    ld      s2, S_FIELDS(a0)    # s2 = fields left
+    ld      s3, S_FIRST(a0)     # s3 = the next field
+    slli    s3, s3, FD_SHIFT
+    la      t0, fields
+    add     s3, s3, t0
+    li      a0, T_LBRACE
+    la      a1, err_expected_braces_struct
+    call    expect
+1:  la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_RBRACE
+    beq     t0, t1, 5f
+    beqz    s2, .Ltoo_many_fields
+    ld      a0, FD_TYPE(s3)
+    ld      a1, FD_OFFSET(s3)
+    add     a1, a1, s1
+    call    parse_init
+    addi    s3, s3, FD_SIZE
+    addi    s2, s2, -1
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_COMMA
+    bne     t0, t1, 5f
+    call    lex_next
+    j       1b
 
 .Linit_array:
     mv      a0, s0
@@ -712,6 +1027,9 @@ parse_init:
     ret
 .Lexpected_string:
     la      a0, err_expected_string
+    call    tok_error
+.Ltoo_many_fields:
+    la      a0, err_too_many_fields
     call    tok_error
 .Lexpected_braces:
     la      a0, err_expected_braces
@@ -837,7 +1155,15 @@ parse_const_value:
 name_main:              .ascii "main"
 hob_extension:          .asciz ".hob"
 err_top_level:          .asciz "expected a declaration: fn, const, import, or a global variable (name: type)"
-err_struct:             .asciz "structures come in step 15"
+err_struct_name:        .asciz "expected the structure's name after struct"
+err_struct_lbrace:      .asciz "expected { and the fields after the structure's name"
+err_field_name:         .asciz "expected a field: name: type"
+err_field_twice:        .asciz "this structure already has a field with this name"
+err_field_end:          .asciz "expected , or } after a field"
+err_struct_empty:       .asciz "a structure needs at least one field"
+err_struct_too_big:     .asciz "this structure is too big (1 GiB at most)"
+err_contains:           .asciz "this structure would contain itself, through this field: use a pointer (*T)"
+err_too_many_fields:    .asciz "too many values for this structure"
 err_no_main:            .asciz "there's no main function: a program needs fn main(args: []u8) -> i64"
 err_bad_main:           .asciz "main must be: fn main(args: []u8) -> i64, or fn main() -> i64"
 err_fn_name:            .asciz "expected the function's name after fn"
@@ -847,11 +1173,11 @@ err_rparen_params:      .asciz "expected ) after the parameters"
 err_rparen_results:     .asciz "expected ) after the results"
 err_too_many_params:    .asciz "too many parameters: 8 registers' worth at most (a slice takes 2; use a structure)"
 err_too_many_results:   .asciz "too many results: 8 registers' worth at most (a slice takes 2)"
-err_array_param:        .asciz "an array can't be passed or returned: use a slice of it (a[..])"
+err_array_param:        .asciz "an array or a structure can't be passed or returned: use a slice (a[..]) or a pointer (&s)"
 err_lbrace:             .asciz "expected { to start the function's body"
 err_unclosed:           .asciz "the file ends inside a function: a } is missing"
 err_const_value:        .asciz "a constant needs a value: const NAME: type = value;"
-err_const_type:         .asciz "a constant is one value: its type can't be an array or a slice"
+err_const_type:         .asciz "a constant is one value: its type can't be an array, a slice or a structure"
 err_global_end:         .asciz "expected = value or ; after the global's type"
 err_global_const:       .asciz "expected ; : the value must be one constant (a number, a character, true, false or null), not a calculation"
 err_name:               .asciz "expected a name"
@@ -864,6 +1190,7 @@ err_too_many_files:     .asciz "too many files (16 at most)"
 err_memory:             .asciz "not enough memory"
 msg_cant_read:          .asciz "can't read "
 err_expected_string:    .asciz "expected a string: a slice's value can only be \"text\""
+err_expected_braces_struct: .asciz "expected { and the fields' values, in order"
 err_expected_braces:    .asciz "expected { and the elements' values (or \"text\" for a [N]u8)"
 err_string_too_long:    .asciz "this string is longer than the array"
 err_too_many_values:    .asciz "too many values for this array"

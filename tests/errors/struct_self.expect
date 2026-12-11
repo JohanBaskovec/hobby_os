@@ -1,0 +1,2 @@
+struct_self.hob:1:23: error: this structure would contain itself, through this field: use a pointer (*T)
+[exited with code 1]

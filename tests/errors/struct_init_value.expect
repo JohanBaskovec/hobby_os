@@ -1,0 +1,2 @@
+struct_init_value.hob:3:14: error: an array or a structure starts with zeros: set its elements or fields one by one
+[exited with code 1]

@@ -1,0 +1,2 @@
+slice_field.hob:3:14: error: a slice or an array has two fields: .len and .ptr
+[exited with code 1]

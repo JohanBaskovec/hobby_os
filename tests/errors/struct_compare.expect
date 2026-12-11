@@ -1,0 +1,2 @@
+struct_compare.hob:5:10: error: this comparison doesn't work on Point
+[exited with code 1]

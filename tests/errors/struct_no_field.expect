@@ -1,0 +1,2 @@
+struct_no_field.hob:4:14: error: Point has no field with this name
+[exited with code 1]

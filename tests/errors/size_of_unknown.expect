@@ -1,2 +1,2 @@
-size_of_unknown.hob:2:22: error: expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T or []T
+size_of_unknown.hob:2:22: error: expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T, []T or a structure's name
 [exited with code 1]

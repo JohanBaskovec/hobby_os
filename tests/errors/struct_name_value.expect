@@ -1,0 +1,2 @@
+struct_name_value.hob:3:12: error: this is a structure's name, a type: it has no value (size_of(T) gives its size)
+[exited with code 1]

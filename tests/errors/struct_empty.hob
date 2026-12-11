@@ -1,0 +1,2 @@
+struct Nothing { }
+fn main() -> i64 { return 0; }

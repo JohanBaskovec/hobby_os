@@ -1,0 +1,48 @@
+import "std";
+
+// A linked list: each node points to the next. A structure can't contain
+// itself, but it can point to one of its kind.
+struct Node {
+    value: i64,
+    next: *Node,
+}
+
+struct List {
+    first: *Node,
+    count: i64,
+}
+
+fn new_node(value: i64) -> *Node {
+    n: *Node = alloc(size_of(Node)).ptr as *Node;
+    n.value = value;
+    return n;
+}
+
+fn push(list: *List, value: i64) {
+    n: *Node = new_node(value);
+    n.next = list.first;
+    list.first = n;
+    list.count += 1;
+}
+
+fn main() -> i64 {
+    list: List;
+    for i: i64 in 1..6 {
+        push(&list, i * i);
+    }
+    n: *Node = list.first;
+    while n != null {
+        print_int(n.value);
+        print_char(' ');
+        n = n.next;
+    }
+    print_char('\n');
+    print_int(list.count);
+    print_char('\n');
+    n = list.first.next.next;
+    print_int(n.value);                 // 9
+    print_char('\n');
+    n = null;
+    print_int(n.value);                 // null: a panic
+    return 0;
+}

@@ -33,11 +33,15 @@
 .equ TY_NULL,       11
 .equ TY_FIRST_MADE, 16
 
+.equ ARRAY_MAX,     1 << 30     # the biggest array or structure, in bytes
+
 # Kinds of made types
 .equ TK_POINTER,    1
 .equ TK_ARRAY,      2
 .equ TK_SLICE,      3
 .equ TK_CONST_SLICE, 4
+.equ TK_STRUCT,     5           # a structure: TE_ELEM = its entry in the
+                                # table of names (symbols.inc)
 
 # An entry of the type table
 .equ TE_KIND,       0

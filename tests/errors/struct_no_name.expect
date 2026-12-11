@@ -1,0 +1,2 @@
+struct_no_name.hob:1:8: error: expected the structure's name after struct
+[exited with code 1]

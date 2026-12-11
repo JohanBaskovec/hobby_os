@@ -1,0 +1,105 @@
+// words.hob - the most frequent words of a file.
+//
+//   hobc words.hob
+//   words hobbyfs.txt
+//
+// Each different word gets a structure: the word (a slice into the file's
+// text: nothing is copied) and how many times it was seen.
+
+import "std";
+
+const MAX_WORDS: i64 = 1000;
+const SHOWN: i64 = 10;
+
+struct Word {
+    text: []const u8,
+    count: i64,
+}
+
+struct Table {
+    words: [MAX_WORDS]Word,
+    used: i64,
+}
+
+table: Table;               // 24 KB: a global, in the bss
+
+fn is_letter(c: u8) -> bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '\'';
+}
+
+// add: count one more of this word: find it, or add it at the end.
+fn add(t: *Table, word: []const u8) {
+    for i: i64 in 0..t.used {
+        if equal(t.words[i].text, word) {
+            t.words[i].count += 1;
+            return;
+        }
+    }
+    if t.used == MAX_WORDS {
+        return;                 // full: the rest isn't counted
+    }
+    w: *Word = &t.words[t.used];
+    w.text = word;
+    w.count = 1;
+    t.used += 1;
+}
+
+// sort: the most frequent first. An insertion sort: each word moves back
+// past the ones less frequent than it. (A structure can't be copied whole
+// yet: its fields are, one by one.)
+fn sort(t: *Table) {
+    for i: i64 in 1..t.used {
+        text: []const u8 = t.words[i].text;
+        count: i64 = t.words[i].count;
+        j: i64 = i;
+        while j > 0 && t.words[j - 1].count < count {
+            t.words[j].text = t.words[j - 1].text;
+            t.words[j].count = t.words[j - 1].count;
+            j -= 1;
+        }
+        t.words[j].text = text;
+        t.words[j].count = count;
+    }
+}
+
+fn main(args: []u8) -> i64 {
+    if args.len == 0 {
+        print("Usage: words <file>\n");
+        return 1;
+    }
+    text: []u8, err: i64 = read_file(args);
+    if err != 0 {
+        print("words: can't read that file\n");
+        return 2;
+    }
+    // Make every letter lowercase, so "The" and "the" are the same word.
+    for i: i64 in 0..text.len {
+        if text[i] >= 'A' && text[i] <= 'Z' {
+            text[i] += 32;
+        }
+    }
+    start: i64 = 0;
+    for i: i64 in 0..text.len + 1 {
+        if i == text.len || !is_letter(text[i]) {
+            if i > start {
+                add(&table, text[start..i]);
+            }
+            start = i + 1;
+        }
+    }
+    sort(&table);
+    shown: i64 = SHOWN;
+    if table.used < shown {
+        shown = table.used;
+    }
+    for i: i64 in 0..shown {
+        w: *Word = &table.words[i];
+        print_int(w.count);
+        print_char(' ');
+        print(w.text);
+        print_char('\n');
+    }
+    print_int(table.used);
+    print(" different words\n");
+    return 0;
+}

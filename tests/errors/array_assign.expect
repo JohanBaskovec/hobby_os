@@ -1,2 +1,2 @@
-array_assign.hob:4:7: error: an array can't be assigned whole: copy its elements
+array_assign.hob:4:7: error: an array or a structure can't be assigned whole: copy its elements or fields
 [exited with code 1]

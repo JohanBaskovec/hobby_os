@@ -1,0 +1,2 @@
+struct_assign.hob:5:7: error: an array or a structure can't be assigned whole: copy its elements or fields
+[exited with code 1]

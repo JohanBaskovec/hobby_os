@@ -1,0 +1,2 @@
+struct_field_comma.hob:1:23: error: expected , or } after a field
+[exited with code 1]

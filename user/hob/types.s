@@ -43,12 +43,12 @@
 .include "symbols.inc"
 
 .equ MAX_TYPES, 256
-.equ ARRAY_MAX, 1 << 30         # the biggest array, in bytes
 
 .section .text
 .global types_init, parse_type, make_type, pointer_to, type_kind
 .global is_pointer, is_array, is_slice, pointee, elem_type, array_len
 .global is_int, is_signed, type_size, type_words, cut_value, emit_cut
+.global is_aggregate, is_struct, struct_entry, type_align, type_ready
 .global append_text, append_type, append_number, msg_buf
 .global emit_load, emit_store, check_implicit, type_error
 
@@ -63,6 +63,7 @@ types_init:
 #   *T                   a pointer
 #   [N]T                 an array: N is a number or a constant's name
 #   []T, []const T       a slice
+#   Name                 a structure
 #   returns a0 = its number
 # -----------------------------------------------------------------------------
 parse_type:
@@ -85,7 +86,7 @@ parse_type:
     bne     t0, t1, .Lbad_type
     li      s0, TY_I8           # Compare with each basic type's name.
 2:  li      t0, TY_BOOL
-    bgt     s0, t0, .Lbad_type
+    bgt     s0, t0, .Lstruct_name
     slli    t0, s0, 3
     la      t1, type_names
     add     t1, t1, t0
@@ -150,6 +151,18 @@ parse_type:
     ld      s1, 8(sp)
     addi    sp, sp, 32
     ret
+.Lstruct_name:                  # Not a basic type: a structure's name?
+    la      t0, tok_start
+    ld      a0, 0(t0)
+    la      t0, tok_len
+    ld      a1, 0(t0)
+    call    find_global
+    beqz    a0, .Lbad_type
+    ld      t0, G_KIND(a0)
+    li      t1, SYM_STRUCT
+    bne     t0, t1, .Lbad_type
+    ld      s0, G_TYPE(a0)
+    j       5b
 .Lbad_type:
     la      a0, err_type
     call    tok_error
@@ -306,6 +319,92 @@ type_words:
     addi    a0, a0, 1
     ret
 
+# is_aggregate: a0 = a type -> a0 = 1 for an array or a structure: a value
+# that doesn't fit in registers, and is never copied whole
+is_aggregate:
+    mv      t4, ra
+    call    type_kind
+    mv      ra, t4
+    li      t0, TK_ARRAY
+    beq     a0, t0, 1f
+    li      t0, TK_STRUCT
+    beq     a0, t0, 1f
+    li      a0, 0
+    ret
+1:  li      a0, 1
+    ret
+
+# struct_entry: a0 = a structure's type -> a0 = its entry in the table of
+# names (symbols.inc: S_SIZE, S_FIELDS...)
+struct_entry:
+    mv      t2, ra
+    call    type_entry
+    mv      ra, t2
+    ld      a0, TE_ELEM(t0)
+    ret
+
+# is_struct: a0 = a type -> a0 = 1 if it's a structure
+is_struct:
+    mv      t4, ra
+    call    type_kind
+    mv      ra, t4
+    addi    a0, a0, -TK_STRUCT
+    seqz    a0, a0
+    ret
+
+# -----------------------------------------------------------------------------
+# type_align: a0 = a type -> a0 = its alignment: the multiple of which its
+# address must be. A number: its size (an i32 at a multiple of 4). A pointer
+# or a slice: 8. An array: its element's. A structure: its largest field's.
+# The processor needs it: an ld from an address that isn't a multiple of 8
+# is slow, or a fault on some machines.
+# -----------------------------------------------------------------------------
+type_align:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+1:  li      t0, TY_FIRST_MADE
+    blt     a0, t0, 3f
+    call    type_entry
+    ld      t1, TE_KIND(t0)
+    li      t2, TK_ARRAY
+    bne     t1, t2, 2f
+    ld      a0, TE_ELEM(t0)     # An array: its element's.
+    j       1b
+2:  li      a0, 8
+    li      t2, TK_STRUCT
+    bne     t1, t2, 9f
+    ld      t0, TE_ELEM(t0)
+    ld      a0, S_ALIGN(t0)
+    j       9f
+3:  call    type_size           # A basic type: its size.
+9:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# type_ready: a0 = a type -> a0 = 1 if its size is known: 0 for a
+# structure not laid out yet, or an array of them (see decl_layout). A
+# pointer to one is ready: a pointer is 8 bytes, whatever it points to.
+type_ready:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+1:  li      t0, TY_FIRST_MADE
+    blt     a0, t0, 8f
+    call    type_entry
+    ld      t1, TE_KIND(t0)
+    li      t2, TK_ARRAY
+    bne     t1, t2, 2f
+    ld      a0, TE_ELEM(t0)
+    j       1b
+2:  li      t2, TK_STRUCT
+    bne     t1, t2, 8f
+    ld      t0, TE_ELEM(t0)
+    ld      a0, S_DONE(t0)
+    j       9f
+8:  li      a0, 1
+9:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
 # is_int: a0 = a type -> a0 = 1 if it's i8 ... u64
 is_int:
     addi    a0, a0, -TY_I8
@@ -334,7 +433,12 @@ type_size:
     li      a0, 8               # A pointer: 8 bytes.
     li      t2, TK_POINTER
     beq     t1, t2, 9f
-    li      a0, 16              # A slice: 16 (pointer, length).
+    li      t2, TK_STRUCT       # A structure: its size, from its entry.
+    bne     t1, t2, 2f
+    ld      t0, TE_ELEM(t0)
+    ld      a0, S_SIZE(t0)
+    j       9f
+2:  li      a0, 16              # A slice: 16 (pointer, length).
     li      t2, TK_ARRAY
     bne     t1, t2, 9f
     ld      s0, TE_COUNT(t0)    # An array: N * the element's size.
@@ -663,6 +767,8 @@ append_type:
     call    type_kind
     li      t0, TK_ARRAY
     beq     a0, t0, 2f
+    li      t0, TK_STRUCT
+    beq     a0, t0, 6f
     addi    a0, a0, -1          # *, [], []const : from a table
     slli    a0, a0, 3
     la      t0, made_prefixes
@@ -686,7 +792,21 @@ append_type:
     add     t1, t1, t0
     ld      a0, 0(t1)
     call    append_text
-    ld      ra, 8(sp)
+    j       8f
+6:  mv      a0, s0              # A structure's name (not zero-terminated:
+    call    struct_entry        # its length is in the entry).
+    ld      t0, G_NAME(a0)
+    ld      t1, G_LEN(a0)
+    la      t2, msg_buf_end
+7:  beqz    t1, 8f
+    bgeu    a1, t2, 8f
+    lbu     t3, 0(t0)
+    sb      t3, 0(a1)
+    addi    t0, t0, 1
+    addi    a1, a1, 1
+    addi    t1, t1, -1
+    j       7b
+8:  ld      ra, 8(sp)
     ld      s0, 0(sp)
     addi    sp, sp, 16
 9:  ret
@@ -746,7 +866,7 @@ msg_rbracket:   .asciz "]"
 msg_expected:   .asciz "expected "
 msg_found:      .asciz ", found "
 msg_not_fit:    .asciz "this number doesn't fit in "
-err_type:       .asciz "expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T or []T"
+err_type:       .asciz "expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T, []T or a structure's name"
 err_rbracket_type: .asciz "expected ] after the array's length"
 err_array_count: .asciz "an array's length must be a number or an integer constant, 1 at least"
 err_array_too_big: .asciz "this array is too big (1 GiB at most)"
