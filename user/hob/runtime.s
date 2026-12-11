@@ -11,7 +11,7 @@
 # It does what the language promises around the program's own code:
 #   - start: call main, then exit with what main returned
 #   - panics: print "panic: <what>, line N" and exit with code 255
-#   - print_int and print_char, until Hob can write them itself (step 13)
+#   - print_int and print_char, until Hob can write them itself
 #
 # Because it's copied somewhere else, it must work at any address: only
 # jumps and addresses RELATIVE to the current instruction (jal, branches,
@@ -32,7 +32,7 @@
 .section .rodata                # (Data for the compiler: bytes to copy.)
 .balign 4
 .global rt_start, rt_size, rt_div_zero_offset, rt_no_return_offset
-.global rt_print_int_offset, rt_print_char_offset
+.global rt_print_int_offset, rt_print_char_offset, rt_null_offset
 
 rt_start:
     jal     ra, rt_start        # Patched by the compiler: "call main".
@@ -69,6 +69,11 @@ rt_print_char:
 rt_no_return:
     mv      a1, a0
     lla     a0, rt_msg_no_return
+    j       rt_panic
+
+rt_null:
+    mv      a1, a0
+    lla     a0, rt_msg_null
     j       rt_panic
 
 rt_div_zero:
@@ -126,6 +131,7 @@ rt_print_dec:
 
 rt_msg_panic:       .asciz "panic: "
 rt_msg_div_zero:    .asciz "division by zero"
+rt_msg_null:        .asciz "null pointer"
 rt_msg_no_return:   .asciz "the function ended without a return"
 rt_msg_line:        .asciz ", line "
 rt_msg_newline:     .asciz "\n"
@@ -139,3 +145,4 @@ rt_div_zero_offset: .dword rt_div_zero - rt_start
 rt_no_return_offset: .dword rt_no_return - rt_start
 rt_print_int_offset: .dword rt_print_int - rt_start
 rt_print_char_offset: .dword rt_print_char - rt_start
+rt_null_offset:     .dword rt_null - rt_start

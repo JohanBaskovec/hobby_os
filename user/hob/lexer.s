@@ -43,7 +43,7 @@
 .equ BACKSLASH,     92          # \
 
 .section .text
-.global lex_load, lex_next, lex_peek, lex_rewind, lex_error, tok_error
+.global lex_load, lex_next, lex_peek, lex_rewind, lex_error, tok_error, report_error
 .global tok_kind, tok_start, tok_len, tok_value, tok_value_len
 .global tok_line, tok_col
 

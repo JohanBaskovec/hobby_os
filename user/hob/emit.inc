@@ -41,12 +41,15 @@
 .equ SLT,   0x00002033
 .equ SLTU,  0x00003033
 .equ XOR,   0x00004033
-.equ SRA,   0x40005033
+.equ SRL,   0x00005033          # (Shift right, bringing in zeros: unsigned.)
+.equ SRA,   0x40005033          # (Copying the sign bit: signed.)
 .equ OR,    0x00006033
 .equ AND,   0x00007033
 .equ MUL,   0x02000033          # (The M extension: funct7 = 1.)
 .equ DIV,   0x02004033
 .equ REM,   0x02006033
+.equ DIVU,  0x02005033          # (Unsigned division and remainder.)
+.equ REMU,  0x02007033
 
 # --- I format ---
 .equ ADDI,  0x00000013
@@ -54,12 +57,23 @@
 .equ SLTIU, 0x00003013          # in the low 6 bits of the immediate.)
 .equ XORI,  0x00004013
 .equ SRLI,  0x00005013
-.equ ADDIW, 0x0000001b
+.equ SRAI,  0x40005013
+.equ ANDI,  0x00007013
+.equ ADDIW, 0x0000001b          # (addiw rd, rs, 0: keep 32 bits, sign-extended.)
+.equ LB,    0x00000003          # Loads: 1, 2, 4, 8 bytes, sign-extended...
+.equ LH,    0x00001003
+.equ LW,    0x00002003
 .equ LD,    0x00003003
+.equ LBU,   0x00004003          # ...or zero-extended ("unsigned").
+.equ LHU,   0x00005003
+.equ LWU,   0x00006003
 .equ JALR,  0x00000067
 .equ ECALL, 0x00000073
 
 # --- S format ---
+.equ SB,    0x00000023
+.equ SH,    0x00001023
+.equ SW,    0x00002023
 .equ SD,    0x00003023
 
 # --- B format ---

@@ -21,6 +21,7 @@
 #     q, r = f();                   several
 #     _ = f();                      a call whose results are dropped
 #     f(x);                         a call to a function that returns nothing
+#     *p = e;  *p += e;             writing through a pointer
 #
 # Conditions jump over code when they're false. A branch (beq/bne) only
 # reaches 4 KiB away, and a function's body can be longer than that, so
@@ -36,6 +37,7 @@
 .include "tokens.inc"
 .include "emit.inc"
 .include "symbols.inc"
+.include "types.inc"
 
 .equ MAX_JUMPS, 256             # pending break/continue jumps
 .equ JUMP_BREAK, 0
@@ -108,9 +110,8 @@ compile_function:
     la      t0, code_pos        # The function starts here.
     ld      t0, 0(t0)
     sd      t0, G_VALUE(s0)
-    ld      t0, G_RESULTS(s0)
-    la      t1, cur_results
-    sd      t0, 0(t1)
+    la      t1, cur_func
+    sd      s0, 0(t1)
     call    lex_next            # (name)
     call    lex_next            # (()
     call    locals_reset
@@ -121,8 +122,10 @@ compile_function:
     li      t1, T_RPAREN
     beq     t0, t1, 2f
     call    declare_here        # (at the name: checks it, skips it)
+    mv      s1, a0
     call    lex_next            # (:)
     call    parse_type
+    sd      a0, L_TYPE(s1)
     la      t0, tok_kind
     ld      t0, 0(t0)
     li      t1, T_COMMA
@@ -130,7 +133,8 @@ compile_function:
     call    lex_next
     j       1b
 2:  call    lex_next            # ())
-    call    skip_results        # (the first pass counted them)
+    addi    a0, s0, G_RTYPES    # (The first pass has read them already.)
+    call    skip_results
 
     li      a0, ADDI            # The prologue.
     li      a1, SP
@@ -317,6 +321,8 @@ compile_statement:
     beq     t0, t1, .Lst_continue
     li      t1, T_LBRACE
     beq     t0, t1, .Lst_block
+    li      t1, T_STAR
+    beq     t0, t1, .Lst_deref
     la      a0, err_statement
     call    tok_error
 .Lst_name:
@@ -342,6 +348,9 @@ compile_statement:
     li      a0, JUMP_CONTINUE
     call    compile_break
     j       9f
+.Lst_deref:
+    call    compile_deref_assign
+    j       9f
 .Lst_block:
     call    compile_block
 9:  ld      ra, 8(sp)
@@ -365,7 +374,8 @@ compile_if:
     sd      s0, 16(sp)
     sd      s1, 8(sp)
     call    lex_next            # (if)
-    call    compile_expr
+    li      a0, TY_BOOL         # The condition: a bool.
+    call    compile_expr_to
     call    emit_jump_if_false
     mv      s0, a0              # s0 = the jump to the else part
     call    compile_block
@@ -415,7 +425,8 @@ compile_while:
     call    lex_next            # (while)
     la      t0, code_pos
     ld      s0, 0(t0)           # s0 = start
-    call    compile_expr
+    li      a0, TY_BOOL
+    call    compile_expr_to
     call    emit_jump_if_false
     mv      s1, a0              # s1 = the exit jump
     call    loop_enter
@@ -482,12 +493,17 @@ compile_for:
     la      a1, err_for
     call    expect
     call    parse_type
+    sd      a0, 8(sp)           # 8(sp) = its type: an integer type
+    call    is_int
+    beqz    a0, .Lfor_type
     li      a0, T_IN
     la      a1, err_for
     call    expect
-    call    compile_expr        # a
+    ld      a0, 8(sp)
+    call    compile_expr_to     # a
     mv      a0, s0              # ...that exists after a: its slot in s0.
     mv      a1, s1
+    ld      a2, 8(sp)
     call    local_add
     mv      s0, a0
     li      a0, SYM_LOCAL
@@ -497,26 +513,32 @@ compile_for:
     li      a0, T_DOTDOT
     la      a1, err_for_range
     call    expect
-    call    compile_expr        # b
+    ld      a0, 8(sp)
+    call    compile_expr_to     # b
     call    slot_alloc          # The hidden end variable: offset in s1.
     mv      s1, a0
-    li      a0, SD
+    ld      a0, 8(sp)
     li      a1, A0
     li      a2, S0
     mv      a3, s1
-    call    emit_s
+    call    emit_store
 
     la      t0, code_pos        # top:
     ld      s2, 0(t0)
     li      a0, SYM_LOCAL
     mv      a1, s0
     call    emit_load_var
-    li      a0, LD
+    ld      a0, 8(sp)
     li      a1, T0
     li      a2, S0
     mv      a3, s1
-    call    emit_i
-    li      a0, SLT
+    call    emit_load
+    ld      a0, 8(sp)           # (slt, or sltu for an unsigned type)
+    call    is_signed
+    li      t0, SLTU
+    beqz    a0, 1f
+    li      t0, SLT
+1:  mv      a0, t0
     li      a1, A0
     li      a2, A0
     li      a3, T0
@@ -564,6 +586,9 @@ compile_for:
     ld      s6, 16(sp)
     addi    sp, sp, 80
     ret
+.Lfor_type:
+    la      a0, err_for_type
+    call    tok_error
 
 # -----------------------------------------------------------------------------
 # break and continue
@@ -679,11 +704,17 @@ compile_return:
     sd      s0, 16(sp)
     sd      s1, 8(sp)
     call    lex_next            # (return)
-    la      t0, cur_results
-    ld      s0, 0(t0)           # s0 = how many values it must give
+    la      t0, cur_func
+    ld      t0, 0(t0)
+    ld      s0, G_RESULTS(t0)   # s0 = how many values it must give
     li      s1, 0               # s1 = how many so far
     beqz    s0, 5f
-1:  call    compile_expr
+1:  la      t0, cur_func        # Each of its result's type.
+    ld      t0, 0(t0)
+    slli    t1, s1, 3
+    add     t0, t0, t1
+    ld      a0, G_RTYPES(t0)
+    call    compile_expr_to
     addi    s1, s1, 1
     li      t0, 1
     beq     s0, t0, 5f          # Just one: it's in a0.
@@ -801,6 +832,10 @@ compile_declaration:
     la      a1, err_colon
     call    expect
     call    parse_type
+    slli    t0, s0, 3           # Its type, in decl_types.
+    la      t1, decl_types
+    add     t1, t1, t0
+    sd      a0, -8(t1)
     la      t0, tok_kind
     ld      t0, 0(t0)
     li      t1, T_COMMA
@@ -820,7 +855,9 @@ compile_declaration:
     ld      t0, 0(t0)
     bne     t0, t1, 4f
     call    lex_next
-    call    compile_expr
+    la      t0, decl_types      # (Of the variable's type.)
+    ld      a0, 0(t0)
+    call    compile_expr_to
     j       5f
 4:  li      a0, A0              # No value: 0.
     li      a1, 0
@@ -832,6 +869,7 @@ compile_declaration:
     la      a1, err_multi_value
     call    expect
     mv      a0, s0
+    la      a1, decl_types
     call    compile_results_call
     mv      s1, s0
 
@@ -843,6 +881,10 @@ compile_declaration:
     ld      a0, 0(t1)
     ld      a1, 8(t1)
     beqz    a0, 10f             # (_: nothing to store.)
+    slli    t0, s2, 3
+    la      t1, decl_types
+    add     t1, t1, t0
+    ld      a2, 0(t1)
     call    local_add
     mv      a1, a0
     li      a0, SYM_LOCAL
@@ -941,6 +983,7 @@ declare_here:
     ld      a0, 0(t0)
     la      t0, tok_len
     ld      a1, 0(t0)
+    li      a2, 0               # (Its type: set by the caller.)
     call    local_add
     mv      s0, a0
     call    lex_next
@@ -954,27 +997,50 @@ declare_here:
     call    tok_error
 
 # -----------------------------------------------------------------------------
-# compile_results_call: a0 = how many results the call must give.
+# compile_results_call: a0 = how many results the call must give, a1 = the
+# types they must have (8 at most; 0 for "any").
 # The current token must be the name of a function giving exactly that
 # many: f(...). The code leaves them in a0, a1...
 # -----------------------------------------------------------------------------
 compile_results_call:
-    addi    sp, sp, -32
-    sd      ra, 24(sp)
-    sd      s0, 16(sp)
-    sd      s1, 8(sp)
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
     mv      s0, a0
+    mv      s2, a1
     call    find_function       # -> a0 = the entry (or an error)
     mv      s1, a0
     ld      t0, G_RESULTS(s1)
     bne     t0, s0, .Lresults_count
-    call    lex_next            # (name)
+    li      s3, 0               # Each result's type, as expected?
+1:  bge     s3, s0, 2f
+    slli    t0, s3, 3
+    add     t1, s2, t0
+    ld      a1, 0(t1)           # (expected)
+    add     t1, s1, t0
+    ld      a3, G_RTYPES(t1)    # (given)
+    addi    s3, s3, 1
+    beqz    a1, 1b
+    beq     a1, a3, 1b
+    la      a0, err_results_type
+    la      a2, msg_found
+    la      t0, tok_line
+    ld      a4, 0(t0)
+    la      t0, tok_col
+    ld      a5, 0(t0)
+    call    type_error
+2:  call    lex_next            # (name)
     mv      a0, s1
     call    compile_call
-    ld      ra, 24(sp)
-    ld      s0, 16(sp)
-    ld      s1, 8(sp)
-    addi    sp, sp, 32
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
     ret
 .Lresults_count:
     la      a0, err_results_count
@@ -1052,39 +1118,29 @@ compile_assign:
     call    lex_next            # (name)
     la      t0, tok_kind
     ld      s2, 0(t0)           # s2 = the operator
-    la      t0, tok_line        # s3 = its line (for a division by zero)
+    la      t0, tok_line        # s3 = its position: line...
     ld      s3, 0(t0)
+    la      t0, tok_col         # ...and column, at 0(sp)
+    ld      t0, 0(t0)
+    sd      t0, 0(sp)
     li      t0, T_ASSIGN
     beq     s2, t0, 1f
     addi    t0, s2, -T_PLUS_ASSIGN
     li      t1, T_SHR_ASSIGN - T_PLUS_ASSIGN + 1
     bgeu    t0, t1, .Lexpected_assign
-    call    lex_next            # x op= e
-    mv      a0, s1
+    mv      a0, s1              # x op= e: x's value...
     mv      a1, s0
-    call    emit_load_var
-    call    emit_push
-    call    compile_expr
-    call    emit_pop
-    addi    t0, s2, -T_PLUS_ASSIGN
-    slli    t0, t0, 3
-    la      t1, op_assign
-    add     t1, t1, t0
-    ld      s2, 0(t1)           # s2 = now the instruction
-    li      t0, DIV
-    beq     s2, t0, 2f
-    li      t0, REM
-    bne     s2, t0, 3f
-2:  mv      a0, s3
-    call    emit_zero_check
-3:  mv      a0, s2
-    li      a1, A0
-    li      a2, T0
-    li      a3, A0
-    call    emit_r
+    call    emit_load_var       # (-> a0 = x's type)
+    mv      a1, a0              # ...op e.
+    mv      a2, s3
+    ld      a3, 0(sp)
+    call    compile_op_assign
     j       4f
 1:  call    lex_next            # x = e
-    call    compile_expr
+    mv      a0, s1
+    mv      a1, s0
+    call    var_type
+    call    compile_expr_to
 4:  mv      a0, s1
     mv      a1, s0
     li      a2, A0
@@ -1130,6 +1186,110 @@ compile_assign:
     call    tok_error
 .Lnothing_to_drop:
     la      a0, err_nothing_to_drop
+    call    tok_error
+
+# var_type: a0 = SYM_LOCAL or SYM_GLOBAL, a1 = the entry -> a0 = its type
+var_type:
+    li      t0, SYM_LOCAL
+    bne     a0, t0, 1f
+    ld      a0, L_TYPE(a1)
+    ret
+1:  ld      a0, G_TYPE(a1)
+    ret
+
+# -----------------------------------------------------------------------------
+# compile_deref_assign: *p = e;  *p += e; ...  (writing through a pointer)
+#
+#   <p>                       a0 = the address
+#   <null check>
+#   push                      keep the address
+#   <e>                       a0 = the value (for +=: *p + e)
+#   pop t1                    t1 = the address
+#   sd a0, 0(t1)              (or sb, sh, sw: by the type)
+# -----------------------------------------------------------------------------
+compile_deref_assign:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    la      t0, tok_line        # s1, s2 = the position of the *
+    ld      s1, 0(t0)
+    la      t0, tok_col
+    ld      s2, 0(t0)
+    call    lex_next
+    call    compile_unary       # The pointer.
+    mv      s0, a0
+    mv      s3, a2
+    sd      a1, 0(sp)
+    call    is_pointer
+    beqz    a0, .Lassign_not_pointer
+    ld      a0, 0(sp)
+    mv      a1, s3
+    call    materialize
+    li      a0, A0              # Not null.
+    mv      a1, s1
+    la      a2, rt_null_offset
+    call    emit_check
+    mv      a0, s0              # s0 = the type it points to
+    call    pointee
+    mv      s0, a0
+    call    emit_push           # Keep the address.
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_ASSIGN
+    beq     t0, t1, 1f
+    addi    t0, t0, -T_PLUS_ASSIGN
+    li      t1, T_SHR_ASSIGN - T_PLUS_ASSIGN + 1
+    bgeu    t0, t1, .Lderef_no_assign
+    li      a0, LD              # *p op= e: ld t0, 0(sp), then load *p...
+    li      a1, T0
+    li      a2, SP
+    li      a3, 0
+    call    emit_i
+    mv      a0, s0
+    li      a1, A0
+    li      a2, T0
+    li      a3, 0
+    call    emit_load
+    la      t0, tok_line        # ...op e.
+    ld      a2, 0(t0)
+    la      t0, tok_col
+    ld      a3, 0(t0)
+    mv      a1, s0
+    call    compile_op_assign
+    j       2f
+1:  call    lex_next            # *p = e
+    mv      a0, s0
+    call    compile_expr_to
+2:  li      a0, T1              # The address, back: store.
+    call    emit_pop_to
+    mv      a0, s0
+    li      a1, A0
+    li      a2, T1
+    li      a3, 0
+    call    emit_store
+    li      a0, T_SEMICOLON
+    la      a1, err_semicolon
+    call    expect
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
+    ret
+.Lassign_not_pointer:
+    la      a0, err_star_pointer
+    mv      a1, s0
+    li      a2, 0
+    li      a3, 0
+    mv      a4, s1
+    mv      a5, s2
+    call    type_error
+.Lderef_no_assign:
+    la      a0, err_deref_assign
     call    tok_error
 
 # find_variable: the current token must be a variable's name
@@ -1186,10 +1346,28 @@ compile_multi_assign:
     bne     t0, t1, 3f
     call    lex_next
     j       1b
-3:  li      a0, T_ASSIGN
+3:  li      s1, 0               # Their types: decl_types (0 for _).
+5:  bge     s1, s0, 7f
+    slli    t0, s1, 4
+    la      t1, decl_names
+    add     t1, t1, t0
+    ld      a1, 0(t1)
+    ld      a0, 8(t1)
+    li      t2, 0
+    beqz    a1, 6f
+    call    var_type
+    mv      t2, a0
+6:  slli    t0, s1, 3
+    la      t1, decl_types
+    add     t1, t1, t0
+    sd      t2, 0(t1)
+    addi    s1, s1, 1
+    j       5b
+7:  li      a0, T_ASSIGN
     la      a1, err_multi_value
     call    expect
     mv      a0, s0
+    la      a1, decl_types
     call    compile_results_call
     li      s1, 0               # Store a0, a1... in them.
 4:  bge     s1, s0, 6f
@@ -1252,10 +1430,6 @@ patch_to_here:
 
 .section .rodata
 .balign 8
-# The instruction of each op= (in token order, from += to >>=).
-op_assign:
-    .dword  ADD, SUB, MUL, DIV, REM, AND, OR, XOR, SLL, SRA
-
 err_statement:          .asciz "expected a statement"
 err_lbrace:             .asciz "expected {"
 err_rbrace:             .asciz "expected } (or the file ends inside a block)"
@@ -1274,6 +1448,11 @@ err_used:               .asciz "this name is already used (Hob doesn't let a nam
 err_underscore:         .asciz "_ can't be a parameter's or a loop's name"
 err_multi_value:        .asciz "several variables get their values from a call: a, b = f(...);"
 err_results_count:      .asciz "this function doesn't give that many results"
+err_results_type:       .asciz "this function's results have other types: expected "
+msg_found:              .asciz ", found "
+err_for_type:           .asciz "a for loop's variable must have an integer type"
+err_deref_assign:       .asciz "expected = or an op= after *pointer"
+err_star_pointer:       .asciz "* needs a pointer, found "
 err_not_function:       .asciz "expected a function's name"
 err_dropped:            .asciz "this call's results would be dropped: say so with _ = f(...);"
 err_discard:            .asciz "expected = after _"
@@ -1284,9 +1463,10 @@ err_function:           .asciz "this is a function: it can't be assigned (a call
 
 .section .bss
 .balign 8
-cur_results:    .dword 0        # how many results the current function gives
+cur_func:       .dword 0        # the function being compiled (its entry)
 loop_depth:     .dword 0
 jumps:          .space MAX_JUMPS * 16   # (position of the jal, kind)
 jumps_count:    .dword 0
 decl_names:     .space 8 * 16   # the names of one declaration
+decl_types:     .space 8 * 8    # and their types
 decl_count:     .dword 0

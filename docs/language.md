@@ -196,10 +196,20 @@ DOS-era 3D games did it.
   `65` is a `u8`. If it doesn't fit (`b: u8 = 300;`), it's a compile
   error. With nothing to say otherwise (`print_int(2 * 3)` takes an `i64`
   anyway, but `2 * 3 == 6` alone says nothing), a number is an `i64`.
+- **Calculations on constants are done by the compiler**: `60 * 60 * 24`
+  becomes `86400` in the program. So `1 / 0` is a compile error, not a
+  panic. Numbers are 64-bit: for the 64-bit types, any 64-bit number fits
+  (`0xffff_ffff_ffff_ffff` is -1 as an `i64`, the largest `u64` as a
+  `u64`). For the smaller ones, the range is checked.
+- **`as` converts** between integer types (cutting or extending: `300 as
+  u8` is 44, an `i8` -1 `as u8` is 255), from `bool` to an integer (0 or 1;
+  the other way is `x != 0`), between pointer types, and between pointers
+  and `i64`/`u64`.
 - **Literals:** `42`, `0x2a` (hex), `0b101010` (binary), `1_000_000` (the
   `_` is ignored). Characters: `'a'`, with escapes `'\n'` `'\t'` `'\r'`
   `'\0'` `'\\'` `'\''` `'\x41'`. No octal.
-- **Shifts** use the low 6 bits of the amount, as the processor does.
+- **Shifts** use the low 6 bits of the amount, as the processor does. The
+  amount can be any integer type; the result has the left side's type.
   `>>` on a signed type copies the sign bit; on an unsigned one it brings in
   zeros.
 - **Division rounds toward zero**: `-17 / 5` is -3, and `-17 % 5` is -2 (the
@@ -455,6 +465,9 @@ shorter, too.
 | `size_of(T)` | the size of type T in bytes |
 | `syscall(n, a, b, c)` | a system call: `ecall` with `a7 = n` (returns an `i64`) |
 
+Until the library arrives (step 14), the compiler also has two temporary
+built-ins: `print_int(n: i64)` and `print_char(c: u8)`.
+
 ### Running a program
 
 The compiler adds a small start-up routine. It turns the arguments string
@@ -546,7 +559,7 @@ Once the compiler compiles itself, in roughly this order:
 
 ## How the compiler will work
 
-Steps 10 to 13 build the compiler in stages, each one tested before the
+Steps 10 to 15 build the compiler in stages, each one tested before the
 next:
 
 1. **The lexer** cuts the source text into **tokens**: `fn`, `main`, `(`,
@@ -556,7 +569,10 @@ next:
    and generates the machine instructions that compute it.
 3. **Statements and functions**: variables, `if`, `while`, `for`, calls,
    `return`.
-4. **Types**: structures, slices, pointers, checking that types match.
+4. **Types**: integer sizes, checking that types match, pointers.
+5. **Arrays, slices and strings**, and the small standard library,
+   written in Hob.
+6. **Structures**.
 
 To stay small, the compiler generates machine code **while it reads**,
 without first building a full tree of the program in memory. Small-C (a C

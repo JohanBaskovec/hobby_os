@@ -14,7 +14,7 @@
 #   find_name(name, len)              -> a0 = entry, a1 = what it is
 #
 #   locals_reset()                    a new function: no locals yet
-#   local_add(name, len)              a new local -> its entry
+#   local_add(name, len, type)        a new local -> its entry
 #   slot_alloc()                      8 bytes in the frame, nameless
 #   scope_enter() / scope_leave(..)   a block starts / ends
 #
@@ -24,6 +24,7 @@
 # =============================================================================
 
 .include "symbols.inc"
+.include "types.inc"
 
 .equ MAX_GLOBALS,   256
 .equ MAX_LOCALS,    128
@@ -37,9 +38,13 @@
 
 # -----------------------------------------------------------------------------
 # sym_init: empty the tables, and add the built-in functions:
-#   print_int(n), print_char(c)   routines of the runtime (for now: step 13
-#                                 lets Hob write them itself)
-#   syscall(n, a, b, c)           not a call at all: an ecall, inline
+#   print_int(n: i64), print_char(c: u8)
+#                                 routines of the runtime (for now: once
+#                                 Hob has strings, it can write them itself)
+#   syscall(n: i64, a: i64, b: i64, c: i64) -> i64
+#                                 not a call at all: an ecall, inline
+#   size_of(type)                 not a call either: a number, while
+#                                 compiling
 # -----------------------------------------------------------------------------
 sym_init:
     addi    sp, sp, -16
@@ -56,6 +61,8 @@ sym_init:
     sd      t0, G_VALUE(a0)
     li      t0, 1
     sd      t0, G_PARAMS(a0)
+    li      t0, TY_I64
+    sd      t0, G_PTYPES(a0)
 
     li      a0, SYM_FUNC
     la      a1, name_print_char
@@ -66,6 +73,8 @@ sym_init:
     sd      t0, G_VALUE(a0)
     li      t0, 1
     sd      t0, G_PARAMS(a0)
+    li      t0, TY_U8
+    sd      t0, G_PTYPES(a0)
 
     li      a0, SYM_BUILTIN
     la      a1, name_syscall
@@ -77,6 +86,24 @@ sym_init:
     sd      t0, G_PARAMS(a0)
     li      t0, 1
     sd      t0, G_RESULTS(a0)
+    li      t0, TY_I64
+    sd      t0, G_PTYPES(a0)
+    sd      t0, G_PTYPES+8(a0)
+    sd      t0, G_PTYPES+16(a0)
+    sd      t0, G_PTYPES+24(a0)
+    sd      t0, G_RTYPES(a0)
+
+    li      a0, SYM_BUILTIN
+    la      a1, name_size_of
+    li      a2, 7
+    call    sym_add_global
+    li      t0, BUILTIN_SIZE_OF
+    sd      t0, G_VALUE(a0)
+    li      t0, 1
+    sd      t0, G_PARAMS(a0)
+    sd      t0, G_RESULTS(a0)
+    li      t0, TY_NUMBER
+    sd      t0, G_RTYPES(a0)
 
     ld      ra, 8(sp)
     addi    sp, sp, 16
@@ -106,7 +133,7 @@ sym_add_global:
     bgeu    t1, t2, .Lglobal_full
     addi    t2, t1, 1
     sd      t2, 0(t0)
-    slli    t1, t1, 6           # * G_SIZE (64)
+    slli    t1, t1, G_SIZE_SHIFT # * G_SIZE
     la      a0, globals
     add     a0, a0, t1
     li      t0, 0               # Clear the entry...
@@ -272,15 +299,17 @@ locals_reset:
     sd      zero, 0(t0)
     ret
 
-# local_add: a0 = name, a1 = length -> a0 = its new entry
+# local_add: a0 = name, a1 = length, a2 = type -> a0 = its new entry
 # No shadowing: the name can't already mean anything (local or global).
 local_add:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
+    sd      s2, 0(sp)
     mv      s0, a0
     mv      s1, a1
+    mv      s2, a2
     call    find_name
     bnez    a0, .Lshadow
     la      t0, locals_count
@@ -294,6 +323,7 @@ local_add:
     add     t0, t0, t1
     sd      s0, L_NAME(t0)
     sd      s1, L_LEN(t0)
+    sd      s2, L_TYPE(t0)
     mv      s0, t0
     call    slot_alloc
     sd      a0, L_OFFSET(s0)
@@ -301,6 +331,7 @@ local_add:
     ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
+    ld      s2, 0(sp)
     addi    sp, sp, 32
     ret
 .Lshadow:
@@ -346,6 +377,7 @@ scope_leave:
 name_print_int:     .ascii "print_int"
 name_print_char:    .ascii "print_char"
 name_syscall:       .ascii "syscall"
+name_size_of:       .ascii "size_of"
 err_twice:          .asciz "this name is already declared"
 err_globals_full:   .asciz "too many functions, constants and globals (256 at most)"
 err_shadow:         .asciz "this name is already used (Hob doesn't let a name hide another)"

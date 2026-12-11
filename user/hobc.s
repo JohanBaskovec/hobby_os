@@ -2,8 +2,9 @@
 #
 #   hobc <name>.hob        compiles it into the program <name>
 #
-# Step 12: functions, variables, constants, globals and statements, with
-# two types, i64 and bool (unchecked for now). See docs/12-statements.md.
+# Step 12: functions, variables, constants, globals and statements
+# (docs/12-statements.md). Step 13: types, checked: i8 ... u64, bool and
+# pointers (docs/13-types.md).
 #
 # It reads the source twice:
 #   1. decl_pass: every declaration (functions, constants, globals)
@@ -20,6 +21,7 @@
 #   stmt.s     pass 2: functions and statements
 #   expr.s     expressions, names and calls
 #   symbols.s  the tables of names
+#   types.s    types: sizes, cutting values to size, type errors
 #   emit.s     the machine code being written
 #   runtime.s  the code copied at the start of every program
 
@@ -28,8 +30,50 @@
 .include "symbols.inc"
 
 .section .text
-.global main
+.equ COMPILER_STACK, 256 * 1024
+
+.global main, stack_limit
+
+# -----------------------------------------------------------------------------
+# main: move to a bigger stack, and compile.
+#
+# The kernel gives each program a 16 KiB stack. The compiler is recursive:
+# each level of parentheses or nested blocks costs about 700 bytes of
+# stack, so 16 KiB would stop at about 20 levels. So the compiler takes
+# 256 KiB from the heap (sbrk) and moves sp there: a stack is just memory
+# that sp points into. stack_limit tells check_stack (expr.s) where it ends.
+# -----------------------------------------------------------------------------
 main:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0              # (the arguments)
+    li      a0, COMPILER_STACK
+    call    sbrk
+    li      t0, -1
+    beq     a0, t0, 1f
+    li      t0, 4096            # Stop with an error 4 KiB before the end.
+    add     t0, a0, t0
+    la      t1, stack_limit
+    sd      t0, 0(t1)
+    li      t0, COMPILER_STACK  # The new stack starts at the top (it grows
+    add     t0, a0, t0          # down), and keeps the old sp.
+    mv      t1, sp
+    addi    sp, t0, -16
+    sd      t1, 0(sp)
+    mv      a0, s0
+    call    compile_file
+    ld      sp, 0(sp)           # Back to the kernel's stack.
+    j       2f
+1:  la      a0, msg_no_memory
+    call    print
+    li      a0, 3
+2:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+compile_file:
     addi    sp, sp, -48
     sd      ra, 40(sp)
     sd      s0, 32(sp)
@@ -77,6 +121,7 @@ main:
     ld      a1, 0(t0)
     call    emit_bytes
 
+    call    types_init          # No types made yet.
     call    sym_init            # The built-in names.
     call    decl_pass           # Pass 1: the declarations.
 
@@ -162,6 +207,10 @@ main:
     ld      s3, 8(sp)
     addi    sp, sp, 48
     ret
+
+.section .bss
+.balign 8
+stack_limit:    .dword 0
 
 .section .rodata
 word_main:          .ascii "main"

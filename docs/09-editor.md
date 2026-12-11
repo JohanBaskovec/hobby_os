@@ -259,7 +259,7 @@ make run
 
 ## Next
 
-Steps 10 to 13: **a compiler for Hob**, our own language (see
+Steps 10 to 15: **a compiler for Hob**, our own language (see
 [its design](language.md)), written in assembly and running inside
 hobby_os. You'll write Hob code with this editor, and the compiler will
 turn it into programs. Step 10 is the first stage: the **lexer**, which

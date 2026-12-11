@@ -53,6 +53,7 @@ Each step has a lesson in `docs/`:
 | 10 | The Hob lexer: cutting source code into tokens | [docs/10-lexer.md](docs/10-lexer.md) |
 | 11 | Expressions: precedence, and the first machine code | [docs/11-expressions.md](docs/11-expressions.md) |
 | 12 | Statements and functions: two passes, stack frames, calls | [docs/12-statements.md](docs/12-statements.md) |
+| 13 | Types: integer sizes, type checking, constants, pointers | [docs/13-types.md](docs/13-types.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -125,7 +126,7 @@ until 2003; it's simple and plenty fast with one core.
 - [x] 7. User mode, programs and system calls
 - [x] 8. Multitasking: running several programs at once
 - [x] 9. A text editor inside the OS
-- [ ] 10-13. A compiler for **Hob, our own language**, written in assembly
+- [ ] 10-15. A compiler for **Hob, our own language**, written in assembly
   and running inside the OS. Hob is based on C, with its best-known
   mistakes fixed: slices that know their length, readable declarations,
   no undefined behavior... (design: [docs/language.md](docs/language.md)).
@@ -133,9 +134,11 @@ until 2003; it's simple and plenty fast with one core.
   - [x] 10. The lexer: cutting source code into tokens
   - [x] 11. Expressions: precedence, and the first machine code
   - [x] 12. Statements and functions
-  - [ ] 13. Types: structures, slices, pointers
-- [ ] 14. Rewrite parts of the OS in Hob, compiled inside the OS
-- [ ] 15. Rewrite the compiler in Hob: the compiler compiles itself,
+  - [x] 13. Types: integer sizes, type checking, pointers
+  - [ ] 14. Arrays, slices and strings; a small library written in Hob
+  - [ ] 15. Structures
+- [ ] 16. Rewrite parts of the OS in Hob, compiled inside the OS
+- [ ] 17. Rewrite the compiler in Hob: the compiler compiles itself,
   and the language can grow, in itself
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

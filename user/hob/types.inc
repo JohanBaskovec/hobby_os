@@ -1,0 +1,37 @@
+# =============================================================================
+# types.inc - how the compiler numbers types
+# =============================================================================
+#
+# A type is a number. The basic types have fixed numbers:
+#
+#   1-4   i8 i16 i32 i64      signed integers
+#   5-8   u8 u16 u32 u64      unsigned integers
+#   9     bool
+#   10    "a number": a literal (42, 'a') that hasn't met a type yet
+#   11    null, before it meets a pointer type
+#
+# Types built from others (*i64, **u8...) get numbers from 16 up, as
+# they're met: each is an entry in the type table (types.s), made once, so
+# two types are the same exactly when their numbers are equal.
+# =============================================================================
+
+.equ TY_I8,         1
+.equ TY_I16,        2
+.equ TY_I32,        3
+.equ TY_I64,        4
+.equ TY_U8,         5
+.equ TY_U16,        6
+.equ TY_U32,        7
+.equ TY_U64,        8
+.equ TY_BOOL,       9
+.equ TY_NUMBER,     10
+.equ TY_NULL,       11
+.equ TY_FIRST_MADE, 16
+
+# Kinds of made types
+.equ TK_POINTER,    1
+
+# An entry of the type table
+.equ TE_KIND,       0
+.equ TE_ELEM,       8           # a pointer: the type it points to
+.equ TE_SIZE,       16

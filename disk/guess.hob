@@ -3,7 +3,7 @@
 //   hobc guess.hob
 //   guess
 //
-// No strings until step 13: messages are printed one character at a time.
+// No strings until step 14: messages are printed one character at a time.
 
 const SYS_GETC: i64 = 2;
 const SYS_UPTIME: i64 = 5;
@@ -24,7 +24,7 @@ fn read_number() -> (i64, bool) {
             return n, true;
         }
         if c >= '0' && c <= '9' {
-            print_char(c);
+            print_char(c as u8);
             n = n * 10 + (c - '0');
         }
     }

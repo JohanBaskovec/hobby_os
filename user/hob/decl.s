@@ -24,11 +24,12 @@
 
 .include "tokens.inc"
 .include "symbols.inc"
+.include "types.inc"
 
 .equ MAX_PARAMS, 8              # a0-a7
 
 .section .text
-.global decl_pass, parse_type, parse_const_value, skip_results
+.global decl_pass, parse_const_value, skip_results
 .global data_start, data_size
 
 # -----------------------------------------------------------------------------
@@ -127,6 +128,9 @@ decl_function:
     la      a1, err_param
     call    expect
     call    parse_type
+    slli    t0, s1, 3           # Its type, in G_PTYPES.
+    add     t0, t0, s0
+    sd      a0, G_PTYPES(t0)
     addi    s1, s1, 1
     la      t0, tok_kind
     ld      t0, 0(t0)
@@ -139,29 +143,23 @@ decl_function:
     la      a1, err_rparen_params
     call    expect
 
+    addi    a0, s0, G_RTYPES    # The results, and their types.
     call    skip_results        # -> a0 = how many
     sd      a0, G_RESULTS(s0)
 
-    ld      t0, G_NAME(s0)      # main: fn main() -> i64, nothing else.
-    ld      t1, G_LEN(s0)
-    li      t2, 4
-    bne     t1, t2, 3f
-    lbu     t1, 0(t0)           # (A name of 4 letters starting with "mai"
-    li      t2, 'm'             # and ending with "n": main.)
-    bne     t1, t2, 3f
-    lbu     t1, 1(t0)
-    li      t2, 'a'
-    bne     t1, t2, 3f
-    lbu     t1, 2(t0)
-    li      t2, 'i'
-    bne     t1, t2, 3f
-    lbu     t1, 3(t0)
-    li      t2, 'n'
-    bne     t1, t2, 3f
+    ld      a0, G_NAME(s0)      # main: fn main() -> i64, nothing else.
+    ld      a1, G_LEN(s0)
+    la      a2, name_main
+    li      a3, 4
+    call    same_name
+    beqz    a0, 3f
     ld      t0, G_PARAMS(s0)
     bnez    t0, .Lbad_main
     ld      t0, G_RESULTS(s0)
     li      t1, 1
+    bne     t0, t1, .Lbad_main
+    ld      t0, G_RTYPES(s0)
+    li      t1, TY_I64
     bne     t0, t1, .Lbad_main
 
 3:  call    skip_block
@@ -182,12 +180,15 @@ decl_function:
 
 # -----------------------------------------------------------------------------
 # skip_results: after the parameters: nothing, -> T, or -> (T, T, ...)
+#   a0 = where to write their types
 #   returns a0 = the number of results
 # -----------------------------------------------------------------------------
 skip_results:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    sd      s0, 0(sp)
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s1, a0              # s1 = where their types go
     li      s0, 0
     la      t0, tok_kind
     ld      t0, 0(t0)
@@ -199,12 +200,16 @@ skip_results:
     li      t1, T_LPAREN
     beq     t0, t1, 1f
     call    parse_type          # One result.
+    sd      a0, 0(s1)
     li      s0, 1
     j       9f
 1:  call    lex_next            # Several: (T, T, ...)
 2:  li      t0, MAX_PARAMS
     bge     s0, t0, .Ltoo_many_results
     call    parse_type
+    slli    t0, s0, 3
+    add     t0, t0, s1
+    sd      a0, 0(t0)
     addi    s0, s0, 1
     la      t0, tok_kind
     ld      t0, 0(t0)
@@ -216,9 +221,10 @@ skip_results:
     la      a1, err_rparen_results
     call    expect
 9:  mv      a0, s0
-    ld      ra, 8(sp)
-    ld      s0, 0(sp)
-    addi    sp, sp, 16
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
 .Ltoo_many_results:
     la      a0, err_too_many_results
@@ -267,7 +273,8 @@ decl_const:
     li      a0, T_ASSIGN
     la      a1, err_const_value
     call    expect
-    call    parse_const_value
+    mv      a0, s0
+    call    const_value_for     # (checked against its type)
     sd      a0, G_VALUE(s0)
     li      a0, T_SEMICOLON
     la      a1, err_global_const
@@ -300,7 +307,8 @@ decl_global:
     li      t1, T_ASSIGN
     bne     t0, t1, 1f
     call    lex_next
-    call    parse_const_value
+    mv      a0, s0
+    call    const_value_for
     sd      a0, G_INIT(s0)
     la      a1, err_global_const
     j       2f
@@ -336,6 +344,7 @@ add_named_global_kind:
     la      a1, err_colon
     call    expect
     call    parse_type
+    sd      a0, G_TYPE(s0)
     mv      a0, s0
     ld      ra, 8(sp)
     ld      s0, 0(sp)
@@ -344,54 +353,45 @@ add_named_global_kind:
 1:  la      a0, err_name
     call    tok_error
 
-# -----------------------------------------------------------------------------
-# parse_type: read a type -> a0 = TYPE_I64 or TYPE_BOOL
-# -----------------------------------------------------------------------------
-parse_type:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    sd      s0, 0(sp)
-    la      t0, tok_kind
-    ld      t0, 0(t0)
-    li      t1, T_NAME
-    bne     t0, t1, .Lbad_type
-    la      t0, tok_start
-    ld      a0, 0(t0)
-    la      t0, tok_len
-    ld      a1, 0(t0)
-    la      a2, name_i64
-    li      a3, 3
-    call    same_name
-    li      s0, TYPE_I64
-    bnez    a0, 1f
-    la      t0, tok_start
-    ld      a0, 0(t0)
-    la      t0, tok_len
-    ld      a1, 0(t0)
-    la      a2, name_bool
-    li      a3, 4
-    call    same_name
-    li      s0, TYPE_BOOL
-    beqz    a0, .Lbad_type
-1:  call    lex_next
-    mv      a0, s0
-    ld      ra, 8(sp)
-    ld      s0, 0(sp)
-    addi    sp, sp, 16
+# const_value_for: a0 = an entry. Read a constant, and check that it can
+# have the entry's type: 300 can't be a u8.
+#   returns a0 = its value
+const_value_for:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    mv      s0, a0
+    la      t0, tok_line        # (Where it starts, for an error.)
+    ld      s1, 0(t0)
+    la      t0, tok_col
+    ld      s2, 0(t0)
+    call    parse_const_value   # -> a0 = its type, a1 = its value
+    sd      a1, 8(sp)
+    ld      a2, G_TYPE(s0)
+    mv      a3, s1
+    mv      a4, s2
+    call    check_implicit
+    ld      a0, 8(sp)
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    addi    sp, sp, 48
     ret
-.Lbad_type:
-    la      a0, err_type
-    call    tok_error
 
 # -----------------------------------------------------------------------------
-# parse_const_value: a constant: 42, -42, 'x', true, false
-#   returns a0 = its value
+# parse_const_value: a constant: 42, -42, 'x', true, false, null
+#   returns a0 = its type (a number, bool or null), a1 = its value
 # -----------------------------------------------------------------------------
 parse_const_value:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    sd      s0, 0(sp)
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
     li      s0, 0               # s0 = 1 if negative
+    li      s1, TY_NUMBER       # s1 = its type
     la      t0, tok_kind
     ld      t0, 0(t0)
     li      t1, T_MINUS
@@ -405,11 +405,15 @@ parse_const_value:
     li      t1, T_CHAR
     beq     t0, t1, 2f
     bnez    s0, .Lbad_const     # (No -true.)
+    li      s1, TY_BOOL
     li      a0, 1
     li      t1, T_TRUE
     beq     t0, t1, 3f
     li      a0, 0
     li      t1, T_FALSE
+    beq     t0, t1, 3f
+    li      s1, TY_NULL
+    li      t1, T_NULL
     beq     t0, t1, 3f
 .Lbad_const:
     la      a0, err_const
@@ -420,20 +424,20 @@ parse_const_value:
     neg     a0, a0
 3:  mv      s0, a0
     call    lex_next
-    mv      a0, s0
-    ld      ra, 8(sp)
-    ld      s0, 0(sp)
-    addi    sp, sp, 16
+    mv      a0, s1
+    mv      a1, s0
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
 
 .section .rodata
 name_main:              .ascii "main"
-name_i64:               .ascii "i64"
-name_bool:              .ascii "bool"
 err_top_level:          .asciz "expected a declaration: fn, const, or a global variable (name: type)"
-err_later:              .asciz "structures and import come in step 13"
+err_later:              .asciz "structures and import come in steps 14 and 15"
 err_no_main:            .asciz "there's no main function: a program needs fn main() -> i64"
-err_bad_main:           .asciz "main must be: fn main() -> i64 (arguments come in step 13)"
+err_bad_main:           .asciz "main must be: fn main() -> i64 (arguments come in step 14)"
 err_fn_name:            .asciz "expected the function's name after fn"
 err_lparen:             .asciz "expected ( after the function's name"
 err_param:              .asciz "expected a parameter: name: type"
@@ -445,11 +449,10 @@ err_lbrace:             .asciz "expected { to start the function's body"
 err_unclosed:           .asciz "the file ends inside a function: a } is missing"
 err_const_value:        .asciz "a constant needs a value: const NAME: type = value;"
 err_global_end:         .asciz "expected = value or ; after the global's type"
-err_global_const:       .asciz "expected ; : the value must be one constant (a number, a character, true or false), not a calculation"
+err_global_const:       .asciz "expected ; : the value must be one constant (a number, a character, true, false or null), not a calculation"
 err_name:               .asciz "expected a name"
 err_colon:              .asciz "expected : and a type after the name"
-err_type:               .asciz "expected a type: i64 or bool (more come in step 13)"
-err_const:              .asciz "expected a constant: a number, a character, true or false"
+err_const:              .asciz "expected a constant: a number, a character, true, false or null"
 
 .section .bss
 .balign 8
