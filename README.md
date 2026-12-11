@@ -66,6 +66,7 @@ Each step has a lesson in `docs/`:
 | 14 | Arrays, slices and strings; `import`, and a library in Hob | [docs/14-slices.md](docs/14-slices.md) |
 | 15 | Structures: fields, layout and alignment, a linked list | [docs/15-structs.md](docs/15-structs.md) |
 | 16 | The OS's programs in Hob (the editor too), compiled inside hobby_os | [docs/16-programs-in-hob.md](docs/16-programs-in-hob.md) |
+| 17 | The compiler in Hob, part 1: the lexer, and `tokens` | [docs/17-lexer-in-hob.md](docs/17-lexer-in-hob.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -155,8 +156,13 @@ until 2003; it's simple and plenty fast with one core.
   - [x] 15. Structures
 - [x] 16. Rewrite parts of the OS in Hob, compiled inside the OS: its
   programs, the text editor included
-- [ ] 17. Rewrite the compiler in Hob: the compiler compiles itself,
-  and the language can grow, in itself
+- [ ] 17-19. Rewrite the compiler in Hob: the compiler compiles itself,
+  and the language can grow, in itself. In stages, each one checked
+  against the assembly compiler:
+  - [x] 17. The lexer in Hob, and `tokens` with it
+  - [ ] 18. The whole compiler in Hob, writing the same bytes as the
+    assembly one
+  - [ ] 19. The compiler compiles itself
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

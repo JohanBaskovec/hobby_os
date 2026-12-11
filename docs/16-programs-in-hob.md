@@ -68,7 +68,7 @@ build/user/hobc┘                                   hobby> hobc edit.hob
 It takes less than half a second per program, booting included. And it
 always gives exactly the same bytes for the same source: hobc doesn't put
 dates or random numbers in its output. That's called a **reproducible
-build**, and it'll matter in step 17.
+build**, and it'll matter in step 19.
 
 In the [`Makefile`](../Makefile), a program in Hob depends on its source,
 on `hobc` and on `std.hob`: change any of them, and it's compiled again.
@@ -90,7 +90,7 @@ generation 0   GNU as, on your computer    builds  hobc (assembly), the kernel
 generation 1   hobc, inside hobby_os       builds  edit, wc, cp... (Hob)
 ```
 
-In step 17, hobc itself is rewritten in Hob. Generation 0 builds the
+In steps 17 to 19, hobc itself is rewritten in Hob. Generation 0 builds the
 assembly hobc, which compiles `hobc.hob` inside hobby_os; that new hobc
 then compiles `hobc.hob` again, and should produce the very same bytes. When
 it does, the compiler compiles itself, and the reproducible build is what
@@ -198,7 +198,7 @@ instructions. For the compiler, speed will matter more: that's for step
   either. (It can do the third thing evil does: `*(0x80200000 as *u8)`
   reads the kernel's memory, and the processor refuses, just the same:
   `killed: load page fault ... address 0x0000000080200000`.)
-- **hobc and `tokens`**: rewriting the compiler is step 17.
+- **hobc and `tokens`**: rewriting the compiler is steps 17 to 19.
 - **`user/lib.s`**, the assembly programs' library: only those three use it
   now. Hob programs have their own runtime and `std`.
 
@@ -261,5 +261,6 @@ hobby> hobc edit.hob
 
 ## Next
 
-Step 17: **the compiler in Hob**. hobc's 9,000 lines of assembly become
-Hob, compiled first by the assembly hobc inside hobby_os, then by itself.
+Step 17: **the compiler in Hob**, starting with its lexer. hobc's 9,500
+lines of assembly become Hob, compiled first by the assembly hobc inside
+hobby_os, then, in step 19, by itself.

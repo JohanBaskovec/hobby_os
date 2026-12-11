@@ -1,0 +1,133 @@
+// tokens - show the tokens of a Hob source file, one per line.
+//
+//   tokens <file.hob>
+//
+// It runs the lexer (hob/lexer.hob) on a file and prints what it finds.
+// The compiler uses the same lexer.
+//
+//   1:1       keyword   fn
+//   1:4       name      main
+//   1:8       symbol    (
+//   ...
+//   3:11      string    "Hello\n"  (6 bytes)
+
+import "std";
+import "lexer";
+
+const KIND_COLUMN: i64 = 10;    // where the kind is printed
+const TEXT_COLUMN: i64 = 20;    // where the token's text is printed
+
+fn main(args: []u8) -> i64 {
+    name: []const u8, rest: []const u8 = split_word(args);
+    if name.len == 0 {
+        print("Usage: tokens <file.hob>\n");
+        return 1;
+    }
+    number: i64 = lex_add_file(name);
+    if number == -2 {
+        print("tokens: not enough memory\n");
+        return 3;
+    }
+    if number < 0 {
+        print("tokens: can't read that file\n");
+        return 2;
+    }
+    lex_select(number);
+    count: i64 = 0;
+    while true {
+        lex_next();             // (On an error, the lexer prints it and
+        show_token();           // stops the program.)
+        if tok.kind == T_EOF {
+            break;
+        }
+        count += 1;
+    }
+    print_int(count);
+    print(" tokens\n");
+    return 0;
+}
+
+// show_token: print the current token: "line:col  kind  text".
+fn show_token() {
+    line: [64]u8;
+    n: i64 = format_int(line[..], tok.line);
+    line[n] = ':';
+    n += 1;
+    n += format_int(line[n..], tok.col);
+    n = pad_to(line[..], n, KIND_COLUMN);
+    kind: []const u8 = kind_name(tok.kind);
+    copy(line[n..], kind);
+    n = pad_to(line[..], n + kind.len, TEXT_COLUMN);
+    print(line[..n]);
+
+    if tok.kind != T_EOF {          // the end of the file has no text
+        print(tok.text);            // the token's text, as in the source
+    }
+    // Then, for some kinds, what the lexer made of it.
+    if tok.kind == T_NUMBER && !all_digits(tok.text) || tok.kind == T_CHAR {
+        print(" = ");               // " = 42" (not for a plain decimal
+        print_unsigned(tok.value as u64);   // number: it would be the same)
+    } else if tok.kind == T_STRING {
+        print("  (");               // "  (6 bytes)"
+        print_int(tok.bytes.len);
+        print(" bytes)");
+    }
+    print_char('\n');
+}
+
+fn kind_name(kind: i64) -> []const u8 {
+    if kind == T_EOF {
+        return "end";
+    } else if kind == T_NAME {
+        return "name";
+    } else if kind == T_NUMBER {
+        return "number";
+    } else if kind == T_CHAR {
+        return "char";
+    } else if kind == T_STRING {
+        return "string";
+    } else if kind <= T_LAST_KEYWORD {
+        return "keyword";
+    }
+    return "symbol";
+}
+
+// pad_to: spaces in line from n up to a column (at least one, even if the
+// text already reaches the column) -> where the text goes on.
+fn pad_to(line: []u8, n: i64, column: i64) -> i64 {
+    i: i64 = n;
+    while true {
+        line[i] = ' ';
+        i += 1;
+        if i >= column {
+            return i;
+        }
+    }
+    return i;
+}
+
+fn all_digits(text: []const u8) -> bool {
+    for i: i64 in 0..text.len {
+        if text[i] < '0' || text[i] > '9' {
+            return false;
+        }
+    }
+    return true;
+}
+
+// print_unsigned: a number from 0 to 2^64 - 1. (print_int would show the
+// biggest ones as negative numbers: 0xffffffffffffffff is -1 as an i64.)
+fn print_unsigned(n: u64) {
+    digits: [20]u8;
+    i: i64 = digits.len;
+    m: u64 = n;
+    while true {
+        i -= 1;
+        digits[i] = (m % 10) as u8 + '0';
+        m /= 10;
+        if m == 0 {
+            break;
+        }
+    }
+    print(digits[i..]);
+}

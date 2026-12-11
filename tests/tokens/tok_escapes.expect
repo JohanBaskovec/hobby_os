@@ -1,0 +1,10 @@
+1:1       name      x
+1:3       symbol    =
+1:5       char      '\\' = 92
+1:10      char      '\x41' = 65
+1:17      char      '\'' = 39
+1:22      char      '"' = 34
+1:26      string    "\t\r\n\0\x7e\\\"q"  (8 bytes)
+1:45      symbol    ;
+1:46      end       
+8 tokens

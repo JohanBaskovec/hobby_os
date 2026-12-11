@@ -1,0 +1,4 @@
+1:1       name      c
+1:3       symbol    =
+tok_empty_char.hob:1:5: error: '' is empty: a character literal holds one character
+[exited with code 1]

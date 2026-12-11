@@ -1,0 +1,4 @@
+1:1       name      s
+1:3       symbol    =
+tok_escape.hob:1:7: error: unknown escape: use \n \t \r \0 \\ \' \" or \x41
+[exited with code 1]

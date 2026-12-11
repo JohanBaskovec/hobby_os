@@ -1,0 +1,553 @@
+// lexer.hob - the Hob lexer: cuts source code into tokens.
+//
+// The compiler doesn't read source code character by character: it reads
+// TOKENS, the words of the language. For
+//
+//     x: i64 = 0x2a;   // the answer
+//
+// the lexer produces six tokens, and the comment disappears:
+//
+//     name x   symbol :   name i64   symbol =   number 42   symbol ;
+//
+// How to use it:
+//
+//     lex_add_file(name)      read a file (a program is made of several:
+//                             import) -> its number
+//     lex_find_file(name)     its number if it's read already, or -1
+//     lex_select(number)      cut this file into tokens, from its start
+//     lex_next()              read the next token into tok
+//     lex_peek()              the kind of the token AFTER the current one,
+//                             without moving (lookahead)
+//     lex_rewind()            go back to the start of the file, to read it
+//                             again (the compiler reads it twice)
+//
+// tok, the current token, is a Token (below). An error (a character that
+// can't start any token, a string without its closing quote...) prints
+// "file:line:column: error: message" and stops the program: a compiler
+// can't do anything sensible with code it can't read. The rest of the
+// compiler reports its errors the same way, with tok_error.
+//
+// This is user/hob/lexer.s, rewritten in Hob (step 17): the same lexer,
+// function for function.
+
+import "std";
+
+// --- The kinds of tokens -----------------------------------------------------
+// Each kind gets a number. The ranges matter: "is it a keyword?" is one
+// comparison.
+//   0           the end of the file
+//   1-4         a name, a number, a character, a string
+//   16-31       keywords
+//   48-...      symbols
+
+const T_EOF: i64 = 0;
+const T_NAME: i64 = 1;              // main, i64, _ (type names are names too)
+const T_NUMBER: i64 = 2;            // 42, 0x2a, 0b101010, 1_000
+const T_CHAR: i64 = 3;              // 'a', '\n'
+const T_STRING: i64 = 4;            // "Hello\n"
+
+const T_FIRST_KEYWORD: i64 = 16;
+const T_FN: i64 = 16;
+const T_STRUCT: i64 = 17;
+const T_CONST: i64 = 18;
+const T_IMPORT: i64 = 19;
+const T_IF: i64 = 20;
+const T_ELSE: i64 = 21;
+const T_WHILE: i64 = 22;
+const T_FOR: i64 = 23;
+const T_IN: i64 = 24;
+const T_RETURN: i64 = 25;
+const T_BREAK: i64 = 26;
+const T_CONTINUE: i64 = 27;
+const T_TRUE: i64 = 28;
+const T_FALSE: i64 = 29;
+const T_NULL: i64 = 30;
+const T_AS: i64 = 31;
+const T_LAST_KEYWORD: i64 = 31;
+
+const T_FIRST_SYMBOL: i64 = 48;
+const T_LPAREN: i64 = 48;           // (
+const T_RPAREN: i64 = 49;           // )
+const T_LBRACE: i64 = 50;           // {
+const T_RBRACE: i64 = 51;           // }
+const T_LBRACKET: i64 = 52;         // [
+const T_RBRACKET: i64 = 53;         // ]
+const T_COMMA: i64 = 54;            // ,
+const T_SEMICOLON: i64 = 55;        // ;
+const T_COLON: i64 = 56;            // :
+const T_DOT: i64 = 57;              // .
+const T_DOTDOT: i64 = 58;           // ..
+const T_ARROW: i64 = 59;            // ->
+const T_ASSIGN: i64 = 60;           // =
+const T_EQ: i64 = 61;               // ==
+const T_NE: i64 = 62;               // !=
+const T_LT: i64 = 63;               // <
+const T_LE: i64 = 64;               // <=
+const T_GT: i64 = 65;               // >
+const T_GE: i64 = 66;               // >=
+const T_PLUS: i64 = 67;             // +
+const T_MINUS: i64 = 68;            // -
+const T_STAR: i64 = 69;             // *
+const T_SLASH: i64 = 70;            // /
+const T_PERCENT: i64 = 71;          // %
+const T_AMP: i64 = 72;              // &
+const T_PIPE: i64 = 73;             // |
+const T_CARET: i64 = 74;            // ^
+const T_TILDE: i64 = 75;            // ~
+const T_BANG: i64 = 76;             // !
+const T_ANDAND: i64 = 77;           // &&
+const T_OROR: i64 = 78;             // ||
+const T_SHL: i64 = 79;              // <<
+const T_SHR: i64 = 80;              // >>
+const T_PLUS_ASSIGN: i64 = 81;      // +=
+const T_MINUS_ASSIGN: i64 = 82;     // -=
+const T_STAR_ASSIGN: i64 = 83;      // *=
+const T_SLASH_ASSIGN: i64 = 84;     // /=
+const T_PERCENT_ASSIGN: i64 = 85;   // %=
+const T_AMP_ASSIGN: i64 = 86;       // &=
+const T_PIPE_ASSIGN: i64 = 87;      // |=
+const T_CARET_ASSIGN: i64 = 88;     // ^=
+const T_SHL_ASSIGN: i64 = 89;       // <<=
+const T_SHR_ASSIGN: i64 = 90;       // >>=
+
+// The keywords' and the symbols' texts, in the order of their kinds: the
+// text of kind k is keyword_texts[k - T_FIRST_KEYWORD], or
+// symbol_texts[k - T_FIRST_SYMBOL].
+keyword_texts: [16][]const u8 = {
+    "fn", "struct", "const", "import", "if", "else", "while", "for",
+    "in", "return", "break", "continue", "true", "false", "null", "as",
+};
+symbol_texts: [43][]const u8 = {
+    "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "..", "->",
+    "=", "==", "!=", "<", "<=", ">", ">=",
+    "+", "-", "*", "/", "%", "&", "|", "^", "~", "!", "&&", "||", "<<", ">>",
+    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
+};
+
+// --- Tokens ------------------------------------------------------------------
+
+struct Token {
+    kind: i64,              // T_NAME, T_NUMBER, T_FN, T_LBRACE...; T_EOF
+                            // at the end of the file
+    text: []const u8,       // its text, in the source
+    value: i64,             // a number or a character: its value
+    bytes: []const u8,      // a string: its bytes, escapes decoded
+    line: i64,              // where it is in the file, from 1
+    col: i64,
+}
+
+tok: Token;                 // the current token
+peeked: Token;              // the one after it, if peek_valid
+peek_valid: bool;
+
+fn copy_token(to: *Token, from: *Token) {
+    to.kind = from.kind;
+    to.text = from.text;
+    to.value = from.value;
+    to.bytes = from.bytes;
+    to.line = from.line;
+    to.col = from.col;
+}
+
+// --- Files -------------------------------------------------------------------
+
+const MAX_FILES: i64 = 16;
+const FILE_NAME_MAX: i64 = 31;
+
+struct SourceFile {
+    name: []u8,             // its name, for error messages
+    src: []u8,              // its source, and a 0 after it
+    strings: []u8,          // room for the strings' decoded bytes
+}
+
+files: [MAX_FILES]SourceFile;
+files_count: i64;
+lex_file: i64 = -1;         // the selected file's number (-1: none yet)
+
+// The selected file, and where the lexer is in it.
+lex_name: []const u8;       // its name, for error messages
+lex_src: []u8;              // its source, with the 0
+lex_strings_area: []u8;     // where its strings are decoded
+lex_pos: i64;               // the next character to read
+lex_line: i64;              // the current line, from 1
+lex_line_start: i64;        // where it starts in the source
+lex_strings: i64;           // where the next decoded string goes
+
+// lex_add_file: read a source file, and add it to the table of files ->
+// its number (0, 1...), or -1 if the file can't be read, -2 if there's not
+// enough memory, -3 if there are too many files.
+//
+// Memory for each file, in one piece:
+//
+//   [ the source ][ 0 ][ room for the strings' decoded bytes ]
+//
+// The 0 after the source marks its end, so the lexer never needs to compare
+// its position with the length: it reads a 0 and stops. (A 0 byte INSIDE the
+// source is an error.)
+//
+// Why room for strings? "a\tb" is 6 characters in the source but 3 bytes in
+// the program: the lexer decodes it into this area. The decoded strings can't
+// be longer than the source that contains them, so a second area the size of
+// the source is always enough: no allocator needed.
+fn lex_add_file(name: []const u8) -> i64 {
+    if name.len > FILE_NAME_MAX {           // (No file has a longer name.)
+        return -1;
+    }
+    if files_count >= MAX_FILES {
+        return -3;
+    }
+    size: i64 = syscall(SYS_READ_FILE, name.ptr as i64, name.len, 0, 0);
+    if size < 0 {
+        return -1;
+    }
+    memory: []u8 = try_alloc(size * 2 + 1);     // source + 0 + strings
+    if memory.len == 0 {
+        return -2;
+    }
+    if syscall(SYS_READ_FILE, name.ptr as i64, name.len, memory.ptr as i64, size) < 0 {
+        return -1;
+    }
+    f: *SourceFile = &files[files_count];
+    memory[size] = 0;                       // the end marker
+    f.src = memory[..size + 1];
+    f.strings = memory[size + 1..];
+    f.name = alloc(name.len);
+    copy(f.name, name);
+    files_count += 1;
+    return files_count - 1;
+}
+
+// lex_find_file: the number of the file of that name, or -1 if it isn't
+// read yet.
+fn lex_find_file(name: []const u8) -> i64 {
+    for i: i64 in 0..files_count {
+        if equal(files[i].name, name) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn lex_file_name(number: i64) -> []const u8 {
+    return files[number].name;
+}
+
+// lex_select: from now on, the tokens come from this file, from its start.
+fn lex_select(number: i64) {
+    lex_file = number;
+    lex_name = files[number].name;
+    lex_src = files[number].src;
+    lex_strings_area = files[number].strings;
+    lex_rewind();
+}
+
+// lex_rewind: go back to the start of the source. The strings are decoded
+// again, into the same area.
+fn lex_rewind() {
+    lex_pos = 0;
+    lex_line_start = 0;
+    lex_line = 1;
+    lex_strings = 0;
+    peek_valid = false;
+}
+
+// lex_peek: the kind of the next token, without moving.
+//
+// At the start of a statement, the compiler sees a name, x, and must know
+// what follows to decide: x: (a declaration), x = (an assignment), x( (a
+// call)... So the lexer reads one token ahead, and keeps it: the next
+// lex_next hands it over instead of reading a new one. Each token is still
+// read once, so each string is decoded once.
+fn lex_peek() -> i64 {
+    if !peek_valid {
+        saved: Token;
+        copy_token(&saved, &tok);       // keep the current token aside...
+        read_token();                   // ...read the next one...
+        copy_token(&peeked, &tok);      // ...keep it...
+        copy_token(&tok, &saved);       // ...and put the current one back
+        peek_valid = true;
+    }
+    return peeked.kind;
+}
+
+// lex_next: move to the next token: the one peeked at, if any, else read it.
+fn lex_next() {
+    if peek_valid {
+        peek_valid = false;
+        copy_token(&tok, &peeked);
+    } else {
+        read_token();
+    }
+}
+
+// --- Reading a token ---------------------------------------------------------
+
+fn is_letter(c: u8) -> bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_';
+}
+
+fn is_digit(c: u8) -> bool {
+    return c >= '0' && c <= '9';
+}
+
+// digit_value: a digit's value, 0-9 or a-f / A-F for 10-15; 99 for
+// anything else.
+fn digit_value(c: u8) -> u64 {
+    if is_digit(c) {
+        return (c - '0') as u64;
+    }
+    if c >= 'a' && c <= 'f' {
+        return (c - 'a' + 10) as u64;
+    }
+    if c >= 'A' && c <= 'F' {
+        return (c - 'A' + 10) as u64;
+    }
+    return 99;
+}
+
+// read_token: read the next token from the source into tok.
+//
+// The first character decides what the token is:
+//   a letter or _   a name, or a keyword if it's in the keyword table
+//   a digit         a number
+//   '               a character
+//   "               a string
+//   anything else   a symbol, looked up in the symbol table
+fn read_token() {
+    src: []u8 = lex_src;
+    pos: i64 = lex_pos;
+
+    // Skip spaces, newlines and comments.
+    while true {
+        c: u8 = src[pos];
+        if c == ' ' || c == '\t' || c == '\r' {
+            pos += 1;
+        } else if c == '\n' {
+            pos += 1;                   // a new line starts after the '\n':
+            lex_line += 1;              // count it, and remember where it
+            lex_line_start = pos;       // starts (for the column numbers)
+        } else if c == '/' && src[pos + 1] == '/' {
+            pos += 2;                   // "//": a comment, to the line's end
+            while src[pos] != 0 && src[pos] != '\n' {
+                pos += 1;
+            }
+        } else {
+            break;
+        }
+    }
+
+    // A token starts here.
+    start: i64 = pos;
+    tok.line = lex_line;
+    tok.col = pos - lex_line_start + 1;
+    tok.value = 0;
+    tok.bytes = src[0..0];
+    kind: i64 = 0;
+    c: u8 = src[pos];
+
+    if c == 0 {
+        if pos != src.len - 1 {         // a 0 byte inside the file
+            lex_error("a zero byte in the source", pos);
+        }
+        kind = T_EOF;                   // the end of the file
+    } else if is_letter(c) {
+        // A name: letters, digits and _. Or a keyword?
+        while is_letter(src[pos]) || is_digit(src[pos]) {
+            pos += 1;
+        }
+        kind = find_keyword(src[start..pos]);
+    } else if is_digit(c) {
+        // A number: decimal, 0x hexadecimal or 0b binary.
+        base: u64 = 10;
+        if c == '0' {
+            next: u8 = src[pos + 1];
+            if next == 'x' {
+                base = 16;
+                pos += 2;
+            } else if next == 'b' {
+                base = 2;
+                pos += 2;
+            } else if is_digit(next) || next == '_' {
+                // 0 followed by a digit: in C, that would be octal (017 =
+                // 15!). Hob has no octal, and doesn't let 017 quietly mean
+                // 17 either.
+                lex_error("a number can't start with 0 (Hob has no octal: write 17, not 017)", start);
+            }
+        }
+        value: u64 = 0;
+        digits: i64 = 0;
+        while true {
+            if src[pos] == '_' {        // _ separates digits: 1_000_000
+                pos += 1;
+                continue;
+            }
+            digit: u64 = digit_value(src[pos]);
+            if digit >= base {          // not a digit in this base: the end
+                break;
+            }
+            // Too big for 64 bits? That's when value * base + digit is
+            // more than 2^64 - 1, so when value > (2^64 - 1 - digit) / base.
+            if value > (0xffff_ffff_ffff_ffff - digit) / base {
+                lex_error("this number doesn't fit in 64 bits", start);
+            }
+            value = value * base + digit;
+            digits += 1;
+            pos += 1;
+        }
+        // A letter or digit glued to the number (12abc, 0b102, 0xfg) is a
+        // mistake.
+        if is_letter(src[pos]) || is_digit(src[pos]) {
+            lex_error("this isn't a digit of the number", pos);
+        }
+        if digits == 0 {                // "0x" alone
+            lex_error("a number needs at least one digit after 0x or 0b", start);
+        }
+        tok.value = value as i64;
+        kind = T_NUMBER;
+    } else if c == '\'' {
+        // A character: 'a' or '\n'.
+        pos += 1;
+        c = src[pos];
+        if c == '\'' {
+            lex_error("'' is empty: a character literal holds one character", start);
+        }
+        if c == '\n' || c == 0 {
+            lex_error("this character literal has no closing '", start);
+        }
+        if c == '\\' {
+            value: i64, after: i64 = read_escape(pos);
+            tok.value = value;
+            pos = after;
+        } else {
+            tok.value = c as i64;
+            pos += 1;
+        }
+        c = src[pos];                   // now the closing quote
+        if c == '\n' || c == 0 {        // the line ends first: it's missing
+            lex_error("this character literal has no closing '", start);
+        }
+        if c != '\'' {                  // something else: 'ab'
+            lex_error("a character literal holds one character (use \"...\" for text)", start);
+        }
+        pos += 1;
+        kind = T_CHAR;
+    } else if c == '"' {
+        // A string: its bytes are decoded into the strings' area.
+        out: i64 = lex_strings;
+        pos += 1;
+        while src[pos] != '"' {
+            c = src[pos];
+            if c == '\n' || c == 0 {    // a string must end on its line:
+                                        // otherwise one missing " would
+                                        // swallow the rest of the file
+                lex_error("this string has no closing \" on its line", start);
+            }
+            if c == '\\' {
+                value: i64, after: i64 = read_escape(pos);
+                lex_strings_area[out] = value as u8;
+                pos = after;
+            } else {
+                lex_strings_area[out] = c;
+                pos += 1;
+            }
+            out += 1;
+        }
+        pos += 1;
+        tok.bytes = lex_strings_area[lex_strings..out];
+        lex_strings = out;
+        kind = T_STRING;
+    } else {
+        // A symbol: the longest one that matches, so that "<<=" is one
+        // symbol, not "<<" then "=", or "<" then "<=".
+        length: i64 = 0;
+        for i: i64 in 0..symbol_texts.len {
+            text: []const u8 = symbol_texts[i];
+            if text.len > length && starts_with(src[pos..], text) {
+                kind = T_FIRST_SYMBOL + i;
+                length = text.len;
+            }
+        }
+        if length == 0 {
+            lex_error("this character can't start anything in Hob", pos);
+        }
+        pos += length;
+    }
+
+    tok.kind = kind;
+    tok.text = src[start..pos];
+    lex_pos = pos;
+}
+
+fn starts_with(text: []const u8, start: []const u8) -> bool {
+    return text.len >= start.len && equal(text[..start.len], start);
+}
+
+// find_keyword: a keyword's kind, or T_NAME if the name isn't one.
+fn find_keyword(name: []const u8) -> i64 {
+    for i: i64 in 0..keyword_texts.len {
+        if equal(keyword_texts[i], name) {
+            return T_FIRST_KEYWORD + i;
+        }
+    }
+    return T_NAME;
+}
+
+// read_escape: decode an escape sequence, in a character or a string ->
+// the byte's value, and the position after the sequence. pos is the
+// backslash's position.
+//
+//   \n  newline (10)    \t  tab (9)     \r  carriage return (13)
+//   \0  zero            \\  \           \'  '       \"  "
+//   \x41  any byte, as two hexadecimal digits (here 0x41 = 'A')
+fn read_escape(pos: i64) -> (i64, i64) {
+    c: u8 = lex_src[pos + 1];
+    if c == 'n' {
+        return 10, pos + 2;
+    } else if c == 't' {
+        return 9, pos + 2;
+    } else if c == 'r' {
+        return 13, pos + 2;
+    } else if c == '0' {
+        return 0, pos + 2;
+    } else if c == '\\' || c == '\'' || c == '"' {
+        return c as i64, pos + 2;
+    } else if c == 'x' {
+        high: u64 = digit_value(lex_src[pos + 2]);
+        if high >= 16 {     // (checked first: it may be the 0 at the end)
+            lex_error("\\x needs two hexadecimal digits, like \\x41", pos);
+        }
+        low: u64 = digit_value(lex_src[pos + 3]);
+        if low >= 16 {
+            lex_error("\\x needs two hexadecimal digits, like \\x41", pos);
+        }
+        return (high * 16 + low) as i64, pos + 4;
+    }
+    lex_error("unknown escape: use \\n \\t \\r \\0 \\\\ \\' \\\" or \\x41", pos);
+    return 0, 0;
+}
+
+// --- Errors ------------------------------------------------------------------
+
+// lex_error: report an error at a position in the source, and stop.
+fn lex_error(message: []const u8, pos: i64) {
+    report_error(message, lex_line, pos - lex_line_start + 1);
+}
+
+// tok_error: report an error about the current token, and stop.
+fn tok_error(message: []const u8) {
+    report_error(message, tok.line, tok.col);
+}
+
+// report_error: print "file:line:column: error: message", and exit with
+// code 1.
+fn report_error(message: []const u8, line: i64, col: i64) {
+    print(lex_name);
+    print_char(':');
+    print_int(line);
+    print_char(':');
+    print_int(col);
+    print(": error: ");
+    print(message);
+    print_char('\n');
+    exit(1);
+}

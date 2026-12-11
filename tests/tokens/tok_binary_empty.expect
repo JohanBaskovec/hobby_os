@@ -1,0 +1,8 @@
+1:1       name      x
+1:3       symbol    =
+1:5       number    0
+1:6       symbol    ;
+1:7       name      y
+1:8       symbol    =
+tok_binary_empty.hob:1:9: error: a number needs at least one digit after 0x or 0b
+[exited with code 1]

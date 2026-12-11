@@ -1,0 +1,4 @@
+1:1       name      s
+1:3       symbol    =
+tok_hex_escape.hob:1:6: error: \x needs two hexadecimal digits, like \x41
+[exited with code 1]

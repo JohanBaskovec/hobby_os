@@ -1,0 +1,4 @@
+1:1       name      x
+1:3       symbol    =
+tok_octal_.hob:1:5: error: a number can't start with 0 (Hob has no octal: write 17, not 017)
+[exited with code 1]

@@ -9,16 +9,17 @@ each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds.
 
 ```
-Running 251 tests...
-251/251 passed
+Running 280 tests...
+280/280 passed
 ```
 
-## The three kinds of tests
+## The four kinds of tests
 
 | Where | What it checks |
 |-------|----------------|
 | `programs/` | Programs that must compile, and print exactly their `.expect` file |
 | `errors/` | Programs with one mistake: hobc must report it with the right message, line and column |
+| `tokens/` | Files for the lexer: `tokens NAME.hob` must print exactly their `.expect` file (made by the assembly lexer, which the Hob one replaced in step 17) |
 | `exprs.py` | 63 expressions, most of them compiled twice: computed by the compiler, and computed by the program at run time. Both must give the value written next to the expression |
 
 The `.expect` file of a test holds what the shell printed:

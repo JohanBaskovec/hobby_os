@@ -2,10 +2,12 @@
 """hobbuild.py - compile a Hob program, INSIDE hobby_os.
 
     python3 tools/hobbuild.py user/edit.hob build/user/edit
+    python3 tools/hobbuild.py user/tokens.hob build/user/tokens user/hob/lexer.hob
 
 This runs on your computer, but the compiling happens in hobby_os: the only
 Hob compiler there is, hobc, is a hobby_os program. So this makes a small
-disk with hobc, std.hob and the source on it, boots hobby_os in QEMU, and
+disk with hobc, std.hob, the source and the files it imports on it, boots
+hobby_os in QEMU, and
 types into its shell, as you would:
 
     hobby> hobc edit.hob
@@ -27,14 +29,14 @@ from machine import Machine, HOBC, MKFS, STD        # tools/machine.py
 
 
 def main():
-    if len(sys.argv) != 3 or not sys.argv[1].endswith(".hob"):
-        sys.exit("Usage: hobbuild.py SOURCE.hob OUTPUT")
-    source, output = sys.argv[1:]
+    if len(sys.argv) < 3 or not sys.argv[1].endswith(".hob"):
+        sys.exit("Usage: hobbuild.py SOURCE.hob OUTPUT [IMPORTED.hob...]")
+    source, output, imported = sys.argv[1], sys.argv[2], sys.argv[3:]
     name = os.path.basename(source)[:-len(".hob")]
     tmp = tempfile.mkdtemp(prefix="hobbuild_")
     try:
         image = os.path.join(tmp, "disk.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC, STD, source],
+        subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC, STD, source] + imported,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
         out = m.command(f"hobc {name}.hob")

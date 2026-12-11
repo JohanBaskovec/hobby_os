@@ -6,8 +6,8 @@
     python3 tests/run.py -v               show every test's output
 
 This runs on your computer. For each group of tests it makes a small disk
-with hobc, std.hob and the tests' .hob files on it, boots hobby_os in QEMU, and types
-into its shell, as you would:
+with hobc, tokens, std.hob and the tests' .hob files on it, boots hobby_os
+in QEMU, and types into its shell, as you would:
 
     hobby> hobc ptrs.hob
     hobby> ptrs
@@ -20,6 +20,8 @@ A test is either:
   its "wrote NAME (N bytes)" line, which changes whenever the code
   generator does), then, if it compiled, what the program prints, including
   the shell's "[exited with code N]";
+- a file in tests/tokens, NAME.hob: the test is what "tokens NAME.hob"
+  prints (the lexer's tokens, or its error), expected in NAME.expect;
 - or one of the expressions of tests/exprs.py, generated as a program.
 
 A test whose first line is "// args: x y" runs as "NAME x y". A file named
@@ -42,19 +44,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, HOBC, MKFS, STD      # tools/machine.py
 
-DIRS = ["tests/programs", "tests/errors"]
+TOKENS = os.path.join(ROOT, "build", "user", "tokens")
+DIRS = ["tests/programs", "tests/errors", "tests/tokens"]
 
 # The disk has 64 directory entries. Each test takes two (NAME.hob, and the
-# program NAME), plus two for hobc and std.hob.
-PER_DISK = 30
+# program NAME), plus hobc, tokens, std.hob and the lib_*.hob files.
+PER_DISK = 29
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import exprs
 
 
 class Test:
-    def __init__(self, name, source, expect_path=None, expected=None):
+    def __init__(self, name, source, expect_path=None, expected=None, tool="hobc"):
         self.name = name                # file NAME.hob on the disk
+        self.tool = tool                # what runs on it: hobc or tokens
         self.source = source            # its text
         self.expect_path = expect_path  # NAME.expect, or None (generated)
         self.expected = expected        # the expected output, or None (new)
@@ -80,7 +84,9 @@ def find_tests():
                 continue
             expect = path[:-4] + ".expect"
             expected = open(expect).read() if os.path.exists(expect) else None
-            tests.append(Test(f[:-4], open(path).read(), expect, expected))
+            # (newline="": the source exactly as it is, \r included.)
+            tests.append(Test(f[:-4], open(path, newline="").read(), expect, expected,
+                              "tokens" if d == "tests/tokens" else "hobc"))
     for name, source, expected in exprs.tests():
         tests.append(Test(name, source, None, expected))
     names = [t.name for t in tests]
@@ -102,14 +108,14 @@ def run_group(tests, tmp):
     files = []
     for t in tests:
         files.append(os.path.join(d, t.name + ".hob"))
-        open(files[-1], "w").write(t.source)
+        open(files[-1], "w", newline="").write(t.source)
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC, STD] + LIBS + files,
+    subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC, TOKENS, STD] + LIBS + files,
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
     for i, t in enumerate(tests):
-        out = m.command(f"hobc {t.name}.hob")
-        if out is not None and WROTE.search(out):
+        out = m.command(f"{t.tool} {t.name}.hob")
+        if t.tool == "hobc" and out is not None and WROTE.search(out):
             out = WROTE.sub("", out)
             ran = m.command(t.name + t.args)
             out = None if ran is None else out + ran
@@ -125,7 +131,7 @@ def main():
     args = sys.argv[1:]
     verbose = "-v" in args
     names = [a for a in args if a != "-v"]
-    for f in (KERNEL, HOBC):
+    for f in (KERNEL, HOBC, TOKENS):
         if not os.path.exists(f):
             sys.exit(f"{f} is missing: run make first")
     tests = find_tests()

@@ -1,0 +1,4 @@
+1:1       name      c
+1:3       symbol    =
+tok_char_long.hob:1:5: error: a character literal holds one character (use "..." for text)
+[exited with code 1]

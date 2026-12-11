@@ -33,14 +33,15 @@ INCS   := $(wildcard src/*.inc)
 # user/edit.hob -> edit.
 #  - Written in Hob (user/*.hob): compiled by hobc, INSIDE hobby_os (see
 #    tools/hobbuild.py). Their sources go on the disk too, to be changed and
-#    compiled again from inside hobby_os.
+#    compiled again from inside hobby_os, and so do the parts of the
+#    compiler already written in Hob (user/hob/*.hob), which tokens imports.
 #  - Written in assembly (user/*.s), each linked with user/lib.s: the
-#    compiler itself, its lexer, and evil (which does what Hob won't let a
-#    program do).
-HOB_PROGS  := hello upper wc cp spin ticker edit
+#    compiler itself, and evil (which does what Hob won't let a program do).
+HOB_PROGS  := hello upper wc cp spin ticker edit tokens
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob)
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
-ASM_PROGS  := evil tokens hobc
+HOB_PARTS  := user/hob/lexer.hob
+ASM_PROGS  := evil hobc
 ASM_BINS   := $(ASM_PROGS:%=$(BUILD)/user/%)
 USER_BINS  := $(HOB_BINS) $(ASM_BINS)
 
@@ -106,7 +107,7 @@ HOB_OBJS := $(BUILD)/user/hob/lexer.o $(BUILD)/user/hob/emit.o \
 $(BUILD)/user/hob/%.o: user/hob/%.s $(HOB_INC) | $(BUILD)/user/hob
 	$(AS) $(ASFLAGS) -I user/hob $< -o $@
 
-$(BUILD)/user/tokens.o $(BUILD)/user/hobc.o: $(HOB_INC)
+$(BUILD)/user/hobc.o: $(HOB_INC)
 
 # (--no-warn-rwx-segments: yes, a program is one block that's readable,
 # writable and executable; the kernel maps its pages R W X. Separating code
@@ -114,11 +115,8 @@ $(BUILD)/user/tokens.o $(BUILD)/user/hobc.o: $(HOB_INC)
 $(BUILD)/user/%.elf: $(BUILD)/user/lib.o $(BUILD)/user/%.o user/user.ld
 	$(LD) --no-warn-rwx-segments -T user/user.ld $(BUILD)/user/lib.o $(BUILD)/user/$*.o -o $@
 
-# tokens and hobc are made of several parts: their own file, and parts of
-# the compiler.
-$(BUILD)/user/tokens.elf: $(BUILD)/user/lib.o $(BUILD)/user/tokens.o $(BUILD)/user/hob/lexer.o user/user.ld
-	$(LD) --no-warn-rwx-segments -T user/user.ld $(filter %.o,$^) -o $@
-
+# hobc is made of several parts: its own file, and the parts of the
+# compiler.
 $(BUILD)/user/hobc.elf: $(BUILD)/user/lib.o $(BUILD)/user/hobc.o $(HOB_OBJS) user/user.ld
 	$(LD) --no-warn-rwx-segments -T user/user.ld $(filter %.o,$^) -o $@
 
@@ -129,12 +127,15 @@ $(ASM_BINS): $(BUILD)/user/%: $(BUILD)/user/%.elf
 # copy the result out of its disk. (| $(KERNEL): the kernel must exist, but
 # changing it doesn't mean compiling the programs again.)
 $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(BUILD)/user/hobc disk/std.hob | $(KERNEL)
-	python3 tools/hobbuild.py $< $@
+	python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob,$^)
+
+# The files a program imports, besides std.hob.
+$(BUILD)/user/tokens: user/hob/lexer.hob
 
 .PRECIOUS: $(BUILD)/user/%.o $(BUILD)/user/%.elf $(BUILD)/user/hob/%.o
 
 # $? = the prerequisites that changed (all of them if disk.img is missing).
-$(DISK): $(USER_BINS) $(HOB_SRCS) $(DISK_FILES)
+$(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(DISK_FILES)
 	python3 tools/mkfs.py $(DISK) $?
 
 run: $(KERNEL) $(DISK)
@@ -152,7 +153,7 @@ disasm:
 	$(OBJDUMP) -D -b binary -m riscv:rv64 --adjust-vma=0x40000000 $(BUILD)/disasm.bin
 
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
-test: $(KERNEL) $(BUILD)/user/hobc
+test: $(KERNEL) $(BUILD)/user/hobc $(BUILD)/user/tokens
 	python3 tests/run.py $(TESTS)
 
 newdisk: $(USER_BINS)

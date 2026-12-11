@@ -1,0 +1,8 @@
+1:1       name      _a1
+1:5       name      _
+1:7       keyword   fn
+1:10      name      fnx
+1:14      name      struct2
+1:22      keyword   as
+1:24      end       
+6 tokens

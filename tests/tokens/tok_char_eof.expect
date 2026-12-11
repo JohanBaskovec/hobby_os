@@ -1,0 +1,4 @@
+1:1       name      c
+1:3       symbol    =
+tok_char_eof.hob:1:5: error: this character literal has no closing '
+[exited with code 1]
