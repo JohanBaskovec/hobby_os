@@ -1,0 +1,5 @@
+SECTIONS
+{
+    . = BASE;
+    .text : { *(.text) }
+}

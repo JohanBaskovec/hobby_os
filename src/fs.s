@@ -9,10 +9,10 @@
 #                        0      = free
 #                        0xFFFF = last block of a file (or reserved)
 #                        n      = the file continues in block n
-#   blocks 17-20     directory: 64 entries of 32 bytes
+#   blocks 17-24     directory: 128 entries of 32 bytes
 #                        name (24 bytes, zero-terminated), first block (32
 #                        bits, 0 if the file is empty), size in bytes (32)
-#   blocks 21-...    file contents
+#   blocks 25-...    file contents
 #
 # A file is a CHAIN of blocks: the directory gives the first one, and the FAT
 # says which one comes next, until 0xFFFF:
@@ -20,7 +20,7 @@
 #   directory: "hobbyfs.txt", first block 22, 1306 bytes
 #   FAT:       [22] = 23    [23] = 24    [24] = 0xFFFF
 #
-# The FAT and the directory are small (10 KiB), so we keep a copy in memory:
+# The FAT and the directory are small (12 KiB), so we keep a copy in memory:
 # reading them is then instant. After every change we write them back to the
 # disk, so nothing is lost if the machine stops.
 #
@@ -48,7 +48,7 @@
 .equ E_SIZE,            28
 
 .equ MAX_FAT_BLOCKS,    16      # Room we reserve for the in-memory copies
-.equ MAX_DIR_BLOCKS,    4
+.equ MAX_DIR_BLOCKS,    8
 
 # Error codes returned by fs_cat, fs_read, fs_write, fs_delete
 .equ FS_OK,             0
@@ -763,7 +763,7 @@ msg_damaged:        .asciz "\r\n(The file system is damaged: this file's chain i
 err_ok:             .asciz "OK\r\n"
 err_not_found:      .asciz "No such file.\r\n"
 err_bad_name:       .asciz "File names must be 1 to 23 characters long.\r\n"
-err_dir_full:       .asciz "The directory is full (64 files).\r\n"
+err_dir_full:       .asciz "The directory is full (128 files).\r\n"
 err_disk_full:      .asciz "Not enough free space on the disk.\r\n"
 err_no_fs:          .asciz "There's no file system (no disk, or not HobbyFS).\r\n"
 err_bad_address:    .asciz "Bad memory address.\r\n"

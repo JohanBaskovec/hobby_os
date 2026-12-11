@@ -11,7 +11,7 @@ each block of the disk. 0 means the block is free. 0xFFFF means "this is the
 last block of a file". Any other number is the block where the file
 continues. A file is a chain: start at its first block, then follow the FAT.
 
-Blocks 17 to 20 hold the directory: 64 entries of 32 bytes. Each entry has
+Blocks 17 to 24 hold the directory: 128 entries of 32 bytes. Each entry has
 a name (up to 23 characters), the number of the file's first block, and the
 file's size in bytes.
 

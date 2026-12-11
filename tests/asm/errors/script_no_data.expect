@@ -1,0 +1,2 @@
+no_data.ld:8:1: error: the script doesn't say where the .data of script_no_data.s goes
+[exited with code 1]

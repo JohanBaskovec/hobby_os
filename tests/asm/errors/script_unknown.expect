@@ -1,0 +1,2 @@
+unknown.ld:3:9: error: unknown name (in a linker script: only the ones it defined above): BASE
+[exited with code 1]

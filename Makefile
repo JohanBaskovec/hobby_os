@@ -4,6 +4,9 @@
 #   make run      boot it in QEMU; the serial console is your terminal.
 #                 Quit with the shell command "shutdown", or Ctrl-A then X.
 #   make dump     show the machine code next to each instruction
+#   make kernel-out
+#                 copy the kernel that hobby_os assembled itself (with
+#                 "asm @kernel.args") out of the disk, to build/kernel
 #   make disasm PROG=calc
 #                 show the machine code of a program from the disk, for
 #                 example one that hobc compiled inside hobby_os
@@ -30,10 +33,14 @@ ASFLAGS := -march=rv64imac_zicsr -mabi=lp64
 
 BUILD  := build
 KERNEL := $(BUILD)/kernel.elf
-SRCS   := kernel trap dtb page vm timer plic uart console disk fs \
-          proc syscall shell string print sbi
+# The kernel's files, in order, are listed in src/kernel.args: the
+# arguments of hobby_os's assembler, to assemble the kernel inside hobby_os
+# (asm @kernel.args).
+SRCS   := $(basename $(filter %.s,$(shell sed 's/\#.*//' src/kernel.args)))
 OBJS   := $(SRCS:%=$(BUILD)/%.o)
 INCS   := $(wildcard src/*.inc)
+# The kernel's sources go on the disk too.
+KERNEL_SRCS := $(SRCS:%=src/%.s) $(INCS) src/linker.ld src/kernel.args
 
 # The programs. They end up as files on the disk, named like their source:
 # user/edit.hob -> edit.
@@ -45,8 +52,9 @@ INCS   := $(wildcard src/*.inc)
 #    in stages (below).
 #  - Written in assembly (user/*.s), with user/lib.s: evil, which does what
 #    Hob won't let a program do. Assembled by asm, INSIDE hobby_os (see
-#    tools/asmbuild.py). Their sources go on the disk too, and so does
-#    user/edit.s, the editor of step 9, before it was written in Hob.
+#    tools/asmbuild.py), laid out as user/user.ld says. Their sources go on
+#    the disk too, and so does user/edit.s, the editor of step 9, before it
+#    was written in Hob.
 HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
@@ -55,7 +63,7 @@ HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
 HOBC       := $(BUILD)/user/hobc
 ASM_PROGS  := evil
 ASM_BINS   := $(ASM_PROGS:%=$(BUILD)/user/%)
-ASM_SRCS   := user/lib.s $(ASM_PROGS:%=user/%.s) user/edit.s
+ASM_SRCS   := user/lib.s $(ASM_PROGS:%=user/%.s) user/edit.s user/user.ld
 USER_BINS  := $(HOB_BINS) $(HOBC) $(ASM_BINS)
 
 # The disk image. It lives outside build/ so that "make clean" doesn't erase
@@ -68,19 +76,22 @@ QEMU       := qemu-system-riscv64
 # -machine virt  : a simple generic RISC-V board
 # -bios default  : run QEMU's built-in OpenSBI firmware first
 # -nographic     : no window; connect the serial port to this terminal
-# -kernel        : load our ELF file into memory
+# -kernel        : load our ELF file into memory. Or another kernel: "make
+#                  run BOOT=build/kernel" boots the one hobby_os assembled
+#                  itself (copied out of the disk with "make kernel-out").
 # -m             : amount of RAM. Try "make run MEM=512M": the kernel finds
 #                  out by itself, from the device tree.
 # -drive/-device : attach disk.img as a virtio disk, in the first virtio slot
 #                  (registers at 0x10001000, interrupt 1)
 # -global ...    : use modern virtio (version 2) rather than the legacy one
 MEM        ?= 128M
-QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(KERNEL) \
+BOOT       ?= $(KERNEL)
+QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(BOOT) \
               -global virtio-mmio.force-legacy=false \
               -drive file=$(DISK),if=none,format=raw,id=disk0 \
               -device virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0
 
-.PHONY: all run dump disasm test fuzz seed newdisk clean
+.PHONY: all run dump disasm kernel-out test fuzz seed newdisk clean
 
 # A rule that fails leaves no half-made file behind.
 .DELETE_ON_ERROR:
@@ -115,7 +126,7 @@ $(BUILD)/user/tokens: user/hob/lexer.hob
 # writes the program, at 0x40000000, as user/user.ld describes it (GNU's
 # linker used that file until step 24; tests/asm.py still does, to check
 # that asm writes the same bytes).
-$(ASM_BINS): $(BUILD)/user/%: user/lib.s user/%.s $(BUILD)/user/asm | $(KERNEL)
+$(ASM_BINS): $(BUILD)/user/%: user/lib.s user/%.s user/user.ld $(BUILD)/user/asm | $(KERNEL)
 	python3 tools/asmbuild.py $@ user/lib.s user/$*.s
 
 # The compiler. It's written in Hob, so it takes a compiler to build it:
@@ -151,7 +162,7 @@ seed: $(HOBC)
 	cp $(HOBC) seed/hobc
 
 # $? = the prerequisites that changed (all of them if disk.img is missing).
-$(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) $(DISK_FILES)
+$(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) $(KERNEL_SRCS) $(DISK_FILES)
 	python3 tools/mkfs.py $(DISK) $?
 
 run: $(KERNEL) $(DISK)
@@ -168,6 +179,12 @@ disasm:
 	python3 tools/mkfs.py --get $(DISK) $(PROG) $(BUILD)/disasm.bin
 	$(OBJDUMP) -D -b binary -m riscv:rv64 --adjust-vma=0x40000000 $(BUILD)/disasm.bin
 
+# The kernel hobby_os assembled: "asm @kernel.args" in its shell, then this
+# (QEMU loads a flat binary at 0x80200000, like the ELF file).
+kernel-out:
+	@mkdir -p $(BUILD)
+	python3 tools/mkfs.py --get $(DISK) kernel $(BUILD)/kernel
+
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
 # Then the assembler's: see tests/asm.py.
 test: $(KERNEL) $(HOBC) $(BUILD)/user/tokens $(BUILD)/user/asm
@@ -179,7 +196,8 @@ fuzz: $(KERNEL) $(HOBC)
 	python3 tests/fuzz.py $(FUZZ)
 
 newdisk: $(USER_BINS)
-	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS)
+	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) \
+	    $(KERNEL_SRCS)
 
 clean:
 	rm -rf $(BUILD)

@@ -1,0 +1,2 @@
+include_self.s:2:14: error: .include 8 deep: does a file include itself?
+[exited with code 1]

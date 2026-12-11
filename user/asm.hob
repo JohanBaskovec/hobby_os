@@ -1,12 +1,15 @@
 // asm - the assembler: RISC-V assembly in, a hobby_os program out.
 //
-//   asm <program> <file.s>...          asm evil lib.s evil.s
+//   asm [-T <script.ld>] <program> <file.s>...    asm evil lib.s evil.s
+//   asm @<file>          the arguments are in the file    asm @kernel.args
 //
 // It reads the files, turns each line into machine code or data, and puts
 // the pieces together into a program, the way GNU's assembler (as), linker
-// (ld, with user/user.ld) and objcopy do on your computer, in one go: no
-// object files in between. Its output is the same, byte for byte (see
-// docs/24-assembler.md and tests/asm.py).
+// (ld) and objcopy do on your computer, in one go: no object files in
+// between. Where each part goes is said by a linker script, as for ld:
+// user.ld for a program, unless -T names another one (linker.ld, for the
+// kernel). Its output is the same, byte for byte (see
+// docs/24-assembler.md, docs/25-kernel.md and tests/asm.py).
 //
 // The language it reads is the one of GNU as, for the instructions of
 // RV64IM, the CSRs and the privileged ones, and the usual shorthands (li,
@@ -35,18 +38,16 @@
 // lesson.)
 //
 // SCOPE. A label belongs to its file. .global makes it visible to the
-// other files. .equ constants belong to their file too.
+// other files, and so are the names the linker script defines. .equ
+// constants belong to their file too (.include "riscv.inc": the constants
+// of riscv.inc belong to each file that includes it).
 
 import "std";
 
-const BASE: i64 = 0x40000000;       // where the kernel loads programs
-
 // --- The sections ------------------------------------------------------------
 //
-// The program's layout, as user/user.ld describes it: first the code
-// (.text.entry, then .text), then the read-only data, then the data, with
-// .bss inside it (its zeros are written into the file: the kernel loads the
-// file as it is). Each file's part of a section is a PIECE.
+// A file's lines go to one of these sections. Each file's part of a section
+// is a PIECE. The linker script says where the pieces go.
 
 const SECTIONS: i64 = 5;
 const SEC_ENTRY: i64 = 0;
@@ -69,6 +70,8 @@ struct Piece {
     size: i64,                      // its size in bytes (after pass 1)
     align: i64,                     // its alignment: 1, 4, 8, 16...
     base: i64,                      // its address (after the layout)
+    exists: bool,                   // (see ld_inputs)
+    placed: bool,                   // (during the layout)
 }
 
 files: [MAX_FILES]SourceFile;
@@ -82,18 +85,20 @@ cur_file: i64;
 cur_section: i64;
 offsets: [5]i64;                    // in each section of the current file
 text: []const u8;                   // the current file's text
+cur_name: []const u8;               // its name (or an included file's)
 cursor: i64;                        // where we are in it
 line_begin: i64;                    // the current line: its start,
 line_stop: i64;                     // its end (before a comment),
 line_number: i64;                   // its number, from 1
 prog: []u8;                         // the program (pass 2)
+prog_start: i64;                    // its first address
 prog_end: i64;                      // its end address
 
 // --- Errors ------------------------------------------------------------------
 
 // fail: "lib.s:12:9: error: message", and stop.
 fn fail(message: []const u8) {
-    print(files[cur_file].name);
+    print(cur_name);
     print_char(':');
     print_int(line_number);
     print_char(':');
@@ -320,7 +325,7 @@ op_bits: [OPS]i64 = {
 op_slots: [256]i64;
 
 // The directives. (Their number is their place in this list.)
-const DIRECTIVES: i64 = 33;
+const DIRECTIVES: i64 = 34;
 
 directive_names: [DIRECTIVES][]const u8 = {
     ".section", ".text", ".data", ".bss", ".global", ".globl", ".equ", ".set",
@@ -329,6 +334,7 @@ directive_names: [DIRECTIVES][]const u8 = {
     ".ascii", ".asciz", ".string",
     ".space", ".zero", ".skip", ".balign", ".align", ".p2align",
     ".type", ".size", ".file", ".ident", ".option", ".attribute",
+    ".include",
 };
 directive_slots: [64]i64;
 
@@ -349,6 +355,7 @@ fn tables_init() {
 
 const SYM_LABEL: i64 = 1;
 const SYM_CONST: i64 = 2;
+const SYM_SCRIPT: i64 = 3;          // defined by the linker script: an address
 const MAX_SYMBOLS: i64 = 4096;
 const SYMBOL_SLOTS: i64 = 8192;
 
@@ -442,6 +449,7 @@ fn resolve_globals() {
             k: i64 = global_slot(e.name);
             if global_slots[k] != 0 && global_slots[k] != n {
                 cur_file = e.file;
+                cur_name = files[e.file].name;
                 line_number = e.line;
                 cursor = line_begin;
                 msg_len = 0;
@@ -536,6 +544,9 @@ fn symbol_value(s: []const u8, at: i64) -> i64 {
     if cur_pass == 1 {
         expr_unknown = true;
         return 0;
+    }
+    if sym.kind == SYM_SCRIPT {
+        return sym.value;
     }
     return pieces[sym.file * SECTIONS + sym.section].base + sym.value;
 }
@@ -1001,9 +1012,11 @@ fn put(value: i64, size: i64) {
         if cur_section == SEC_BSS && value != 0 {
             fail(".bss is all zeros: put this in .data");
         }
-        at: i64 = here() - BASE;
-        for i: i64 in 0..size {
-            prog[at + i] = (value >> (8 * i)) as u8;
+        at: i64 = here() - prog_start;      // (.bss after the end of the
+        if at >= 0 && at + size <= prog.len {   // program's file: not in it.)
+            for i: i64 in 0..size {
+                prog[at + i] = (value >> (8 * i)) as u8;
+            }
         }
     }
     offsets[cur_section] += size;
@@ -1435,6 +1448,8 @@ fn do_directive(directive: []const u8, at: i64) {
         } else {
             align_to(n2, 0, false);
         }
+    } else if d == 33 {                     // .include "file"
+        do_include();
     } else {                                // .type, .size, .option...:
         cursor = line_stop;                 // nothing to do here.
     }
@@ -1444,6 +1459,7 @@ fn set_section(s: []const u8, at: i64) {
     for i: i64 in 0..SECTIONS {
         if equal(s, section_names[i]) {
             cur_section = i;
+            pieces[cur_file * SECTIONS + i].exists = true;
             return;
         }
     }
@@ -1527,14 +1543,8 @@ fn do_line() {
     }
 }
 
-// assemble_file: the current pass over file f.
-fn assemble_file(f: i64) {
-    cur_file = f;
-    text = files[f].text;
-    cur_section = SEC_TEXT;                 // (as for GNU as)
-    for s: i64 in 0..SECTIONS {
-        offsets[s] = 0;
-    }
+// assemble_lines: the current pass over text, line by line.
+fn assemble_lines() {
     line_begin = 0;
     line_number = 0;
     while line_begin < text.len {
@@ -1549,13 +1559,25 @@ fn assemble_file(f: i64) {
         line_begin = k + 1;
     }
     cursor = line_begin;
+}
+
+// assemble_file: the current pass over file f.
+fn assemble_file(f: i64) {
+    cur_file = f;
+    cur_name = files[f].name;
+    text = files[f].text;
+    cur_section = SEC_TEXT;                 // (as for GNU as)
+    for s: i64 in 0..SECTIONS {
+        offsets[s] = 0;
+    }
+    assemble_lines();
     for s: i64 in 0..SECTIONS {             // The end of each piece.
         p: *Piece = &pieces[f * SECTIONS + s];
         if cur_pass == 1 {
             p.size = offsets[s];
             if is_code(s) {                 // GNU as pads code to its
-                p.size = (p.size + p.align - 1) / p.align * p.align;    // section's
-            }                                                           // alignment.
+                p.size = align_up(p.size, p.align);     // section's alignment.
+            }
         } else {
             cur_section = s;
             while offsets[s] < p.size {
@@ -1563,46 +1585,6 @@ fn assemble_file(f: i64) {
             }
         }
     }
-}
-
-// layout: where each piece goes, as user/user.ld says: the code
-// (.text.entry, then .text), the read-only data, the data (.bss inside).
-// In each group, the pieces in the order of the files; each one at a
-// multiple of its alignment; and each group at a multiple of the largest
-// alignment in it. The gaps are zeros.
-fn layout() {
-    address: i64 = BASE;
-    group_first: [3]i64;
-    group_last: [3]i64;
-    group_first[0] = SEC_ENTRY;
-    group_last[0] = SEC_TEXT;
-    group_first[1] = SEC_RODATA;
-    group_last[1] = SEC_RODATA;
-    group_first[2] = SEC_DATA;
-    group_last[2] = SEC_BSS;
-    for g: i64 in 0..3 {
-        largest: i64 = 1;
-        for s: i64 in group_first[g]..group_last[g] + 1 {
-            for f: i64 in 0..files_count {
-                p: *Piece = &pieces[f * SECTIONS + s];
-                if p.size > 0 && p.align > largest {
-                    largest = p.align;
-                }
-            }
-        }
-        address = align_up(address, largest);
-        for s: i64 in group_first[g]..group_last[g] + 1 {
-            for f: i64 in 0..files_count {
-                p: *Piece = &pieces[f * SECTIONS + s];
-                if p.size > 0 {
-                    address = align_up(address, p.align);
-                    p.base = address;
-                    address += p.size;
-                }
-            }
-        }
-    }
-    prog_end = address;
 }
 
 fn align_up(address: i64, n: i64) -> i64 {
@@ -1620,43 +1602,565 @@ fn run_pass(number: i64) {
                 if s == SEC_TEXT {
                     p.align = 4;
                 }
+                p.exists = s == SEC_TEXT || s == SEC_DATA || s == SEC_BSS;
             }
         }
         assemble_file(f);
     }
 }
 
+// --- .include ----------------------------------------------------------------
+//
+// .include "riscv.inc" reads riscv.inc's lines there, as if they were
+// written in the file. Each included file is read from the disk once, and
+// kept for pass 2.
+
+const MAX_INCLUDES: i64 = 16;
+include_names: [MAX_INCLUDES][]const u8;
+include_texts: [MAX_INCLUDES][]const u8;
+includes_count: i64;
+include_depth: i64;
+
+fn do_include() {
+    skip_spaces();
+    at: i64 = cursor;
+    expect_char('"', "expected a file name in quotes: .include \"riscv.inc\"");
+    start: i64 = cursor;
+    while cursor < line_stop && text[cursor] != '"' {
+        cursor += 1;
+    }
+    name: []const u8 = text[start..cursor];
+    expect_char('"', "expected \" after the file name");
+    if include_depth >= 8 {
+        cursor = at;
+        fail(".include 8 deep: does a file include itself?");
+    }
+    included: []const u8 = include_text(name, at);
+    saved_name: []const u8 = cur_name;      // Where we are, to come back.
+    saved_text: []const u8 = text;
+    saved_begin: i64 = line_begin;
+    saved_stop: i64 = line_stop;
+    saved_number: i64 = line_number;
+    saved_cursor: i64 = cursor;
+    cur_name = name;
+    text = included;
+    include_depth += 1;
+    assemble_lines();
+    include_depth -= 1;
+    cur_name = saved_name;
+    text = saved_text;
+    line_begin = saved_begin;
+    line_stop = saved_stop;
+    line_number = saved_number;
+    cursor = saved_cursor;
+}
+
+fn include_text(name: []const u8, at: i64) -> []const u8 {
+    for i: i64 in 0..includes_count {
+        if equal(include_names[i], name) {
+            return include_texts[i];
+        }
+    }
+    data: []u8, err: i64 = read_file(name);
+    if err != 0 {
+        cursor = at;
+        fail_name("can't read ", name);
+    }
+    if includes_count >= MAX_INCLUDES {
+        cursor = at;
+        fail("too many files included (16 at most)");
+    }
+    include_names[includes_count] = name;
+    include_texts[includes_count] = data;
+    includes_count += 1;
+    return data;
+}
+
+// --- The linker script -------------------------------------------------------
+//
+// Between the passes, the LAYOUT: where each piece goes. It's done as the
+// linker script says, as GNU's linker does (the part of its language that
+// hobby_os's scripts use). user.ld:
+//
+//   SECTIONS {
+//       . = 0x40000000;                     "." is the current address
+//       .text : {                           an output section, made of:
+//           *(.text.entry)                    the .text.entry of each file
+//           *(.text .text.*)                  then their .text
+//       }
+//       .rodata : { *(.rodata .rodata.*) }
+//       .data : { *(.data .data.*) *(.bss .bss.*) }
+//   }
+//
+// The kernel's linker.ld also has assignments: "__bss_start = .;" defines
+// a name, for the code (the kernel clears its .bss with it), and
+// ". = ALIGN(4096);" moves to the next page.
+//
+// An output section starts at a multiple of the largest alignment of its
+// pieces; each piece at a multiple of its own. The program's file holds
+// the output sections from the first one with bytes in it (not only .bss)
+// to the last one, zeros in the gaps: what objcopy -O binary writes.
+//
+// The script is read with its own small reader: it isn't made of lines like
+// assembly. Its words are names, numbers and patterns (".text.*").
+
+script_name: []const u8;
+script_text: []const u8;
+dot: i64;                           // "." in the script
+ld_dry: bool;                       // a dry run of an output section:
+ld_largest: i64;                    // its pieces' largest alignment
+ld_contents: bool;                  // it has bytes, not only .bss
+
+const MAX_PATTERNS: i64 = 8;
+patterns: [MAX_PATTERNS][]const u8;
+
+// ld_skip: spaces, line ends and /* comments */.
+fn ld_skip() {
+    while cursor < text.len {
+        c: u8 = text[cursor];
+        if c == '\n' {
+            cursor += 1;
+            line_number += 1;
+            line_begin = cursor;
+        } else if c == ' ' || c == '\t' || c == '\r' {
+            cursor += 1;
+        } else if c == '/' && cursor + 1 < text.len && text[cursor + 1] == '*' {
+            cursor += 2;
+            while cursor < text.len && !(text[cursor] == '*' && cursor + 1 < text.len
+                && text[cursor + 1] == '/') {
+                if text[cursor] == '\n' {
+                    line_number += 1;
+                    line_begin = cursor + 1;
+                }
+                cursor += 1;
+            }
+            cursor += 2;
+        } else {
+            return;
+        }
+    }
+}
+
+fn ld_peek() -> u8 {
+    ld_skip();
+    if cursor < text.len {
+        return text[cursor];
+    }
+    return 0;
+}
+
+fn ld_word() -> []const u8 {
+    ld_skip();
+    start: i64 = cursor;
+    while cursor < text.len && (is_name_char(text[cursor]) || text[cursor] == '*') {
+        cursor += 1;
+    }
+    return text[start..cursor];
+}
+
+fn ld_expect(c: u8, message: []const u8) {
+    if ld_peek() != c {
+        fail(message);
+    }
+    cursor += 1;
+}
+
+// ld_expr: a value: numbers, ".", names, ALIGN(n), + - * /, as in C.
+fn ld_expr() -> i64 {
+    v: i64 = ld_product();
+    while true {
+        c: u8 = ld_peek();
+        if c == '+' {
+            cursor += 1;
+            v += ld_product();
+        } else if c == '-' {
+            cursor += 1;
+            v -= ld_product();
+        } else {
+            return v;
+        }
+    }
+}
+
+fn ld_product() -> i64 {
+    v: i64 = ld_term();
+    while true {
+        c: u8 = ld_peek();
+        if c == '*' {
+            cursor += 1;
+            v *= ld_term();
+        } else if c == '/' {
+            cursor += 1;
+            at: i64 = cursor;
+            d: i64 = ld_term();
+            if d == 0 {
+                cursor = at;
+                fail("division by zero");
+            }
+            v /= d;
+        } else {
+            return v;
+        }
+    }
+}
+
+fn ld_term() -> i64 {
+    if ld_peek() == '(' {
+        cursor += 1;
+        v: i64 = ld_expr();
+        ld_expect(')', "expected )");
+        return v;
+    }
+    at: i64 = cursor;
+    w: []const u8 = ld_word();
+    if w.len == 0 {
+        fail("expected a value");
+    }
+    if equal(w, ".") {
+        return dot;
+    }
+    if is_digit(w[0]) {
+        return ld_number(w, at);
+    }
+    if equal(w, "ALIGN") {                  // ALIGN(n): "." rounded up to a
+        ld_expect('(', "expected ( after ALIGN");   // multiple of n
+        at2: i64 = cursor;
+        n: i64 = ld_expr();
+        ld_expect(')', "expected )");
+        if n <= 0 || n & (n - 1) != 0 {
+            cursor = at2;
+            fail("an alignment must be a power of 2");
+        }
+        return align_up(dot, n);
+    }
+    n2: i64 = global_slots[global_slot(w)];
+    if n2 == 0 || symbols[n2 - 1].kind != SYM_SCRIPT {
+        cursor = at;
+        fail_name("unknown name (in a linker script: only the ones it defined above): ", w);
+    }
+    return symbols[n2 - 1].value;
+}
+
+// ld_number: 4096, 0x80200000.
+fn ld_number(w: []const u8, at: i64) -> i64 {
+    base: i64 = 10;
+    k: i64 = 0;
+    if w.len > 2 && w[0] == '0' && (w[1] == 'x' || w[1] == 'X') {
+        base = 16;
+        k = 2;
+    }
+    v: i64 = 0;
+    while k < w.len {
+        d: i64 = digit_value(w[k]);
+        if d >= base {
+            cursor = at;
+            fail("a bad number");
+        }
+        v = v * base + d;
+        k += 1;
+    }
+    return v;
+}
+
+// ld_assign: "name = value;" or ". = value;".
+fn ld_assign(w: []const u8, at: i64) {
+    v: i64 = ld_expr();
+    ld_expect(';', "expected ;");
+    if equal(w, ".") {
+        dot = v;
+    } else if !ld_dry {
+        define_script_name(w, v, at);
+    }
+}
+
+fn define_script_name(s: []const u8, value: i64, at: i64) {
+    k: i64 = global_slot(s);
+    if global_slots[k] != 0 {
+        cursor = at;
+        fail_name("this name is already defined: ", s);
+    }
+    if symbols_count >= MAX_SYMBOLS {
+        fail("too many labels and constants (4096 at most)");
+    }
+    sym: *Symbol = &symbols[symbols_count];
+    sym.name = s;
+    sym.file = -1;
+    sym.kind = SYM_SCRIPT;
+    sym.section = 0;
+    sym.value = value;
+    symbols_count += 1;
+    global_slots[k] = symbols_count;
+}
+
+// glob: does the name match the pattern? (* is any text.)
+fn glob(pattern: []const u8, s: []const u8) -> bool {
+    if pattern.len == 0 {
+        return s.len == 0;
+    }
+    if pattern[0] == '*' {
+        for k: i64 in 0..s.len + 1 {
+            if glob(pattern[1..], s[k..]) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return s.len > 0 && pattern[0] == s[0] && glob(pattern[1..], s[1..]);
+}
+
+// ld_inputs: "*(.text .text.*)": in the order of the files, each piece
+// whose section matches a pattern, and that isn't placed yet.
+//
+// An output section has bytes in the file if one of its pieces isn't .bss,
+// even an empty one. GNU as makes an empty .text, .data and .bss in every
+// object file; other sections exist when a file names them. So user.ld's
+// output .data, with an empty .data and the .bss, has bytes: zeros.
+fn ld_inputs() {
+    count: i64 = 0;
+    while ld_peek() != ')' {
+        w: []const u8 = ld_word();
+        if w.len == 0 {
+            fail("expected a section name, or )");
+        }
+        if count >= MAX_PATTERNS {
+            fail("too many patterns (8 at most)");
+        }
+        patterns[count] = w;
+        count += 1;
+    }
+    cursor += 1;
+    for f: i64 in 0..files_count {
+        for s: i64 in 0..SECTIONS {
+            p: *Piece = &pieces[f * SECTIONS + s];
+            matches: bool = false;
+            for i: i64 in 0..count {
+                if glob(patterns[i], section_names[s]) {
+                    matches = true;
+                }
+            }
+            if matches && !p.placed && p.size > 0 && ld_dry {
+                if p.align > ld_largest {
+                    ld_largest = p.align;
+                }
+            } else if matches && !p.placed && (p.size > 0 || p.exists) && !ld_dry {
+                p.placed = true;
+                if p.size > 0 {
+                    dot = align_up(dot, p.align);
+                    p.base = dot;
+                    dot += p.size;
+                }
+                if s != SEC_BSS {
+                    ld_contents = true;
+                }
+            }
+        }
+    }
+}
+
+// ld_section_items: what's between an output section's { }.
+fn ld_section_items() {
+    while ld_peek() != '}' {
+        at: i64 = cursor;
+        w: []const u8 = ld_word();
+        if equal(w, "*") {
+            ld_expect('(', "expected ( after *");
+            ld_inputs();
+        } else if w.len > 0 && ld_peek() == '=' {
+            cursor += 1;
+            ld_assign(w, at);
+        } else {
+            cursor = at;
+            fail("expected *(sections) or an assignment");
+        }
+    }
+    cursor += 1;
+}
+
+// ld_output_section: "name : { ... }". Read twice: a dry run, for the
+// largest alignment of the pieces it takes, which is where it starts; then
+// for real.
+fn ld_output_section() {
+    ld_expect('{', "expected {");
+    mark: i64 = cursor;
+    mark_line: i64 = line_number;
+    mark_begin: i64 = line_begin;
+    saved_dot: i64 = dot;
+    ld_dry = true;
+    ld_largest = 1;
+    ld_section_items();
+    cursor = mark;
+    line_number = mark_line;
+    line_begin = mark_begin;
+    dot = align_up(saved_dot, ld_largest);
+    ld_dry = false;
+    ld_contents = false;
+    start: i64 = dot;
+    ld_section_items();
+    if ld_contents && dot > start {         // (An empty one is left out.)
+        if prog_start < 0 {
+            prog_start = start;
+        }
+        prog_end = dot;
+    }
+}
+
+fn ld_sections() {
+    ld_expect('{', "expected { after SECTIONS");
+    while ld_peek() != '}' {
+        at: i64 = cursor;
+        w: []const u8 = ld_word();
+        c: u8 = ld_peek();
+        if w.len > 0 && c == '=' {
+            cursor += 1;
+            ld_assign(w, at);
+        } else if w.len > 0 && c == ':' {
+            cursor += 1;
+            ld_output_section();
+        } else {
+            cursor = at;
+            fail("expected an assignment, or an output section: name : { ... }");
+        }
+    }
+    cursor += 1;
+}
+
+// link: the layout, as the script says.
+fn link() {
+    cur_name = script_name;
+    text = script_text;
+    cursor = 0;
+    line_begin = 0;
+    line_number = 1;
+    dot = 0;
+    prog_start = -1;
+    prog_end = -1;
+    while ld_peek() != 0 {
+        at: i64 = cursor;
+        w: []const u8 = ld_word();
+        if equal(w, "SECTIONS") {
+            ld_sections();
+        } else if w.len > 0 && ld_peek() == '(' {   // ENTRY(_start),
+            while cursor < text.len && text[cursor] != ')' {    // OUTPUT_ARCH...:
+                cursor += 1;                                    // nothing to do.
+            }
+            cursor += 1;
+        } else {
+            cursor = at;
+            fail("expected SECTIONS { ... }");
+        }
+    }
+    for f: i64 in 0..files_count {          // Every piece must have a place.
+        for s: i64 in 0..SECTIONS {
+            p: *Piece = &pieces[f * SECTIONS + s];
+            if p.size > 0 && !p.placed {
+                msg_len = 0;
+                msg_add("the script doesn't say where the ");
+                msg_add(section_names[s]);
+                msg_add(" of ");
+                msg_add(files[f].name);
+                msg_add(" goes");
+                fail(msg_buf[..msg_len]);
+            }
+        }
+    }
+    if prog_start < 0 {                     // (Nothing at all.)
+        prog_start = 0;
+        prog_end = 0;
+    }
+}
+
 // --- main --------------------------------------------------------------------
+//
+// The arguments: words, from the command line, and from the files named
+// with @ (where # starts a comment).
+
+const MAX_WORDS: i64 = 64;
+words: [MAX_WORDS][]const u8;
+words_count: i64;
+
+fn add_words(s: []const u8, depth: i64) {
+    k: i64 = 0;
+    while k < s.len {
+        c: u8 = s[k];
+        if c == '#' {
+            while k < s.len && s[k] != '\n' {
+                k += 1;
+            }
+        } else if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            k += 1;
+        } else {
+            start: i64 = k;
+            while k < s.len && s[k] != ' ' && s[k] != '\t' && s[k] != '\n' && s[k] != '\r' {
+                k += 1;
+            }
+            w: []const u8 = s[start..k];
+            if w[0] == '@' && depth < 4 {
+                data: []u8, err: i64 = read_file(w[1..]);
+                if err != 0 {
+                    print("asm: can't read ");
+                    print(w[1..]);
+                    print_char('\n');
+                    exit(1);
+                }
+                add_words(data, depth + 1);
+            } else {
+                if words_count >= MAX_WORDS {
+                    print("asm: too many arguments (64 at most)\n");
+                    exit(1);
+                }
+                words[words_count] = w;
+                words_count += 1;
+            }
+        }
+    }
+}
+
+// read_or_stop: a whole file, or "asm: can't read" and stop.
+fn read_or_stop(name: []const u8) -> []u8 {
+    data: []u8, err: i64 = read_file(name);
+    if err != 0 {
+        print("asm: can't read ");
+        print(name);
+        print_char('\n');
+        exit(1);
+    }
+    return data;
+}
 
 fn main(args: []u8) -> i64 {
-    output: []const u8, rest: []const u8 = split_word(args);
-    if output.len == 0 || rest.len == 0 {
-        print("Usage: asm <program> <file.s>...\n");
+    add_words(args, 0);
+    output: []const u8 = "";
+    script_name = "user.ld";
+    i: i64 = 0;
+    while i < words_count {
+        w: []const u8 = words[i];
+        if equal(w, "-T") && i + 1 < words_count {
+            script_name = words[i + 1];
+            i += 1;
+        } else if output.len == 0 {
+            output = w;
+        } else {
+            if files_count >= MAX_FILES {
+                print("asm: too many files (24 at most)\n");
+                return 1;
+            }
+            files[files_count].name = w;
+            files[files_count].text = read_or_stop(w);
+            files_count += 1;
+        }
+        i += 1;
+    }
+    if files_count == 0 {
+        print("Usage: asm [-T <script.ld>] <program> <file.s>...\n");
+        print("       asm @<file>   (the arguments are in the file)\n");
         return 1;
     }
-    while rest.len > 0 {
-        name: []const u8 = "";
-        name, rest = split_word(rest);
-        if files_count >= MAX_FILES {
-            print("asm: too many files (24 at most)\n");
-            return 1;
-        }
-        data: []u8, err: i64 = read_file(name);
-        if err != 0 {
-            print("asm: can't read ");
-            print(name);
-            print_char('\n');
-            return 1;
-        }
-        files[files_count].name = name;
-        files[files_count].text = data;
-        files_count += 1;
-    }
+    script_text = read_or_stop(script_name);
     tables_init();
     run_pass(1);
     resolve_globals();
-    layout();
-    prog = alloc(prog_end - BASE);
+    link();
+    prog = alloc(prog_end - prog_start);
     run_pass(2);
     if write_file(output, prog) != 0 {
         print("asm: can't write ");

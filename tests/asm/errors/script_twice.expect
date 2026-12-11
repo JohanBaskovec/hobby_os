@@ -1,0 +1,2 @@
+defines_end.ld:5:5: error: this name is already defined: end
+[exited with code 1]

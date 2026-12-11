@@ -52,7 +52,7 @@ from machine import Machine, KERNEL, HOBC, MKFS, STD      # tools/machine.py
 TOKENS = os.path.join(ROOT, "build", "user", "tokens")
 DIRS = ["tests/programs", "tests/errors", "tests/tokens"]
 
-# The disk has 64 directory entries. Each test takes two (NAME.hob, and the
+# The disk has 128 directory entries. Each test takes two (NAME.hob, and the
 # program NAME), plus hobc, tokens, std.hob and the lib_*.hob files.
 PER_DISK = 29
 

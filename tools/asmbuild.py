@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from machine import Machine, MKFS, ROOT     # tools/machine.py
 
 ASM = os.path.join(ROOT, "build", "user", "asm")
+USER_LD = os.path.join(ROOT, "user", "user.ld")    # where asm puts what
 
 
 def main():
@@ -35,7 +36,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="asmbuild_")
     try:
         image = os.path.join(tmp, "disk.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", image, ASM] + sources,
+        subprocess.check_call([sys.executable, MKFS, "--new", image, ASM, USER_LD] + sources,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
         files = " ".join(os.path.basename(s) for s in sources)

@@ -39,7 +39,9 @@ and `hobc primes.hob` compiles a Hob program (then run it: `primes`; try
 too). `hobc hobc.hob` makes the compiler compile itself: `cp hobc hobc.old`
 first, then `cmp hobc hobc.old` says it's the same file. `make disasm PROG=primes` shows the machine code it produced.
 `asm evil2 lib.s evil.s` assembles a program written in assembly, with
-hobby_os's own assembler (`cmp evil evil2`: the same file).
+hobby_os's own assembler (`cmp evil evil2`: the same file), and
+`asm @kernel.args` assembles the kernel; `make kernel-out`, then
+`make run BOOT=build/kernel`, boots it.
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
@@ -80,6 +82,7 @@ Each step has a lesson in `docs/`:
 | 22 | A hash table for names: hash functions, collisions, linear probing, load factor | [docs/22-hash-table.md](docs/22-hash-table.md) |
 | 23 | Compare and branch: conditions as jumps, && and || as jumps, branches that don't reach | [docs/23-branches.md](docs/23-branches.md) |
 | 24 | An assembler in Hob: instruction formats, two passes, `li`, sections and layout, the same bytes as GNU | [docs/24-assembler.md](docs/24-assembler.md) |
+| 25 | The kernel assembled inside hobby_os: `.include`, linker scripts, flat binaries, response files | [docs/25-kernel.md](docs/25-kernel.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -204,7 +207,7 @@ compiler written in assembly.
   Hob:
   - [x] 24. An assembler, `asm`, for the programs in assembly: the same
     bytes as GNU's tools
-  - [ ] 25. The kernel assembled by `asm`: `.include`, its linker script
+  - [x] 25. The kernel assembled by `asm`: `.include`, its linker script
   - [ ] 26. hobby_os boots the kernel it built
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
@@ -213,5 +216,6 @@ one: the GNU assembler builds the first OS and the first compiler (written in
 assembly); from then on, the OS and the compiler are rebuilt inside the OS.
 The compiler part is done: since step 19, hobc is built by an earlier hobc,
 in a chain that goes back to the assembly compiler
-([`tools/seedcheck.py`](tools/seedcheck.py) checks it). The kernel is still
-assembled on your computer.
+([`tools/seedcheck.py`](tools/seedcheck.py) checks it). Since step 25,
+hobby_os can also assemble its own kernel, but the kernel `make` boots is
+still assembled on your computer.

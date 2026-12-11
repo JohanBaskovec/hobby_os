@@ -19,12 +19,12 @@ HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
                          0      = the block is free
                          0xFFFF = last block of a file (or reserved)
                          n      = the file continues in block n
-    blocks 17-20     directory: 64 entries of 32 bytes
+    blocks 17-24     directory: 128 entries of 32 bytes
                          name (24 bytes, zero-terminated, so 23 chars max)
                          first block (32 bits, 0 for an empty file)
                          size in bytes (32 bits)
                      an entry whose name starts with a 0 byte is free
-    blocks 21-4095   file contents
+    blocks 25-4095   file contents
 """
 
 import os
@@ -36,14 +36,14 @@ BLOCK_COUNT = 4096                                  # 2 MiB disk
 FAT_START = 1
 FAT_BLOCKS = BLOCK_COUNT * 2 // BLOCK_SIZE          # 16
 DIR_START = FAT_START + FAT_BLOCKS                  # 17
-DIR_BLOCKS = 4
-DATA_START = DIR_START + DIR_BLOCKS                 # 21
+DIR_BLOCKS = 8
+DATA_START = DIR_START + DIR_BLOCKS                 # 25
 ENTRY_SIZE = 32
 NAME_MAX = 23
 END_OF_CHAIN = 0xFFFF
 
 
-ENTRIES = DIR_BLOCKS * BLOCK_SIZE // ENTRY_SIZE      # 64
+ENTRIES = DIR_BLOCKS * BLOCK_SIZE // ENTRY_SIZE      # 128
 
 
 def empty_image():

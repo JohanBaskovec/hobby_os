@@ -1,0 +1,2 @@
+# script: unknown.ld
+    nop

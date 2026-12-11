@@ -13,8 +13,8 @@ it tests the assembler, asm (see [the end](#the-assembler)).
 Running 291 tests...
 291/291 passed
 python3 tests/asm.py
-Running 30 assembler tests...
-30/30 passed
+Running 39 assembler tests...
+39/39 passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -143,11 +143,14 @@ python3 tests/fuzz.py --ref build/old_hobc
 
 | Where | What it checks |
 |-------|----------------|
-| `asm/NAME.s`, `user/evil.s` and `user/edit.s` (each with `user/lib.s`), and two random programs | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-march=rv64ima_zicsr_zifencei -mno-relax`: no compressed instructions, no relaxation) |
+| `asm/NAME.s`, `user/evil.s` and `user/edit.s` (each with `user/lib.s`), the kernel (`asm @kernel.args`), and two random programs | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-march=rv64ima_zicsr_zifencei -mno-relax`: no compressed instructions, no relaxation) |
 | `asm/errors/NAME.s` | A file with one mistake: asm's message must be `NAME.expect`, as for the compiler's error tests |
 
 A test made of several files names the others in its first lines, `# with:
-other.s`; those aren't tests by themselves. A failure shows where the
+other.s`; those aren't tests by themselves. A test laid out by another
+linker script than `user/user.ld` names it the same way, `# script: x.ld`.
+The `.inc` and `.ld` files of the test's folder go on the disks, for
+`.include` and `-T`. A failure shows where the
 bytes first differ, with the instruction asm wrote and the one GNU wrote:
 
 ```

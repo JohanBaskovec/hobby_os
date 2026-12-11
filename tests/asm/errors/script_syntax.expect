@@ -1,0 +1,2 @@
+no_semicolon.ld:4:5: error: expected ;
+[exited with code 1]

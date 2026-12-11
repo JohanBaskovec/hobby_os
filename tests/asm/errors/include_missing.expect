@@ -1,0 +1,2 @@
+include_missing.s:2:14: error: can't read nowhere.inc
+[exited with code 1]

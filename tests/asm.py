@@ -8,11 +8,12 @@
 There are two kinds of tests:
 
 - tests/asm/NAME.s, the programs user/evil.s and user/edit.s (each with
-  user/lib.s), and random programs: asm must write the same program, byte
-  for byte, as GNU's tools on your computer, the reference:
+  user/lib.s), the kernel (src/kernel.args lists its files), and random
+  programs: asm must write the same program, byte for byte, as GNU's tools
+  on your computer, the reference:
 
       riscv64-unknown-elf-as -march=rv64ima_zicsr_zifencei -mabi=lp64 -mno-relax
-      riscv64-unknown-elf-ld -T user/user.ld
+      riscv64-unknown-elf-ld -T user/user.ld        (or the test's script)
       riscv64-unknown-elf-objcopy -O binary
 
   (-mno-relax and no "c" in -march: see docs/24-assembler.md.)
@@ -22,12 +23,15 @@ There are two kinds of tests:
   and shown. Check it!)
 
 A test made of several files names the others on one of its first lines:
-"# with: other.s". Those other files aren't tests by themselves.
+"# with: other.s". Those other files aren't tests by themselves. A test
+laid out by another linker script than user.ld names it: "# script: x.ld".
+The .inc and .ld files of the test's folder go on every disk.
 
 Like run.py, this makes small disks with asm and the files on them, boots
 hobby_os in QEMU, and types the commands into its shell:
 
     hobby> asm evil lib.s evil.s
+    hobby> asm @kernel.args
 """
 
 import concurrent.futures
@@ -47,18 +51,23 @@ from machine import Machine, KERNEL, MKFS      # tools/machine.py
 ASM = os.path.join(ROOT, "build", "user", "asm")
 CROSS = "riscv64-unknown-elf-"
 GNU_AS = [CROSS + "as", "-march=rv64ima_zicsr_zifencei", "-mabi=lp64", "-mno-relax"]
-LINKER_SCRIPT = os.path.join(ROOT, "user", "user.ld")
+USER_LD = os.path.join(ROOT, "user", "user.ld")
+SRC = os.path.join(ROOT, "src")
+KERNEL_ARGS = os.path.join(SRC, "kernel.args")
 TESTS = os.path.join(ROOT, "tests", "asm")
 ERRORS = os.path.join(TESTS, "errors")
 LIB = os.path.join(ROOT, "user", "lib.s")
 
-DISK_FILES = 60         # HobbyFS has 64 directory entries
+DISK_FILES = 120        # HobbyFS has 128 directory entries
 
 
 class Test:
-    def __init__(self, name, files, expect_path=None):
+    def __init__(self, name, files, expect_path=None, script=USER_LD, more=(), args=None):
         self.name = name                # the program asm writes
         self.files = files              # the .s files, in order
+        self.script = script            # the linker script
+        self.more = list(more)          # other files it needs on the disk
+        self.args = args                # asm's arguments, if not the usual
         self.expect_path = expect_path  # an error test: NAME.expect
         self.expected = None
         if expect_path and os.path.exists(expect_path):
@@ -67,12 +76,23 @@ class Test:
         self.program = None             # what it wrote
         self.reference = None           # what GNU wrote
 
+    def command(self):
+        if self.args:
+            return "asm " + self.args
+        script = ""
+        if self.script != USER_LD:
+            script = "-T " + os.path.basename(self.script) + " "
+        return f"asm {script}{self.name} " + " ".join(os.path.basename(f) for f in self.files)
 
-def with_files(path):
-    """The files a test names on a "# with:" line, in its first lines."""
+    def disk_files(self):
+        return [ASM, USER_LD, self.script] + self.files + self.more
+
+
+def header(path, key):
+    """The words of a "# key:" line, in the first lines of a test."""
     for line in open(path).read().split("\n")[:5]:
-        if line.startswith("# with:"):
-            return [os.path.join(os.path.dirname(path), f) for f in line[7:].split()]
+        if line.startswith(f"# {key}:"):
+            return [os.path.join(os.path.dirname(path), f) for f in line[len(key) + 3:].split()]
     return []
 
 
@@ -81,14 +101,28 @@ def find_tests(directory, errors):
     names = sorted(f for f in os.listdir(directory) if f.endswith(".s"))
     others = set()
     for f in names:
-        others.update(os.path.basename(w) for w in with_files(os.path.join(directory, f)))
+        others.update(os.path.basename(w) for w in header(os.path.join(directory, f), "with"))
+    # Every .inc and .ld file of the folder goes on the disk.
+    includes = [os.path.join(directory, f) for f in sorted(os.listdir(directory))
+                if f.endswith(".inc") or f.endswith(".ld")]
     for f in names:
         if f in others:
             continue
         path = os.path.join(directory, f)
-        tests.append(Test(f[:-2], [path] + with_files(path),
-                          path[:-2] + ".expect" if errors else None))
+        script = (header(path, "script") or [USER_LD])[0]
+        tests.append(Test(f[:-2], [path] + header(path, "with"),
+                          path[:-2] + ".expect" if errors else None, script, includes))
     return tests
+
+
+def kernel_test():
+    """The kernel: asm @kernel.args, which says -T linker.ld kernel kernel.s
+    trap.s..., with the .inc files on the disk too."""
+    words = re.sub(r"#.*", "", open(KERNEL_ARGS).read()).split()
+    files = [os.path.join(SRC, w) for w in words if w.endswith(".s")]
+    includes = [os.path.join(SRC, f) for f in sorted(os.listdir(SRC)) if f.endswith(".inc")]
+    return Test("kernel", files, None, os.path.join(SRC, words[words.index("-T") + 1]),
+                includes + [KERNEL_ARGS], "@kernel.args")
 
 
 def random_program(seed):
@@ -142,9 +176,9 @@ def gnu(test, tmp):
     objects = []
     for i, f in enumerate(test.files):
         objects.append(os.path.join(tmp, f"{test.name}.{i}.o"))
-        subprocess.check_call(GNU_AS + [f, "-o", objects[-1]])
+        subprocess.check_call(GNU_AS + ["-I", os.path.dirname(f), f, "-o", objects[-1]])
     elf = os.path.join(tmp, test.name + ".elf")
-    subprocess.check_call([CROSS + "ld", "--no-warn-rwx-segments", "-T", LINKER_SCRIPT]
+    subprocess.check_call([CROSS + "ld", "--no-warn-rwx-segments", "-T", test.script]
                           + objects + ["-o", elf], stderr=subprocess.DEVNULL)
     binary = os.path.join(tmp, test.name + ".bin")
     subprocess.check_call([CROSS + "objcopy", "-O", "binary", elf, binary])
@@ -159,15 +193,15 @@ def run_group(tests, tmp):
     d = tempfile.mkdtemp(dir=tmp)
     files = {}
     for t in tests:
-        for f in t.files:
+        for f in t.disk_files():
             files[os.path.basename(f)] = f
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, ASM] + list(files.values()),
+    subprocess.check_call([sys.executable, MKFS, "--new", image] + list(files.values()),
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
     wrote = []
     for i, t in enumerate(tests):
-        out = m.command(f"asm {t.name} " + " ".join(os.path.basename(f) for f in t.files))
+        out = m.command(t.command())
         if out is None:
             t.output = "(no answer: asm hung or crashed the OS)\n"
             m.stop()
@@ -193,7 +227,7 @@ def groups_of(tests):
     """Groups of tests whose files and programs fit on one disk."""
     groups, group, files = [], [], set()
     for t in tests:
-        more = set(os.path.basename(f) for f in t.files) | {t.name}
+        more = set(os.path.basename(f) for f in t.disk_files()) | {t.name}
         if group and len(files | more) + 1 > DISK_FILES:
             groups.append(group)
             group, files = [], set()
@@ -236,6 +270,7 @@ def main():
         same = find_tests(TESTS, False)
         same.append(Test("evil", [LIB, os.path.join(ROOT, "user", "evil.s")]))
         same.append(Test("edit", [LIB, os.path.join(ROOT, "user", "edit.s")]))
+        same.append(kernel_test())
         for seed in range(1, count + 1):
             path = os.path.join(tmp, f"random{seed}.s")
             open(path, "w").write(random_program(seed))
