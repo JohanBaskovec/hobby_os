@@ -27,12 +27,14 @@ PROMPT = b"hobby> "
 
 class Machine:
     """hobby_os running in QEMU, on its own disk image (qemu_args: more
-    options for QEMU, as tools/profile.py adds)."""
+    options for QEMU, as tools/profile.py adds; boot: what QEMU loads, if
+    not the kernel: the boot loader, say, as tests/boot.py does).
+    boot_text is what it printed before the first prompt."""
 
-    def __init__(self, image, qemu_args=()):
+    def __init__(self, image, qemu_args=(), boot=None):
         self.p = subprocess.Popen(
             ["qemu-system-riscv64", "-machine", "virt", "-bios", "default",
-             "-nographic", "-m", "128M", "-kernel", KERNEL,
+             "-nographic", "-m", "128M", "-kernel", boot or KERNEL,
              "-global", "virtio-mmio.force-legacy=false",
              "-drive", f"file={image},if=none,format=raw,id=disk0",
              "-device", "virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0",
@@ -41,7 +43,8 @@ class Machine:
             stderr=subprocess.DEVNULL)
         os.set_blocking(self.p.stdout.fileno(), False)
         self.out = b""
-        self.wait_prompt(0)
+        text = self.wait_prompt(0)
+        self.boot_text = None if text is None else text.decode(errors="replace")
 
     def wait_prompt(self, start):
         """Read until the shell's prompt appears after position start.

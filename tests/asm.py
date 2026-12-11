@@ -8,7 +8,8 @@
 There are two kinds of tests:
 
 - tests/asm/NAME.s, the programs user/evil.s and user/edit.s (each with
-  user/lib.s), the kernel (src/kernel.args lists its files), and random
+  user/lib.s), the kernel and the boot loader (src/kernel.args and
+  src/boot.args list their files), and random
   programs: asm must write the same program, byte for byte, as GNU's tools
   on your computer, the reference:
 
@@ -18,7 +19,8 @@ There are two kinds of tests:
 
   Each one twice: as above, and as NAME_c with compressed instructions,
   asm -march=rv64imac and as -march=rv64imac_zicsr_zifencei. (The kernel
-  once: kernel.args says which. -mno-relax: see docs/24-assembler.md.)
+  and the loader once: their .args file says which. -mno-relax: see
+  docs/24-assembler.md.)
 
 - tests/asm/errors/NAME.s: a file with one mistake. asm's message must be
   NAME.expect. (A new test without one: the output is saved as NAME.expect,
@@ -56,7 +58,6 @@ GNU_AS = [CROSS + "as", "-mabi=lp64", "-mno-relax"]
 MARCH = {False: "rv64ima", True: "rv64imac"}       # without, with "c"
 USER_LD = os.path.join(ROOT, "user", "user.ld")
 SRC = os.path.join(ROOT, "src")
-KERNEL_ARGS = os.path.join(SRC, "kernel.args")
 TESTS = os.path.join(ROOT, "tests", "asm")
 ERRORS = os.path.join(TESTS, "errors")
 LIB = os.path.join(ROOT, "user", "lib.s")
@@ -129,15 +130,18 @@ def find_tests(directory, errors):
     return tests
 
 
-def kernel_test():
-    """The kernel: asm @kernel.args, which says -T linker.ld kernel kernel.s
-    trap.s..., with the .inc files on the disk too."""
-    words = re.sub(r"#.*", "", open(KERNEL_ARGS).read()).split()
+def args_test(args_name):
+    """The kernel, or the boot loader: asm @kernel.args, which says -T
+    linker.ld kernel kernel.s trap.s..., with the .inc files on the disk
+    too (and the same for boot.args)."""
+    args_path = os.path.join(SRC, args_name)
+    words = re.sub(r"#.*", "", open(args_path).read()).split()
     files = [os.path.join(SRC, w) for w in words if w.endswith(".s")]
     includes = [os.path.join(SRC, f) for f in sorted(os.listdir(SRC)) if f.endswith(".inc")]
     rvc = any(w.startswith("-march=") and "c" in w[11:].split("_")[0] for w in words)
-    return Test("kernel", files, None, os.path.join(SRC, words[words.index("-T") + 1]),
-                includes + [KERNEL_ARGS], "@kernel.args", rvc)
+    name = args_name[:-len(".args")]
+    return Test(name, files, None, os.path.join(SRC, words[words.index("-T") + 1]),
+                includes + [args_path], "@" + args_name, rvc)
 
 
 def random_program(seed):
@@ -409,7 +413,7 @@ def main():
             path = os.path.join(tmp, f"rvc{seed}.s")
             open(path, "w").write(random_rvc_program(seed))
             same.append(Test(f"rvc{seed}", [path, far]))
-        same = both(same) + [kernel_test()]
+        same = both(same) + [args_test("kernel.args"), args_test("boot.args")]
         if not gnu_here:
             print(f"{GNU_AS[0]} isn't installed: only the error tests run, not the"
                   " comparisons with GNU's tools.")

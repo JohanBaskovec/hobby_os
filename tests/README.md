@@ -1,4 +1,4 @@
-# Tests for the Hob compiler and the assembler
+# Tests for the Hob compiler, the assembler and the boot loader
 
 ```bash
 make test
@@ -7,14 +7,19 @@ make test
 `make test` boots hobby_os in QEMU and, in its shell, compiles and runs
 each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds. Then
-it tests the assembler, asm (see [the end](#the-assembler)).
+it tests the assembler, asm (see [below](#the-assembler)), and the boot
+loader (see [the end](#the-boot-loader)).
 
 ```
 Running 291 tests...
 291/291 passed
 python3 tests/asm.py
-Running 39 assembler tests...
-39/39 passed
+Running 60 assembler tests...
+60/60 passed
+python3 tests/boot.py
+ok   loads the kernel
+...
+All the boot loader tests passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -143,7 +148,7 @@ python3 tests/fuzz.py --ref build/old_hobc
 
 | Where | What it checks |
 |-------|----------------|
-| `asm/NAME.s`, `user/evil.s` and `user/edit.s` (each with `user/lib.s`), the kernel (`asm @kernel.args`), and random programs (two of each kind) | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-mno-relax`: no relaxation). Each one twice: without compressed instructions (`-march=rv64ima_zicsr_zifencei`), and with them, as `NAME_c` (`asm -march=rv64imac`; see [docs/27-compressed.md](../docs/27-compressed.md)). The kernel once, as `kernel.args` says |
+| `asm/NAME.s`, `user/evil.s` and `user/edit.s` (each with `user/lib.s`), the kernel (`asm @kernel.args`), the boot loader (`asm @boot.args`), and random programs (two of each kind) | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-mno-relax`: no relaxation). Each one twice: without compressed instructions (`-march=rv64ima_zicsr_zifencei`), and with them, as `NAME_c` (`asm -march=rv64imac`; see [docs/27-compressed.md](../docs/27-compressed.md)). The kernel and the loader once, as their `.args` file says |
 | `asm/errors/NAME.s` | A file with one mistake: asm's message must be `NAME.expect`, as for the compiler's error tests |
 
 A test made of several files names the others in its first lines, `# with:
@@ -170,4 +175,19 @@ python3 tests/asm.py li li_c evil
 
 ```bash
 python3 tests/asm.py --random 40
+```
+
+## The boot loader
+
+[`boot.py`](boot.py) tests the boot loader of step 28
+([docs/28-boot-loader.md](../docs/28-boot-loader.md)): QEMU starts it
+instead of the kernel, and it must load the file `kernel` from the disk and
+run it. On a disk with the kernel's sources, their banner changed, the test
+types `asm @kernel.args` then `reboot`: the new banner must show. Then
+disks the loader can't boot from: none, one that isn't HobbyFS, one without
+a kernel, with an empty kernel, with a kernel whose chain of blocks is too
+short. The loader must say so.
+
+```bash
+python3 tests/boot.py
 ```

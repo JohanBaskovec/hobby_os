@@ -51,15 +51,16 @@ too). `hobc hobc.hob` makes the compiler compile itself: `cp hobc hobc.old`
 first, then `cmp hobc hobc.old` says it's the same file. `make disasm PROG=primes` shows the machine code it produced.
 `asm evil2 lib.s evil.s` assembles a program written in assembly, with
 hobby_os's own assembler (`cmp evil evil2`: the same file), and
-`asm @kernel.args` assembles the kernel; `make kernel-out`, then
-`make run BOOT=build/disk-kernel`, boots it.
+`asm @kernel.args` assembles the kernel, and `reboot` boots it: QEMU starts
+a boot loader, which loads the file `kernel` from the disk (see
+[docs/28-boot-loader.md](docs/28-boot-loader.md)).
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
 wrote).
 
-`make test` runs the Hob compiler's tests, and the assembler's, in
-hobby_os: see [tests/README.md](tests/README.md). The compiler itself is built from
+`make test` runs the Hob compiler's tests, the assembler's and the boot
+loader's, in hobby_os: see [tests/README.md](tests/README.md). The compiler itself is built from
 `seed/hobc`, a compiler kept in the repository, in three stages: see
 [docs/19-self-hosting.md](docs/19-self-hosting.md).
 
@@ -96,6 +97,7 @@ Each step has a lesson in `docs/`:
 | 25 | The kernel assembled inside hobby_os: `.include`, linker scripts, flat binaries, response files | [docs/25-kernel.md](docs/25-kernel.md) |
 | 26 | hobby_os boots the kernel it built: a seed kernel, two stages, no GNU tools needed | [docs/26-seed-kernel.md](docs/26-seed-kernel.md) |
 | 27 | Compressed instructions: 2-byte forms, branches sized by their distance, measure passes, ties | [docs/27-compressed.md](docs/27-compressed.md) |
+| 28 | A boot loader: the kernel loaded from HobbyFS, position-independent code, polling the disk | [docs/28-boot-loader.md](docs/28-boot-loader.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -231,7 +233,8 @@ assembled.
     tools
 - [ ] 27-30. Beyond self-hosting:
   - [x] 27. Compressed instructions in `asm`: the kernel's code 20% smaller
-  - [ ] 28. A boot loader: the kernel loaded from HobbyFS
+  - [x] 28. A boot loader: the kernel loaded from HobbyFS, so a kernel
+    assembled inside hobby_os boots with `reboot`
   - [ ] 29. Folders in HobbyFS
   - [ ] 30. Parts of the kernel in Hob
 

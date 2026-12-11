@@ -1,0 +1,5 @@
+# boot.args - the arguments for asm, to assemble the boot loader inside
+# hobby_os: "asm @boot.args" (see boot.s). The Makefile reads them too.
+
+-T boot.ld -march=rv64imac boot
+boot.s

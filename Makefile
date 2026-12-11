@@ -1,21 +1,24 @@
 # hobby_os build file.
 #
-#   make          build the kernel (build/kernel) and the programs, all of
-#                 them inside hobby_os
-#   make run      boot it in QEMU; the serial console is your terminal.
-#                 Quit with the shell command "shutdown", or Ctrl-A then X.
+#   make          build the kernel (build/kernel), the boot loader
+#                 (build/boot) and the programs, all of them inside hobby_os
+#   make run      boot it in QEMU: the boot loader, which loads the file
+#                 "kernel" from the disk. The serial console is your
+#                 terminal. Quit with the shell command "shutdown", or
+#                 Ctrl-A then X. (make run BOOT=seed/kernel: QEMU loads that
+#                 kernel itself, without the loader.)
 #   make dump     show the kernel's machine code (needs GNU's objdump)
 #   make kernel-out
 #                 copy the kernel you assembled in hobby_os's shell (with
-#                 "asm @kernel.args") out of the disk, to build/disk-kernel
-#                 (then: make run BOOT=build/disk-kernel)
+#                 "asm @kernel.args") out of the disk, to build/disk-kernel.
+#                 (To run it, "reboot" is enough: the loader loads it.)
 #   make disasm PROG=calc
 #                 show the machine code of a program from the disk, for
 #                 example one that hobc compiled inside hobby_os
 #   make newdisk  recreate disk.img from the files in disk/ and the programs
 #                 (this ERASES whatever you wrote on the disk from hobby_os)
-#   make test     run the compiler's and the assembler's tests (see
-#                 tests/README.md)
+#   make test     run the compiler's, the assembler's and the boot loader's
+#                 tests (see tests/README.md)
 #   make fuzz     compile random programs with hobc and with seed/hobc, and
 #                 compare what they print (FUZZ="--count 500 --seed 7")
 #   make seed     make the compiler and the kernel just built the new seeds,
@@ -44,6 +47,13 @@ KERNEL := $(BUILD)/kernel
 SRCS   := $(basename $(filter %.s,$(shell sed 's/\#.*//' src/kernel.args)))
 INCS   := $(wildcard src/*.inc)
 KERNEL_SRCS := $(SRCS:%=src/%.s) $(INCS) src/linker.ld src/kernel.args
+
+# The boot loader (src/boot.s), assembled by asm inside hobby_os too: QEMU
+# loads it, and it loads the file "kernel" from the disk, which is
+# build/kernel at first, and then whatever kernel hobby_os assembles
+# (docs/28-boot-loader.md). Its files go on the disk too.
+LOADER     := $(BUILD)/boot
+LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 
 # The programs. They end up as files on the disk, named like their source:
 # user/edit.hob -> edit.
@@ -79,15 +89,16 @@ QEMU       := qemu-system-riscv64
 # -machine virt  : a simple generic RISC-V board
 # -bios default  : run QEMU's built-in OpenSBI firmware first
 # -nographic     : no window; connect the serial port to this terminal
-# -kernel        : load our kernel into memory, at 0x80200000, where OpenSBI
-#                  jumps. Another one: make run BOOT=seed/kernel, say.
+# -kernel        : load a program into memory, at 0x80200000, where OpenSBI
+#                  jumps: the boot loader. Or a kernel: make run
+#                  BOOT=seed/kernel, say.
 # -m             : amount of RAM. Try "make run MEM=512M": the kernel finds
 #                  out by itself, from the device tree.
 # -drive/-device : attach disk.img as a virtio disk, in the first virtio slot
 #                  (registers at 0x10001000, interrupt 1)
 # -global ...    : use modern virtio (version 2) rather than the legacy one
 MEM        ?= 128M
-BOOT       ?= $(KERNEL)
+BOOT       ?= $(LOADER)
 QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(BOOT) \
               -global virtio-mmio.force-legacy=false \
               -drive file=$(DISK),if=none,format=raw,id=disk0 \
@@ -98,7 +109,7 @@ QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(BOOT) \
 # A rule that fails leaves no half-made file behind.
 .DELETE_ON_ERROR:
 
-all: $(KERNEL) $(USER_BINS)
+all: $(KERNEL) $(LOADER) $(USER_BINS)
 
 $(BUILD)/user:
 	mkdir -p $(BUILD)/user
@@ -114,6 +125,11 @@ $(KERNEL): $(KERNEL_SRCS) $(BUILD)/user/asm user/user.ld $(SEED_KERNEL)
 	HOBBY_KERNEL=$@ python3 tools/asmbuild.py $(BUILD)/stage2/kernel @src/kernel.args
 	cmp $@ $(BUILD)/stage2/kernel
 	@echo "    the kernel assembled itself into the same bytes."
+
+# The boot loader. (It's assembled once: it isn't the program that runs
+# while asm assembles it, as the kernel is.)
+$(LOADER): $(LOADER_SRCS) $(BUILD)/user/asm user/user.ld | $(SEED_KERNEL)
+	$(ON_SEED) python3 tools/asmbuild.py $@ @src/boot.args
 
 # A program in Hob: boot hobby_os in QEMU, compile it there with hobc, and
 # copy the result out of its disk. (| $(SEED_KERNEL): the kernel must exist,
@@ -167,10 +183,15 @@ seed: $(HOBC) $(KERNEL)
 	cp $(KERNEL) seed/kernel
 
 # $? = the prerequisites that changed (all of them if disk.img is missing).
-$(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) $(KERNEL_SRCS) $(DISK_FILES)
+# build/kernel goes on the disk as "kernel", for the boot loader.
+$(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) $(KERNEL_SRCS) $(DISK_FILES) \
+         $(KERNEL) $(LOADER_SRCS)
 	python3 tools/mkfs.py $(DISK) $?
 
-run: $(KERNEL) $(DISK)
+# --if-missing: if the disk has no "kernel" (you deleted it from hobby_os,
+# say), build/kernel goes back on it; the loader would have nothing to load.
+run: $(BOOT) $(KERNEL) $(DISK)
+	@python3 tools/mkfs.py $(DISK) --if-missing $(KERNEL) >/dev/null
 	$(QEMU) $(QEMU_FLAGS)
 
 # A flat binary has no labels or sections: just bytes. -b binary -m
@@ -192,18 +213,20 @@ kernel-out:
 	python3 tools/mkfs.py --get $(DISK) kernel $(BUILD)/disk-kernel
 
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
-# Then the assembler's: see tests/asm.py.
-test: $(KERNEL) $(HOBC) $(BUILD)/user/tokens $(BUILD)/user/asm
+# Then the assembler's: see tests/asm.py. Then the boot loader's: see
+# tests/boot.py.
+test: $(KERNEL) $(LOADER) $(HOBC) $(BUILD)/user/tokens $(BUILD)/user/asm
 	python3 tests/run.py $(TESTS)
 	python3 tests/asm.py $(TESTS)
+	python3 tests/boot.py
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)
 	python3 tests/fuzz.py $(FUZZ)
 
-newdisk: $(USER_BINS)
+newdisk: $(USER_BINS) $(KERNEL)
 	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) \
-	    $(KERNEL_SRCS)
+	    $(KERNEL_SRCS) $(KERNEL) $(LOADER_SRCS)
 
 clean:
 	rm -rf $(BUILD)

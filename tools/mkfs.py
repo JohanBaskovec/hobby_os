@@ -7,10 +7,13 @@ OS's disk in the first place.
     python3 tools/mkfs.py disk.img [files...]        add or replace files
     python3 tools/mkfs.py --new disk.img [files...]  start from an empty disk
     python3 tools/mkfs.py --get disk.img name dest   copy a file OUT of it
+    python3 tools/mkfs.py disk.img [files...] --if-missing [files...]
 
 Without --new, an existing image is updated: each file given replaces the
 file of the same name (if any), and every other file is kept. If the image
-doesn't exist yet, it's created.
+doesn't exist yet, it's created. The files after --if-missing are added
+only if the disk has no file of their name: the Makefile adds the kernel so,
+for the boot loader, without replacing one that hobby_os assembled.
 
 HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
 
@@ -128,6 +131,10 @@ def main():
         return get(*args[1:])
     new = "--new" in args
     args = [a for a in args if a != "--new"]
+    missing = []
+    if "--if-missing" in args:
+        i = args.index("--if-missing")
+        args, missing = args[:i], args[i + 1:]
     if not args:
         sys.exit(__doc__)
     image_path, files = args[0], args[1:]
@@ -138,6 +145,9 @@ def main():
         image, fat, entries = load_image(image_path)
 
     added = [add(image, fat, entries, path) for path in files]
+    names = [e[0] for e in entries if e]
+    added += [add(image, fat, entries, path) for path in missing
+              if os.path.basename(path).encode() not in names]
 
     struct.pack_into("<8sIIIIII", image, 0, b"HOBBYFS", BLOCK_COUNT,
                      FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START)
