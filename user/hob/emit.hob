@@ -65,6 +65,7 @@ const A3: i64 = 13;
 const A7: i64 = 17;
 const S2: i64 = 18;
 const S3: i64 = 19;
+const T3: i64 = 28;                 // t3-t6 are 28-31: the temporaries (expr.hob)
 
 // --- R format: opcode 0x33 ---
 const ADD: i64 = 0x00000033;
@@ -86,10 +87,12 @@ const REMU: i64 = 0x02007033;
 // --- I format ---
 const ADDI: i64 = 0x00000013;
 const SLLI: i64 = 0x00001013;       // (shifts by a constant: the amount goes
-const SLTIU: i64 = 0x00003013;      // in the low 6 bits of the immediate)
+const SLTI: i64 = 0x00002013;       // in the low 6 bits of the immediate)
+const SLTIU: i64 = 0x00003013;
 const XORI: i64 = 0x00004013;
 const SRLI: i64 = 0x00005013;
 const SRAI: i64 = 0x40005013;
+const ORI: i64 = 0x00006013;
 const ANDI: i64 = 0x00007013;
 const ADDIW: i64 = 0x0000001b;      // (addiw rd, rs, 0: keep 32 bits, sign-extended)
 const LB: i64 = 0x00000003;         // loads: 1, 2, 4, 8 bytes, sign-extended...
@@ -227,12 +230,22 @@ fn j_offset_bits(off: i64) -> i64 {
 // When the compiler emits a jump forward, it doesn't know yet where to: the
 // code it jumps over isn't written. So it emits the jump with offset 0,
 // remembers its position, and patches it once the target is known.
+// (A jump that lands where the next instruction goes: label_pos records it.
+// See try_retarget, in expr.hob.)
+label_pos: i64;
+
 fn patch_b(position: i64, target: i64) {
+    if target == code_pos {
+        label_pos = code_pos;
+    }
     word: i64 = get_word(position) & 0x01fff07f;    // the bits that aren't
     put_word(position, word | b_offset_bits(target - position));    // the offset
 }
 
 fn patch_j(position: i64, target: i64) {
+    if target == code_pos {
+        label_pos = code_pos;
+    }
     word: i64 = get_word(position) & 0x00000fff;
     put_word(position, word | j_offset_bits(target - position));
 }

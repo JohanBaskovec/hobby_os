@@ -279,7 +279,7 @@ fn compile_cmp() -> (i64, bool, i64) {
     lex_next();
     push_at: i64 = code_pos;                // where the left side's push is
     if !lconst {                            // (A constant isn't in a0: no push.)
-        emit_push();
+        tmp_push(A0);
     }
     rtype: i64 = 0;
     rconst: bool = false;
@@ -303,6 +303,9 @@ fn compile_cmp() -> (i64, bool, i64) {
     if lconst && rconst {                   // Both constants: compare them now.
         result_const = true;
         result = fold_compare(op, lvalue, rvalue, unsigned);
+    } else if rconst && !lconst && compare_imm(op, rvalue) {
+        tmp_unpush(push_at, 1);             // x stays in a0 (no push).
+        emit_compare_imm(op, rvalue, unsigned);
     } else {
         l: i64 = 0;                         // Otherwise: left in L, right in
         r: i64 = 0;                         // R...
@@ -333,6 +336,41 @@ fn compile_cmp() -> (i64, bool, i64) {
         tok_error("comparisons don't chain: write a < b && b < c");
     }
     return TY_BOOL, result_const, result;
+}
+
+// compare_imm: can x OP constant be done with an immediate?
+// emit_compare_imm: emit it, with x in a0:
+//   x == 0: seqz a0, a0     x == 5: addi a0, a0, -5; seqz a0, a0
+//   x != 0: snez a0, a0     x < 5:  slti a0, a0, 5   x >= 5: the same, xori 1
+// (seqz is sltiu a0, a0, 1: below 1, unsigned, is 0. snez is sltu a0, zero,
+// a0.) > and <= aren't done: x > 5 would be !(x < 6), and 6 may not fit.
+fn compare_imm(op: i64, value: i64) -> bool {
+    if op == CMP_EQ || op == CMP_NE {
+        return imm_fits(-value);
+    }
+    return (op == CMP_LT || op == CMP_GE) && imm_fits(value);
+}
+
+fn emit_compare_imm(op: i64, value: i64, unsigned: bool) {
+    if op == CMP_EQ || op == CMP_NE {
+        if value != 0 {
+            emit_i(ADDI, A0, A0, -value);   // x - value: 0 if equal.
+        }
+        if op == CMP_EQ {
+            emit_i(SLTIU, A0, A0, 1);
+        } else {
+            emit_r(SLTU, A0, ZERO, A0);
+        }
+        return;
+    }
+    if unsigned {
+        emit_i(SLTIU, A0, A0, value);
+    } else {
+        emit_i(SLTI, A0, A0, value);
+    }
+    if op == CMP_GE {
+        emit_i(XORI, A0, A0, 1);
+    }
 }
 
 fn cant_compare(type: i64, line: i64, col: i64) {
@@ -414,7 +452,7 @@ fn mismatched(ltype: i64, rtype: i64, line: i64, col: i64) {
 //   left constant:   li t0, left           (the right is in a0) -> t0, a0
 //   right constant:  (no push after all)   (the left is in a0)
 //                    li t0, right                               -> a0, t0
-//   neither:         pop t0                                     -> t0, a0
+//   neither:         the left is a temporary: t3, say           -> t3, a0
 //
 // "No push after all": the left side was pushed before the right side was
 // compiled. The right side turned out to be a constant, with no code: so the
@@ -425,12 +463,46 @@ fn place_operands(lconst: bool, lvalue: i64, rconst: bool, rvalue: i64, push_at:
         return T0, A0;
     }
     if rconst {
-        code_pos = push_at;
+        tmp_unpush(push_at, 1);
         emit_li(T0, rvalue);
         return A0, T0;
     }
-    emit_pop();
-    return T0, A0;
+    return tmp_pop(T0), A0;
+}
+
+// op_imm: the instruction that does an operation with a constant inside it
+// (an "immediate", 12 bits), if there's one -> it (0 if none), and the
+// immediate. x - 5 is addi x, -5; shifts take their amount's 6 low bits, as
+// sll does.
+fn op_imm(op: i64, value: i64, unsigned: bool) -> (i64, i64) {
+    if op == T_SHL {
+        return SLLI, value & 63;
+    }
+    if op == T_SHR {
+        if unsigned {
+            return SRLI, value & 63;
+        }
+        return SRAI, value & 63;
+    }
+    if op == T_MINUS {
+        value = -value;
+    }
+    if !imm_fits(value) {
+        return 0, 0;
+    }
+    if op == T_PLUS || op == T_MINUS {
+        return ADDI, value;
+    }
+    if op == T_AMP {
+        return ANDI, value;
+    }
+    if op == T_PIPE {
+        return ORI, value;
+    }
+    if op == T_CARET {
+        return XORI, value;
+    }
+    return 0, 0;                            // * / %: no immediate form.
 }
 
 // --- Arithmetic --------------------------------------------------------------
@@ -493,7 +565,7 @@ fn binary_chain(level: i64) -> (i64, bool, i64) {
         lex_next();
         push_at: i64 = code_pos;            // where the left side's push is
         if !constant {
-            emit_push();
+            tmp_push(A0);
         }
         rtype: i64 = 0;
         rconst: bool = false;
@@ -649,6 +721,16 @@ fn finish_binop(op: i64, push_at: i64, line: i64, col: i64) -> (i64, bool, i64) 
         if !rconst && shift != 0 {          // n is in a0: scale it.
             emit_i(SLLI, A0, A0, shift);
         }
+        if rconst && !lconst {              // p + 3: addi a0, a0, 24
+            pinstr: i64 = 0;
+            pimm: i64 = 0;
+            pinstr, pimm = op_imm(op, rvalue, false);
+            if pinstr != 0 {
+                tmp_unpush(push_at, 1);
+                emit_i(pinstr, A0, A0, pimm);
+                return ltype, false, 0;
+            }
+        }
         l: i64 = 0;
         r: i64 = 0;
         l, r = place_operands(lconst, lvalue, rconst, rvalue, push_at);
@@ -675,6 +757,19 @@ fn finish_binop(op: i64, push_at: i64, line: i64, col: i64) -> (i64, bool, i64) 
                                             // as is).
     if type == TY_NUMBER {                  // A number shifted by a variable:
         type = TY_I64;                      // an i64.
+    }
+    if rconst && !lconst {                  // x OP constant: an immediate?
+        instr: i64 = 0;
+        imm: i64 = 0;
+        instr, imm = op_imm(op, rvalue, unsigned);
+        if instr != 0 {
+            tmp_unpush(push_at, 1);         // (x stays in a0.)
+            emit_i(instr, A0, A0, imm);
+            if flags & F_CUT != 0 {
+                emit_cut(type, A0);
+            }
+            return type, false, 0;
+        }
     }
     l: i64 = 0;                             // The sides, in registers.
     r: i64 = 0;
@@ -714,7 +809,7 @@ op_assign_ops: [10]i64 = {
 fn compile_op_assign(xtype: i64, line: i64, col: i64) -> (i64, bool, i64) {
     op: i64 = op_assign_ops[tok.kind - T_PLUS_ASSIGN];
     push_at: i64 = code_pos;
-    emit_push();                            // Like  x OP e , with x already
+    tmp_push(A0);                           // Like  x OP e , with x already
     lex_next();                             // computed.
     rtype: i64 = 0;
     rconst: bool = false;
@@ -984,17 +1079,17 @@ fn compile_postfix(e: *Expr) {
 // a[i], with a an array of N elements or a slice, is the element at a's
 // address + i * the element's size, if i is in bounds:
 //
-//   <a>; push                   the array's address (a slice: ptr, len)
+//   <a>; mv t3, a0              the array's address, a temporary (a slice:
+//                               ptr in t3, len in t4)
 //   <i>                         a0 = i
-//   li t1, N                    (a slice: ld t1, 0(sp): its length)
+//   li t1, N                    (a slice: its length is in t4)
 //   bltu a0, t1, ok             i < N, compared UNSIGNED: a negative i is
 //   mv a2, t1; mv a1, a0        a huge unsigned number, so one comparison
 //   li a0, <line>               catches both ends
 //   jal ra, rt_index            "panic: index 12 out of bounds (length 10)"
 // ok:
-//   pop t0                      the address
 //   slli a0, a0, 3              i * 8 (for i64s; a mul if not a power of 2)
-//   add a0, t0, a0              the element's address: a K_ADDR place
+//   add a0, t3, a0              the element's address: a K_ADDR place
 //
 // With a constant i, the push is taken back: an array's bound is checked now
 // (an error while compiling), and the address is a0 + i * size.
@@ -1021,10 +1116,10 @@ fn compile_index(e: *Expr) {
         n = array_len(type);
     }
     push_at: i64 = code_pos;                // where a's push is
-    emit_push_value(type);
-    pushed: i64 = 8;                        // the bytes pushed
-    if kind == TK_SLICE || kind == TK_CONST_SLICE {
-        pushed = 16;
+    tmp_push_value(type);
+    pushed: i64 = 1;                        // the temporaries pushed: a's
+    if kind == TK_SLICE || kind == TK_CONST_SLICE { // pointer (and length)
+        pushed = 2;
     }
     lex_next();                             // ([)
     iconst: bool = true;                    // i: constant? value (a[..j]: 0)
@@ -1038,7 +1133,7 @@ fn compile_index(e: *Expr) {
                 report_error("a pointer has no length to check: slice it first (p[0..n]), then index the slice", line, col);
             }
             if iconst {                     // A constant i: no push after all.
-                code_pos = push_at;
+                tmp_unpush(push_at, pushed);
                 if kind == TK_ARRAY {       // An array: checked now.
                     if (ivalue as u64) >= (n as u64) {
                         report_error("this index is out of the array's bounds", line, col);
@@ -1049,16 +1144,17 @@ fn compile_index(e: *Expr) {
                 }
                 emit_add_imm(A0, ivalue * size);    // a0 += i * size
             } else {
-                if kind == TK_ARRAY {       // A variable i: the length in t1...
+                length: i64 = T1;           // A variable i: the length...
+                if kind == TK_ARRAY {
                     emit_li(T1, n);
                 } else {
-                    emit_i(LD, T1, SP, 0);
+                    length = tmp_get(0, T1);
                 }
-                emit_index_check(A0, T1, line);     // ...checked...
-                emit_i(LD, T0, SP, pushed - 8);     // ...the address back...
-                emit_i(ADDI, SP, SP, pushed);
+                emit_index_check(A0, length, line); // ...checked...
+                address: i64 = tmp_get(pushed - 1, T0); // ...the address...
+                tmp_drop(pushed);
                 emit_scale(A0, size, T1);           // ...plus i * size.
-                emit_r(ADD, A0, T0, A0);
+                emit_r(ADD, A0, address, A0);
             }
             if read_only {                  // The element: a place.
                 set_expr(e, elem, false, 0, K_CONST_ADDR);
@@ -1070,21 +1166,20 @@ fn compile_index(e: *Expr) {
     }
 
     // --- a[i..j] ---
-    //   <a>; push; <i>; push; <j>       a0 = j
-    //   ld t0, 0(sp)                    t0 = i
-    //   (t2 = the length: li t2, N, or ld t2, 8(sp) for a slice)
+    //   <a>, a temporary; <i>, another; <j>     a0 = j
+    //   mv t0, <i>
+    //   (t2 = the length: li t2, N, or a slice's, from its temporary)
     //   bltu t2, a0, bad                j > length?
     //   bgeu a0, t0, ok                 i <= j?
     // bad: jal ra, rt_slice             "panic: slice 3..12 out of bounds..."
     // ok:
     //   sub a1, a0, t0                  the new length: j - i
-    //   ld t1, <the pointer>(sp)
     //   slli t0, t0, 3                  the new pointer: pointer + i * size
-    //   add a0, t1, t0
+    //   add a0, <the pointer>, t0
     // From a pointer, nothing can be checked: it has no length.
     materialize(iconst, ivalue);            // i, pushed.
-    emit_push();
-    pushed += 8;
+    tmp_push(A0);
+    pushed += 1;
     lex_next();                             // (..)
     if tok.kind == T_RBRACKET {             // a[i..]: j is the length.
         if kind == TK_POINTER {
@@ -1093,7 +1188,7 @@ fn compile_index(e: *Expr) {
         if kind == TK_ARRAY {
             emit_li(A0, n);
         } else {
-            emit_i(LD, A0, SP, 8);
+            tmp_load(1, A0);
         }
     } else {                                // a[i..j]
         jtype: i64 = 0;
@@ -1103,12 +1198,12 @@ fn compile_index(e: *Expr) {
         materialize(jconst, jvalue);
     }
     expect(T_RBRACKET, "expected ] after the index");
-    emit_i(LD, T0, SP, 0);                  // ld t0, 0(sp): i
+    tmp_load(0, T0);                        // t0 = i
     if kind != TK_POINTER {
         if kind == TK_ARRAY {               // t2 = the length
             emit_li(T2, n);
         } else {
-            emit_i(LD, T2, SP, 8);
+            tmp_load(1, T2);
         }
         bad: i64 = code_pos;                // bltu t2, a0, bad
         emit_b(BLTU, T2, A0, 0);
@@ -1122,10 +1217,10 @@ fn compile_index(e: *Expr) {
         patch_b(ok, code_pos);              // ok:
     }
     emit_r(SUB, A1, A0, T0);                // sub a1, a0, t0
-    emit_i(LD, T1, SP, pushed - 8);         // ld t1, <pointer>(sp)
-    emit_i(ADDI, SP, SP, pushed);
+    pointer: i64 = tmp_get(pushed - 1, T1); // the pointer
+    tmp_drop(pushed);
     emit_scale(T0, size, T2);               // t0 * size
-    emit_r(ADD, A0, T1, T0);
+    emit_r(ADD, A0, pointer, T0);
     if read_only {                          // The type: []T, or []const T from
         set_expr(e, make_type(TK_CONST_SLICE, elem, 0), false, 0, K_VALUE);
     } else {                                // something read only.
@@ -1374,16 +1469,22 @@ err_call_lparen: []const u8 = "a function can only be called: expected ( after i
 // compile_call: a function's entry; the current token is the ( after its
 // name. -> how many results it gives
 //
-// The arguments are computed one by one and pushed, then loaded into a0,
-// a1... just before the call. (They can't go straight into a0, a1...:
-// computing the second argument uses a0, and could call other functions.)
+// The arguments are computed one by one, each kept as a temporary, then
+// moved into a0, a1... just before the call. (They can't go straight into
+// a0, a1...: computing the second argument uses a0, and could call other
+// functions.)
 //
-//   <argument 1>; push            f(x, y + 1):
-//   <argument 2>; push
-//   ld   a0, 8(sp)                a0 = x
-//   ld   a1, 0(sp)                a1 = y + 1
-//   addi sp, sp, 16
+//   <argument 1>; mv t3, a0       f(x, y + 1):
+//   <argument 2>                  the last one: no need to wait
+//   mv   a1, a0                   a1 = y + 1 (first: a0 is needed)
+//   mv   a0, t3                   a0 = x
 //   jal  ra, f
+//
+// With one argument, it's computed in a0, where it must be: nothing to
+// move at all.
+//
+// If temporaries were already waiting (a + f(x): a, in t3), they're saved
+// around the jal: f is free to change t3.
 //
 // A slice takes two registers: its pointer, then its length. So
 // f(s: []u8, n: i64) gets s in a0 and a1, n in a2. Eight registers at most.
@@ -1400,6 +1501,7 @@ fn compile_call(g: *Global) -> i64 {
     expect(T_LPAREN, err_call_lparen);
     count: i64 = 0;                         // arguments
     words: i64 = 0;                         // the registers they take
+    last: i64 = 0;                          // ...the last one takes
     if tok.kind != T_RPAREN {
         while true {
             if count >= g.params {          // One more than it takes: report
@@ -1407,12 +1509,13 @@ fn compile_call(g: *Global) -> i64 {
             }
             type: i64 = g.ptypes[count];    // The argument, of its parameter's
             compile_expr_to(type);          // type.
-            emit_push_value(type);
-            words += type_words(type);
+            last = type_words(type);
+            words += last;
             count += 1;
             if tok.kind != T_COMMA {
-                break;
-            }
+                break;                      // The last one: it stays in a0
+            }                               // (and a1).
+            tmp_push_value(type);
             lex_next();
         }
     }
@@ -1420,12 +1523,17 @@ fn compile_call(g: *Global) -> i64 {
         tok_error(err_wrong_args);
     }
     expect(T_RPAREN, "expected ) after the arguments");
-    for i: i64 in 0..words {                // ld a<i>, (words-1-i)*8(sp)
-        emit_i(LD, A0 + i, SP, (words - 1 - i) * 8);
+    first: i64 = words - last;              // The last argument's registers:
+    if first != 0 {                         // a<first>... (the higher one
+        if last == 2 {                      // first: a0 may go to a1).
+            emit_mv(A0 + first + 1, A1);
+        }
+        emit_mv(A0 + first, A0);
     }
-    if words != 0 {                         // addi sp, sp, 8*words
-        emit_i(ADDI, SP, SP, words * 8);
+    for i: i64 in 0..first {                // a<i> = the other arguments'
+        tmp_load(first - 1 - i, A0 + i);    // words
     }
+    tmp_drop(first);
     if g.kind == SYM_BUILTIN {
         // syscall: a7 = a0, a0 = a1, a1 = a2, a2 = a3, a3 = a4 (addi rd, rs,
         // 0 is "mv").
@@ -1433,8 +1541,9 @@ fn compile_call(g: *Global) -> i64 {
         for i: i64 in 1..5 {
             emit_i(ADDI, A0 + i - 1, A0 + i, 0);
         }
-        emit_word(ECALL);
-    } else {
+        emit_word(ECALL);                   // (The kernel saves every
+    } else {                                // register: t3-t6 are safe.)
+        tmp_save();
         if calls_count >= MAX_CALLS {       // Remember this jal, to patch it
             tok_error("too many calls in this program (16384 at most)");
         }                                   // later.
@@ -1443,6 +1552,7 @@ fn compile_call(g: *Global) -> i64 {
         c.at = code_pos;
         c.function = g;
         emit_j(JAL, RA, 0);
+        tmp_restore();
     }
     return g.results;
 }
@@ -1534,36 +1644,195 @@ fn var_access(l: *Local, g: *Global, mode: i64, reg: i64) -> i64 {
     return type;
 }
 
-// --- Pushing and popping -----------------------------------------------------
+// --- Temporaries -------------------------------------------------------------
 //
-// emit_push:        emit "addi sp, sp, -8; sd a0, 0(sp)"
-// emit_push_value:  a slice: "addi sp, sp, -16; sd a0, 8(sp); sd a1, 0(sp)"
-//                   (its pointer, then its length, like two values pushed
-//                   one after the other). Else emit_push.
-// emit_pop:         emit "ld t0, 0(sp); addi sp, sp, 8"
-// emit_pop_to:      the same, into another register
-fn emit_push_value(type: i64) {
-    if !is_slice(type) {
-        emit_push();
+// A value that must wait while something else is computed (the left side of
+// a + b, a's address in a[i], a call's arguments...) is a TEMPORARY. Until
+// step 19 every temporary went on the stack: "addi sp, sp, -8; sd a0,
+// 0(sp)", then "ld t0, 0(sp); addi sp, sp, 8" to get it back. Four memory
+// accesses, for one value that waits a few instructions.
+//
+// Since step 20, the first four are kept in registers, t3 to t6, which
+// nothing else uses: "mv t3, a0", and the value is in t3, ready to be used
+// as an operand. Only the fifth and later ones go on the stack (an
+// expression that deep is rare). The temporaries are a stack all the same:
+// the last one pushed is the first one dropped. tmp_depth counts them
+// (each word: a slice takes two, its pointer then its length).
+//
+//   tmp_push(reg)         push reg's value
+//   tmp_push_value(type)  push a0 (a slice: a0, then a1)
+//   tmp_get(i, scratch)   the register holding the temporary i places from
+//                         the top (0: the last one). One on the stack is
+//                         loaded into scratch first.
+//   tmp_load(i, reg)      the same, but into that register
+//   tmp_drop(n)           forget the last n (those on the stack are popped)
+//   tmp_pop(scratch)      tmp_get(0, scratch), then tmp_drop(1)
+//   tmp_unpush(at, n)     take back the last n pushes, emitted at code
+//                         position at, with nothing emitted since
+//
+// A register returned by tmp_get stays good until the next push.
+//
+// Most of the time, the value pushed was computed by the instruction just
+// before: "ld a0, -24(s0); mv t3, a0". Then the push changes that
+// instruction's destination instead: "ld t3, -24(s0)", and emits nothing
+// (try_retarget). tmp_unpush puts the destination back.
+//
+// t3-t6 are "caller-saved": a function can change them without putting them
+// back. So a call made while temporaries wait saves them first, and loads
+// them back after (compile_call).
+
+const TMP_REGS: i64 = 4;            // t3, t4, t5, t6
+
+tmp_depth: i64;                     // the temporaries now (words)
+tmp_retargeted: [4]i64;             // each one in a register: the position
+tmp_was: [4]i64;                    // of the instruction retargeted (-1:
+                                    // none), and its register before
+
+fn tmp_push(reg: i64) {
+    if tmp_depth < TMP_REGS {
+        tmp_retargeted[tmp_depth] = -1;
+        if try_retarget(reg, T3 + tmp_depth) {
+            tmp_retargeted[tmp_depth] = code_pos - 4;
+            tmp_was[tmp_depth] = reg;
+        } else {
+            emit_i(ADDI, T3 + tmp_depth, reg, 0);   // mv t<3+k>, reg
+        }
+    } else {
+        emit_i(ADDI, SP, SP, -8);                   // On the stack.
+        emit_s(SD, reg, SP, 0);
+    }
+    tmp_depth += 1;
+}
+
+fn tmp_push_value(type: i64) {
+    tmp_push(A0);
+    if is_slice(type) {
+        tmp_push(A1);
+    }
+}
+
+// (Temporary number k, counted from the bottom, is in t<3+k> if k < 4. If
+// it's on the stack, so are all those above it: it's i words above sp.)
+fn tmp_get(i: i64, scratch: i64) -> i64 {
+    k: i64 = tmp_depth - 1 - i;
+    if k < TMP_REGS {
+        return T3 + k;
+    }
+    emit_i(LD, scratch, SP, i * 8);
+    return scratch;
+}
+
+fn tmp_load(i: i64, reg: i64) {
+    r: i64 = tmp_get(i, reg);
+    if r != reg {
+        emit_i(ADDI, reg, r, 0);                    // mv reg, t<3+k>
+    }
+}
+
+fn tmp_drop(n: i64) {
+    on_stack: i64 = 0;                  // How many of them are on the stack?
+    for i: i64 in 0..n {
+        if tmp_depth - 1 - i >= TMP_REGS {
+            on_stack += 1;
+        }
+    }
+    if on_stack != 0 {
+        emit_i(ADDI, SP, SP, on_stack * 8);
+    }
+    tmp_depth -= n;
+}
+
+fn tmp_pop(scratch: i64) -> i64 {
+    r: i64 = tmp_get(0, scratch);
+    tmp_drop(1);
+    return r;
+}
+
+fn tmp_unpush(at: i64, n: i64) {
+    for i: i64 in 0..n {
+        k: i64 = tmp_depth - 1 - i;
+        if k < TMP_REGS && tmp_retargeted[k] >= 0 {
+            set_rd(tmp_retargeted[k], tmp_was[k]);  // Put it back.
+        }
+    }
+    code_pos = at;
+    tmp_depth -= n;
+}
+
+// try_retarget: if the last instruction emitted computes the register from
+// (and only that: no store, no jump), make it compute the register to
+// instead -> true if it did.
+//
+// Only if no jump lands just after that instruction (label_pos): code
+// arriving there by the jump didn't run it, and expects its result in from.
+// And the caller must not need from's value afterwards.
+fn try_retarget(from: i64, to: i64) -> bool {
+    if code_pos < 4 || label_pos == code_pos {
+        return false;
+    }
+    word: i64 = get_word(code_pos - 4);
+    opcode: i64 = word & 0x7f;
+    if opcode != 0x33 && opcode != 0x3b && opcode != 0x13 && opcode != 0x1b
+        && opcode != 0x03 && opcode != 0x37 && opcode != 0x17 {
+        return false;                       // (Not OP, OP-32, OP-IMM,
+    }                                       // OP-IMM-32, LOAD, LUI, AUIPC.)
+    if (word >> 7) & 31 != from {
+        return false;
+    }
+    set_rd(code_pos - 4, to);
+    return true;
+}
+
+// set_rd: change the destination register (bits 11-7) of an instruction.
+fn set_rd(at: i64, rd: i64) {
+    put_word(at, (get_word(at) & ~(31 << 7)) | (rd << 7));
+}
+
+// emit_mv: mv rd, rs; or, if the instruction just before computed rs, that
+// instruction computes rd instead. (rs's value mustn't be needed after.)
+fn emit_mv(rd: i64, rs: i64) {
+    if !try_retarget(rs, rd) {
+        emit_i(ADDI, rd, rs, 0);
+    }
+}
+
+// tmp_save, tmp_restore: around a call, the temporaries in registers (the
+// ones on the stack are safe there):
+//   addi sp, sp, -8*n; sd t3, 0(sp); sd t4, 8(sp)...
+//   jal ra, f
+//   ld t3, 0(sp); ld t4, 8(sp)...; addi sp, sp, 8*n
+fn tmp_in_regs() -> i64 {
+    if tmp_depth < TMP_REGS {
+        return tmp_depth;
+    }
+    return TMP_REGS;
+}
+
+fn tmp_save() {
+    n: i64 = tmp_in_regs();
+    if n == 0 {
         return;
     }
-    emit_i(ADDI, SP, SP, -16);
-    emit_s(SD, A0, SP, 8);
-    emit_s(SD, A1, SP, 0);
+    emit_i(ADDI, SP, SP, -8 * n);
+    for k: i64 in 0..n {
+        emit_s(SD, T3 + k, SP, k * 8);
+    }
 }
 
-fn emit_push() {
-    emit_i(ADDI, SP, SP, -8);
-    emit_s(SD, A0, SP, 0);
+fn tmp_restore() {
+    n: i64 = tmp_in_regs();
+    if n == 0 {
+        return;
+    }
+    for k: i64 in 0..n {
+        emit_i(LD, T3 + k, SP, k * 8);
+    }
+    emit_i(ADDI, SP, SP, 8 * n);
 }
 
-fn emit_pop() {
-    emit_pop_to(T0);
-}
-
-fn emit_pop_to(reg: i64) {
-    emit_i(LD, reg, SP, 0);
-    emit_i(ADDI, SP, SP, 8);
+// imm_fits: does n fit in an instruction's 12-bit immediate?
+fn imm_fits(n: i64) -> bool {
+    return n >= -2048 && n <= 2047;
 }
 
 // expect: the current token must be of that kind: skip it. If it isn't, it's

@@ -1,0 +1,132 @@
+// Temporaries in registers (step 20): values that wait while something
+// else is computed. Deep expressions (more than four waiting: the stack),
+// calls while values wait (saved around the call), arguments, indexes.
+import "std";
+
+fn add3(a: i64, b: i64, c: i64) -> i64 {
+    return a * 100 + b * 10 + c;
+}
+
+fn id(x: i64) -> i64 {
+    return x;
+}
+
+// 8 registers' worth: two slices and four numbers.
+fn mix(s: []const u8, a: i64, t: []const u8, b: i64, c: i64, d: i64) -> i64 {
+    return s.len * 100000 + a * 10000 + t.len * 1000 + b * 100 + c * 10 + d;
+}
+
+fn pair(x: i64) -> (i64, i64) {
+    return id(x) + 1, x * 2 - id(x);
+}
+
+fn pick(c: bool, x: i64, y: i64) -> i64 {
+    if c {
+        return x;
+    }
+    return y;
+}
+
+fn show(n: i64) {
+    print_int(n);
+    print_char('\n');
+}
+
+table: [10]i64;
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+fn main() -> i64 {
+    a: i64 = 1;
+    b: i64 = 2;
+    c: i64 = 3;
+    d: i64 = 4;
+    e: i64 = 5;
+    f: i64 = 6;
+    // Seven values waiting at the deepest point: three on the stack.
+    show(a - (b - (c - (d - (e - (f - (a - b)))))));
+    show(a * (b + (c * (d + (e * (f + (a * b)))))));
+    // Calls while values wait, in registers and on the stack.
+    show(a + (b + (c + (d + (e + id(f) + id(id(a)))))));
+    show(add3(id(a), add3(b, id(c), d), id(e)));
+    show(a + add3(b, c, d) * id(e) - id(f));
+    // Arguments past four words: some of them on the stack, with calls
+    // inside.
+    show(mix("ab", id(1), "xyz", add3(0, 0, 2), id(3), a + id(3)));
+    show(id(1) + mix("abcd", 5, "", 6, id(7), add3(0, 0, id(8))));
+    // Indexes, with calls and other indexes inside.
+    for i: i64 in 0..10 {
+        table[i] = i * i;
+    }
+    show(table[table[3]] + table[id(4)] + table[table[1] + id(table[2])]);
+    table[id(2)] += id(100) + table[id(3)];
+    show(table[2]);
+    text: []const u8 = "hello, temporaries";
+    show(text[id(7)..id(7) + text[0..id(5)].len].len);
+    print(text[id(7)..]);
+    print_char('\n');
+    // Multiple results, computed with calls.
+    x: i64 = 0;
+    y: i64 = 0;
+    x, y = pair(id(20));
+    show(x * 1000 + y);
+    // Fields, through a pointer, with calls.
+    p: Point;
+    pp: *Point = &p;
+    pp.x = id(7) + add3(1, 2, 3);
+    pp.y = pp.x - id(pp.x / 2);
+    show(p.x * 1000 + p.y);
+
+    // Values that end with a jump: || and && can stop early, jumping over
+    // the end of their code. Then they wait, as an argument or a side.
+    show(pick(a == 1 || id(b) == 99, 10, 20));
+    show(pick(a == 2 && id(b) == 2, 10, 20));
+    show(pick(a == 1 || b == 99, 1, 2) + pick(b == 2 || a == 99, 30, 40));
+    if (a == 1 || b == 99) == (a != 1 && b == 2) {
+        print("not this\n");
+    } else {
+        print("|| and && waited ok\n");
+    }
+    bits: i64 = 0;
+    bits = pick(a == 1 || c == 0, 1, 0) * 4 + pick(c == 3 && d == 4, 1, 0) * 2
+        + pick(e == 0 || f == 0, 1, 0);
+    show(bits);
+
+    // Immediates: constants that fit in 12 bits, and some that don't.
+    n: i64 = 1000;
+    show(n + 2047);
+    show(n + 2048);
+    show(n - 2048);
+    show(n - 2049);
+    show(n & 0xff);
+    show(n | 0x1000);
+    show(n ^ -1);
+    show(n << 3);
+    show(n >> 2);
+    show(-n >> 2);
+    show(n << 65);              // the amount's 6 low bits: << 1
+    k: u8 = 250;
+    k += 10;                    // 260 cut to 4
+    show(k as i64);
+    k = k - 5;                  // -1 cut to 255
+    show(k as i64);
+    show((k >> 4) as i64);
+    u: u64 = 0xffff_ffff_ffff_ffff;
+    if u >= 0x8000 && u > 5 && !(u < 2047) && u != 0 {
+        print("u64 compares ok\n");
+    }
+    m: i64 = -5;
+    if m < 0 && m >= -2048 && m == -5 && !(m < -2048) {
+        print("i64 compares ok\n");
+    }
+    if m < 2048 && m != 2048 && m != -2049 {
+        print("big constants ok\n");
+    }
+    q: *i64 = &table[0];
+    show(*(q + 3));
+    show(*(q + 9 - 2));
+    return 0;
+}

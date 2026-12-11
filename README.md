@@ -73,6 +73,7 @@ Each step has a lesson in `docs/`:
 | 17 | The compiler in Hob, part 1: the lexer, and `tokens` | [docs/17-lexer-in-hob.md](docs/17-lexer-in-hob.md) |
 | 18 | The compiler in Hob, part 2: all of it, writing the same bytes (`hobc1`) | [docs/18-compiler-in-hob.md](docs/18-compiler-in-hob.md) |
 | 19 | The compiler compiles itself: a seed, three stages, the assembly compiler removed | [docs/19-self-hosting.md](docs/19-self-hosting.md) |
+| 20 | A better code generator: temporaries in registers, immediates, a peephole | [docs/20-temporaries.md](docs/20-temporaries.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -180,8 +181,11 @@ compiler written in assembly.
   - [x] 18. The whole compiler in Hob, writing the same bytes as the
     assembly one
   - [x] 19. The compiler compiles itself, and the assembly one is removed
-- [ ] Next: a better code generator (values kept in registers), so that
-  every program, the compiler included, gets smaller and faster
+- [ ] 20-... A better code generator, so that every program, the compiler
+  included, gets smaller and faster:
+  - [x] 20. Temporaries in registers, constants in instructions: 25% smaller
+    and faster
+  - [ ] Variables in registers
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

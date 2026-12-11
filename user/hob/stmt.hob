@@ -130,6 +130,7 @@ fn compile_function() {
     g: *Global = find_global(tok.text);     // Its entry, from the first pass.
     g.value = code_pos;                     // The function starts here.
     cur_func = g;
+    tmp_depth = 0;                          // (No temporaries yet.)
     lex_next();                             // (name)
     lex_next();                             // (()
     locals_reset();
@@ -242,6 +243,9 @@ fn compile_statement() {
     } else {
         tok_error("expected a statement");
     }
+    if tmp_depth != 0 {                     // Each statement drops what it
+        tok_error("hobc's own bug: a temporary was left after this statement");
+    }                                       // pushed. (A check on hobc.)
 }
 
 // compile_if: if c { ... } else if c { ... } else { ... }
@@ -407,8 +411,9 @@ fn loop_leave(saved: i64, to_continue: i64, to_break: i64) {
 
 // compile_return: return;  return x;  return x, y;
 //
-// One value goes in a0 (a slice: a0 and a1). Several are pushed one by one,
-// then loaded into a0, a1... (like a call's arguments). Then the epilogue.
+// One value goes in a0 (a slice: a0 and a1). Several are kept as
+// temporaries, then moved into a0, a1... (like a call's arguments). Then the
+// epilogue.
 fn compile_return() {
     lex_next();                             // (return)
     n: i64 = cur_func.results;              // how many values it must give
@@ -422,16 +427,17 @@ fn compile_return() {
             if n == 1 {                     // Just one: it's in a0 (and a1).
                 break;
             }
-            emit_push_value(type);
+            tmp_push_value(type);
             words += type_words(type);
             if tok.kind != T_COMMA {
                 if count != n {
                     tok_error("not enough values for this function's results");
                 }
-                for i: i64 in 0..words {    // ld a<i>, (words-1-i)*8(sp)
-                    emit_i(LD, A0 + i, SP, (words - 1 - i) * 8);
+                for i: i64 in 0..words {    // a<i> = the value's word
+                    tmp_load(words - 1 - i, A0 + i);
                 }
-                break;
+                tmp_depth -= words;         // (No need to pop: the epilogue
+                break;                      // sets sp back from s0.)
             }
             if count >= n {
                 tok_error(err_too_many_values);
@@ -708,7 +714,7 @@ fn compile_assign() {
         }
         lex_next();                         // (=)
         if e.place != K_VAR {
-            emit_push();                    // (keep the address)
+            tmp_push(A0);                   // (keep the address)
         }
         compile_expr_to(type);
     } else {
@@ -721,9 +727,8 @@ fn compile_assign() {
         if e.place == K_VAR {               // x op= e: x's value...
             _ = emit_load_var(e.local, e.global);
         } else {
-            emit_push();                    // (another place: keep its
-            emit_i(LD, T0, SP, 0);          // address)
-            emit_load_at(type, A0, T0);
+            tmp_push(A0);                   // (another place: keep its
+            emit_load_at(type, A0, tmp_get(0, T0)); // address)
         }
         t: i64 = 0;                         // ...op e.
         c: bool = false;
@@ -733,8 +738,8 @@ fn compile_assign() {
     if e.place == K_VAR {                   // Store.
         _ = emit_store_var(e.local, e.global, A0);
     } else {
-        emit_pop_to(T1);                    // The address, back.
-        emit_store_at(type, A0, T1);
+        address: i64 = tmp_pop(T1);         // The address, back.
+        emit_store_at(type, A0, address);
     }
     expect(T_SEMICOLON, "expected ;");
 }
