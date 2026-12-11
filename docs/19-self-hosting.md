@@ -255,7 +255,8 @@ python3 tools/seedcheck.py
     its seed: the previous one, unchanged; it builds this commit's hobc
 8cf491e: Step 19 (part 2): constants' names in globals' values
     its seed: the hobc the previous seed built here (122008 bytes)
-...
+2edd8a4: Step 19: the compiler compiles itself
+    its seed: the hobc the previous seed built here (122008 bytes)
 seed/hobc comes from the sources, all the way from the GNU assembler.
 ```
 
