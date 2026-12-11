@@ -1,0 +1,2 @@
+fn uart_putc(c: u8);
+fn main() -> i64 { uart_putc(65); return 0; }

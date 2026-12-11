@@ -136,7 +136,9 @@ def args_test(args_name):
     too (and the same for boot.args)."""
     args_path = os.path.join(SRC, args_name)
     words = re.sub(r"#.*", "", open(args_path).read()).split()
-    files = [os.path.join(SRC, w) for w in words if w.endswith(".s")]
+    files = [os.path.join(SRC, w) if os.path.exists(os.path.join(SRC, w))
+             else os.path.join(ROOT, "build", w)        # build/dtb.s (step 30)
+             for w in words if w.endswith(".s")]
     includes = [os.path.join(SRC, f) for f in sorted(os.listdir(SRC)) if f.endswith(".inc")]
     rvc = any(w.startswith("-march=") and "c" in w[11:].split("_")[0] for w in words)
     name = args_name[:-len(".args")]

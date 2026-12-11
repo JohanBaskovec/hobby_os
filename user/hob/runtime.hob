@@ -26,6 +26,9 @@
 // Because it's copied somewhere else, it must work at any address: only
 // jumps and addresses RELATIVE to the current instruction (jal, branches,
 // lla = auipc + addi).
+//
+// A part of the kernel (hobc -k) has a runtime of its own, much smaller:
+// nothing starts it, and its panics are the kernel's (kernel_runtime_code).
 
 import "std";
 import "lexer";
@@ -89,6 +92,7 @@ fn emit_runtime() {
     rt_start = code_pos;
     runtime_code();                 // pass 1: the labels' positions
     code_pos = rt_start;
+    outside_count = 0;              // (Forget pass 1's call of hob_panic.)
     runtime_code();                 // pass 2: the right jumps
     rt_size = rt_labels[L_END];
     rt_div_zero_offset = rt_labels[L_DIV_ZERO];
@@ -157,6 +161,10 @@ fn rt_text(s: []const u8) {
 // --- The runtime -------------------------------------------------------------
 
 fn runtime_code() {
+    if kernel_part {
+        kernel_runtime_code();
+        return;
+    }
     // The kernel starts the program here, with a0 = the arguments typed
     // after its name: a string ending with a 0.
     rt_mv(S1, A0);
@@ -351,5 +359,52 @@ fn runtime_code() {
     rt_label(L_BSS_SIZE);
     emit_word(0);                   // patched by the compiler: the bss's
     emit_word(0);                   // size
+    rt_label(L_END);
+}
+
+// --- The runtime of a part of the kernel ---------------------------------------
+//
+// In the kernel, there's no program to start, no system call to make, no
+// exit: only the panics, which hand over to the kernel's hob_panic
+// (src/hobrt.s). It prints the message, as a program's runtime would, and
+// stops the machine:
+//
+//   hob_panic(a0 = what, a1 = the line, a2..a4 = the numbers)
+//   what: 1 index (a2 = the index, a3 = the length), 2 slice (a2, a3 = its
+//   start and end, a4 = the length), 3 no return, 4 null pointer, 5
+//   division by zero
+
+fn kernel_runtime_code() {
+    rt_label(L_INDEX);              // a0 = the line, a1 = the index, a2 =
+    rt_mv(A3, A2);                  // the length
+    rt_mv(A2, A1);
+    rt_mv(A1, A0);
+    rt_li(A0, 1);
+    rt_j(L_PANIC);
+
+    rt_label(L_SLICE);              // a0 = the line, a1, a2 = the start and
+    rt_mv(A0 + 4, A3);              // end, a3 = the length
+    rt_mv(A3, A2);
+    rt_mv(A2, A1);
+    rt_mv(A1, A0);
+    rt_li(A0, 2);
+    rt_j(L_PANIC);
+
+    rt_label(L_NO_RETURN);          // a0 = the line
+    rt_mv(A1, A0);
+    rt_li(A0, 3);
+    rt_j(L_PANIC);
+
+    rt_label(L_NULL);
+    rt_mv(A1, A0);
+    rt_li(A0, 4);
+    rt_j(L_PANIC);
+
+    rt_label(L_DIV_ZERO);
+    rt_mv(A1, A0);
+    rt_li(A0, 5);
+
+    rt_label(L_PANIC);
+    emit_call_outside("hob_panic"); // (It never returns.)
     rt_label(L_END);
 }

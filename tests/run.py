@@ -29,7 +29,11 @@ A test is either:
   prints (the lexer's tokens, or its error), expected in NAME.expect;
 - or one of the expressions of tests/exprs.py, generated as a program.
 
-A test whose first line is "// args: x y" runs as "NAME x y". A file named
+A test whose first line is "// args: x y" runs as "NAME x y". One whose
+first line is "// hobc -k" is compiled as a part of the kernel: "hobc -k
+NAME.hob", which writes NAME.s; the test is then what NAME.s says, but
+its .word and .byte lines (its labels and its calls of the kernel's
+functions). A file named
 lib_*.hob isn't a test: it's put on every disk, for the tests to import.
 
 A new NAME.hob without a NAME.expect: the output is saved as NAME.expect,
@@ -69,9 +73,12 @@ class Test:
         self.expected = expected        # the expected output, or None (new)
         self.output = None              # what it printed
         self.args = ""                  # "// args: x y" on its first line
+        self.kernel = False             # "// hobc -k" on its first line
         first = source.split("\n", 1)[0]
         if first.startswith("// args:"):
             self.args = " " + first[len("// args:"):].strip()
+        if first.strip() == "// hobc -k":
+            self.kernel = True
 
 
 LIBS = []               # tests/*/lib_*.hob: on every disk, for import
@@ -126,8 +133,15 @@ def run_group(tests, tmp):
     m = Machine(image)
     compiled = []
     for i, t in enumerate(tests):
-        out = m.command(f"{t.tool} {t.name}.hob")
-        if t.tool == "hobc" and out is not None and WROTE.search(out):
+        out = m.command(f"{t.tool}{' -k' if t.kernel else ''} {t.name}.hob")
+        if t.kernel and out is not None and WROTE.search(out):
+            ran = m.command(f"cat {t.name}.s")
+            out = None if ran is None else WROTE.sub("", out) + "".join(
+                l + "\n" for l in ran.split("\n")
+                if l and not re.match(r"\s+\.(word|byte)\b", l))
+        elif t.kernel:
+            pass
+        elif t.tool == "hobc" and out is not None and WROTE.search(out):
             compiled.append(t.name)
             out = WROTE.sub("", out)
             ran = m.command(t.name + t.args)

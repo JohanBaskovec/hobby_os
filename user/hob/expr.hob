@@ -1570,7 +1570,11 @@ fn compile_call(g: *Global) -> i64 {
             emit_i(ADDI, A0 + i - 1, A0 + i, 0);
         }
         emit_word(ECALL);                   // (The kernel saves every
-    } else {                                // register: t3-t6 are safe.)
+    } else if g.value == OUTSIDE {          // register: t3-t6 are safe.)
+        tmp_save();                         // One of the kernel's functions:
+        emit_call_outside(g.name);          // "call name", in the assembly.
+        tmp_restore();
+    } else {
         tmp_save();
         if calls_count >= MAX_CALLS {       // Remember this jal, to patch it
             tok_error("too many calls in this program (16384 at most)");

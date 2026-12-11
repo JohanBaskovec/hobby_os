@@ -1,6 +1,8 @@
 // hobc - the Hob compiler, written in Hob.
 //
 //   hobc <name>.hob        compiles it into the program <name>
+//   hobc -k <name>.hob     compiles a part of the kernel into <name>.s, for
+//                          asm (step 30: see write_part)
 //
 // Since step 19, it compiles itself: the hobc on the disk was written by
 // another hobc, from this file. The first one was written in assembly
@@ -48,13 +50,22 @@ const STACK_BOTTOM: i64 = 0x7ffc0000;
 
 fn main(args: []u8) -> i64 {
     stack_limit = STACK_BOTTOM + 4096;
-    end: i64 = 0;                           // The source file's name ends at
+    start: i64 = 0;
+    if args.len > 3 && equal(args[..3], "-k ") {    // A part of the kernel.
+        kernel_part = true;
+        start = 3;
+        while start < args.len && args[start] == ' ' {
+            start += 1;
+        }
+    }
+    end: i64 = start;                       // The source file's name ends at
     while end < args.len && args[end] != ' ' {  // a space or at the end.
         end += 1;
     }
-    name: []const u8 = args[..end];
+    name: []const u8 = args[start..end];
     if name.len < 5 || !equal(name[name.len - 4..], ".hob") {
-        print("Usage: hobc <name>.hob   (writes the program <name>)\n");
+        print("Usage: hobc <name>.hob      (writes the program <name>)\n");
+        print("       hobc -k <name>.hob   (writes <name>.s, a part of the kernel)\n");
         return 1;                           // "x.hob" at least, ending in ".hob".
     }
     file: i64 = lex_add_file(name);         // The main file: number 0.
@@ -82,18 +93,24 @@ fn main(args: []u8) -> i64 {
     }                                       // (a multiple of 8).
     emit_bytes(data_buf[..data_size]);      // The globals' values, as pass 1
                                             // wrote them.
-    put_word(rt_bss_size_offset, bss_size); // The runtime must know the bss's
-    put_word(rt_bss_size_offset + 4, bss_size >> 32);   // size.
+    if !kernel_part {                       // The runtime must know the bss's
+        put_word(rt_bss_size_offset, bss_size);         // size. (A part of
+        put_word(rt_bss_size_offset + 4, bss_size >> 32);   // the kernel
+    }                                       // has no bss, nor this word.)
 
     compile_program();                      // Pass 2: the code.
     resolve_calls();                        // Every function's position is
                                             // known now.
-    patch_j(rt_call_main_offset, find_global("main").value);    // The runtime's
-                                            // call of main: "jal ra, main".
+    if !kernel_part {                       // The runtime's call of main:
+        patch_j(rt_call_main_offset, find_global("main").value);    // "jal
+    }                                       // ra, main".
     data_finish();                          // The strings, after the code.
 
     program: []const u8 = name[..name.len - 4];     // The same name without
-    if write_file(program, code_buf[..code_pos]) < 0 {  // ".hob".
+    if kernel_part {                                // ".hob".
+        return write_part(program, name);
+    }
+    if write_file(program, code_buf[..code_pos]) < 0 {
         print("hobc: can't write the program (disk full?)\n");
         return 4;
     }
@@ -108,4 +125,152 @@ fn main(args: []u8) -> i64 {
 fn no_memory() -> i64 {
     print("hobc: not enough memory\n");
     return 3;
+}
+
+// --- A part of the kernel: the assembly file -----------------------------------
+//
+// hobc -k dtb.hob writes dtb.s, which asm assembles with the kernel's other
+// files (src/kernel.args). It holds the machine code hobc wrote, as .word
+// lines, with a label at each function, so that the kernel's assembly can
+// call them by name, and "call name" where the code calls one of the
+// kernel's functions:
+//
+//   .section .text
+//   .balign 4
+//   .global dtb_total_size
+//   dtb_total_size:
+//       .word 0xff010113, 0x00113423, 0x00813023, 0x00010413
+//       ...
+//       call    hob_panic
+//
+// That's enough, because the code doesn't depend on where it is: its jumps
+// and its strings' addresses are relative to the pc. Only the calls out
+// need asm. (A compiler like GCC writes real instructions instead, "addi
+// sp, sp, -16"; hobc already has the words.)
+
+out: []u8;
+out_pos: i64;
+starts: [MAX_GLOBALS]i64;               // The functions, in the order of
+names: [MAX_GLOBALS]i64;                // their positions: where each starts,
+                                        // and its entry in globals
+
+fn out_text(s: []const u8) {
+    copy(out[out_pos..], s);
+    out_pos += s.len;
+}
+
+fn out_hex(n: i64, digits: i64) {
+    out_text("0x");
+    for i: i64 in 0..digits {
+        d: i64 = (n >> ((digits - 1 - i) * 4)) & 15;
+        if d < 10 {
+            out[out_pos] = (48 + d) as u8;          // '0'...'9'
+        } else {
+            out[out_pos] = (97 + d - 10) as u8;     // 'a'...'f'
+        }
+        out_pos += 1;
+    }
+}
+
+fn write_part(program: []const u8, source: []const u8) -> i64 {
+    out = try_alloc(code_pos * 4 + 65536);
+    if out.len == 0 {
+        return no_memory();
+    }
+    out_pos = 0;
+    count: i64 = 0;                         // (An insertion sort.)
+    for i: i64 in 0..globals_count {
+        g: *Global = &globals[i];
+        if g.kind == SYM_FUNC && g.value >= 0 {
+            j: i64 = count;
+            while j > 0 && starts[j - 1] > g.value {
+                starts[j] = starts[j - 1];
+                names[j] = names[j - 1];
+                j -= 1;
+            }
+            starts[j] = g.value;
+            names[j] = i;
+            count += 1;
+        }
+    }
+
+    out_text("# ");
+    out_text(program);
+    out_text(".s - written by hobc -k from ");
+    out_text(source);
+    out_text(": change that file, not this one.\n");
+    out_text("# A part of the kernel in Hob, as machine code (docs/30-kernel-in-hob.md).\n\n");
+    out_text(".section .text\n.balign 4\n");
+    pos: i64 = 0;
+    next_function: i64 = 0;
+    next_outside: i64 = 0;
+    words: i64 = 0;                         // on the current line
+    while pos < code_pos {
+        if next_function < count && starts[next_function] == pos {
+            name: []const u8 = globals[names[next_function]].name;
+            out_text("\n.global ");
+            out_text(name);
+            out_text("\n");
+            out_text(name);
+            out_text(":\n");
+            next_function += 1;
+            words = 0;
+        }
+        if next_outside < outside_count && outside[next_outside].at == pos {
+            if words != 0 {
+                out_text("\n");
+            }
+            out_text("    call    ");
+            out_text(outside[next_outside].name);
+            out_text("\n");
+            next_outside += 1;
+            words = 0;
+            pos += 8;
+        } else if pos + 4 <= code_pos {
+            if words == 0 {
+                out_text("    .word   ");
+            } else {
+                out_text(", ");
+            }
+            out_hex(get_word(pos), 8);
+            pos += 4;
+            words += 1;
+            if words == 4 || (next_function < count && starts[next_function] == pos)
+                || (next_outside < outside_count && outside[next_outside].at == pos) {
+                out_text("\n");
+                words = 0;
+            }
+        } else {                            // The last bytes of the strings.
+            if words != 0 {
+                out_text("\n");
+            }
+            out_text("    .byte   ");
+            while pos < code_pos {
+                out_hex(code_buf[pos] as i64, 2);
+                pos += 1;
+                if pos < code_pos {
+                    out_text(", ");
+                }
+            }
+            words = 0;
+        }
+    }
+    if words != 0 {
+        out_text("\n");
+    }
+
+    file: [132]u8;                          // <program>.s
+    copy(file[..], program);
+    copy(file[program.len..], ".s");
+    file_name: []const u8 = file[..program.len + 2];
+    if write_file(file_name, out[..out_pos]) < 0 {
+        print("hobc: can't write the file (disk full?)\n");
+        return 4;
+    }
+    print("hobc: wrote ");                  // "hobc: wrote dtb.s (6834 bytes)"
+    print(file_name);
+    print(" (");
+    print_int(out_pos);
+    print(" bytes)\n");
+    return 0;
 }

@@ -5,6 +5,8 @@
     python3 tools/hobbuild.py user/tokens.hob build/user/tokens user/hob/lexer.hob
     python3 tools/hobbuild.py --hobc seed/hobc user/hobc.hob build/stage1/hobc user/hob/*.hob
                         (with another compiler: it goes on the disk as hobc)
+    python3 tools/hobbuild.py -k src/dtb.hob build/dtb.s
+                        (a part of the kernel: hobc -k writes dtb.s, step 30)
 
 This runs on your computer, but the compiling happens in hobby_os: the only
 Hob compiler there is, hobc, is a hobby_os program. So this makes a small
@@ -35,10 +37,13 @@ def main():
     compiler = HOBC
     if args[:1] == ["--hobc"] and len(args) > 1:
         compiler, args = args[1], args[2:]
+    kernel = args[:1] == ["-k"]
+    if kernel:
+        args = args[1:]
     if len(args) < 2 or not args[0].endswith(".hob"):
-        sys.exit("Usage: hobbuild.py [--hobc COMPILER] SOURCE.hob OUTPUT [IMPORTED.hob...]")
+        sys.exit("Usage: hobbuild.py [--hobc COMPILER] [-k] SOURCE.hob OUTPUT [IMPORTED.hob...]")
     source, output, imported = args[0], args[1], args[2:]
-    name = os.path.basename(source)[:-len(".hob")]
+    name = os.path.basename(source)[:-len(".hob")] + (".s" if kernel else "")
     tmp = tempfile.mkdtemp(prefix="hobbuild_")
     try:
         hobc = os.path.join(tmp, "hobc")
@@ -47,7 +52,7 @@ def main():
         subprocess.check_call([sys.executable, MKFS, "--new", image, hobc, STD, source] + imported,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
-        out = m.command(f"hobc {name}.hob")
+        out = m.command(("hobc -k " if kernel else "hobc ") + os.path.basename(source))
         m.stop()
         if out is None:
             sys.exit(f"{source}: hobc didn't answer (it hung, or crashed the OS)")

@@ -157,6 +157,13 @@ fn compile_function_twice() {
 fn compile_function() {
     lex_next();                             // (fn)
     g: *Global = find_global(tok.text);     // Its entry, from the first pass.
+    if g.value == OUTSIDE {                 // The kernel's (fn name(...);):
+        while tok.kind != T_SEMICOLON {     // no code here.
+            lex_next();
+        }
+        lex_next();
+        return;
+    }
     g.value = code_pos;                     // The function starts here.
     cur_func = g;
     tmp_depth = 0;                          // (No temporaries yet.)

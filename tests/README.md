@@ -12,8 +12,8 @@ loader (see [further](#the-boot-loader)), and the file system's folders (see
 [the end](#folders)).
 
 ```
-Running 291 tests...
-291/291 passed
+Running 294 tests...
+294/294 passed
 python3 tests/asm.py
 Running 60 assembler tests...
 60/60 passed
@@ -65,6 +65,13 @@ mixed_types.hob:4:16: error: mismatched types: u8 and i64
 [exited with code 1]
 ```
 
+A test whose first line is `// hobc -k` is a part of the kernel (step 30,
+[docs/30-kernel-in-hob.md](../docs/30-kernel-in-hob.md)). It's compiled
+with `hobc -k NAME.hob`, which writes `NAME.s`, and nothing runs. Its
+`.expect` file holds `NAME.s` without the `.word` and `.byte` lines: the
+labels and the calls of the kernel's functions, which don't change when
+the code generator does.
+
 ## When a test fails
 
 ```
@@ -99,7 +106,9 @@ python3 tests/run.py -v ptrs
 
 1. Write `programs/NAME.hob` or `errors/NAME.hob`. NAME has 19 characters
    at most: HobbyFS names have 23, `.hob` included. A test whose first
-   line is `// args: one two` is run as `NAME one two` (for `main(args)`).
+   line is `// args: one two` is run as `NAME one two` (for `main(args)`);
+   one whose first line is `// hobc -k` is compiled as a part of the
+   kernel (above).
    A file named `lib_NAME.hob` isn't a test: it's put on every disk, for
    tests to `import "lib_NAME";`.
 2. Run `make test`. With no `NAME.expect` yet, the runner saves the test's
@@ -188,7 +197,10 @@ python3 tests/asm.py --random 40
 ([docs/28-boot-loader.md](../docs/28-boot-loader.md)): QEMU starts it
 instead of the kernel, and it must load the file `kernel` from the disk and
 run it. On a disk with the kernel's sources, their banner changed, the test
-types `asm @kernel.args` then `reboot`: the new banner must show. Then
+types `hobc -k dtb.hob`, `asm @kernel.args` then `reboot`: the new banner
+must show, and the RAM that dtb.hob found. Then the same with a bug in
+dtb.hob, which reads past the device tree's header: the new kernel must
+stop with Hob's panic and the line of dtb.hob (step 30). Then
 disks the loader can't boot from: none, one that isn't HobbyFS, one without
 a kernel, with an empty kernel, with a kernel whose chain of blocks is too
 short. The loader must say so.

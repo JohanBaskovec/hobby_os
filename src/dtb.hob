@@ -1,0 +1,143 @@
+// dtb.hob - reading the device tree, to find out how much RAM there is.
+//
+// The first part of the kernel written in Hob (step 30). It was dtb.s, in
+// assembly: this file says the same, and checks more (see below). It's
+// compiled by "hobc -k dtb.hob" into dtb.s, which asm assembles with the
+// kernel's other files: kernel.s calls dtb_find_memory and dtb_total_size
+// as it called the assembly ones.
+//
+// At boot, OpenSBI gives us (in a1) the address of a "device tree blob"
+// (DTB): a binary description of the hardware. It's a tree of nodes, each
+// with properties, like this (in its text form):
+//
+//   / {
+//       #address-cells = <2>;
+//       #size-cells = <2>;
+//       memory@80000000 {
+//           device_type = "memory";
+//           reg = <0x0 0x80000000 0x0 0x8000000>;   // base, size
+//       };
+//       ...
+//   };
+//
+// We look for a node whose name starts with "memory" just below the root,
+// and read its "reg" property: two 64-bit numbers, the base address and the
+// size of the RAM. (We assume #address-cells and #size-cells are 2, meaning
+// addresses and sizes are 2 x 32 bits. That's the case on QEMU's virt board.)
+//
+// The binary format ("flattened device tree"):
+//   - A header of 32-bit numbers. Among them, its total size, and the
+//     offsets of the "structure block" (the tree) and the "strings block"
+//     (property names).
+//   - The structure block is a list of 32-bit tokens:
+//       FDT_BEGIN_NODE  then the node's name (zero-terminated)
+//       FDT_PROP        then: value length, offset of its name in the
+//                       strings block, the value itself
+//       FDT_END_NODE    end of the current node
+//       FDT_NOP         ignore
+//       FDT_END         end of the tree
+//     Everything is padded to a multiple of 4 bytes.
+//   - All numbers are BIG-ENDIAN (most significant byte first), while
+//     RISC-V is little-endian. So we assemble them byte by byte.
+//
+// WHAT HOB ADDS. The kernel gets the tree as an address: a number. Here it
+// becomes a slice, of the size the header gives: dtb[i] is checked, as any
+// index in Hob. The assembly read wherever the offsets in the tree pointed;
+// a damaged tree (an offset too big, a name without its 0) stops the kernel
+// here, with "panic: index ... out of bounds", rather than read past the
+// tree's end.
+//
+// What a part of the kernel can't have: global variables (the kernel's are
+// in its assembly), and std.hob, whose functions are system calls.
+
+const FDT_MAGIC: i64 = 0xd00dfeed;
+const FDT_TOTALSIZE: i64 = 4;           // Header offsets
+const FDT_OFF_STRUCT: i64 = 8;
+const FDT_OFF_STRINGS: i64 = 12;
+const FDT_HEADER_SIZE: i64 = 40;
+
+const FDT_BEGIN_NODE: i64 = 1;          // Structure block tokens
+const FDT_END_NODE: i64 = 2;
+const FDT_PROP: i64 = 3;
+const FDT_NOP: i64 = 4;
+
+// be32: the big-endian 32-bit number at dtb[at].
+fn be32(dtb: []const u8, at: i64) -> i64 {
+    return (dtb[at] as i64) << 24 | (dtb[at + 1] as i64) << 16
+        | (dtb[at + 2] as i64) << 8 | dtb[at + 3] as i64;
+}
+
+// be64: the big-endian 64-bit number at dtb[at] (two halves, high one first).
+fn be64(dtb: []const u8, at: i64) -> i64 {
+    return be32(dtb, at) << 32 | be32(dtb, at + 4);
+}
+
+// header: the device tree's header, at an address.
+fn header(address: i64) -> []const u8 {
+    return (address as *u8)[0..FDT_HEADER_SIZE];
+}
+
+// dtb_total_size: the size in bytes of the whole device tree, at an address.
+fn dtb_total_size(address: i64) -> i64 {
+    return be32(header(address), FDT_TOTALSIZE);
+}
+
+// starts_with: does the text at dtb[at] start with these characters?
+fn starts_with(dtb: []const u8, at: i64, text: []const u8) -> bool {
+    for i: i64 in 0..text.len {
+        if dtb[at + i] != text[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+// name_length: the length of the name at dtb[at], up to its 0.
+fn name_length(dtb: []const u8, at: i64) -> i64 {
+    n: i64 = 0;
+    while dtb[at + n] != 0 {
+        n += 1;
+    }
+    return n;
+}
+
+// up4: n rounded up to a multiple of 4.
+fn up4(n: i64) -> i64 {
+    return (n + 3) & -4;
+}
+
+// dtb_find_memory: find the RAM described in the device tree, at an
+// address. -> its base address and its size (0, 0 if it's not found).
+fn dtb_find_memory(address: i64) -> (i64, i64) {
+    if be32(header(address), 0) != FDT_MAGIC {
+        return 0, 0;                        // Not a device tree at all.
+    }
+    dtb: []const u8 = (address as *u8)[0..dtb_total_size(address)];
+    at: i64 = be32(dtb, FDT_OFF_STRUCT);    // where we are in the tree
+    strings: i64 = be32(dtb, FDT_OFF_STRINGS);
+    depth: i64 = 0;                         // the root's depth is 1
+    in_memory: bool = false;                // in a node called memory...?
+    while true {
+        token: i64 = be32(dtb, at);
+        at += 4;
+        if token == FDT_BEGIN_NODE {
+            depth += 1;                     // A direct child of the root,
+            if depth == 2 {                 // called "memory..."?
+                in_memory = starts_with(dtb, at, "memory");
+            }
+            at += up4(name_length(dtb, at) + 1);    // (The name, its 0.)
+        } else if token == FDT_END_NODE {
+            in_memory = false;
+            depth -= 1;
+        } else if token == FDT_PROP {
+            length: i64 = be32(dtb, at);    // The value's length, its name,
+            name: i64 = strings + be32(dtb, at + 4);    // the value.
+            if in_memory && starts_with(dtb, name, "reg") && dtb[name + 3] == 0 {
+                return be64(dtb, at + 8), be64(dtb, at + 16);
+            }
+            at += 8 + up4(length);
+        } else if token != FDT_NOP {
+            return 0, 0;                    // FDT_END (or garbage): not found.
+        }
+    }
+}

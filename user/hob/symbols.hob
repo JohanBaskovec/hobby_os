@@ -52,13 +52,17 @@ const MAX_REGS: i64 = 8;            // arguments in a0-a7, results too
 
 // A global name: a function, a constant, a global variable, a structure, or
 // a built-in.
+const OUTSIDE: i64 = -2;            // a function's value: it's the kernel's,
+                                    // in assembly (fn name(...);, hobc -k)
+
 struct Global {
     kind: i64,              // SYM_GLOBAL...
     name: []const u8,
     value: i64,             // a constant: its value. A global: its address
                             // in the data, or its offset in the bss. A
                             // function: its position in the code (-1 until
-                            // it's compiled). A built-in: BUILTIN_...
+                            // it's compiled; OUTSIDE: the kernel's, hobc -k).
+                            // A built-in: BUILTIN_...
     params: i64,            // a function: how many parameters...
     results: i64,           // ...and results
     bss: bool,              // a global: in the bss (no value)?

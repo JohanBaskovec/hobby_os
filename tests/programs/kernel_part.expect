@@ -1,0 +1,9 @@
+# kernel_part.s - written by hobc -k from kernel_part.hob: change that file, not this one.
+# A part of the kernel in Hob, as machine code (docs/30-kernel-in-hob.md).
+.section .text
+.balign 4
+    call    hob_panic
+.global say
+say:
+    call    uart_putc
+    call    uart_putc

@@ -1,0 +1,2 @@
+outside_no_k.hob:1:20: error: a function without a body is the kernel's: only in a part of the kernel (hobc -k)
+[exited with code 1]

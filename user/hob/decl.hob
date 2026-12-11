@@ -30,6 +30,7 @@
 
 import "std";
 import "lexer";
+import "emit";
 import "symbols";
 import "types";
 import "data";
@@ -86,6 +87,9 @@ fn decl_pass() {
                 skip_to_semicolon();        // import, const: done in the
             }                               // first round.
         }
+    }
+    if kernel_part {                        // (A part of the kernel doesn't:
+        return;                             // the kernel calls its functions.)
     }
     m: *Global = find_global("main");       // A program needs main.
     if m == null || m.kind != SYM_FUNC {
@@ -259,11 +263,16 @@ fn skip_to_semicolon() {
 }
 
 // skip_function: fn ... { ... }: skip to the {, then the body. (If the {
-// never comes, the second round reports it.)
+// never comes, the second round reports it.) Or fn ...; : one of the
+// kernel's functions (hobc -k), without a body.
 fn skip_function() {
     while tok.kind != T_EOF {
         if tok.kind == T_LBRACE {
             skip_block();
+            return;
+        }
+        if tok.kind == T_SEMICOLON {
+            lex_next();
             return;
         }
         lex_next();
@@ -363,6 +372,14 @@ fn decl_function() {
                 bad_main();
             }
         }
+    }
+    if tok.kind == T_SEMICOLON {            // No body: one of the kernel's
+        if !kernel_part {                   // functions, in assembly.
+            tok_error("a function without a body is the kernel's: only in a part of the kernel (hobc -k)");
+        }
+        g.value = OUTSIDE;
+        lex_next();
+        return;
     }
     scan_body();                            // The body: skipped, counting.
     choose_registers(g);
@@ -696,6 +713,9 @@ fn decl_const() {
 //   name: [8]u8 = "hob";                     (bytes, then zeros)
 // Without, it goes into the bss: zeros, and nothing in the file.
 fn decl_global() {
+    if kernel_part {
+        tok_error("a part of the kernel has no global variables (hobc -k): the kernel's are in its assembly");
+    }
     g: *Global = add_named_global(SYM_GLOBAL);
     size: i64 = type_size(g.type);
     if tok.kind == T_ASSIGN {

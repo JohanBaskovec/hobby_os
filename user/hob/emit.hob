@@ -22,6 +22,8 @@
 //   patch_b(position, target)         fix a branch's target, once known
 //   patch_j(position, target)         fix a jal's target
 //   patch_imm_i(position, imm)        fix the immediate of an I instruction
+//   emit_call_outside(name)           call a function of the kernel's
+//                                     assembly, by name (hobc -k)
 //
 // (Translated from the assembly compiler's emit.s in step 18.)
 //
@@ -128,6 +130,35 @@ const CODE_MAX: i64 = 262144;       // the biggest program we can produce
 
 code_buf: []u8;                     // where the code is written
 code_pos: i64;                      // how many bytes so far
+
+// A PART OF THE KERNEL (hobc -k, step 30): the code goes into the kernel,
+// as an assembly file, rather than into a program of its own. Its calls to
+// the kernel's functions, written in assembly, can't be jal: where those
+// are is only known when asm puts the kernel together. Each one is an
+// auipc/jalr pair, which the assembly file writes "call name": asm, which
+// knows, fills in the same two instructions (see write_part, in hobc.hob).
+kernel_part: bool;
+
+struct Outside {
+    at: i64,                        // the auipc's position
+    name: []const u8,               // the function called
+}
+
+const MAX_OUTSIDE: i64 = 1024;
+outside: [MAX_OUTSIDE]Outside;
+outside_count: i64;
+
+fn emit_call_outside(name: []const u8) {
+    if outside_count >= MAX_OUTSIDE {
+        tok_error("too many calls to the kernel (1024 at most)");
+    }
+    o: *Outside = &outside[outside_count];
+    outside_count += 1;
+    o.at = code_pos;
+    o.name = name;
+    emit_u(AUIPC, RA, 0);           // auipc ra, 0
+    emit_i(JALR, RA, RA, 0);        // jalr ra, 0(ra)
+}
 
 // emit_init: -> false if there's not enough memory.
 fn emit_init() -> bool {

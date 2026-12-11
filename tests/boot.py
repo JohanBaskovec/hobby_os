@@ -8,8 +8,12 @@ QEMU loads the loader instead of the kernel, and the loader must:
 - load the file "kernel" from the disk and run it: hobby_os starts as if
   QEMU had loaded the kernel itself;
 - load a kernel written INSIDE hobby_os: on a disk with the kernel's
-  sources, its banner changed, "asm @kernel.args" writes a new kernel, and
-  after "reboot" (QEMU starts again, from the loader) the new banner shows;
+  sources, its banner changed, "hobc -k dtb.hob" writes dtb.s, "asm
+  @kernel.args" writes a new kernel, and after "reboot" (QEMU starts again,
+  from the loader) the new banner shows;
+- and a Hob panic in that kernel (dtb.hob, made to read past the end of
+  the device tree's header) stops it, with the message and the line of
+  dtb.hob (src/hobrt.s, docs/30-kernel-in-hob.md);
 - say what's wrong, and stop, when it can't: no disk, a disk that isn't
   HobbyFS, no file "kernel" (a folder of that name doesn't count), an
   empty one, one whose FAT chain is too short.
@@ -31,6 +35,8 @@ from machine import Machine, KERNEL, MKFS      # tools/machine.py
 
 BOOT = os.path.join(ROOT, "build", "boot")
 ASM = os.path.join(ROOT, "build", "user", "asm")
+HOBC = os.path.join(ROOT, "build", "user", "hobc")
+STD = os.path.join(ROOT, "disk", "std.hob")
 SRC = os.path.join(ROOT, "src")
 HELLO = os.path.join(ROOT, "disk", "hello.txt")
 
@@ -77,7 +83,7 @@ def boot_until(image, text, seconds=10):
 
 
 def main():
-    for f in (BOOT, KERNEL, ASM):
+    for f in (BOOT, KERNEL, ASM, HOBC):
         if not os.path.exists(f):
             sys.exit(f"{f} is missing: run make first.")
     tmp = tempfile.mkdtemp(prefix="hobby_boot_")
@@ -105,16 +111,40 @@ def main():
         open(kernel_s, "w").write(s2)
         words = re.sub(r"#.*", "", open(os.path.join(src, "kernel.args")).read()).split()
         files = [os.path.join(src, w) for w in words if w.endswith(".s") or w.endswith(".ld")]
+        files = [f for f in files if os.path.exists(f)]  # (not dtb.s: hobc -k writes it)
         files += [os.path.join(src, f) for f in os.listdir(src) if f.endswith(".inc")]
+        files += [os.path.join(src, "dtb.hob"), HOBC, STD]
         mkfs(image, [KERNEL, ASM, os.path.join(src, "kernel.args")] + files)
         m = Machine(image, boot=BOOT)
+        out = m.command("hobc -k dtb.hob") or ""
+        check("hobc -k dtb.hob", re.search(r"^hobc: wrote dtb\.s \(\d+ bytes\)$", out, re.M),
+              out)
         out = m.command("asm @kernel.args") or ""
         check("asm @kernel.args", re.search(r"^asm: wrote kernel \(\d+ bytes\)$", out, re.M),
               out)
         out = m.command("reboot") or ""
         check("reboot: the new kernel runs",
-              "hobby_os boot loader" in out and "(rebuilt) - booted on hart 0" in out, out)
+              "hobby_os boot loader" in out and "(rebuilt) - booted on hart 0" in out
+              and "RAM: 128 MiB" in out, out)
         m.stop()
+
+        # 2b. The same, with a bug in dtb.hob: the kernel's Hob panics.
+        dtb_hob = os.path.join(src, "dtb.hob")
+        s = open(dtb_hob).read()
+        bug = "    at: i64 = be32(dtb, FDT_OFF_STRUCT);"
+        assert bug in s, "dtb.hob: the line moved?"
+        s = s.replace(bug, "    at: i64 = be32(header(address), 40); // 40: past the end")
+        # (It's be32 that reads dtb[40]: the panic gives its line.)
+        line = s[:s.index("return (dtb[at] as i64)")].count("\n") + 1
+        open(dtb_hob, "w").write(s)
+        mkfs(image, [KERNEL, ASM, os.path.join(src, "kernel.args")] + files)
+        m = Machine(image, boot=BOOT)
+        out = (m.command("hobc -k dtb.hob") or "") + (m.command("asm @kernel.args") or "")
+        m.stop()
+        out += boot_until(image, "System halted")
+        check("a panic in Hob code, in the kernel",
+              f"*** KERNEL PANIC: index 40 out of bounds (length 40), line {line} (in Hob code)\n"
+              "System halted.\n" in out, out)
 
         # 3. What the loader can't do.
         out = boot_until(None, "boot: ")

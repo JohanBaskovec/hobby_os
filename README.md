@@ -4,7 +4,8 @@ A small operating system for 64-bit RISC-V, written from scratch in assembly,
 one step at a time, with a lesson for every step. Its programs are now
 written in its own language, Hob, and compiled inside the OS itself, by a
 compiler written in Hob that compiles itself. And the OS rebuilds itself:
-its kernel is assembled inside it, by an assembler written in Hob.
+its kernel is assembled inside it, by an assembler written in Hob, and
+parts of the kernel are written in Hob too.
 
 ## Running it
 
@@ -56,6 +57,9 @@ a boot loader, which loads the file `kernel` from the disk (see
 [docs/28-boot-loader.md](docs/28-boot-loader.md)).
 `mkdir work`, then `cd work`, makes a folder and goes in (see
 [docs/29-folders.md](docs/29-folders.md)).
+`hobc -k dtb.hob` compiles a part of the kernel written in Hob into
+`dtb.s`, for `asm @kernel.args` (see
+[docs/30-kernel-in-hob.md](docs/30-kernel-in-hob.md)).
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
@@ -101,6 +105,7 @@ Each step has a lesson in `docs/`:
 | 27 | Compressed instructions: 2-byte forms, branches sized by their distance, measure passes, ties | [docs/27-compressed.md](docs/27-compressed.md) |
 | 28 | A boot loader: the kernel loaded from HobbyFS, position-independent code, polling the disk | [docs/28-boot-loader.md](docs/28-boot-loader.md) |
 | 29 | Folders: entries with a type, paths normalized as text, a current folder per process | [docs/29-folders.md](docs/29-folders.md) |
+| 30 | Parts of the kernel in Hob: `hobc -k`, a `.s` file instead of an object file, calling conventions, panics in the kernel | [docs/30-kernel-in-hob.md](docs/30-kernel-in-hob.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -236,13 +241,14 @@ assembled.
   - [x] 25. The kernel assembled by `asm`: `.include`, its linker script
   - [x] 26. hobby_os boots the kernel it built, and builds without GNU's
     tools
-- [ ] 27-30. Beyond self-hosting:
+- [x] 27-30. Beyond self-hosting:
   - [x] 27. Compressed instructions in `asm`: the kernel's code 20% smaller
   - [x] 28. A boot loader: the kernel loaded from HobbyFS, so a kernel
     assembled inside hobby_os boots with `reboot`
   - [x] 29. Folders in HobbyFS: `mkdir`, `cd`, paths, a current folder
     per process
-  - [ ] 30. Parts of the kernel in Hob
+  - [x] 30. Parts of the kernel in Hob: `hobc -k`, and the device tree
+    reader, `dtb.hob`, checked by Hob's bounds
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

@@ -42,11 +42,17 @@ ON_SEED     := HOBBY_KERNEL=$(SEED_KERNEL)
 
 # The kernel, a flat binary, assembled by asm inside hobby_os. Its files,
 # in order, are listed in src/kernel.args: asm's arguments (asm
-# @kernel.args). They go on the disk too.
+# @kernel.args). They go on the disk too. Some are written in Hob
+# (src/*.hob): hobc -k turns each into a .s file, in build/ (dtb.hob ->
+# build/dtb.s), which goes on the disk with its source
+# (docs/30-kernel-in-hob.md).
 KERNEL := $(BUILD)/kernel
 SRCS   := $(basename $(filter %.s,$(shell sed 's/\#.*//' src/kernel.args)))
 INCS   := $(wildcard src/*.inc)
-KERNEL_SRCS := $(SRCS:%=src/%.s) $(INCS) src/linker.ld src/kernel.args
+KERNEL_HOBS := $(wildcard src/*.hob)
+KERNEL_PARTS:= $(KERNEL_HOBS:src/%.hob=$(BUILD)/%.s)
+KERNEL_SRCS := $(filter-out $(KERNEL_HOBS:%.hob=%.s),$(SRCS:%=src/%.s)) $(KERNEL_PARTS) \
+               $(KERNEL_HOBS) $(INCS) src/linker.ld src/kernel.args
 
 # The boot loader (src/boot.s), assembled by asm inside hobby_os too: QEMU
 # loads it, and it loads the file "kernel" from the disk, which is
@@ -113,6 +119,11 @@ all: $(KERNEL) $(LOADER) $(USER_BINS)
 
 $(BUILD)/user:
 	mkdir -p $(BUILD)/user
+
+# A part of the kernel in Hob: hobc -k, inside hobby_os, writes it as a .s
+# file (tools/hobbuild.py -k).
+$(KERNEL_PARTS): $(BUILD)/%.s: src/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
+	$(ON_SEED) python3 tools/hobbuild.py -k $< $@
 
 # The kernel, in two stages, as hobc is built:
 #   stage 1: on the seed kernel, asm assembles the kernel  -> build/kernel

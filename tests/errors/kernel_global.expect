@@ -1,0 +1,2 @@
+kernel_global.hob:2:1: error: a part of the kernel has no global variables (hobc -k): the kernel's are in its assembly
+[exited with code 1]

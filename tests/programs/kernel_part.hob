@@ -1,0 +1,8 @@
+// hobc -k
+// A part of the kernel: no main, and calls of one of the kernel's
+// functions. It compiles: nothing is printed but hobc's "wrote" line.
+fn uart_putc(c: u8);
+fn say(s: []const u8) {
+    for i: i64 in 0..s.len { uart_putc(s[i]); }
+    uart_putc(10);
+}
