@@ -64,6 +64,7 @@ struct Screen {
 }
 
 fn display_update(x: i64, y: i64, w: i64, h: i64);  // to the GPU (display.s)
+fn console_input(c: u8);                // a typed character (console.s)
 
 // screen_init: a blank screen of `width` x `height` pixels, at `pixels`.
 // `room` is the size of the memory at s: -> false if a Screen doesn't fit.
@@ -206,7 +207,24 @@ fn scr_escape(s: *Screen, c: u8) {
         }
     } else if (c == 'l' || c == 'h') && s.private && p0 == 25 {
         s.cursor_visible = c == 'h';    // ESC [ ? 25 l / h: hide / show
-    }                                   // the cursor. Others: ignored.
+    } else if c == 'n' && p0 == 6 {     // the cursor. Others: ignored.
+        // ESC [ 6 n: "where is the cursor?" (the editor asks, to learn the
+        // screen's size). A terminal answers as if typed: ESC [ row ; col R.
+        console_input(27);
+        console_input('[');
+        scr_answer_number(s.y + 1);
+        console_input(';');
+        scr_answer_number(scr_min(s.x, s.cols - 1) + 1);
+        console_input('R');
+    }
+}
+
+// scr_answer_number: "type" a number, in decimal.
+fn scr_answer_number(n: i64) {
+    if n >= 10 {
+        scr_answer_number(n / 10);
+    }
+    console_input((n % 10 + '0') as u8);
 }
 
 fn scr_min(a: i64, b: i64) -> i64 {

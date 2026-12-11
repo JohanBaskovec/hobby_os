@@ -9,4 +9,4 @@
 -T linker.ld -march=rv64imac kernel
 kernel.s trap.s hobrt.s dtb.s page.s vm.s timer.s plic.s uart.s console.s disk.s
 fs.s proc.s syscall.s shell.s string.s print.s sbi.s
-display.s virtio.s screen.s font.s
+display.s keyboard.s virtio.s screen.s font.s

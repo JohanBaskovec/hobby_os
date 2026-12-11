@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader, the file system and the screen
+# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen and the keyboard
 
 ```bash
 make test
@@ -9,7 +9,8 @@ each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds. Then
 it tests the assembler, asm (see [below](#the-assembler)), the boot
 loader (see [further](#the-boot-loader)), the file system's folders (see
-[folders](#folders)), and the screen (see [the end](#the-screen)).
+[folders](#folders)), and the screen and the keyboard (see
+[the end](#the-screen-and-the-keyboard)).
 
 ```
 Running 294 tests...
@@ -28,7 +29,7 @@ All the file system tests passed
 python3 tests/screen.py
 ok   the boot messages, printed before the screen was set up
 ...
-All the screen tests passed
+All the screen and keyboard tests passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -228,7 +229,7 @@ on folders, both ways.
 python3 tests/fs.py
 ```
 
-## The screen
+## The screen and the keyboard
 
 [`screen.py`](screen.py) tests the screen of step 31
 ([docs/31-screen.md](../docs/31-screen.md)). It boots hobby_os with a GPU
@@ -239,6 +240,13 @@ the serial port shows (the boot messages, printed before the screen was set
 up, then the shell), every character of the font, scrolling, `clear`, the
 escape sequences a program sends (moving the cursor, clearing a line,
 reverse video), and a kernel without a GPU.
+
+Then the keyboard of step 32 ([docs/32-keyboard.md](../docs/32-keyboard.md)):
+QEMU's control socket presses keys too, and `type_text` types text with
+them (Shift for capitals and symbols). It checks a command typed with
+every symbol, Backspace, Caps Lock, Ctrl-C, and the editor (the arrows,
+Home and End, the whole screen for its size, Ctrl-S, Ctrl-Q), and a kernel
+without a keyboard.
 
 ```bash
 python3 tests/screen.py

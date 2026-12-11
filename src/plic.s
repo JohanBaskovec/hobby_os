@@ -27,13 +27,16 @@
 
 .equ UART_IRQ,          10      # The UART's interrupt number on the virt board
 .equ DISK_IRQ,          1       # The first virtio slot (our disk)
+                                # The keyboard's: its slot + 1, in
+                                # keyboard_irq (0 if none; step 32)
 
 .section .text
 .global plic_init
 .global plic_handle_interrupt
 
 # -----------------------------------------------------------------------------
-# plic_init: route UART and disk interrupts to us, enable external interrupts.
+# plic_init: route UART, disk and keyboard interrupts to us, enable external
+# interrupts.
 # -----------------------------------------------------------------------------
 plic_init:
     li      t1, 1
@@ -42,9 +45,18 @@ plic_init:
     li      t0, PLIC_PRIORITY + DISK_IRQ * 4
     sw      t1, 0(t0)           # Disk priority = 1
 
-    li      t0, PLIC_ENABLE     # One bit per device: enable 10 and 1
-    li      t1, (1 << UART_IRQ) | (1 << DISK_IRQ)
-    sw      t1, 0(t0)
+    li      t2, (1 << UART_IRQ) | (1 << DISK_IRQ)   # One bit per device:
+    la      t0, keyboard_irq    # enable 10 and 1, and the keyboard's.
+    ld      t0, 0(t0)
+    beqz    t0, 1f
+    slli    t3, t0, 2           # Its priority: 1 too.
+    li      t4, PLIC_PRIORITY
+    add     t3, t3, t4
+    sw      t1, 0(t3)
+    sll     t3, t1, t0          # Its bit.
+    or      t2, t2, t3
+1:  li      t0, PLIC_ENABLE
+    sw      t2, 0(t0)
 
     li      t0, PLIC_THRESHOLD
     sw      zero, 0(t0)         # Accept any priority above 0
@@ -70,8 +82,13 @@ plic_handle_interrupt:
     call    uart_handle_interrupt
     j       3f
 1:  li      t1, DISK_IRQ
-    bne     s0, t1, 3f
+    bne     s0, t1, 4f
     call    disk_handle_interrupt
+    j       3f
+4:  la      t1, keyboard_irq
+    ld      t1, 0(t1)
+    bne     s0, t1, 3f
+    call    keyboard_interrupt
 
 3:  li      t0, PLIC_CLAIM
     sw      s0, 0(t0)           # "Complete": we're done with this device.

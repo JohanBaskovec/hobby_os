@@ -353,3 +353,206 @@ fn gpu_command(g: *Gpu, length: i64) -> bool {
     }
     return vio_get32(g.response[..], 0) == GPU_RESP_OK_NODATA;
 }
+
+// --- The keyboard (step 32) ---------------------------------------------------------
+//
+// virtio's input device: a keyboard, a mouse or a tablet. It sends EVENTS,
+// 8 bytes each, the same as Linux's: a type (EV_KEY for a key), a code
+// (which key: 30 is A, wherever A is on your keyboard's layout) and a value
+// (1 pressed, 0 released, 2 repeated while held). After each group of
+// events comes an EV_SYN, "that's all for now".
+//
+// The device can't send anything unless we've given it somewhere to write:
+// we offer it 16 buffers at the start, and each time it has filled one, we
+// read it and offer it again. Then we tell the device "done" by reading
+// its interrupt.
+//
+// The events become characters for the shell (console_input, as the
+// UART's do): the code gives a key, Shift and Caps Lock its case, Ctrl a
+// control character (Ctrl-C is 3), and the keys without a character send
+// what a terminal sends for them: the arrows ESC [ A, B, C, D...
+
+const VIRTIO_ID_INPUT: i64 = 18;
+
+const INPUT_CFG_SELECT: i64 = 0;        // The input device's configuration:
+const INPUT_CFG_SUBSEL: i64 = 1;        // write select and subsel, read
+const INPUT_CFG_SIZE: i64 = 2;          // size bytes of data.
+const INPUT_CFG_DATA: i64 = 8;
+const INPUT_CFG_ID_NAME: i64 = 0x01;    // select: its name
+const INPUT_CFG_EV_BITS: i64 = 0x11;    // select: the codes of an event type
+
+const EV_KEY: i64 = 1;
+
+const KEY_ESC: i64 = 1;                 // Some of Linux's key codes
+const KEY_A: i64 = 30;
+const KEY_LEFTCTRL: i64 = 29;
+const KEY_LEFTSHIFT: i64 = 42;
+const KEY_RIGHTSHIFT: i64 = 54;
+const KEY_CAPSLOCK: i64 = 58;
+const KEY_RIGHTCTRL: i64 = 97;
+const KEY_HOME: i64 = 102;
+const KEY_UP: i64 = 103;
+const KEY_PAGEUP: i64 = 104;
+const KEY_LEFT: i64 = 105;
+const KEY_RIGHT: i64 = 106;
+const KEY_END: i64 = 107;
+const KEY_DOWN: i64 = 108;
+const KEY_PAGEDOWN: i64 = 109;
+const KEY_DELETE: i64 = 111;
+const KEY_COUNT: i64 = 128;             // The codes we follow
+
+struct InputEvent {
+    type: u16,
+    code: u16,
+    value: u32,
+}
+
+struct Keyboard {
+    dev: Device,
+    events: [QUEUE_SIZE]InputEvent,     // the buffers the device fills
+    down: [KEY_COUNT]bool,              // which keys are held down
+    caps: bool,                         // Caps Lock is on
+    name: [64]u8,                       // the device's name, ending with 0
+}
+
+fn console_input(c: u8);                // a typed character (console.s)
+
+// kbd_init: find the keyboard, and give it its buffers. -> its interrupt
+// number, or 0 if there's no keyboard (or it refused).
+fn kbd_init(k: *Keyboard) -> i64 {
+    base: i64 = 0;
+    for slot: i64 in 0..VIRTIO_SLOTS {  // An input device with an A key:
+        b: i64 = VIRTIO_FIRST + slot * VIRTIO_SLOT_SIZE;    // a keyboard,
+        if vio_read(b, VIO_MAGIC) == VIRTIO_MAGIC_VALUE && vio_read(b, VIO_VERSION) == 2
+            && vio_read(b, VIO_DEVICE_ID) == VIRTIO_ID_INPUT && kbd_has_key(b, KEY_A) {
+            base = b;                   // not a mouse.
+            break;
+        }
+    }
+    if base == 0 || !virtio_start(&k.dev, base) {
+        return 0;
+    }
+    n: i64 = kbd_config(base, INPUT_CFG_ID_NAME, 0);    // Its name.
+    if n > k.name.len - 1 {
+        n = k.name.len - 1;
+    }
+    for i: i64 in 0..n {
+        k.name[i] = *((base + VIO_CONFIG + INPUT_CFG_DATA + i) as *u8);
+    }
+    k.name[n] = 0;
+    q: *Queue = k.dev.queue;
+    for i: i64 in 0..QUEUE_SIZE {       // Every buffer, for the device.
+        q.desc[i].addr = &k.events[i] as u64;
+        q.desc[i].len = size_of(InputEvent) as u32;
+        q.desc[i].flags = DESC_F_WRITE;
+        virtio_submit(&k.dev, i);
+    }
+    return k.dev.irq;
+}
+
+// kbd_config: ask the device's configuration for something. -> the size of
+// the answer, which is at VIO_CONFIG + INPUT_CFG_DATA.
+fn kbd_config(base: i64, select: i64, subsel: i64) -> i64 {
+    *((base + VIO_CONFIG + INPUT_CFG_SELECT) as *u8) = select as u8;
+    *((base + VIO_CONFIG + INPUT_CFG_SUBSEL) as *u8) = subsel as u8;
+    return *((base + VIO_CONFIG + INPUT_CFG_SIZE) as *u8) as i64;
+}
+
+// kbd_has_key: can this input device send this key? Its answer is a list
+// of bits, one per key code.
+fn kbd_has_key(base: i64, code: i64) -> bool {
+    if kbd_config(base, INPUT_CFG_EV_BITS, EV_KEY) <= code / 8 {
+        return false;
+    }
+    bits: u8 = *((base + VIO_CONFIG + INPUT_CFG_DATA + code / 8) as *u8);
+    return bits & (1 << (code % 8)) as u8 != 0;
+}
+
+// kbd_name: the keyboard's name, for the kernel to print.
+fn kbd_name(k: *Keyboard) -> *u8 {
+    return &k.name[0];
+}
+
+// kbd_interrupt: the keyboard has events for us (through the PLIC).
+fn kbd_interrupt(k: *Keyboard) {
+    vio_write(k.dev.base, VIO_INT_ACK, vio_read(k.dev.base, VIO_INT_STATUS));
+    while true {
+        id: i64, _: i64 = virtio_take(&k.dev);
+        if id < 0 {
+            return;
+        }
+        e: *InputEvent = &k.events[id];
+        kbd_event(k, e.type as i64, e.code as i64, e.value as i64);
+        virtio_submit(&k.dev, id);      // The buffer, back to the device.
+    }
+}
+
+// kbd_event: one event from the keyboard.
+fn kbd_event(k: *Keyboard, type: i64, code: i64, value: i64) {
+    if type != EV_KEY || code >= KEY_COUNT {
+        return;
+    }
+    k.down[code] = value != 0;
+    if value == 0 {                     // Released: nothing to type.
+        return;
+    }
+    if code == KEY_CAPSLOCK {
+        k.caps = !k.caps;
+        return;
+    }
+    if code == KEY_UP {                 // Keys that send a sequence, as a
+        kbd_send(k, "\x1b[A");          // terminal does.
+    } else if code == KEY_DOWN {
+        kbd_send(k, "\x1b[B");
+    } else if code == KEY_RIGHT {
+        kbd_send(k, "\x1b[C");
+    } else if code == KEY_LEFT {
+        kbd_send(k, "\x1b[D");
+    } else if code == KEY_HOME {
+        kbd_send(k, "\x1b[H");
+    } else if code == KEY_END {
+        kbd_send(k, "\x1b[F");
+    } else if code == KEY_DELETE {
+        kbd_send(k, "\x1b[3~");
+    } else if code == KEY_PAGEUP {
+        kbd_send(k, "\x1b[5~");
+    } else if code == KEY_PAGEDOWN {
+        kbd_send(k, "\x1b[6~");
+    } else {
+        shift: bool = k.down[KEY_LEFTSHIFT] || k.down[KEY_RIGHTSHIFT];
+        keys: []const u8 = kbd_layout(shift);
+        if code >= keys.len {
+            return;
+        }
+        c: u8 = keys[code];
+        if c >= 'a' && c <= 'z' && k.caps {     // Caps Lock: letters only.
+            c -= 32;
+        } else if c >= 'A' && c <= 'Z' && k.caps {
+            c += 32;
+        }
+        if k.down[KEY_LEFTCTRL] || k.down[KEY_RIGHTCTRL] {
+            if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+                c &= 31;                // Ctrl-A is 1... Ctrl-C is 3.
+            }
+        }
+        if c != 0 {
+            console_input(c);
+        }
+    }
+}
+
+fn kbd_send(k: *Keyboard, text: []const u8) {
+    for i: i64 in 0..text.len {
+        console_input(text[i]);
+    }
+}
+
+// kbd_layout: the character of each key code, from 0 to 57 (the space
+// bar), without and with Shift: an American keyboard. 0: no character
+// (Ctrl, Shift, Alt...). Enter sends \r and Backspace 127, as a terminal.
+fn kbd_layout(shift: bool) -> []const u8 {
+    if shift {
+        return "\0\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+    }
+    return "\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
+}

@@ -21,6 +21,8 @@
 # (docs/31-screen.md)
 # =============================================================================
 
+.include "riscv.inc"
+
 .equ SCREEN_W,      1024        # The screen's size, in pixels
 .equ SCREEN_H,      768
 .equ GPU_ROOM,      512         # Room for virtio.hob's Gpu structure
@@ -92,7 +94,9 @@ display_init:
 # display_putc: one character for the screen (or for early_log, before
 # there's a screen). Called by uart_putc, whose callers expect it to change
 # t0 and t1 at most: so this saves every other register screen_putc, in Hob,
-# may change.
+# may change. And it turns interrupts off meanwhile: a key's interrupt can
+# print too (Ctrl-C prints "^C"), and it mustn't do so in the middle of
+# another character's changes to the screen.
 #   a0 = the character
 # -----------------------------------------------------------------------------
 display_putc:
@@ -111,6 +115,8 @@ display_putc:
     sd      a5, 88(sp)
     sd      a6, 96(sp)
     sd      a7, 104(sp)
+    csrrci  t0, sstatus, SSTATUS_SIE    # Interrupts off (and their state
+    sd      t0, 112(sp)                 # before, to put it back).
 
     la      t0, screen_on
     ld      t0, 0(t0)
@@ -129,7 +135,10 @@ display_putc:
     addi    t1, t1, 1
     sd      t1, 0(t0)
 
-2:  ld      ra, 0(sp)
+2:  ld      t0, 112(sp)         # Interrupts back as they were.
+    andi    t0, t0, SSTATUS_SIE
+    csrs    sstatus, t0
+    ld      ra, 0(sp)
     ld      t2, 8(sp)
     ld      t3, 16(sp)
     ld      t4, 24(sp)
@@ -183,6 +192,8 @@ display_flush:
     sd      a5, 88(sp)
     sd      a6, 96(sp)
     sd      a7, 104(sp)
+    csrrci  t0, sstatus, SSTATUS_SIE    # Interrupts off, as in display_putc.
+    sd      t0, 112(sp)
 
     la      t0, ticks
     ld      t0, 0(t0)
@@ -191,6 +202,9 @@ display_flush:
     la      a0, screen_state
     call    screen_flush
 
+    ld      t0, 112(sp)
+    andi    t0, t0, SSTATUS_SIE
+    csrs    sstatus, t0
     ld      ra, 0(sp)
     ld      t2, 8(sp)
     ld      t3, 16(sp)

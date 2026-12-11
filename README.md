@@ -42,8 +42,9 @@ make screen
 ```
 
 does the same with a screen and a keyboard: QEMU opens a window, and
-hobby_os shows there what it shows in the terminal (see
-[docs/31-screen.md](docs/31-screen.md)).
+hobby_os shows there what it shows in the terminal, and you can type in
+either (see [docs/31-screen.md](docs/31-screen.md) and
+[docs/32-keyboard.md](docs/32-keyboard.md)).
 
 The first `make run` creates `disk.img`, the OS's disk, with the files from
 the `disk/` folder and the programs from `user/`. Most of those are written
@@ -115,6 +116,7 @@ Each step has a lesson in `docs/`:
 | 29 | Folders: entries with a type, paths normalized as text, a current folder per process | [docs/29-folders.md](docs/29-folders.md) |
 | 30 | Parts of the kernel in Hob: `hobc -k`, a `.s` file instead of an object file, calling conventions, panics in the kernel | [docs/30-kernel-in-hob.md](docs/30-kernel-in-hob.md) |
 | 31 | A screen: a virtio GPU driver in Hob, a framebuffer, a font, a text console that draws later, escape sequences | [docs/31-screen.md](docs/31-screen.md) |
+| 32 | A keyboard: a device that talks first, key codes to characters, Shift, Caps Lock and Ctrl, two terminals answering one question | [docs/32-keyboard.md](docs/32-keyboard.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -262,7 +264,7 @@ assembled.
     reader, `dtb.hob`, checked by Hob's bounds
 - [ ] 31-34. A screen, a keyboard, and a game:
   - [x] 31. A screen: the virtio GPU, a font, the console on the screen
-  - [ ] 32. A keyboard: the virtio keyboard, typing in the window
+  - [x] 32. A keyboard: the virtio keyboard, typing in the window
   - [ ] 33. Graphics for programs: the screen and the keys, as system calls
   - [ ] 34. A game: two paddles and a ball
 

@@ -321,17 +321,29 @@ fn read_key() -> i64 {
             return KEY_HOME;
         } else if c == 'F' {
             return KEY_END;
-        } else if c >= '0' && c <= '9' && getc_timeout(50) == '~' {
-            if c == '1' || c == '7' {       // ESC [ digit ~
-                return KEY_HOME;
-            } else if c == '4' || c == '8' {
-                return KEY_END;
-            } else if c == '3' {
-                return KEY_DELETE;
-            } else if c == '5' {
-                return KEY_PAGE_UP;
-            } else if c == '6' {
-                return KEY_PAGE_DOWN;
+        } else if c >= '0' && c <= '9' {
+            digit: i64 = c;
+            more: bool = false;
+            c = getc_timeout(50);
+            // ESC [ 24 ; 80 R: an answer to the size question, from a
+            // second terminal (the screen answers first, step 32): read it
+            // all, and ignore it, as a lone Esc.
+            while (c >= '0' && c <= '9') || c == ';' {
+                more = true;
+                c = getc_timeout(50);
+            }
+            if c == '~' && !more {
+                if digit == '1' || digit == '7' {   // ESC [ digit ~
+                    return KEY_HOME;
+                } else if digit == '4' || digit == '8' {
+                    return KEY_END;
+                } else if digit == '3' {
+                    return KEY_DELETE;
+                } else if digit == '5' {
+                    return KEY_PAGE_UP;
+                } else if digit == '6' {
+                    return KEY_PAGE_DOWN;
+                }
             }
         }
     } else if c == 'O' {                    // ESC O H / ESC O F (some terminals)

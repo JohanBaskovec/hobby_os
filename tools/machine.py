@@ -6,8 +6,8 @@ The compiler's tests (tests/run.py) and the build of the programs written in
 Hob (tools/hobbuild.py) both use it.
 
 With screen=True, the machine gets a screen and a keyboard (step 31):
-screen_text() reads what the screen shows, as text, and key() presses a
-key on the keyboard, as tests/screen.py does.
+screen_text() reads what the screen shows, as text, and key(), press() and
+type_text() use the keyboard (step 32), as tests/screen.py does.
 
 It boots build/kernel, the kernel hobby_os assembled (step 26), or the one
 named by the environment variable HOBBY_KERNEL: make builds everything on
@@ -37,6 +37,17 @@ PROMPT = re.compile(rb"hobby(:/[^\r\n>]*)?> ")  # "hobby> ", or "hobby:/src> " i
 # adds the same).
 SCREEN_DEVICES = ["-device", "virtio-gpu-device,bus=virtio-mmio-bus.1",
                   "-device", "virtio-keyboard-device,bus=virtio-mmio-bus.2"]
+
+# The keys of a US keyboard, by QEMU's names: {character: (key, shift?)}.
+KEYS = {" ": ("spc", False)}
+for _keys, _shifted, _plain in [
+        ("1234567890", "!@#$%^&*()", "1234567890"),
+        (["minus", "equal", "bracket_left", "bracket_right", "backslash", "semicolon",
+          "apostrophe", "grave_accent", "comma", "dot", "slash"], '_+{}|:"~<>?', "-=[]\\;'`,./")]:
+    for _key, _up, _down in zip(_keys, _shifted, _plain):
+        KEYS[_down], KEYS[_up] = (_key, False), (_key, True)
+for _c in "abcdefghijklmnopqrstuvwxyz":
+    KEYS[_c], KEYS[_c.upper()] = (_c, False), (_c, True)
 
 # How src/screen.hob draws characters: cells of 12 x 18 pixels, each pixel
 # of the font a 2 x 2 square, the grid centred on the screen.
@@ -181,6 +192,38 @@ class Machine:
         for it, like "a", "ret", "up", "shift"."""
         self.qmp("input-send-event", events=[
             {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}])
+
+    def press(self, *names):
+        """Press keys together, then let them go: press("a"), or
+        press("ctrl", "c") for Ctrl-C."""
+        for name in names:
+            self.key(name)
+            time.sleep(0.01)
+        for name in reversed(names):
+            self.key(name, down=False)
+            time.sleep(0.01)
+
+    def type_text(self, text):
+        """Type text on the keyboard (US layout), key by key: with Shift
+        for capitals and the symbols above the digits."""
+        for ch in text:
+            name, shift = KEYS[ch]
+            if shift:
+                self.press("shift", name)
+            else:
+                self.press(name)
+
+    def type_command(self, line):
+        """Like command(), but typed on the keyboard, not on the serial
+        port. Returns what was printed (on the serial port too), or None."""
+        start = len(self.out)
+        self.type_text(line)
+        self.press("ret")
+        text = self.wait_prompt(start)
+        if text is None:
+            return None
+        text = text.decode(errors="replace").replace("\r\n", "\n")
+        return text.split("\n", 1)[1] if "\n" in text else ""
 
     def stop(self):
         try:

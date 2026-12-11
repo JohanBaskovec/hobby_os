@@ -128,8 +128,9 @@ _start:
     la      a0, msg_tables
     call    uart_puts
 
-    # --- 4b. The screen (step 31) -----------------------------------------------
+    # --- 4b. The screen (step 31) and the keyboard (step 32) ---------------------
     call    display_init        # A GPU? Then everything printed shows on it.
+    call    keyboard_init       # A keyboard? plic_init routes its interrupt.
 
     # --- 5. Start the timer and device interrupts ------------------------------
     call    timer_init          # Timer: 100 ticks per second
