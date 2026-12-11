@@ -1,0 +1,1673 @@
+// asm - the assembler: RISC-V assembly in, a hobby_os program out.
+//
+//   asm <program> <file.s>...          asm evil lib.s evil.s
+//
+// It reads the files, turns each line into machine code or data, and puts
+// the pieces together into a program, the way GNU's assembler (as), linker
+// (ld, with user/user.ld) and objcopy do on your computer, in one go: no
+// object files in between. Its output is the same, byte for byte (see
+// docs/24-assembler.md and tests/asm.py).
+//
+// The language it reads is the one of GNU as, for the instructions of
+// RV64IM, the CSRs and the privileged ones, and the usual shorthands (li,
+// la, call, j, ret, mv, beqz, bgt...):
+//
+//   # a comment                       .section .text / .rodata / .data...
+//   name:   a label                   .global name, other
+//   1:      a numeric label           .equ NAME, 4 * 1024
+//           (1b: the one before,      .byte 1, 2   .half   .word   .dword x
+//            1f: the one after)       .ascii "hi"  .asciz "hi\n"
+//   li  a0, NAME + 1                  .space 16    .balign 8   .align 3
+//   ld  t0, 8(sp)
+//
+// TWO PASSES. A branch to a label further down needs the label's address,
+// which isn't known when the branch is read. So the assembler reads
+// everything twice:
+//
+//   pass 1: the size of each line, so each label's place in its section;
+//   then:   the layout: where each file's part of each section goes;
+//   pass 2: the bytes, with every address known.
+//
+// Every instruction here is 4 bytes, and li's length depends only on its
+// value (a constant, known in pass 1), so pass 1 can measure everything.
+// (GNU as can also use 2-byte "compressed" instructions, and its linker can
+// shorten calls once the addresses are known. Not this one: see the
+// lesson.)
+//
+// SCOPE. A label belongs to its file. .global makes it visible to the
+// other files. .equ constants belong to their file too.
+
+import "std";
+
+const BASE: i64 = 0x40000000;       // where the kernel loads programs
+
+// --- The sections ------------------------------------------------------------
+//
+// The program's layout, as user/user.ld describes it: first the code
+// (.text.entry, then .text), then the read-only data, then the data, with
+// .bss inside it (its zeros are written into the file: the kernel loads the
+// file as it is). Each file's part of a section is a PIECE.
+
+const SECTIONS: i64 = 5;
+const SEC_ENTRY: i64 = 0;
+const SEC_TEXT: i64 = 1;
+const SEC_RODATA: i64 = 2;
+const SEC_DATA: i64 = 3;
+const SEC_BSS: i64 = 4;
+
+section_names: [5][]const u8 = { ".text.entry", ".text", ".rodata", ".data", ".bss" };
+
+const MAX_FILES: i64 = 24;
+const MAX_PIECES: i64 = 120;        // MAX_FILES * SECTIONS
+
+struct SourceFile {
+    name: []const u8,
+    text: []const u8,
+}
+
+struct Piece {
+    size: i64,                      // its size in bytes (after pass 1)
+    align: i64,                     // its alignment: 1, 4, 8, 16...
+    base: i64,                      // its address (after the layout)
+}
+
+files: [MAX_FILES]SourceFile;
+files_count: i64;
+pieces: [MAX_PIECES]Piece;
+
+// --- Where we are ------------------------------------------------------------
+
+cur_pass: i64;                      // 1 or 2
+cur_file: i64;
+cur_section: i64;
+offsets: [5]i64;                    // in each section of the current file
+text: []const u8;                   // the current file's text
+cursor: i64;                        // where we are in it
+line_begin: i64;                    // the current line: its start,
+line_stop: i64;                     // its end (before a comment),
+line_number: i64;                   // its number, from 1
+prog: []u8;                         // the program (pass 2)
+prog_end: i64;                      // its end address
+
+// --- Errors ------------------------------------------------------------------
+
+// fail: "lib.s:12:9: error: message", and stop.
+fn fail(message: []const u8) {
+    print(files[cur_file].name);
+    print_char(':');
+    print_int(line_number);
+    print_char(':');
+    print_int(cursor - line_begin + 1);
+    print(": error: ");
+    print(message);
+    print_char('\n');
+    exit(1);
+}
+
+// fail_name: the same, with a name after the message.
+fn fail_name(message: []const u8, what: []const u8) {
+    msg_len = 0;
+    msg_add(message);
+    msg_add(what);
+    fail(msg_buf[..msg_len]);
+}
+
+msg_buf: [200]u8;
+msg_len: i64;
+
+fn msg_add(s: []const u8) {
+    for i: i64 in 0..s.len {
+        if msg_len < msg_buf.len {
+            msg_buf[msg_len] = s[i];
+            msg_len += 1;
+        }
+    }
+}
+
+fn msg_add_int(n: i64) {
+    digits: [24]u8;
+    msg_add(digits[..format_int(digits[..], n)]);
+}
+
+// --- Hash tables -------------------------------------------------------------
+//
+// Instructions, registers and CSRs are found by name in hash tables, as in
+// hobc (see docs/22-hash-table.md): a slot holds an index + 1, 0 is empty.
+
+fn name_hash(s: []const u8) -> i64 {
+    h: i64 = 0;
+    for i: i64 in 0..s.len {
+        h = h * 31 + (s[i] as i64);
+    }
+    return (h * 0x2545F4914F6CDD1D) >> 40;
+}
+
+// table_slot: the slot where s is in a table of these texts, or the empty
+// slot where it would go.
+fn table_slot(slots: []i64, texts: [][]const u8, s: []const u8) -> i64 {
+    mask: i64 = slots.len - 1;
+    k: i64 = name_hash(s) & mask;
+    while true {
+        n: i64 = slots[k];
+        if n == 0 || equal(texts[n - 1], s) {
+            return k;
+        }
+        k = (k + 1) & mask;
+    }
+}
+
+// table_find: s's index in the texts, or -1.
+fn table_find(slots: []i64, texts: [][]const u8, s: []const u8) -> i64 {
+    return slots[table_slot(slots, texts, s)] - 1;
+}
+
+fn table_fill(slots: []i64, texts: [][]const u8) {
+    for i: i64 in 0..texts.len {
+        slots[table_slot(slots, texts, texts[i])] = i + 1;
+    }
+}
+
+// --- Registers ---------------------------------------------------------------
+
+reg_names: [65][]const u8 = {
+    "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
+    "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5",
+    "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7",
+    "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6",
+    "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+    "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+    "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
+    "x24", "x25", "x26", "x27", "x28", "x29", "x30", "x31",
+    "fp",
+};
+reg_slots: [128]i64;
+
+// The CSRs ("control and status registers") the kernel and programs use,
+// and their numbers. Any other: by its number, csrr a0, 0x123.
+csr_names: [27][]const u8 = {
+    "sstatus", "sie", "stvec", "scounteren", "sscratch", "sepc", "scause",
+    "stval", "sip", "satp", "stimecmp",
+    "mstatus", "misa", "medeleg", "mideleg", "mie", "mtvec", "mscratch",
+    "mepc", "mcause", "mtval", "mip", "mhartid",
+    "cycle", "time", "instret", "menvcfg",
+};
+csr_numbers: [27]i64 = {
+    0x100, 0x104, 0x105, 0x106, 0x140, 0x141, 0x142,
+    0x143, 0x144, 0x180, 0x14d,
+    0x300, 0x301, 0x302, 0x303, 0x304, 0x305, 0x340,
+    0x341, 0x342, 0x343, 0x344, 0xf14,
+    0xc00, 0xc01, 0xc02, 0x30a,
+};
+csr_slots: [64]i64;
+
+// --- Instructions ------------------------------------------------------------
+//
+// Each instruction has a KIND (what its operands are, how it's encoded) and
+// BITS: the bits that are always the same (opcode, funct3, funct7), into
+// which the operands go. For a shorthand ("pseudo-instruction"), the bits
+// of the real instruction it becomes.
+
+const K_R: i64 = 1;             // add rd, rs1, rs2
+const K_I: i64 = 2;             // addi rd, rs1, -5
+const K_SHIFT: i64 = 3;         // slli rd, rs1, 0..63
+const K_SHIFTW: i64 = 4;        // slliw rd, rs1, 0..31
+const K_LOAD: i64 = 5;          // ld rd, 8(rs1)
+const K_STORE: i64 = 6;         // sd rs2, 8(rs1)
+const K_BRANCH: i64 = 7;        // beq rs1, rs2, label
+const K_U: i64 = 8;             // lui rd, 0x12345
+const K_JAL: i64 = 9;           // jal label / jal rd, label
+const K_JALR: i64 = 10;         // jalr rs / jalr rd, 8(rs1) / jalr rd, rs1, 8
+const K_CSR: i64 = 11;          // csrrw rd, csr, rs1
+const K_CSRI: i64 = 12;         // csrrwi rd, csr, 0..31
+const K_NONE: i64 = 13;         // ecall, ret, nop...: no operands
+const K_FENCE: i64 = 14;        // fence / fence rw, w
+const K_SFENCE: i64 = 15;       // sfence.vma / sfence.vma rs1, rs2
+const P_LI: i64 = 16;           // li rd, value
+const P_LA: i64 = 17;           // la rd, label: auipc + addi
+const P_CALL: i64 = 18;         // call label: auipc ra + jalr ra
+const P_TAIL: i64 = 19;         // tail label: auipc t1 + jalr zero
+const P_J: i64 = 20;            // j label: jal zero
+const P_JR: i64 = 21;           // jr rs: jalr zero, 0(rs)
+const P_MV: i64 = 22;           // mv rd, rs: addi rd, rs, 0 (and sext.w)
+const P_NOT: i64 = 23;          // not rd, rs: xori rd, rs, -1
+const P_NEG: i64 = 24;          // neg rd, rs: sub rd, zero, rs (and negw)
+const P_SEQZ: i64 = 25;         // seqz rd, rs: sltiu rd, rs, 1
+const P_SNEZ: i64 = 26;         // snez rd, rs: sltu rd, zero, rs
+const P_SLTZ: i64 = 27;         // sltz rd, rs: slt rd, rs, zero
+const P_SGTZ: i64 = 28;         // sgtz rd, rs: slt rd, zero, rs
+const P_BZ: i64 = 29;           // beqz rs, label: beq rs, zero, label
+const P_BZR: i64 = 30;          // blez rs, label: bge zero, rs, label
+const P_BSWAP: i64 = 31;        // bgt a, b, label: blt b, a, label
+const P_CSRR: i64 = 32;         // csrr rd, csr: csrrs rd, csr, zero
+const P_CSRW: i64 = 33;         // csrw csr, rs: csrrw zero, csr, rs
+const P_CSRWI: i64 = 34;        // csrwi csr, 0..31: csrrwi zero, csr, imm
+const P_RDCSR: i64 = 35;        // rdtime rd: csrrs rd, time, zero
+
+const ADDI: i64 = 0x13;
+const ADDIW: i64 = 0x1b;
+const SLLI: i64 = 0x1013;
+const LUI: i64 = 0x37;
+const AUIPC: i64 = 0x17;
+const JAL: i64 = 0x6f;
+const JALR: i64 = 0x67;
+const NOP: i64 = 0x13;          // addi zero, zero, 0
+
+const OPS: i64 = 114;
+
+op_names: [OPS][]const u8 = {
+    "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and",
+    "addw", "subw", "sllw", "srlw", "sraw",
+    "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu",
+    "mulw", "divw", "divuw", "remw", "remuw",
+    "addi", "slti", "sltiu", "xori", "ori", "andi", "addiw",
+    "slli", "srli", "srai", "slliw", "srliw", "sraiw",
+    "lb", "lh", "lw", "ld", "lbu", "lhu", "lwu",
+    "sb", "sh", "sw", "sd",
+    "beq", "bne", "blt", "bge", "bltu", "bgeu",
+    "lui", "auipc", "jal", "jalr",
+    "csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci",
+    "ecall", "ebreak", "sret", "mret", "wfi", "fence.i", "fence", "sfence.vma",
+    "nop", "ret", "li", "la", "lla", "call", "tail", "j", "jr",
+    "mv", "sext.w", "not", "neg", "negw", "seqz", "snez", "sltz", "sgtz",
+    "beqz", "bnez", "bltz", "bgez", "blez", "bgtz",
+    "bgt", "ble", "bgtu", "bleu",
+    "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci",
+    "rdtime", "rdcycle", "rdinstret",
+};
+
+op_kinds: [OPS]i64 = {
+    K_R, K_R, K_R, K_R, K_R, K_R, K_R, K_R, K_R, K_R,
+    K_R, K_R, K_R, K_R, K_R,
+    K_R, K_R, K_R, K_R, K_R, K_R, K_R, K_R,
+    K_R, K_R, K_R, K_R, K_R,
+    K_I, K_I, K_I, K_I, K_I, K_I, K_I,
+    K_SHIFT, K_SHIFT, K_SHIFT, K_SHIFTW, K_SHIFTW, K_SHIFTW,
+    K_LOAD, K_LOAD, K_LOAD, K_LOAD, K_LOAD, K_LOAD, K_LOAD,
+    K_STORE, K_STORE, K_STORE, K_STORE,
+    K_BRANCH, K_BRANCH, K_BRANCH, K_BRANCH, K_BRANCH, K_BRANCH,
+    K_U, K_U, K_JAL, K_JALR,
+    K_CSR, K_CSR, K_CSR, K_CSRI, K_CSRI, K_CSRI,
+    K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_FENCE, K_SFENCE,
+    K_NONE, K_NONE, P_LI, P_LA, P_LA, P_CALL, P_TAIL, P_J, P_JR,
+    P_MV, P_MV, P_NOT, P_NEG, P_NEG, P_SEQZ, P_SNEZ, P_SLTZ, P_SGTZ,
+    P_BZ, P_BZ, P_BZ, P_BZ, P_BZR, P_BZR,
+    P_BSWAP, P_BSWAP, P_BSWAP, P_BSWAP,
+    P_CSRR, P_CSRW, P_CSRW, P_CSRW, P_CSRWI, P_CSRWI, P_CSRWI,
+    P_RDCSR, P_RDCSR, P_RDCSR,
+};
+
+op_bits: [OPS]i64 = {
+    0x33, 0x40000033, 0x1033, 0x2033, 0x3033, 0x4033, 0x5033, 0x40005033, 0x6033, 0x7033,
+    0x3b, 0x4000003b, 0x103b, 0x503b, 0x4000503b,
+    0x02000033, 0x02001033, 0x02002033, 0x02003033, 0x02004033, 0x02005033, 0x02006033, 0x02007033,
+    0x0200003b, 0x0200403b, 0x0200503b, 0x0200603b, 0x0200703b,
+    0x13, 0x2013, 0x3013, 0x4013, 0x6013, 0x7013, 0x1b,
+    0x1013, 0x5013, 0x40005013, 0x101b, 0x501b, 0x4000501b,
+    0x03, 0x1003, 0x2003, 0x3003, 0x4003, 0x5003, 0x6003,
+    0x23, 0x1023, 0x2023, 0x3023,
+    0x63, 0x1063, 0x4063, 0x5063, 0x6063, 0x7063,
+    0x37, 0x17, 0x6f, 0x67,
+    0x1073, 0x2073, 0x3073, 0x5073, 0x6073, 0x7073,
+    0x73, 0x00100073, 0x10200073, 0x30200073, 0x10500073, 0x100f, 0x0f, 0x12000073,
+    0x13, 0x8067, 0, 0, 0, 0, 0, 0, 0,
+    0x13, 0x1b, 0x4013, 0x40000033, 0x4000003b, 0x3013, 0x3033, 0x2033, 0x2033,
+    0x63, 0x1063, 0x4063, 0x5063, 0x5063, 0x4063,
+    0x4063, 0x5063, 0x6063, 0x7063,
+    0x2073, 0x1073, 0x2073, 0x3073, 0x5073, 0x6073, 0x7073,
+    0xc0102073, 0xc0002073, 0xc0202073,
+};
+
+op_slots: [256]i64;
+
+// The directives. (Their number is their place in this list.)
+const DIRECTIVES: i64 = 33;
+
+directive_names: [DIRECTIVES][]const u8 = {
+    ".section", ".text", ".data", ".bss", ".global", ".globl", ".equ", ".set",
+    ".byte", ".half", ".short", ".2byte", ".word", ".long", ".4byte",
+    ".dword", ".quad", ".8byte",
+    ".ascii", ".asciz", ".string",
+    ".space", ".zero", ".skip", ".balign", ".align", ".p2align",
+    ".type", ".size", ".file", ".ident", ".option", ".attribute",
+};
+directive_slots: [64]i64;
+
+fn tables_init() {
+    table_fill(reg_slots[..], reg_names[..]);
+    table_fill(csr_slots[..], csr_names[..]);
+    table_fill(op_slots[..], op_names[..]);
+    table_fill(directive_slots[..], directive_names[..]);
+}
+
+// --- Symbols -----------------------------------------------------------------
+//
+// A label is a place in a section: its file's piece, and an offset in it.
+// Its address is known after the layout: the piece's base + the offset. A
+// constant (.equ) is just a value. Each one belongs to its file: the hash
+// table's key is the file and the name. .global copies a label into a
+// second table, of the names every file can see.
+
+const SYM_LABEL: i64 = 1;
+const SYM_CONST: i64 = 2;
+const MAX_SYMBOLS: i64 = 4096;
+const SYMBOL_SLOTS: i64 = 8192;
+
+struct Symbol {
+    name: []const u8,
+    file: i64,
+    kind: i64,
+    section: i64,                   // a label's section
+    value: i64,                     // a label's offset, a constant's value
+}
+
+symbols: [MAX_SYMBOLS]Symbol;
+symbols_count: i64;
+symbol_slots: [SYMBOL_SLOTS]i64;    // (file, name) -> index + 1
+global_slots: [SYMBOL_SLOTS]i64;    // name -> index + 1, for .global ones
+
+// local_slot: the slot of (file, name), or the empty one where it'd go.
+fn local_slot(file: i64, s: []const u8) -> i64 {
+    k: i64 = (name_hash(s) + file * 0x9e37) & (SYMBOL_SLOTS - 1);
+    while true {
+        n: i64 = symbol_slots[k];
+        if n == 0 || symbols[n - 1].file == file && equal(symbols[n - 1].name, s) {
+            return k;
+        }
+        k = (k + 1) & (SYMBOL_SLOTS - 1);
+    }
+}
+
+fn global_slot(s: []const u8) -> i64 {
+    k: i64 = name_hash(s) & (SYMBOL_SLOTS - 1);
+    while true {
+        n: i64 = global_slots[k];
+        if n == 0 || equal(symbols[n - 1].name, s) {
+            return k;
+        }
+        k = (k + 1) & (SYMBOL_SLOTS - 1);
+    }
+}
+
+// define: a new symbol of the current file (pass 1).
+fn define(s: []const u8, kind: i64, sec: i64, value: i64) {
+    k: i64 = local_slot(cur_file, s);
+    if symbol_slots[k] != 0 {
+        fail_name("this name is already defined in this file: ", s);
+    }
+    if symbols_count >= MAX_SYMBOLS {
+        fail("too many labels and constants (4096 at most)");
+    }
+    sym: *Symbol = &symbols[symbols_count];
+    sym.name = s;
+    sym.file = cur_file;
+    sym.kind = kind;
+    sym.section = sec;
+    sym.value = value;
+    symbols_count += 1;
+    symbol_slots[k] = symbols_count;
+}
+
+// define_label: name: (pass 1: record it; pass 2: check that it's at the
+// same place, or the two passes disagree, which would be the assembler's
+// own bug).
+fn define_label(s: []const u8) {
+    if cur_pass == 1 {
+        define(s, SYM_LABEL, cur_section, offsets[cur_section]);
+        return;
+    }
+    sym: *Symbol = &symbols[symbol_slots[local_slot(cur_file, s)] - 1];
+    if sym.section != cur_section || sym.value != offsets[cur_section] {
+        fail_name("asm's own bug: pass 2 doesn't put this label where pass 1 did: ", s);
+    }
+}
+
+// The exports: what .global said, checked after pass 1.
+struct Export {
+    name: []const u8,
+    file: i64,
+    line: i64,
+}
+
+exports: [MAX_SYMBOLS]Export;
+exports_count: i64;
+
+// resolve_globals: each .global label goes into the global table. A
+// .global name the file doesn't define is one it uses from another file:
+// nothing to do.
+fn resolve_globals() {
+    for i: i64 in 0..exports_count {
+        e: *Export = &exports[i];
+        n: i64 = symbol_slots[local_slot(e.file, e.name)];
+        if n != 0 {
+            k: i64 = global_slot(e.name);
+            if global_slots[k] != 0 && global_slots[k] != n {
+                cur_file = e.file;
+                line_number = e.line;
+                cursor = line_begin;
+                msg_len = 0;
+                msg_add("this .global name is defined in two files: ");
+                msg_add(e.name);
+                msg_add(", also in ");
+                msg_add(files[symbols[global_slots[k] - 1].file].name);
+                fail(msg_buf[..msg_len]);
+            }
+            global_slots[k] = n;
+        }
+    }
+}
+
+// Numeric labels: "1:" can be defined many times. "1b" is the last one
+// before here, "1f" the next one after. Pass 1 lists them in order; pass 2
+// counts them again as it goes (num_cursor: the next one to come).
+struct NumLabel {
+    file: i64,
+    number: i64,
+    section: i64,
+    offset: i64,
+}
+
+const MAX_NUMS: i64 = 4096;
+nums: [MAX_NUMS]NumLabel;
+nums_count: i64;
+num_cursor: i64;
+
+fn define_num(number: i64) {
+    if cur_pass == 1 {
+        if nums_count >= MAX_NUMS {
+            fail("too many numeric labels (4096 at most)");
+        }
+        e: *NumLabel = &nums[nums_count];
+        e.file = cur_file;
+        e.number = number;
+        e.section = cur_section;
+        e.offset = offsets[cur_section];
+        nums_count += 1;
+        return;
+    }
+    num_cursor += 1;
+}
+
+// num_address: the address of "1b" (forward = false) or "1f".
+fn num_address(number: i64, forward: bool, at: i64) -> i64 {
+    if cur_pass == 1 {
+        expr_unknown = true;
+        return 0;
+    }
+    k: i64 = num_cursor - 1;
+    step: i64 = -1;
+    if forward {
+        k = num_cursor;
+        step = 1;
+    }
+    while k >= 0 && k < nums_count && nums[k].file == cur_file {
+        e: *NumLabel = &nums[k];
+        if e.number == number {
+            return pieces[e.file * SECTIONS + e.section].base + e.offset;
+        }
+        k += step;
+    }
+    cursor = at;
+    if forward {
+        fail("no such numeric label after this line");
+    }
+    fail("no such numeric label before this line");
+    return 0;
+}
+
+// symbol_value: a name's value: a constant's, or a label's address. In
+// pass 1, an address isn't known yet: expr_unknown.
+fn symbol_value(s: []const u8, at: i64) -> i64 {
+    n: i64 = symbol_slots[local_slot(cur_file, s)];
+    if n == 0 {
+        n = global_slots[global_slot(s)];
+    }
+    if n == 0 {
+        if cur_pass == 1 {                  // (Maybe defined further down,
+            expr_unknown = true;            // or in another file.)
+            return 0;
+        }
+        cursor = at;
+        fail_name("unknown name: ", s);
+    }
+    sym: *Symbol = &symbols[n - 1];
+    if sym.kind == SYM_CONST {
+        return sym.value;
+    }
+    if cur_pass == 1 {
+        expr_unknown = true;
+        return 0;
+    }
+    return pieces[sym.file * SECTIONS + sym.section].base + sym.value;
+}
+
+// --- Reading a line ----------------------------------------------------------
+
+fn is_digit(c: u8) -> bool {
+    return c >= '0' && c <= '9';
+}
+
+fn is_name_start(c: u8) -> bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '.' || c == '$';
+}
+
+fn is_name_char(c: u8) -> bool {
+    return is_name_start(c) || is_digit(c);
+}
+
+// peek: the next character of the line (0 at its end).
+fn peek() -> u8 {
+    if cursor < line_stop {
+        return text[cursor];
+    }
+    return 0;
+}
+
+fn skip_spaces() {
+    while cursor < line_stop && (text[cursor] == ' ' || text[cursor] == '\t') {
+        cursor += 1;
+    }
+}
+
+fn read_name() -> []const u8 {
+    start: i64 = cursor;
+    while cursor < line_stop && is_name_char(text[cursor]) {
+        cursor += 1;
+    }
+    return text[start..cursor];
+}
+
+fn expect_char(c: u8, message: []const u8) {
+    skip_spaces();
+    if peek() != c {
+        fail(message);
+    }
+    cursor += 1;
+}
+
+fn expect_comma() {
+    expect_char(',', "expected a comma");
+}
+
+// more: is there something else on the line? (After a comma: another
+// operand.)
+fn more() -> bool {
+    skip_spaces();
+    return cursor < line_stop;
+}
+
+// find_line_stop: where the line's content ends: at the end of the line,
+// or at a # outside a string or a character.
+fn find_line_stop() {
+    k: i64 = line_begin;
+    while k < text.len && text[k] != '\n' {
+        c: u8 = text[k];
+        if c == '#' {
+            break;
+        }
+        if c == '"' {                       // A string: to its closing ",
+            k += 1;                         // over \" and \\.
+            while k < text.len && text[k] != '"' && text[k] != '\n' {
+                if text[k] == '\\' {
+                    k += 1;
+                }
+                k += 1;
+            }
+        } else if c == '\'' {               // A character: '#' is one.
+            k += 1;
+            if k < text.len && text[k] == '\\' {
+                k += 1;
+            }
+            if k < text.len && text[k] != '\n' {
+                k += 1;
+            }
+            if k < text.len && text[k] == '\'' {
+                k += 1;
+            }
+            continue;
+        }
+        k += 1;
+    }
+    if k > text.len {
+        k = text.len;
+    }
+    line_stop = k;
+}
+
+// --- Expressions -------------------------------------------------------------
+//
+// An operand can be a calculation: KERNEL + 16, (1 << 12) - 1, 'a', -5,
+// a label (its address), msg_end - msg (a length). GNU as's priorities, from
+// the tightest: - ~ (one operand); * / % << >>; | & ^; + -. (Not C's:
+// a + b | c is a + (b | c).)
+
+expr_unknown: bool;                 // pass 1: it uses an address
+
+fn parse_expr() -> i64 {
+    v: i64 = expr_or();
+    while true {
+        skip_spaces();
+        c: u8 = peek();
+        if c == '+' {
+            cursor += 1;
+            v += expr_or();
+        } else if c == '-' {
+            cursor += 1;
+            v -= expr_or();
+        } else {
+            return v;
+        }
+    }
+}
+
+fn expr_or() -> i64 {
+    v: i64 = expr_mul();
+    while true {
+        skip_spaces();
+        c: u8 = peek();
+        if c == '|' {
+            cursor += 1;
+            v |= expr_mul();
+        } else if c == '&' {
+            cursor += 1;
+            v &= expr_mul();
+        } else if c == '^' {
+            cursor += 1;
+            v ^= expr_mul();
+        } else {
+            return v;
+        }
+    }
+}
+
+fn expr_mul() -> i64 {
+    v: i64 = expr_unary();
+    while true {
+        skip_spaces();
+        c: u8 = peek();
+        two: bool = cursor + 1 < line_stop && text[cursor + 1] == c;
+        if c == '*' {
+            cursor += 1;
+            v *= expr_unary();
+        } else if c == '/' || c == '%' {
+            cursor += 1;
+            skip_spaces();
+            at: i64 = cursor;
+            d: i64 = expr_unary();
+            if d == 0 {
+                if !expr_unknown {
+                    cursor = at;
+                    fail("division by zero");
+                }
+                d = 1;
+            }
+            if c == '/' {
+                v /= d;
+            } else {
+                v %= d;
+            }
+        } else if c == '<' && two {
+            cursor += 2;
+            v = v << expr_unary();
+        } else if c == '>' && two {
+            cursor += 2;
+            v = v >> expr_unary();
+        } else {
+            return v;
+        }
+    }
+}
+
+fn expr_unary() -> i64 {
+    skip_spaces();
+    c: u8 = peek();
+    if c == '-' {
+        cursor += 1;
+        return -expr_unary();
+    }
+    if c == '~' {
+        cursor += 1;
+        return ~expr_unary();
+    }
+    if c == '+' {
+        cursor += 1;
+        return expr_unary();
+    }
+    return expr_primary();
+}
+
+fn expr_primary() -> i64 {
+    skip_spaces();
+    c: u8 = peek();
+    if c == '(' {
+        cursor += 1;
+        v: i64 = parse_expr();
+        expect_char(')', "expected )");
+        return v;
+    }
+    if c == '\'' {                          // 'a' (GNU as also takes 'a,
+        cursor += 1;                        // without the second ')
+        if cursor >= line_stop {
+            fail("expected a character");
+        }
+        ch: i64 = read_char();
+        if peek() == '\'' {
+            cursor += 1;
+        }
+        return ch;
+    }
+    if is_digit(c) {
+        return read_number();
+    }
+    if is_name_start(c) {
+        at: i64 = cursor;
+        return symbol_value(read_name(), at);
+    }
+    fail("expected a value");
+    return 0;
+}
+
+// read_number: 42, 0x2a, 0b101010, 052 (octal, as in GNU as), or a
+// numeric label: 1b, 1f.
+fn read_number() -> i64 {
+    start: i64 = cursor;
+    base: i64 = 10;
+    if text[cursor] == '0' && cursor + 1 < line_stop {
+        next: u8 = text[cursor + 1];
+        if next == 'x' || next == 'X' {
+            base = 16;
+            cursor += 2;
+        } else if (next == 'b' || next == 'B') && cursor + 2 < line_stop
+            && (text[cursor + 2] == '0' || text[cursor + 2] == '1') {
+            base = 2;
+            cursor += 2;
+        } else if is_digit(next) {
+            base = 8;
+            cursor += 1;
+        }
+    }
+    v: i64 = 0;
+    digits: i64 = 0;
+    while cursor < line_stop {
+        d: i64 = digit_value(text[cursor]);
+        if d >= base {
+            break;
+        }
+        v = v * base + d;
+        cursor += 1;
+        digits += 1;
+    }
+    if digits == 0 {
+        cursor = start;
+        fail("expected digits");
+    }
+    if base == 10 && cursor < line_stop && (text[cursor] == 'b' || text[cursor] == 'f')
+        && (cursor + 1 >= line_stop || !is_name_char(text[cursor + 1])) {
+        forward: bool = text[cursor] == 'f';
+        cursor += 1;
+        return num_address(v, forward, start);
+    }
+    if cursor < line_stop && is_name_char(text[cursor]) {
+        cursor = start;
+        fail("this number has letters in it");
+    }
+    return v;
+}
+
+fn digit_value(c: u8) -> i64 {
+    if c >= '0' && c <= '9' {
+        return (c - '0') as i64;
+    }
+    if c >= 'a' && c <= 'f' {
+        return (c - 'a') as i64 + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return (c - 'A') as i64 + 10;
+    }
+    return 99;
+}
+
+// read_char: one character of a string or of a character constant, with
+// its escape: \n \t \r \b \f \\ \" \' \x41, and \033 (octal).
+fn read_char() -> i64 {
+    c: u8 = text[cursor];
+    cursor += 1;
+    if c != '\\' {
+        return c as i64;
+    }
+    if cursor >= line_stop {
+        fail("expected a character after \\");
+    }
+    e: u8 = text[cursor];
+    cursor += 1;
+    if e == 'n' {
+        return 10;
+    }
+    if e == 't' {
+        return 9;
+    }
+    if e == 'r' {
+        return 13;
+    }
+    if e == 'b' {
+        return 8;
+    }
+    if e == 'f' {
+        return 12;
+    }
+    if e >= '0' && e <= '7' {               // Up to 3 octal digits.
+        v: i64 = (e - '0') as i64;
+        for i: i64 in 0..2 {
+            if cursor < line_stop && text[cursor] >= '0' && text[cursor] <= '7' {
+                v = v * 8 + (text[cursor] - '0') as i64;
+                cursor += 1;
+            }
+        }
+        return v & 255;
+    }
+    if e == 'x' {
+        v: i64 = 0;
+        while cursor < line_stop && digit_value(text[cursor]) < 16 {
+            v = v * 16 + digit_value(text[cursor]);
+            cursor += 1;
+        }
+        return v & 255;
+    }
+    return e as i64;                        // \\ \" \' and the others
+}
+
+// --- Operands ----------------------------------------------------------------
+
+// find_reg: a register's number, or -1 if s isn't one.
+fn find_reg(s: []const u8) -> i64 {
+    k: i64 = table_find(reg_slots[..], reg_names[..], s);
+    if k < 0 {
+        return -1;
+    }
+    if k == 64 {
+        return 8;                           // fp is s0
+    }
+    return k & 31;
+}
+
+fn parse_reg() -> i64 {
+    skip_spaces();
+    at: i64 = cursor;
+    r: i64 = find_reg(read_name());
+    if r < 0 {
+        cursor = at;
+        fail("expected a register");
+    }
+    return r;
+}
+
+// parse_value: an expression whose value must be between low and high (in
+// pass 2: in pass 1, an address isn't known yet).
+fn parse_value(low: i64, high: i64) -> i64 {
+    skip_spaces();
+    at: i64 = cursor;
+    v: i64 = parse_expr();
+    if cur_pass == 2 && (v < low || v > high) {
+        cursor = at;
+        msg_len = 0;
+        msg_add("this value doesn't fit: ");
+        msg_add_int(v);
+        msg_add(" (");
+        msg_add_int(low);
+        msg_add(" to ");
+        msg_add_int(high);
+        msg_add(")");
+        fail(msg_buf[..msg_len]);
+    }
+    return v;
+}
+
+// parse_constant: an expression that must be known in pass 1 (li, .equ,
+// .space...): constants defined above it, no addresses.
+fn parse_constant() -> i64 {
+    skip_spaces();
+    at: i64 = cursor;
+    expr_unknown = false;
+    v: i64 = parse_expr();
+    if expr_unknown {
+        cursor = at;
+        fail("this must be a number known here: constants defined above, no labels");
+    }
+    return v;
+}
+
+// parse_memory: 8(sp), (sp), -16(s0), NAME(t0) -> the offset and the
+// register.
+fn parse_memory() -> (i64, i64) {
+    skip_spaces();
+    if peek() == '(' {                      // (sp): an offset of 0? (Or an
+        at: i64 = cursor;                   // offset in parentheses.)
+        cursor += 1;
+        skip_spaces();
+        r: i64 = find_reg(read_name());
+        skip_spaces();
+        if r >= 0 && peek() == ')' {
+            cursor += 1;
+            return 0, r;
+        }
+        cursor = at;
+    }
+    offset: i64 = parse_value(-2048, 2047);
+    expect_char('(', "expected ( and a register: 8(sp)");
+    r2: i64 = parse_reg();
+    expect_char(')', "expected )");
+    return offset, r2;
+}
+
+// parse_csr: a CSR's name or number.
+fn parse_csr() -> i64 {
+    skip_spaces();
+    at: i64 = cursor;
+    if is_name_start(peek()) {
+        k: i64 = table_find(csr_slots[..], csr_names[..], read_name());
+        if k >= 0 {
+            return csr_numbers[k];
+        }
+        cursor = at;
+    }
+    return parse_value(0, 4095);
+}
+
+// parse_target: a branch's or a jump's target -> its distance from here
+// (pass 2), which must fit in bits (signed, even).
+fn parse_target(low: i64, high: i64) -> i64 {
+    skip_spaces();
+    at: i64 = cursor;
+    v: i64 = parse_expr() - here();
+    if cur_pass == 2 && (v < low || v > high) {
+        cursor = at;
+        fail("too far for this instruction");
+    }
+    return v;
+}
+
+// --- Writing -----------------------------------------------------------------
+
+// here: the current address (pass 2; 0 in pass 1).
+fn here() -> i64 {
+    if cur_pass == 1 {
+        return 0;
+    }
+    return pieces[cur_file * SECTIONS + cur_section].base + offsets[cur_section];
+}
+
+// put: size bytes of value (little-endian), here.
+fn put(value: i64, size: i64) {
+    if cur_pass == 2 {
+        if cur_section == SEC_BSS && value != 0 {
+            fail(".bss is all zeros: put this in .data");
+        }
+        at: i64 = here() - BASE;
+        for i: i64 in 0..size {
+            prog[at + i] = (value >> (8 * i)) as u8;
+        }
+    }
+    offsets[cur_section] += size;
+}
+
+fn emit(word: i64) {
+    put(word, 4);
+}
+
+fn emit_r(bits: i64, rd: i64, rs1: i64, rs2: i64) {
+    emit(bits | rd << 7 | rs1 << 15 | rs2 << 20);
+}
+
+fn emit_i(bits: i64, rd: i64, rs1: i64, imm: i64) {
+    emit(bits | rd << 7 | rs1 << 15 | (imm & 0xfff) << 20);
+}
+
+fn emit_s(bits: i64, rs2: i64, rs1: i64, imm: i64) {
+    emit(bits | (imm & 0x1f) << 7 | rs1 << 15 | rs2 << 20 | (imm >> 5 & 0x7f) << 25);
+}
+
+// emit_b: a branch, offset -4096..4094. Its bits are shuffled, as in
+// hobc's emit.hob: imm[12|10:5] in 31-25, imm[4:1|11] in 11-7.
+fn emit_b(bits: i64, rs1: i64, rs2: i64, off: i64) {
+    emit(bits | rs1 << 15 | rs2 << 20 | (off >> 12 & 1) << 31 | (off >> 5 & 0x3f) << 25
+        | (off >> 1 & 0xf) << 8 | (off >> 11 & 1) << 7);
+}
+
+fn emit_u(bits: i64, rd: i64, imm20: i64) {
+    emit(bits | rd << 7 | (imm20 & 0xfffff) << 12);
+}
+
+// emit_j: a jal, offset -1 MiB..+1 MiB: imm[20|10:1|11|19:12] in 31-12.
+fn emit_j(rd: i64, off: i64) {
+    emit(JAL | rd << 7 | (off >> 20 & 1) << 31 | (off >> 1 & 0x3ff) << 21
+        | (off >> 11 & 1) << 20 | (off >> 12 & 0xff) << 12);
+}
+
+// emit_li: rd = value, as GNU as does it, instruction for instruction
+// (load_const, in its tc-riscv.c). Small: addi rd, zero, value. On 32
+// bits: lui and/or addiw. Bigger: the upper part first (recursively),
+// shifted into place with slli, then addi the low 12 bits.
+fn emit_li(rd: i64, value: i64) {
+    if value >= -2048 && value <= 2047 {
+        emit_i(ADDI, rd, 0, value);
+        return;
+    }
+    load_const(rd, value);
+}
+
+fn load_const(rd: i64, value: i64) {
+    lower: i64 = ((value & 0xfff) ^ 0x800) - 0x800;     // the low 12 bits,
+    upper: i64 = value - lower;                         // signed
+    if value != (value << 32) >> 32 {       // Not a 32-bit value:
+        shift: i64 = 12;                    // shift the upper part right
+        while (upper >> shift) & 1 == 0 {   // to its lowest 1...
+            shift += 1;
+        }
+        load_const(rd, upper >> shift);     // ...load that...
+        emit_i(SLLI, rd, rd, shift);        // ...and shift it back.
+        if lower != 0 {
+            emit_i(ADDI, rd, rd, lower);
+        }
+        return;
+    }
+    hi_reg: i64 = 0;
+    if upper != 0 {
+        emit_u(LUI, rd, upper >> 12);
+        hi_reg = rd;
+    }
+    if lower != 0 || hi_reg == 0 {
+        emit_i(ADDIW, rd, hi_reg, lower);
+    }
+}
+
+// emit_pcrel: auipc rd, hi; then the second instruction (bits, with rd2,
+// rs1 = rd) adds lo: together, the address target. hi is rounded so that
+// lo, which is signed, fits in 12 bits.
+fn emit_pcrel(rd: i64, bits: i64, rd2: i64) {
+    skip_spaces();
+    at: i64 = cursor;
+    off: i64 = parse_expr() - here();
+    if cur_pass == 2 && (off < -0x80000000 || off > 0x7fffffff) {
+        cursor = at;
+        fail("too far for auipc (2 GiB)");
+    }
+    hi: i64 = (off + 0x800) >> 12;
+    emit_u(AUIPC, rd, hi);
+    emit_i(bits, rd2, rd, off - (hi << 12));
+}
+
+// --- Instructions ------------------------------------------------------------
+
+fn do_instruction(mnemonic: []const u8, at: i64) {
+    k: i64 = table_find(op_slots[..], op_names[..], mnemonic);
+    if k < 0 {
+        cursor = at;
+        fail_name("unknown instruction: ", mnemonic);
+    }
+    kind: i64 = op_kinds[k];
+    bits: i64 = op_bits[k];
+    if kind == K_R {
+        rd: i64 = parse_reg();
+        expect_comma();
+        rs1: i64 = parse_reg();
+        expect_comma();
+        emit_r(bits, rd, rs1, parse_reg());
+    } else if kind == K_I || kind == K_SHIFT || kind == K_SHIFTW {
+        rd: i64 = parse_reg();
+        expect_comma();
+        rs1: i64 = parse_reg();
+        expect_comma();
+        if kind == K_I {
+            emit_i(bits, rd, rs1, parse_value(-2048, 2047));
+        } else if kind == K_SHIFT {
+            emit_i(bits, rd, rs1, parse_value(0, 63));
+        } else {
+            emit_i(bits, rd, rs1, parse_value(0, 31));
+        }
+    } else if kind == K_LOAD {
+        rd: i64 = parse_reg();
+        expect_comma();
+        offset: i64 = 0;
+        rs1: i64 = 0;
+        offset, rs1 = parse_memory();
+        emit_i(bits, rd, rs1, offset);
+    } else if kind == K_STORE {
+        rs2: i64 = parse_reg();
+        expect_comma();
+        offset: i64 = 0;
+        rs1: i64 = 0;
+        offset, rs1 = parse_memory();
+        emit_s(bits, rs2, rs1, offset);
+    } else if kind == K_BRANCH || kind == P_BSWAP {
+        rs1: i64 = parse_reg();
+        expect_comma();
+        rs2: i64 = parse_reg();
+        expect_comma();
+        off: i64 = parse_target(-4096, 4094);
+        if kind == K_BRANCH {
+            emit_b(bits, rs1, rs2, off);
+        } else {
+            emit_b(bits, rs2, rs1, off);    // bgt a, b: blt b, a
+        }
+    } else if kind == P_BZ || kind == P_BZR {
+        rs: i64 = parse_reg();
+        expect_comma();
+        off: i64 = parse_target(-4096, 4094);
+        if kind == P_BZ {
+            emit_b(bits, rs, 0, off);       // beqz rs: beq rs, zero
+        } else {
+            emit_b(bits, 0, rs, off);       // blez rs: bge zero, rs
+        }
+    } else if kind == K_U {
+        rd: i64 = parse_reg();
+        expect_comma();
+        emit_u(bits, rd, parse_value(0, 0xfffff));
+    } else if kind == K_JAL || kind == P_J {
+        rd: i64 = 1;                        // jal label: rd = ra
+        if kind == P_J {
+            rd = 0;
+        } else {
+            skip_spaces();
+            at2: i64 = cursor;
+            r: i64 = find_reg(read_name());
+            skip_spaces();
+            if r >= 0 && peek() == ',' {    // jal rd, label
+                cursor += 1;
+                rd = r;
+            } else {
+                cursor = at2;
+            }
+        }
+        emit_j(rd, parse_target(-0x100000, 0xffffe));
+    } else if kind == K_JALR {
+        do_jalr();
+    } else if kind == P_JR {
+        emit_i(JALR, 0, parse_reg(), 0);
+    } else if kind == K_CSR || kind == K_CSRI {
+        rd: i64 = parse_reg();
+        expect_comma();
+        csr: i64 = parse_csr();
+        expect_comma();
+        if kind == K_CSR {
+            emit_i(bits, rd, parse_reg(), csr);
+        } else {
+            emit_i(bits, rd, parse_value(0, 31), csr);
+        }
+    } else if kind == P_CSRR {
+        rd: i64 = parse_reg();
+        expect_comma();
+        emit_i(bits, rd, 0, parse_csr());
+    } else if kind == P_CSRW || kind == P_CSRWI {
+        csr: i64 = parse_csr();
+        expect_comma();
+        if kind == P_CSRW {
+            emit_i(bits, 0, parse_reg(), csr);
+        } else {
+            emit_i(bits, 0, parse_value(0, 31), csr);
+        }
+    } else if kind == P_RDCSR {
+        emit(bits | parse_reg() << 7);
+    } else if kind == K_NONE {
+        emit(bits);
+    } else if kind == K_FENCE {
+        pred: i64 = 15;                     // fence alone: iorw, iorw
+        succ: i64 = 15;
+        if more() {
+            pred = parse_fence_set();
+            expect_comma();
+            succ = parse_fence_set();
+        }
+        emit(bits | pred << 24 | succ << 20);
+    } else if kind == K_SFENCE {
+        rs1: i64 = 0;
+        rs2: i64 = 0;
+        if more() {
+            rs1 = parse_reg();
+            if more() {
+                expect_comma();
+                rs2 = parse_reg();
+            }
+        }
+        emit_r(bits, 0, rs1, rs2);
+    } else if kind == P_LI {
+        rd: i64 = parse_reg();
+        expect_comma();
+        emit_li(rd, parse_constant());
+    } else if kind == P_LA {
+        rd: i64 = parse_reg();
+        expect_comma();
+        emit_pcrel(rd, ADDI, rd);           // auipc rd; addi rd, rd, lo
+    } else if kind == P_CALL {
+        emit_pcrel(1, JALR, 1);             // auipc ra; jalr ra, lo(ra)
+    } else if kind == P_TAIL {
+        emit_pcrel(6, JALR, 0);             // auipc t1; jalr zero, lo(t1)
+    } else {                                // Two registers:
+        rd: i64 = parse_reg();
+        expect_comma();
+        rs: i64 = parse_reg();
+        if kind == P_MV {
+            emit_i(bits, rd, rs, 0);        // addi rd, rs, 0
+        } else if kind == P_NOT {
+            emit_i(bits, rd, rs, -1);       // xori rd, rs, -1
+        } else if kind == P_NEG || kind == P_SNEZ || kind == P_SGTZ {
+            emit_r(bits, rd, 0, rs);        // sub rd, zero, rs...
+        } else if kind == P_SEQZ {
+            emit_i(bits, rd, rs, 1);        // sltiu rd, rs, 1
+        } else {
+            emit_r(bits, rd, rs, 0);        // sltz: slt rd, rs, zero
+        }
+    }
+}
+
+// jalr rs  /  jalr rd, rs  /  jalr rd, rs, 8  /  jalr rd, 8(rs)
+fn do_jalr() {
+    first: i64 = parse_reg();
+    if !more() {
+        emit_i(JALR, 1, first, 0);          // jalr rs: rd = ra
+        return;
+    }
+    expect_comma();
+    skip_spaces();
+    at: i64 = cursor;
+    r: i64 = find_reg(read_name());
+    if r >= 0 {
+        imm: i64 = 0;
+        if more() {
+            expect_comma();
+            imm = parse_value(-2048, 2047);
+        }
+        emit_i(JALR, first, r, imm);
+        return;
+    }
+    cursor = at;
+    offset: i64 = 0;
+    rs1: i64 = 0;
+    offset, rs1 = parse_memory();
+    emit_i(JALR, first, rs1, offset);
+}
+
+// parse_fence_set: i, o, r, w, in any combination -> its 4 bits.
+fn parse_fence_set() -> i64 {
+    skip_spaces();
+    at: i64 = cursor;
+    s: []const u8 = read_name();
+    set: i64 = 0;
+    for i: i64 in 0..s.len {
+        if s[i] == 'i' {
+            set |= 8;
+        } else if s[i] == 'o' {
+            set |= 4;
+        } else if s[i] == 'r' {
+            set |= 2;
+        } else if s[i] == 'w' {
+            set |= 1;
+        } else {
+            cursor = at;
+            fail("expected i, o, r or w");
+        }
+    }
+    if set == 0 {
+        cursor = at;
+        fail("expected i, o, r or w");
+    }
+    return set;
+}
+
+// --- Directives --------------------------------------------------------------
+
+fn do_directive(directive: []const u8, at: i64) {
+    d: i64 = table_find(directive_slots[..], directive_names[..], directive);
+    if d < 0 {
+        cursor = at;
+        fail_name("unknown directive: ", directive);
+    }
+    if d == 0 {                             // .section name[, flags...]
+        skip_spaces();
+        at2: i64 = cursor;
+        set_section(read_name(), at2);
+        cursor = line_stop;                 // (The flags: ignored.)
+    } else if d == 1 {
+        set_section(".text", at);
+    } else if d == 2 {
+        set_section(".data", at);
+    } else if d == 3 {
+        set_section(".bss", at);
+    } else if d <= 5 {                      // .global a, b
+        while true {
+            skip_spaces();
+            s: []const u8 = read_name();
+            if s.len == 0 {
+                fail("expected a name");
+            }
+            if cur_pass == 1 {
+                if exports_count >= MAX_SYMBOLS {
+                    fail("too many .global names");
+                }
+                e: *Export = &exports[exports_count];
+                e.name = s;
+                e.file = cur_file;
+                e.line = line_number;
+                exports_count += 1;
+            }
+            if !more() {
+                break;
+            }
+            expect_comma();
+        }
+    } else if d <= 7 {                      // .equ NAME, value
+        skip_spaces();
+        s2: []const u8 = read_name();
+        if s2.len == 0 {
+            fail("expected a name");
+        }
+        expect_comma();
+        v: i64 = parse_constant();
+        if cur_pass == 1 {
+            define(s2, SYM_CONST, 0, v);
+        }
+    } else if d <= 17 {                     // .byte, .half, .word, .dword
+        size: i64 = 8;
+        if d == 8 {
+            size = 1;
+        } else if d <= 11 {
+            size = 2;
+        } else if d <= 14 {
+            size = 4;
+        }
+        while true {
+            skip_spaces();
+            at2: i64 = cursor;
+            v: i64 = parse_expr();
+            if cur_pass == 2 && cur_section == SEC_BSS && v != 0 {
+                cursor = at2;
+            }
+            put(v, size);
+            if !more() {
+                break;
+            }
+            expect_comma();
+        }
+    } else if d <= 20 {                     // .ascii, .asciz, .string
+        while true {
+            expect_char('"', "expected a string");
+            while cursor < line_stop && text[cursor] != '"' {
+                put(read_char(), 1);
+            }
+            expect_char('"', "this string doesn't end on its line");
+            if d != 18 {
+                put(0, 1);                  // .asciz: a 0 at the end
+            }
+            if !more() {
+                break;
+            }
+            expect_comma();
+        }
+    } else if d <= 23 {                     // .space size[, fill]
+        n: i64 = parse_constant();
+        fill: i64 = 0;
+        if more() {
+            expect_comma();
+            fill = parse_constant();
+        }
+        if n < 0 {
+            fail("a negative size");
+        }
+        for i: i64 in 0..n {
+            put(fill, 1);
+        }
+    } else if d <= 26 {                     // .balign 8, .align 3, .p2align 3
+        skip_spaces();
+        at3: i64 = cursor;
+        n2: i64 = parse_constant();
+        if d != 24 {
+            if n2 < 0 || n2 > 12 {
+                cursor = at3;
+                fail("an alignment of 2^0 to 2^12");
+            }
+            n2 = 1 << n2;
+        }
+        if n2 <= 0 || n2 & (n2 - 1) != 0 || n2 > 4096 {
+            cursor = at3;
+            fail("an alignment must be a power of 2, up to 4096");
+        }
+        if more() {
+            expect_comma();
+            align_to(n2, parse_constant(), true);
+        } else {
+            align_to(n2, 0, false);
+        }
+    } else {                                // .type, .size, .option...:
+        cursor = line_stop;                 // nothing to do here.
+    }
+}
+
+fn set_section(s: []const u8, at: i64) {
+    for i: i64 in 0..SECTIONS {
+        if equal(s, section_names[i]) {
+            cur_section = i;
+            return;
+        }
+    }
+    cursor = at;
+    fail_name("asm knows .text.entry, .text, .rodata, .data and .bss, not ", s);
+}
+
+// is_code: a section of instructions (padded with nops, not zeros).
+fn is_code(sec: i64) -> bool {
+    return sec == SEC_ENTRY || sec == SEC_TEXT;
+}
+
+// align_to: go to the next multiple of n in the section, filling the gap:
+// with fill if given, else with zeros, or nops in code. The section's piece
+// must then start at a multiple of n too.
+fn align_to(n: i64, fill: i64, given: bool) {
+    p: *Piece = &pieces[cur_file * SECTIONS + cur_section];
+    if n > p.align {
+        p.align = n;
+    }
+    gap: i64 = (n - offsets[cur_section] % n) % n;
+    if given || !is_code(cur_section) {
+        for i: i64 in 0..gap {
+            put(fill, 1);
+        }
+        return;
+    }
+    while gap % 4 != 0 {                    // (Code that isn't at a multiple
+        put(0, 1);                          // of 4 yet: zeros to get there.)
+        gap -= 1;
+    }
+    for i: i64 in 0..gap / 4 {
+        emit(NOP);
+    }
+}
+
+// --- A line, a file, a pass --------------------------------------------------
+
+fn do_line() {
+    while true {
+        skip_spaces();
+        if cursor >= line_stop {
+            return;
+        }
+        at: i64 = cursor;
+        c: u8 = text[cursor];
+        if is_digit(c) {                    // 1: a numeric label
+            n: i64 = 0;
+            while cursor < line_stop && is_digit(text[cursor]) {
+                n = n * 10 + (text[cursor] - '0') as i64;
+                cursor += 1;
+            }
+            if peek() != ':' {
+                cursor = at;
+                fail("expected an instruction, a directive or a label");
+            }
+            after: i64 = cursor + 1;
+            cursor = at;                    // (For an error: at the label.)
+            define_num(n);
+            cursor = after;
+        } else if is_name_start(c) {
+            s: []const u8 = read_name();
+            if peek() == ':' {              // name: a label
+                cursor = at;
+                define_label(s);
+                cursor = at + s.len + 1;
+            } else {
+                if s[0] == '.' {
+                    do_directive(s, at);
+                } else {
+                    do_instruction(s, at);
+                }
+                if more() {
+                    fail("unexpected text after the operands");
+                }
+                return;
+            }
+        } else {
+            fail("expected an instruction, a directive or a label");
+        }
+    }
+}
+
+// assemble_file: the current pass over file f.
+fn assemble_file(f: i64) {
+    cur_file = f;
+    text = files[f].text;
+    cur_section = SEC_TEXT;                 // (as for GNU as)
+    for s: i64 in 0..SECTIONS {
+        offsets[s] = 0;
+    }
+    line_begin = 0;
+    line_number = 0;
+    while line_begin < text.len {
+        line_number += 1;
+        find_line_stop();
+        cursor = line_begin;
+        do_line();
+        k: i64 = line_stop;                 // The next line.
+        while k < text.len && text[k] != '\n' {
+            k += 1;
+        }
+        line_begin = k + 1;
+    }
+    cursor = line_begin;
+    for s: i64 in 0..SECTIONS {             // The end of each piece.
+        p: *Piece = &pieces[f * SECTIONS + s];
+        if cur_pass == 1 {
+            p.size = offsets[s];
+            if is_code(s) {                 // GNU as pads code to its
+                p.size = (p.size + p.align - 1) / p.align * p.align;    // section's
+            }                                                           // alignment.
+        } else {
+            cur_section = s;
+            while offsets[s] < p.size {
+                emit(NOP);
+            }
+        }
+    }
+}
+
+// layout: where each piece goes, as user/user.ld says: the code
+// (.text.entry, then .text), the read-only data, the data (.bss inside).
+// In each group, the pieces in the order of the files; each one at a
+// multiple of its alignment; and each group at a multiple of the largest
+// alignment in it. The gaps are zeros.
+fn layout() {
+    address: i64 = BASE;
+    group_first: [3]i64;
+    group_last: [3]i64;
+    group_first[0] = SEC_ENTRY;
+    group_last[0] = SEC_TEXT;
+    group_first[1] = SEC_RODATA;
+    group_last[1] = SEC_RODATA;
+    group_first[2] = SEC_DATA;
+    group_last[2] = SEC_BSS;
+    for g: i64 in 0..3 {
+        largest: i64 = 1;
+        for s: i64 in group_first[g]..group_last[g] + 1 {
+            for f: i64 in 0..files_count {
+                p: *Piece = &pieces[f * SECTIONS + s];
+                if p.size > 0 && p.align > largest {
+                    largest = p.align;
+                }
+            }
+        }
+        address = align_up(address, largest);
+        for s: i64 in group_first[g]..group_last[g] + 1 {
+            for f: i64 in 0..files_count {
+                p: *Piece = &pieces[f * SECTIONS + s];
+                if p.size > 0 {
+                    address = align_up(address, p.align);
+                    p.base = address;
+                    address += p.size;
+                }
+            }
+        }
+    }
+    prog_end = address;
+}
+
+fn align_up(address: i64, n: i64) -> i64 {
+    return (address + n - 1) / n * n;
+}
+
+fn run_pass(number: i64) {
+    cur_pass = number;
+    num_cursor = 0;
+    for f: i64 in 0..files_count {
+        if number == 1 {
+            for s: i64 in 0..SECTIONS {     // GNU as: code aligned to 4,
+                p: *Piece = &pieces[f * SECTIONS + s];  // data to 1, until
+                p.align = 1;                            // .balign says more.
+                if s == SEC_TEXT {
+                    p.align = 4;
+                }
+            }
+        }
+        assemble_file(f);
+    }
+}
+
+// --- main --------------------------------------------------------------------
+
+fn main(args: []u8) -> i64 {
+    output: []const u8, rest: []const u8 = split_word(args);
+    if output.len == 0 || rest.len == 0 {
+        print("Usage: asm <program> <file.s>...\n");
+        return 1;
+    }
+    while rest.len > 0 {
+        name: []const u8 = "";
+        name, rest = split_word(rest);
+        if files_count >= MAX_FILES {
+            print("asm: too many files (24 at most)\n");
+            return 1;
+        }
+        data: []u8, err: i64 = read_file(name);
+        if err != 0 {
+            print("asm: can't read ");
+            print(name);
+            print_char('\n');
+            return 1;
+        }
+        files[files_count].name = name;
+        files[files_count].text = data;
+        files_count += 1;
+    }
+    tables_init();
+    run_pass(1);
+    resolve_globals();
+    layout();
+    prog = alloc(prog_end - BASE);
+    run_pass(2);
+    if write_file(output, prog) != 0 {
+        print("asm: can't write ");
+        print(output);
+        print(" (bad name, or disk full?)\n");
+        return 1;
+    }
+    print("asm: wrote ");
+    print(output);
+    print(" (");
+    print_int(prog.len);
+    print(" bytes)\n");
+    return 0;
+}

@@ -1,0 +1,2 @@
+unknown_instruction.s:3:5: error: unknown instruction: addx
+[exited with code 1]

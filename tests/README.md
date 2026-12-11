@@ -1,4 +1,4 @@
-# Tests for the Hob compiler
+# Tests for the Hob compiler and the assembler
 
 ```bash
 make test
@@ -6,11 +6,15 @@ make test
 
 `make test` boots hobby_os in QEMU and, in its shell, compiles and runs
 each test, as you would by hand. It checks that the output is exactly what
-was expected. It runs several QEMUs at once and takes a few seconds.
+was expected. It runs several QEMUs at once and takes a few seconds. Then
+it tests the assembler, asm (see [the end](#the-assembler)).
 
 ```
 Running 291 tests...
 291/291 passed
+python3 tests/asm.py
+Running 30 assembler tests...
+30/30 passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -130,4 +134,33 @@ the case between a step that changes the code generator and the next
 ```bash
 git show 2edd8a4:seed/hobc > build/old_hobc
 python3 tests/fuzz.py --ref build/old_hobc
+```
+
+## The assembler
+
+[`asm.py`](asm.py) tests asm, the assembler of step 24
+([docs/24-assembler.md](../docs/24-assembler.md)). Two kinds of tests:
+
+| Where | What it checks |
+|-------|----------------|
+| `asm/NAME.s`, `user/evil.s` and `user/edit.s` (each with `user/lib.s`), and two random programs | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-march=rv64ima_zicsr_zifencei -mno-relax`: no compressed instructions, no relaxation) |
+| `asm/errors/NAME.s` | A file with one mistake: asm's message must be `NAME.expect`, as for the compiler's error tests |
+
+A test made of several files names the others in its first lines, `# with:
+other.s`; those aren't tests by themselves. A failure shows where the
+bytes first differ, with the instruction asm wrote and the one GNU wrote:
+
+```
+FAIL li
+     420 bytes, like GNU's; first difference at 0x40000000: asm 0000051b, GNU 00000513
+```
+
+To run only some tests, or more random programs:
+
+```bash
+python3 tests/asm.py li data evil
+```
+
+```bash
+python3 tests/asm.py --random 40
 ```

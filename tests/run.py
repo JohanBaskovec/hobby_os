@@ -173,7 +173,8 @@ def main():
     if names:
         tests = [t for t in tests if t.name in names]
         if not tests:
-            sys.exit("no test has these names")
+            print("No compiler test has these names.")
+            sys.exit(0)
 
     print(f"Running {len(tests)} tests...", flush=True)
     groups = [tests[i:i + PER_DISK] for i in range(0, len(tests), PER_DISK)]

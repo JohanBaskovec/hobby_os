@@ -1,0 +1,2 @@
+too_big.s:1:21: error: this value doesn't fit: 2048 (-2048 to 2047)
+[exited with code 1]

@@ -9,7 +9,8 @@
 #                 example one that hobc compiled inside hobby_os
 #   make newdisk  recreate disk.img from the files in disk/ and the programs
 #                 (this ERASES whatever you wrote on the disk from hobby_os)
-#   make test     run the compiler's tests (see tests/README.md)
+#   make test     run the compiler's and the assembler's tests (see
+#                 tests/README.md)
 #   make fuzz     compile random programs with hobc and with seed/hobc, and
 #                 compare what they print (FUZZ="--count 500 --seed 7")
 #   make seed     make the compiler just built the new seed/hobc (see below)
@@ -23,7 +24,8 @@ OBJCOPY:= $(CROSS)objcopy
 
 # rv64imac: 64-bit base integer instructions + multiply (m), atomics (a),
 # compressed 16-bit encodings (c). zicsr: the instructions that read and
-# write control registers, which a kernel needs.
+# write control registers, which a kernel needs. (For the kernel only: the
+# programs in assembly are assembled by hobby_os's own assembler, below.)
 ASFLAGS := -march=rv64imac_zicsr -mabi=lp64
 
 BUILD  := build
@@ -41,9 +43,11 @@ INCS   := $(wildcard src/*.inc)
 #    compiler (user/hob/*.hob), which hobc and tokens import.
 #  - hobc, the compiler, is written in Hob too: it's built by a compiler,
 #    in stages (below).
-#  - Written in assembly (user/*.s), linked with user/lib.s: evil, which
-#    does what Hob won't let a program do.
-HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens
+#  - Written in assembly (user/*.s), with user/lib.s: evil, which does what
+#    Hob won't let a program do. Assembled by asm, INSIDE hobby_os (see
+#    tools/asmbuild.py). Their sources go on the disk too, and so does
+#    user/edit.s, the editor of step 9, before it was written in Hob.
+HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -51,6 +55,7 @@ HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
 HOBC       := $(BUILD)/user/hobc
 ASM_PROGS  := evil
 ASM_BINS   := $(ASM_PROGS:%=$(BUILD)/user/%)
+ASM_SRCS   := user/lib.s $(ASM_PROGS:%=user/%.s) user/edit.s
 USER_BINS  := $(HOB_BINS) $(HOBC) $(ASM_BINS)
 
 # The disk image. It lives outside build/ so that "make clean" doesn't erase
@@ -97,20 +102,6 @@ $(BUILD)/%.o: src/%.s $(INCS) | $(BUILD)
 $(KERNEL): $(OBJS) src/linker.ld
 	$(LD) -T src/linker.ld $(OBJS) -o $@
 
-# A program: assemble, link at 0x40000000 (see user/user.ld), then keep only
-# the raw bytes ("flat binary"): our kernel doesn't read ELF files.
-$(BUILD)/user/%.o: user/%.s | $(BUILD)/user
-	$(AS) $(ASFLAGS) $< -o $@
-
-# (--no-warn-rwx-segments: yes, a program is one block that's readable,
-# writable and executable; the kernel maps its pages R W X. Separating code
-# and data, as the kernel does for itself, is a possible improvement.)
-$(BUILD)/user/%.elf: $(BUILD)/user/lib.o $(BUILD)/user/%.o user/user.ld
-	$(LD) --no-warn-rwx-segments -T user/user.ld $(BUILD)/user/lib.o $(BUILD)/user/$*.o -o $@
-
-$(ASM_BINS): $(BUILD)/user/%: $(BUILD)/user/%.elf
-	$(OBJCOPY) -O binary $< $@
-
 # A program in Hob: boot hobby_os in QEMU, compile it there with hobc, and
 # copy the result out of its disk. (| $(KERNEL): the kernel must exist, but
 # changing it doesn't mean compiling the programs again.)
@@ -119,6 +110,13 @@ $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(KERNEL)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
+
+# A program in assembly: boot hobby_os, assemble it there with asm, which
+# writes the program, at 0x40000000, as user/user.ld describes it (GNU's
+# linker used that file until step 24; tests/asm.py still does, to check
+# that asm writes the same bytes).
+$(ASM_BINS): $(BUILD)/user/%: user/lib.s user/%.s $(BUILD)/user/asm | $(KERNEL)
+	python3 tools/asmbuild.py $@ user/lib.s user/$*.s
 
 # The compiler. It's written in Hob, so it takes a compiler to build it:
 # seed/hobc, a hobc kept in the repository (the first one was built by the
@@ -152,10 +150,8 @@ $(HOBC): $(BUILD)/stage1/hobc | $(BUILD)/user
 seed: $(HOBC)
 	cp $(HOBC) seed/hobc
 
-.PRECIOUS: $(BUILD)/user/%.o $(BUILD)/user/%.elf
-
 # $? = the prerequisites that changed (all of them if disk.img is missing).
-$(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(DISK_FILES)
+$(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) $(DISK_FILES)
 	python3 tools/mkfs.py $(DISK) $?
 
 run: $(KERNEL) $(DISK)
@@ -173,15 +169,17 @@ disasm:
 	$(OBJDUMP) -D -b binary -m riscv:rv64 --adjust-vma=0x40000000 $(BUILD)/disasm.bin
 
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
-test: $(KERNEL) $(HOBC) $(BUILD)/user/tokens
+# Then the assembler's: see tests/asm.py.
+test: $(KERNEL) $(HOBC) $(BUILD)/user/tokens $(BUILD)/user/asm
 	python3 tests/run.py $(TESTS)
+	python3 tests/asm.py $(TESTS)
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)
 	python3 tests/fuzz.py $(FUZZ)
 
 newdisk: $(USER_BINS)
-	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS)
+	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS)
 
 clean:
 	rm -rf $(BUILD)

@@ -1,0 +1,2 @@
+shift_too_big.s:1:21: error: this value doesn't fit: 64 (0 to 63)
+[exited with code 1]

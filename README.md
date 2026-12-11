@@ -38,13 +38,15 @@ and `hobc primes.hob` compiles a Hob program (then run it: `primes`; try
 `guess.hob`, `wc.hob` (`wc hello.txt`) and `words.hob` (`words hobbyfs.txt`)
 too). `hobc hobc.hob` makes the compiler compile itself: `cp hobc hobc.old`
 first, then `cmp hobc hobc.old` says it's the same file. `make disasm PROG=primes` shows the machine code it produced.
+`asm evil2 lib.s evil.s` assembles a program written in assembly, with
+hobby_os's own assembler (`cmp evil evil2`: the same file).
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
 wrote).
 
-`make test` runs the Hob compiler's tests in hobby_os: see
-[tests/README.md](tests/README.md). The compiler itself is built from
+`make test` runs the Hob compiler's tests, and the assembler's, in
+hobby_os: see [tests/README.md](tests/README.md). The compiler itself is built from
 `seed/hobc`, a compiler kept in the repository, in three stages: see
 [docs/19-self-hosting.md](docs/19-self-hosting.md).
 
@@ -77,6 +79,7 @@ Each step has a lesson in `docs/`:
 | 21 | Variables in registers: callee-saved registers, choosing them, one epilogue; a profiler | [docs/21-registers.md](docs/21-registers.md) |
 | 22 | A hash table for names: hash functions, collisions, linear probing, load factor | [docs/22-hash-table.md](docs/22-hash-table.md) |
 | 23 | Compare and branch: conditions as jumps, && and || as jumps, branches that don't reach | [docs/23-branches.md](docs/23-branches.md) |
+| 24 | An assembler in Hob: instruction formats, two passes, `li`, sections and layout, the same bytes as GNU | [docs/24-assembler.md](docs/24-assembler.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -196,6 +199,12 @@ compiler written in assembly.
   - [x] 22. hobc's names in a hash table: hobc compiles itself almost 4
     times faster
   - [x] 23. Branches: compare and jump in one instruction, 4 to 8% smaller
+- [ ] 24-26. The kernel rebuilt inside the OS, with an assembler written in
+  Hob:
+  - [x] 24. An assembler, `asm`, for the programs in assembly: the same
+    bytes as GNU's tools
+  - [ ] 25. The kernel assembled by `asm`: `.include`, its linker script
+  - [ ] 26. hobby_os boots the kernel it built
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

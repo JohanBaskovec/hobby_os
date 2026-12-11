@@ -1,0 +1,2 @@
+two_globals_b.s:3:1: error: this .global name is defined in two files: twice, also in two_globals.s
+[exited with code 1]

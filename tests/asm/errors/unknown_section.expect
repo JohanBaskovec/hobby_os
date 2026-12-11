@@ -1,0 +1,2 @@
+unknown_section.s:1:14: error: asm knows .text.entry, .text, .rodata, .data and .bss, not .text.init
+[exited with code 1]

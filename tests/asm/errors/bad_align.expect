@@ -1,0 +1,2 @@
+bad_align.s:1:13: error: an alignment must be a power of 2, up to 4096
+[exited with code 1]

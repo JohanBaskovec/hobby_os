@@ -1,0 +1,2 @@
+bss_not_zero.s:3:13: error: .bss is all zeros: put this in .data
+[exited with code 1]

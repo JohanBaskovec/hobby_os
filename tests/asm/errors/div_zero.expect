@@ -1,0 +1,2 @@
+div_zero.s:1:21: error: division by zero
+[exited with code 1]

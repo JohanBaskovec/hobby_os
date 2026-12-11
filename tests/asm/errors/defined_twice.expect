@@ -1,0 +1,2 @@
+defined_twice.s:3:1: error: this name is already defined in this file: here
+[exited with code 1]

@@ -1,0 +1,2 @@
+li_later.s:1:17: error: this must be a number known here: constants defined above, no labels
+[exited with code 1]
