@@ -1,0 +1,2 @@
+i8_too_small.hob:2:13: error: this number doesn't fit in i8
+[exited with code 1]

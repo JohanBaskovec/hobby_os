@@ -1,0 +1,22 @@
+// Recursion, loops, globals, constants.
+const LIMIT: i64 = 15;
+calls: i64 = 0;
+
+fn fib(n: i64) -> i64 {
+    calls += 1;
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn main() -> i64 {
+    for i: i64 in 0..LIMIT {
+        print_int(fib(i));
+        print_char(' ');
+    }
+    print_char('\n');
+    print_int(calls);
+    print_char('\n');
+    return 7;
+}

@@ -1,0 +1,2 @@
+void_in_expr.hob:3:12: error: this function returns nothing: it can't be used as a value
+[exited with code 1]

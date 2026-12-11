@@ -56,7 +56,7 @@ QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(KERNEL)
               -drive file=$(DISK),if=none,format=raw,id=disk0 \
               -device virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0
 
-.PHONY: all run dump disasm newdisk clean
+.PHONY: all run dump disasm test newdisk clean
 
 all: $(KERNEL) $(USER_BINS)
 
@@ -133,6 +133,10 @@ disasm:
 	@mkdir -p $(BUILD)
 	python3 tools/mkfs.py --get $(DISK) $(PROG) $(BUILD)/disasm.bin
 	$(OBJDUMP) -D -b binary -m riscv:rv64 --adjust-vma=0x40000000 $(BUILD)/disasm.bin
+
+# The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
+test: $(KERNEL) $(BUILD)/user/hobc
+	python3 tests/run.py $(TESTS)
 
 newdisk: $(USER_BINS)
 	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS)

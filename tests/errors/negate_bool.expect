@@ -1,0 +1,2 @@
+negate_bool.hob:2:14: error: expected an integer, found bool
+[exited with code 1]

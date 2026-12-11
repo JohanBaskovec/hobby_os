@@ -1,0 +1,2 @@
+for_bool.hob:2:17: error: a for loop's variable must have an integer type
+[exited with code 1]

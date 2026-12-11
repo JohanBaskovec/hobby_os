@@ -1,0 +1,2 @@
+const_too_big.hob:1:15: error: this number doesn't fit in u8
+[exited with code 1]

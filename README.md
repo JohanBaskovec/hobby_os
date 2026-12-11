@@ -35,6 +35,9 @@ kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
 wrote).
 
+`make test` runs the Hob compiler's tests in hobby_os: see
+[tests/README.md](tests/README.md).
+
 ## The lessons
 
 Each step has a lesson in `docs/`:

@@ -1,0 +1,2 @@
+pointer_plus_bool.hob:4:11: error: expected an integer, found bool
+[exited with code 1]

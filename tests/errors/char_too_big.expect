@@ -1,0 +1,2 @@
+char_too_big.hob:2:16: error: this number doesn't fit in u8
+[exited with code 1]

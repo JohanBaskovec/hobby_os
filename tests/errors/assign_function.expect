@@ -1,0 +1,2 @@
+assign_function.hob:2:5: error: this is a function: it can't be assigned (a call is f(...);)
+[exited with code 1]

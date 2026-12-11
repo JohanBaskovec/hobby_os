@@ -1,0 +1,2 @@
+result_too_big.hob:2:22: error: this function's results have other types: expected i64, found u8
+[exited with code 1]

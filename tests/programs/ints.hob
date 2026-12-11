@@ -1,0 +1,82 @@
+// Every integer type wraps around, and keeps its own arithmetic.
+small: u8 = 250;
+neg: i16 = -300;
+
+fn sp() { print_char(' '); }
+fn show(x: i64) { print_int(x); sp(); }
+
+fn add_u8(a: u8, b: u8) -> u8 { return a + b; }
+fn div_u8(a: u8, b: u8) -> u8 { return (a + b) / 2; }
+
+fn main() -> i64 {
+    a: u8 = 200;
+    b: u8 = 100;
+    show(add_u8(a, b) as i64);          // 44
+    show(div_u8(a, b) as i64);          // 22
+    c: i8 = 127;
+    c += 1;
+    show(c as i64);                     // -128
+    d: i8 = -128;
+    show((d / -1) as i64);              // -128 (wraps)
+    e: u16 = 65535;
+    e += 1;
+    show(e as i64);                     // 0
+    f: i32 = 0x7fff_ffff;
+    f += 1;
+    show(f as i64);                     // -2147483648
+    g: u32 = 0;
+    g -= 1;
+    show(g as i64);                     // 4294967295
+    h: u64 = 0;
+    h -= 1;
+    show((h / 2) as i64);               // 9223372036854775807 (unsigned /)
+    show((h >> 60) as i64);             // 15 (unsigned >>: zeros in)
+    i: i64 = -1;
+    show(i >> 60);                      // -1 (signed >>: the sign)
+    j: u8 = 0x80;
+    show((j >> 7) as i64);              // 1
+    k: i8 = -128;
+    show((k >> 7) as i64);              // -1
+    // unsigned comparisons
+    m: u64 = 0xffff_ffff_ffff_ffff;
+    if m > 1 { print_char('U'); } else { print_char('S'); }
+    n: i64 = -1;
+    if n > 1 { print_char('U'); } else { print_char('S'); }
+    sp();
+    // as: cut and extend
+    show(300 as u8 as i64);             // 44
+    show((-1 as i8) as u8 as i64);      // 255
+    show((255 as u8) as i8 as i64);     // -1
+    show((-1 as i8) as u64 as i64);     // -1 (extended, then all ones)
+    show((70000 as u16) as i64);        // 4464
+    show(true as i64 + false as i64);   // 1
+    // globals of small types
+    small += 10;
+    show(small as i64);                 // 4
+    neg -= 1;
+    show(neg as i64);                   // -301
+    // constants
+    show(size_of(u8) + size_of(i16) + size_of(u32) + size_of(i64) + size_of(bool) + size_of(*u8)); // 24
+    show(60 * 60 * 24);                 // 86400
+    // unsigned remainder and division, at run time
+    p: u64 = 0xffff_ffff_ffff_fff0;
+    show((p % 10) as i64);              // 18446744073709551600 % 10 = 0
+    q: u32 = 0xffff_fff0;
+    show((q / 16) as i64);              // 268435455
+    // multiplication wraps
+    r: u8 = 16;
+    r *= 17;
+    show(r as i64);                     // 16
+    // ~ and - on small types
+    s: u8 = 0;
+    show((~s) as i64);                  // 255
+    t: u8 = 1;
+    show((-t) as i64);                  // 255
+    // shift by a variable, of another integer type
+    sh: u8 = 3;
+    v: i64 = 1;
+    show(v << sh);                      // 8
+    show(1 << sh);                      // 8
+    print_char('\n');
+    return 0;
+}

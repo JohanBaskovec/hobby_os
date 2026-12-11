@@ -1,0 +1,2 @@
+too_many_targets.hob:3:30: error: this function doesn't give that many results
+[exited with code 1]

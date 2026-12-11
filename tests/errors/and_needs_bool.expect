@@ -1,0 +1,2 @@
+and_needs_bool.hob:2:20: error: expected bool, found a number
+[exited with code 1]

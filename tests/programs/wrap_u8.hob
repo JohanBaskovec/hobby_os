@@ -1,0 +1,9 @@
+fn add_u8(a: u8, b: u8) -> u8 {
+    return a + b;
+}
+
+fn main() -> i64 {
+    x: u8 = 200;
+    print_int(add_u8(x, 100) as i64);    // 44: 300 wraps around
+    return 0;
+}

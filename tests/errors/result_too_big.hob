@@ -1,0 +1,7 @@
+fn main() -> i64 {
+    _: i64, _: i64 = f();
+    return 0;
+}
+fn f() -> (i64, u8) {
+    return 1, 300;
+}

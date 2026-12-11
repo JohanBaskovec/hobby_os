@@ -1,0 +1,2 @@
+assign_const.hob:3:5: error: this is a constant: it can't be changed
+[exited with code 1]

@@ -1,0 +1,2 @@
+mixed_types.hob:4:16: error: mismatched types: u8 and i64
+[exited with code 1]

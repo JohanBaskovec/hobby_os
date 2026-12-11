@@ -1,0 +1,2 @@
+return_in_void.hob:1:17: error: this function returns nothing: expected ; after return
+[exited with code 1]

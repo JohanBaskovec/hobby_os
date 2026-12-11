@@ -1,0 +1,2 @@
+int_as_bool.hob:3:17: error: can't convert i64 to bool
+[exited with code 1]

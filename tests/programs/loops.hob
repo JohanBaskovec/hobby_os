@@ -1,0 +1,41 @@
+fn main() -> i64 {
+    // while, break, continue
+    n: i64 = 0;
+    total: i64 = 0;
+    while true {
+        n += 1;
+        if n > 10 { break; }
+        if n % 2 == 0 { continue; }
+        total += n;          // 1+3+5+7+9 = 25
+    }
+    print_int(total); print_char(' ');
+    // for with continue and break, nested
+    count: i64 = 0;
+    for i: i64 in 0..5 {
+        for j: i64 in 0..5 {
+            if j == i { continue; }
+            if j > 3 { break; }
+            count += 1;
+        }
+    }
+    print_int(count); print_char(' ');   // i=0:3(1,2,3) i=1:3 i=2:3 i=3:3 i=4:4 -> 16
+    // empty range, negative range
+    for k: i64 in 5..2 { print_int(999); }
+    for k: i64 in -3..0 { print_int(k); }
+    print_char(' ');
+    // same name in sibling blocks
+    if true { x: i64 = 1; print_int(x); }
+    if true { x: i64 = 2; print_int(x); }
+    // else if chain
+    for v: i64 in 0..4 {
+        if v == 0 { print_char('a'); }
+        else if v == 1 { print_char('b'); }
+        else if v == 2 { print_char('c'); }
+        else { print_char('d'); }
+    }
+    // the end is computed once
+    e: i64 = 3;
+    for i: i64 in 0..e { e += 1; print_char('.'); }
+    print_char('\n');
+    return 0;
+}

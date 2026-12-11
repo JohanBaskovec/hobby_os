@@ -1,0 +1,2 @@
+main_args.hob:1:24: error: main must be: fn main() -> i64 (arguments come in step 14)
+[exited with code 1]

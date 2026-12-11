@@ -1,0 +1,6 @@
+fn main() -> i64 {
+    x: i64 = 1;
+    p: *i64 = &x;
+    p = p + true;
+    return 0;
+}

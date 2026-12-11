@@ -1,0 +1,4 @@
+fn f() {}
+fn main() -> i64 {
+    return f();
+}

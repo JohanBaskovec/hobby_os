@@ -1,0 +1,2 @@
+same_param.hob:1:14: error: this name is already used (Hob doesn't let a name hide another)
+[exited with code 1]

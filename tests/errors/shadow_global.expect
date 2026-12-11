@@ -1,0 +1,2 @@
+shadow_global.hob:3:5: error: this name is already used (Hob doesn't let a name hide another)
+[exited with code 1]

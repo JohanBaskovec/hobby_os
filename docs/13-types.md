@@ -287,22 +287,42 @@ better fix (in the kernel) is on the list for later.
 
 ## Checking the compiler
 
-- **The expression suite, twice.** Each expression from step 11 (updated
-  for the types: `1 && 0` is now `true && false`) is compiled as written,
-  which the compiler now folds into one constant, and again with every
-  literal passed through a function (`n(17) / n(5)`), which forces the
-  code to compute it at run time. Both must give the expected value, so
-  the folding and the generated code agree: 121 cases.
-- **Every integer type** at its limits: `u8` 200 + 100, `i8` 127 + 1,
-  -128 / -1, `u16` 65535 + 1, `i32` overflow, `u32` 0 - 1, `u64` division,
-  `>>` on signed and unsigned, unsigned comparisons, every kind of `as`,
-  globals of small types, `size_of`, `~` and `-` on a `u8`.
-- **Pointers:** through calls (`inc(&x)`, `swap(&a, &b)`), to globals, to
-  pointers (`**pp = 42`), the bytes of a `u64` through a `*u8` and a
-  `*u16`, pointer to number and back, `null`, the null panic reading and
-  writing.
-- **32 type errors**, each at the right place, and all of step 12's tests
-  again.
+The compiler's tests are now in the repository, in `tests/`, and run with:
+
+```bash
+make test
+```
+
+```
+Running 197 tests...
+197/197 passed
+```
+
+[`tests/run.py`](../tests/run.py) runs on your computer. It puts hobc and
+the tests on a small disk, boots hobby_os in QEMU, types `hobc NAME.hob`
+then `NAME` in the shell for each test, and compares what was printed with
+the test's `.expect` file. Several QEMUs run at once: it takes seconds.
+[`tests/README.md`](../tests/README.md) says how to add a test.
+
+- **The expression suite, twice** ([`tests/exprs.py`](../tests/exprs.py)).
+  Each expression from step 11 (updated for the types: `1 && 0` is now
+  `true && false`) is compiled as written, which the compiler now folds
+  into one constant, and again with every literal passed through a
+  function (`n(17) / n(5)`), which forces the code to compute it at run
+  time. Both must give the expected value, so the folding and the
+  generated code agree: 121 programs.
+- **Every integer type** at its limits
+  ([`ints.hob`](../tests/programs/ints.hob)): `u8` 200 + 100, `i8`
+  127 + 1, -128 / -1, `u16` 65535 + 1, `i32` overflow, `u32` 0 - 1, `u64`
+  division, `>>` on signed and unsigned, unsigned comparisons, every kind
+  of `as`, globals of small types, `size_of`, `~` and `-` on a `u8`.
+- **Pointers** ([`ptrs.hob`](../tests/programs/ptrs.hob)): through calls
+  (`inc(&x)`, `swap(&a, &b)`), to globals, to pointers (`**pp = 42`), the
+  bytes of a `u64` through a `*u8` and a `*u16`, pointer to number and
+  back, `null`, the null panic reading and writing.
+- **63 mistakes** in [`tests/errors`](../tests/errors), 32 of them about
+  types, each reported with the right message at the right place, and
+  step 12's programs again.
 
 ## Try it
 

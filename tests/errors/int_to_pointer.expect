@@ -1,0 +1,2 @@
+int_to_pointer.hob:2:15: error: expected *i64, found a number
+[exited with code 1]

@@ -1,0 +1,60 @@
+// Pointers: &, *, null, arithmetic, pointers to pointers, through calls.
+counter: i64 = 0;
+bytes: u64 = 0x0807_0605_0403_0201;
+
+fn sp() { print_char(' '); }
+fn show(x: i64) { print_int(x); sp(); }
+
+fn inc(p: *i64) { *p += 1; }
+fn swap(a: *i64, b: *i64) {
+    t: i64 = *a;
+    *a = *b;
+    *b = t;
+}
+fn set_through(pp: **i64, v: i64) { **pp = v; }
+fn first_null(p: *u8, q: *u8) -> *u8 {
+    if p == null { return q; }
+    return p;
+}
+
+fn main() -> i64 {
+    x: i64 = 5;
+    p: *i64 = &x;
+    *p = 6;
+    show(x);                            // 6
+    inc(&x); inc(p);
+    show(x);                            // 8
+    y: i64 = 1;
+    swap(&x, &y);
+    show(x); show(y);                   // 1 8
+    inc(&counter); inc(&counter);
+    show(counter);                      // 2
+    pp: **i64 = &p;
+    set_through(pp, 42);
+    show(x);                            // 42
+    // bytes of a u64, through a *u8
+    b: *u8 = &bytes as *u8;
+    show(*b as i64);                    // 1
+    show(*(b + 3) as i64);              // 4
+    *(b + 7) = 0xff;
+    show((bytes >> 56) as i64);         // 255
+    w: *u16 = &bytes as *u16;
+    show(*(w + 1) as i64);              // 0x0403 = 1027
+    // a pointer as a number, and back
+    addr: u64 = p as u64;
+    q: *i64 = addr as *i64;
+    show(*q);                           // 42
+    // null
+    n: *u8 = null;
+    if n == null { print_char('N'); }
+    if p != null { print_char('P'); }
+    sp();
+    show(*first_null(null, b) as i64);  // 1
+    // pointer difference via numbers
+    show(((p + 3) as i64) - (p as i64)); // 24
+    show((((b + 3) - 1) as i64) - (b as i64)); // 2
+    print_char('\n');
+    // finally: a null pointer read panics
+    *n = 1;
+    return 0;
+}

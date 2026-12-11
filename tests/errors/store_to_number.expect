@@ -1,0 +1,2 @@
+store_to_number.hob:2:5: error: * needs a pointer, found a number
+[exited with code 1]

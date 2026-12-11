@@ -1,0 +1,54 @@
+g1: i64 = -5;
+g2: i64;
+flag: bool = true;
+const C: i64 = 'A';
+
+fn divmod(a: i64, b: i64) -> (i64, i64) {
+    return a / b, a % b;
+}
+fn eight(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> (i64, i64, i64, i64, i64, i64, i64, i64) {
+    return h, g, f, e, d, c, b, a;
+}
+fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+    return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f + 1000000 * g + 10000000 * h;
+}
+fn nothing() {
+    g2 = 77;
+}
+fn early(x: i64) {
+    if x > 0 { return; }
+    g2 = -1;
+}
+fn main() -> i64 {
+    q: i64, r: i64 = divmod(17, 5);
+    print_int(q); print_char(','); print_int(r); print_char(' ');
+    _: i64, rem: i64 = divmod(-9, 4);
+    print_int(rem); print_char(' ');           // -1
+    g1, g2 = divmod(100, 7);
+    print_int(g1); print_char(','); print_int(g2); print_char(' ');   // 14,2
+    q, _ = divmod(1000, 3);
+    print_int(q); print_char(' ');             // 333
+    a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64 = eight(1, 2, 3, 4, 5, 6, 7, 8);
+    print_int(sum8(a, b, c, d, e, f, g, h)); print_char(' ');  // 87654321
+    nothing();
+    print_int(g2); print_char(' ');            // 77
+    early(1); print_int(g2); early(0); print_int(g2); print_char(' ');  // 77-1
+    if flag { print_char(C as u8); }
+    flag = !flag;
+    if flag { print_char('X'); } else { print_char('Y'); }
+    print_char(' ');
+    x: i64 = 100;
+    x += 5; x -= 3; x *= 2; x /= 4; x %= 13;   // 102*2=204/4=51%13=12
+    print_int(x); print_char(' ');
+    y: i64 = 6;
+    y &= 3; y |= 8; y ^= 1; y <<= 4; y >>= 1;  // 6&3=2|8=10^1=11<<4=176>>1=88
+    print_int(y); print_char(' ');
+    z: i64;
+    print_int(z); print_char(' ');
+    _ = divmod(1, 1);
+    _ = sum8(1, 1, 1, 1, 1, 1, 1, 1);
+    w: bool = 3 < 4 && g1 == 14;
+    if w { print_char('T'); }
+    print_char('\n');
+    return g1 + g2;
+}

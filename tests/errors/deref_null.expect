@@ -1,0 +1,2 @@
+deref_null.hob:2:14: error: * needs a pointer, found null
+[exited with code 1]

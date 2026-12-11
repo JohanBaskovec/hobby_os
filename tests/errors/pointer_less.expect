@@ -1,0 +1,2 @@
+pointer_less.hob:4:10: error: this comparison doesn't work on *i64
+[exited with code 1]

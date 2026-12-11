@@ -1,0 +1,2 @@
+bool_to_i64.hob:2:14: error: expected i64, found bool
+[exited with code 1]

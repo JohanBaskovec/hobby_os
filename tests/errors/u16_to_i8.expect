@@ -1,0 +1,2 @@
+u16_to_i8.hob:3:13: error: expected i8, found u16
+[exited with code 1]

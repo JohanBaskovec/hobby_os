@@ -1,0 +1,2 @@
+missing_brace.hob:4:1: error: the file ends inside a function: a } is missing
+[exited with code 1]

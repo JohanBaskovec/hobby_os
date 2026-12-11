@@ -1,0 +1,7 @@
+fn main() -> i64 {
+    q: i64, r: u8 = d();
+    return 0;
+}
+fn d() -> (i64, i64) {
+    return 1, 2;
+}

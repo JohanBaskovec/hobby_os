@@ -1,0 +1,2 @@
+op_assign_too_big.hob:3:7: error: this number doesn't fit in u8
+[exited with code 1]

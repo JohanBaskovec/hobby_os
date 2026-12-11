@@ -1,0 +1,6 @@
+fn main() -> i64 {
+    x: u8 = 1;
+    y: u8 = x << 2 + x;
+    z: u32 = x;
+    return 0;
+}

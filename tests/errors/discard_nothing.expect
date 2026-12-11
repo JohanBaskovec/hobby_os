@@ -1,0 +1,2 @@
+discard_nothing.hob:3:9: error: this function returns nothing: just call it, without _ =
+[exited with code 1]

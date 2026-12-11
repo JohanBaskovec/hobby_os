@@ -1,0 +1,2 @@
+address_of_number.hob:2:15: error: & needs a variable's name
+[exited with code 1]

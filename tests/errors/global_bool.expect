@@ -1,0 +1,2 @@
+global_bool.hob:1:11: error: expected bool, found a number
+[exited with code 1]

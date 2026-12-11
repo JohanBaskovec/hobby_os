@@ -1,0 +1,2 @@
+result_types.hob:2:21: error: this function's results have other types: expected u8, found i64
+[exited with code 1]
