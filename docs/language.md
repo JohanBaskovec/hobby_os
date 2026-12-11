@@ -1,11 +1,11 @@
-# Our own language: design (draft)
+# Hob: the design of our language (draft)
 
-hobby_os will get its own programming language: based on C, small and close
-to the machine like C, but with the mistakes C is famous for fixed. Its
-compiler will run inside hobby_os, and will one day compile itself.
+hobby_os will get its own programming language, **Hob**: based on C, small
+and close to the machine like C, but with the mistakes C is famous for fixed.
+Its compiler will run inside hobby_os, and will one day compile itself.
 
-The language doesn't have a name yet. This document says "the language"
-until we pick one; the name also gives the source files their extension.
+The name comes from hobby_os, and a hob is the top of a stove: home cooking.
+Hob source files end in `.hob`.
 
 ## The constraint that shapes everything
 
@@ -32,7 +32,7 @@ compiles a whole program at once: the program and the files it imports.
 import "std";
 
 fn main(args: []u8) -> i64 {
-    print("Hello from my own language!\n");
+    print("Hello from Hob!\n");
     return 0;
 }
 ```
@@ -230,6 +230,19 @@ integers (`p as u64`), conversion between pointer types (`p as *u8`). Slices
 are the safe tool, and the one to use for buffers. The kernel's code needs
 pointers (device registers are at fixed addresses); most programs shouldn't.
 
+**There's no `void *`.** In C, a `void *` turns into any other pointer type
+without a word, so a mistake compiles silently. Hob uses `*u8`, "a pointer to
+raw bytes", for memory whose type isn't known yet (what `alloc` returns, what
+a copy function takes), and turning it into another pointer type always takes
+an `as` that you can see:
+
+```
+var p = alloc(size_of(Point)) as *Point;
+```
+
+There's no `void` return type either: a function without `->` returns
+nothing.
+
 A pointer to a structure reaches its fields directly: `p.x`, no `->` (the
 compiler knows `p` is a pointer).
 
@@ -254,10 +267,27 @@ fn main(args: []u8) -> i64 {
 }
 ```
 
-Fields are laid out in order, each aligned to its size, as in C. That's
-predictable, which the kernel needs (the trap frame, the disk's request
-header). In the core, structures are passed around by pointer; copying a
-whole structure with `=` comes later.
+Fields are laid out in order, each aligned to its size, as in C. The size
+of the structure is rounded up to its largest field's alignment, so that in
+an array, every element's fields stay aligned too. That's predictable, which
+the kernel needs (the trap frame, the disk's request header). In the core,
+structures are passed around by pointer; copying a whole structure with `=`
+comes later.
+
+Arrays and slices of structures work like any others:
+
+```
+var points: [10]Point;          // 10 × 16 bytes, all zeros
+var some = points[2..5];        // a []Point of 3 elements
+some[0].x = 7;                  // checked index, then the field
+var p = &some[1];               // a *Point to one element
+var many = (alloc(100 * size_of(Point)) as *Point)[0..100];
+```
+
+`some[i]` is at `some.ptr + i * size_of(Point)`: the compiler multiplies the
+index by the element's size (a shift when the size is a power of two).
+Because copying a structure comes later, the core doesn't allow
+`var q = some[0];`: use `&some[0]` or the fields.
 
 ### Functions
 
@@ -385,7 +415,6 @@ Once the compiler compiles itself, in roughly this order:
 
 ## Open questions
 
-- **The name**, and the file extension that goes with it.
 - **File names and the kernel.** The kernel's `read_file` and `write_file`
   take zero-terminated names, like C. The library can copy a `[]u8` name into
   a buffer and add the zero. Or we change the kernel to take a pointer and a

@@ -114,13 +114,13 @@ until 2003; it's simple and plenty fast with one core.
 - [x] 7. User mode, programs and system calls
 - [x] 8. Multitasking: running several programs at once
 - [x] 9. A text editor inside the OS
-- [ ] 10-13. A compiler for **our own language**, written in assembly and
-  running inside the OS. The language is based on C, with its best-known
+- [ ] 10-13. A compiler for **Hob, our own language**, written in assembly
+  and running inside the OS. Hob is based on C, with its best-known
   mistakes fixed: slices that know their length, readable declarations,
   no undefined behavior... (design: [docs/language.md](docs/language.md)).
   Built in stages: tokens, expressions, statements and functions, types
-- [ ] 14. Rewrite parts of the OS in the language, compiled inside the OS
-- [ ] 15. Rewrite the compiler in the language: the compiler compiles itself,
+- [ ] 14. Rewrite parts of the OS in Hob, compiled inside the OS
+- [ ] 15. Rewrite the compiler in Hob: the compiler compiles itself,
   and the language can grow, in itself
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
