@@ -31,8 +31,8 @@
 .equ MAX_GLOBALS,   1024
 .equ MAX_LOCALS,    128
 .equ MAX_FIELDS,    1024        # the fields of every structure, together
-.equ MAX_FRAME,     12288       # A program's stack is 16 KiB: a function's
-                                # variables can take 12 KiB of it, at most.
+.equ MAX_FRAME,     12288       # A function's variables can take 12 KiB,
+                                # at most (bigger: a global, or alloc).
 
 .section .text
 .global sym_init, sym_add_global, find_global, find_name, same_name
@@ -495,7 +495,7 @@ err_globals_full:   .asciz "too many functions, constants and globals (1024 at m
 err_shadow:         .asciz "this name is already used (Hob doesn't let a name hide another)"
 err_too_many_fields: .asciz "too many fields in this program's structures (1024 at most)"
 err_too_many_locals: .asciz "too many variables in this function (128 at most)"
-err_frame_full:     .asciz "this function's variables take more than 12 KiB (the stack has 16): use a global, or alloc"
+err_frame_full:     .asciz "this function's variables take more than 12 KiB: use a global, or alloc"
 
 .section .bss
 .balign 8

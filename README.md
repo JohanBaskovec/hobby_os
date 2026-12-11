@@ -67,6 +67,7 @@ Each step has a lesson in `docs/`:
 | 15 | Structures: fields, layout and alignment, a linked list | [docs/15-structs.md](docs/15-structs.md) |
 | 16 | The OS's programs in Hob (the editor too), compiled inside hobby_os | [docs/16-programs-in-hob.md](docs/16-programs-in-hob.md) |
 | 17 | The compiler in Hob, part 1: the lexer, and `tokens` | [docs/17-lexer-in-hob.md](docs/17-lexer-in-hob.md) |
+| 18 | The compiler in Hob, part 2: all of it, writing the same bytes (`hobc1`) | [docs/18-compiler-in-hob.md](docs/18-compiler-in-hob.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -161,7 +162,7 @@ until 2003; it's simple and plenty fast with one core.
   and the language can grow, in itself. In stages, each one checked
   against the assembly compiler:
   - [x] 17. The lexer in Hob, and `tokens` with it
-  - [ ] 18. The whole compiler in Hob, writing the same bytes as the
+  - [x] 18. The whole compiler in Hob, writing the same bytes as the
     assembly one
   - [ ] 19. The compiler compiles itself
 

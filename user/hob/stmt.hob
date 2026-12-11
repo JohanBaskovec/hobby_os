@@ -1,0 +1,854 @@
+// stmt.hob - the second pass: compiling functions and statements.
+//
+// The first pass (decl.hob) has recorded every declaration. This pass reads
+// the files again from the start, and compiles each function's body:
+//
+//   compile_program     every fn; constants and globals are skipped (done)
+//   compile_function    one function: its frame, its parameters, its body
+//   compile_block       { statements }: a scope for variables
+//   compile_statement   one statement:
+//
+//     { ... }                       a block
+//     if c { } else if c { } else { }
+//     while c { }
+//     for i: i64 in a..b { }
+//     break;  continue;  return;  return x;  return x, y;
+//     x: i64 = 5;    x: i64;        a declaration (no value: 0)
+//     q: i64, r: i64 = f();         several, from a function's results
+//     x = e;  x += e;  ...          an assignment
+//     q, r = f();                   several
+//     _ = f();                      a call whose results are dropped
+//     f(x);                         a call to a function that returns nothing
+//     a[i] = e;  *p = e;  *p += e;  assigning a place in memory
+//     (*p)[i] = e;
+//
+// Conditions jump over code when they're false. A branch (beq/bne) only
+// reaches 4 KiB away, and a function's body can be longer than that, so the
+// compiler always uses a branch over a jal, which reaches 1 MiB:
+//
+//   <condition>              a0 = 0 or 1
+//   bne  a0, zero, +8        true: go on, skipping the jump
+//   jal  zero, <after>       false: jump over the code (patched later)
+//   <the code>
+// after:
+//
+// (user/hob/stmt.s, translated to Hob in step 18.)
+
+import "std";
+import "lexer";
+import "emit";
+import "runtime";
+import "symbols";
+import "types";
+import "decl";
+import "expr";
+
+const MAX_JUMPS: i64 = 256;         // pending break/continue jumps
+const JUMP_BREAK: i64 = 0;
+const JUMP_CONTINUE: i64 = 1;
+const MAX_NAMES: i64 = 8;           // in one declaration: q: i64, r: i64 = f();
+
+struct Jump {
+    at: i64,                        // the jal's position
+    kind: i64,                      // JUMP_BREAK or JUMP_CONTINUE
+}
+
+cur_func: *Global;                  // the function being compiled
+loop_depth: i64;
+jumps: [MAX_JUMPS]Jump;
+jumps_count: i64;
+decl_names: [MAX_NAMES][]const u8;  // the names of one declaration ("" for _)
+decl_types: [MAX_NAMES]i64;         // and their types
+decl_count: i64;
+param_entries: [MAX_NAMES]*Local;   // the function's parameters
+tmp_local: Local;                   // a slot with no name (frame_access)
+cur_results: *Global;               // the function of compile_results_call
+
+err_rbrace: []const u8 = "expected } (or the file ends inside a block)";
+err_multi_value: []const u8 = "several variables get their values from a call: a, b = f(...);";
+err_too_many_names: []const u8 = "8 names at most (a function gives 8 results at most)";
+err_underscore: []const u8 = "_ can't be a parameter's or a loop's name";
+err_used: []const u8 = "this name is already used (Hob doesn't let a name hide another)";
+err_too_many_values: []const u8 = "too many values for this function's results";
+err_not_function: []const u8 = "expected a function's name";
+
+// compile_program: compile every function of every file (the main file and
+// the ones it imports).
+fn compile_program() {
+    for file: i64 in 0..files_count {
+        lex_select(file);
+        lex_next();
+        while tok.kind != T_EOF {
+            if tok.kind == T_FN {
+                compile_function();
+            } else if tok.kind == T_STRUCT {
+                skip_struct();              // A structure: the first pass did it.
+            } else {
+                // An import, a constant or a global: the first pass did it
+                // all. Skip to after its ;.
+                lex_next();
+                while tok.kind != T_SEMICOLON {
+                    lex_next();
+                }
+                lex_next();
+            }
+        }
+    }
+}
+
+// compile_function: fn name(a: i64, b: i64) -> i64 { ... }
+//
+// Every function starts with the PROLOGUE, which builds its stack frame:
+//
+//   addi sp, sp, -16
+//   sd   ra, 8(sp)            save the return address (calls overwrite ra)
+//   sd   s0, 0(sp)            save the caller's frame pointer
+//   addi s0, sp, 0            s0 = this frame
+//   addi sp, sp, -SIZE        room for the locals (SIZE: patched at the end,
+//   addi zero, zero, 0        once every local is known)
+//   sd   a0, -8(s0)           the parameters, stored as the first locals
+//   sd   a1, -16(s0)
+//
+// The frame gets two instructions: an addi reaches 2 KiB at most. A bigger
+// frame (a local array of 1000 i64s...) needs
+//
+//   lui  t0, SIZE >> 12       t0 = SIZE (a multiple of 4096)
+//   sub  sp, sp, t0
+//
+// and a small one leaves the second as a "nop", an instruction that does
+// nothing: addi zero, zero, 0 (writing to zero changes nothing).
+//
+// Each return runs the EPILOGUE, which undoes it:
+//
+//   addi sp, s0, 0            drop the locals (and anything pushed)
+//   ld   ra, 8(sp)
+//   ld   s0, 0(sp)            the caller's frame pointer, back
+//   addi sp, sp, 16
+//   jalr zero, 0(ra)          return
+fn compile_function() {
+    lex_next();                             // (fn)
+    g: *Global = find_global(tok.text);     // Its entry, from the first pass.
+    g.value = code_pos;                     // The function starts here.
+    cur_func = g;
+    lex_next();                             // (name)
+    lex_next();                             // (()
+    locals_reset();
+    count: i64 = 0;                         // The parameters become the first
+    while tok.kind != T_RPAREN {            // locals.
+        param_entries[count] = declare_param();     // (name: type)
+        count += 1;
+        if tok.kind == T_COMMA {
+            lex_next();
+        }
+    }
+    lex_next();                             // ())
+    _ = skip_results(g.rtypes[..]);         // (The first pass has read them.)
+
+    emit_i(ADDI, SP, SP, -16);              // The prologue.
+    emit_s(SD, RA, SP, 8);
+    emit_s(SD, S0, SP, 0);
+    emit_i(ADDI, S0, SP, 0);
+    frame_at: i64 = code_pos;               // the frame's two instructions
+    emit_nop();
+    emit_nop();
+    reg: i64 = 0;                           // Store each parameter: its
+    for i: i64 in 0..g.params {             // registers, in order (a slice
+        type: i64 = emit_store_var(param_entries[i], null, A0 + reg);   // takes
+        reg += type_words(type);                                        // 2).
+    }
+
+    expect(T_LBRACE, "expected {");         // The body.
+    compile_statements();
+    line: i64 = tok.line;                   // (The line of the closing }.)
+    expect(T_RBRACE, err_rbrace);
+
+    if g.results != 0 {                     // The end of the body. A function
+        emit_li(A0, line);                  // that returns values mustn't get
+        emit_j(JAL, RA, rt_no_return_offset - code_pos);    // here: it's a
+    } else {                                // panic, "the function ended
+        emit_epilogue();                    // without a return". One that
+    }                                       // returns nothing just returns.
+
+    end: i64 = code_pos;                    // Now the frame's size is known:
+    code_pos = frame_at;                    // write its instructions, going
+    if frame_max < 2048 - 15 {              // back to their place for a moment.
+        emit_i(ADDI, SP, SP, -((frame_max + 15) & -16));    // Small: rounded
+    } else {                                // up to 16 (sp must stay a
+        emit_u(LUI, T0, (frame_max + 4095) >> 12);  // multiple of 16). Big:
+        emit_r(SUB, SP, SP, T0);            // rounded up to 4096.
+    }
+    code_pos = end;
+}
+
+// emit_nop: addi zero, zero, 0
+fn emit_nop() {
+    emit_i(ADDI, ZERO, ZERO, 0);
+}
+
+// emit_epilogue: the code of a return (see compile_function)
+fn emit_epilogue() {
+    emit_i(ADDI, SP, S0, 0);
+    emit_i(LD, RA, SP, 8);
+    emit_i(LD, S0, SP, 0);
+    emit_i(ADDI, SP, SP, 16);
+    emit_i(JALR, ZERO, RA, 0);
+}
+
+// compile_block: { statements }
+//
+// Its variables exist only inside it: at the }, scope_leave forgets them.
+fn compile_block() {
+    expect(T_LBRACE, "expected {");
+    count: i64 = 0;
+    used: i64 = 0;
+    count, used = scope_enter();
+    compile_statements();
+    expect(T_RBRACE, err_rbrace);
+    scope_leave(count, used);
+}
+
+// compile_statements: statements until a } (not skipped)
+fn compile_statements() {
+    while tok.kind != T_RBRACE {
+        if tok.kind == T_EOF {
+            tok_error(err_rbrace);
+        }
+        compile_statement();
+    }
+}
+
+// compile_statement: one statement (see the list at the top)
+fn compile_statement() {
+    check_stack();                          // (Blocks in blocks in blocks...)
+    kind: i64 = tok.kind;
+    if kind == T_NAME {
+        compile_name_statement();
+    } else if kind == T_IF {
+        compile_if();
+    } else if kind == T_WHILE {
+        compile_while();
+    } else if kind == T_FOR {
+        compile_for();
+    } else if kind == T_RETURN {
+        compile_return();
+    } else if kind == T_BREAK {
+        compile_break(JUMP_BREAK);
+    } else if kind == T_CONTINUE {
+        compile_break(JUMP_CONTINUE);
+    } else if kind == T_LBRACE {
+        compile_block();
+    } else if kind == T_STAR || kind == T_LPAREN {  // *p = e;  (...)[i] = e;
+        compile_assign();
+    } else {
+        tok_error("expected a statement");
+    }
+}
+
+// compile_if: if c { ... } else if c { ... } else { ... }
+//
+//   <c>
+//   bne a0, zero, +8; jal zero, else    (emit_jump_if_false)
+//   <the first block>
+//   jal zero, end                       (only if there's an else)
+// else:
+//   <the else part: a block, or another if>
+// end:
+fn compile_if() {
+    lex_next();                             // (if)
+    compile_expr_to(TY_BOOL);               // The condition: a bool.
+    to_else: i64 = emit_jump_if_false();
+    compile_block();
+    if tok.kind != T_ELSE {
+        patch_to_here(to_else);             // No else: false jumps to here.
+        return;
+    }
+    to_end: i64 = emit_jump();              // The end of the first block
+    patch_to_here(to_else);                 // jumps over the else part.
+    lex_next();                             // (else)
+    if tok.kind == T_IF {
+        compile_if();                       // else if: an if inside the else.
+    } else {
+        compile_block();
+    }
+    patch_to_here(to_end);
+}
+
+// compile_while: while c { ... }
+//
+// start:
+//   <c>
+//   bne a0, zero, +8; jal zero, end
+//   <the block>                 continue: jal zero, start
+//   jal zero, start             break:    jal zero, end
+// end:
+fn compile_while() {
+    lex_next();                             // (while)
+    start: i64 = code_pos;
+    compile_expr_to(TY_BOOL);
+    exit: i64 = emit_jump_if_false();
+    saved: i64 = loop_enter();
+    compile_block();
+    patch_j(emit_jump(), start);            // Back to the start.
+    patch_to_here(exit);
+    loop_leave(saved, start, code_pos);     // continue: to the start; break:
+}                                           // to here
+
+// compile_for: for i: i64 in a..b { ... }
+//
+// i is a new variable, and the end b gets a hidden one, so it's computed
+// only once:
+//
+//   <a>; sd a0, i
+//   <b>; sd a0, end
+// top:
+//   ld a0, end; mv t0, a0; ld a0, i
+//   slt a0, a0, t0                  i < end ?
+//   bne a0, zero, +8; jal zero, exit
+//   <the block>                     continue: jal zero, next
+// next:
+//   ld a0, i; addi a0, a0, 1; sd a0, i
+//   jal zero, top                   break: jal zero, exit
+// exit:
+fn compile_for() {
+    lex_next();                             // (for)
+    count: i64 = 0;                         // i and the end exist only in the
+    used: i64 = 0;                          // loop.
+    count, used = scope_enter();
+    decl_count = 0;                         // i: a new name...
+    if check_new_name() {
+        tok_error(err_underscore);
+    }
+    name: []const u8 = tok.text;
+    lex_next();
+    expect(T_COLON, "expected: for i: i64 in a..b { ... }");
+    type: i64 = parse_type();               // ...of an integer type...
+    if !is_int(type) {
+        tok_error("a for loop's variable must have an integer type");
+    }
+    expect(T_IN, "expected: for i: i64 in a..b { ... }");
+    compile_expr_to(type);                  // a
+    i: *Local = local_add(name, type);      // ...that exists after a.
+    _ = emit_store_var(i, null, A0);
+    expect(T_DOTDOT, "expected .. : for i: i64 in a..b { ... }");
+    compile_expr_to(type);                  // b
+    end: i64 = slot_alloc(8);               // The hidden end variable.
+    frame_access(end, type, MODE_STORE, A0);
+
+    top: i64 = code_pos;                    // top:
+    frame_access(end, type, MODE_LOAD, 0);  // (end in t0)
+    emit_i(ADDI, T0, A0, 0);
+    _ = emit_load_var(i, null);
+    if is_signed(type) {                    // (slt, or sltu for an unsigned
+        emit_r(SLT, A0, A0, T0);            // type)
+    } else {
+        emit_r(SLTU, A0, A0, T0);
+    }
+    exit: i64 = emit_jump_if_false();
+    saved: i64 = loop_enter();
+    compile_block();
+
+    next: i64 = code_pos;                   // next: i += 1
+    _ = emit_load_var(i, null);
+    emit_i(ADDI, A0, A0, 1);
+    _ = emit_store_var(i, null, A0);
+    patch_j(emit_jump(), top);              // Back to the top.
+    patch_to_here(exit);
+    loop_leave(saved, next, code_pos);      // continue: to next; break: here
+    scope_leave(count, used);
+}
+
+// --- break and continue ------------------------------------------------------
+//
+// When the compiler meets a break, the loop's end isn't known yet: the jal is
+// written with offset 0, and remembered in a list of pending jumps. When the
+// loop ends, loop_leave patches the loop's jumps: breaks to the end,
+// continues to where the next turn starts.
+//
+// Loops inside loops: each loop only patches the jumps added since it
+// started (loop_enter remembers where that was). An inner loop's jumps are
+// patched before the outer loop's end.
+
+// compile_break: kind = JUMP_BREAK or JUMP_CONTINUE
+fn compile_break(kind: i64) {
+    if loop_depth == 0 {
+        tok_error("break and continue only work inside a loop");
+    }
+    if jumps_count >= MAX_JUMPS {
+        tok_error("too many break and continue in this loop");
+    }
+    j: *Jump = &jumps[jumps_count];
+    jumps_count += 1;
+    j.at = code_pos;
+    j.kind = kind;
+    _ = emit_jump();
+    lex_next();                             // (break)
+    expect(T_SEMICOLON, "expected ;");
+}
+
+// loop_enter: -> what loop_leave needs (the pending jumps so far)
+fn loop_enter() -> i64 {
+    loop_depth += 1;
+    return jumps_count;
+}
+
+// loop_leave: what loop_enter returned, where continue goes, where break
+// goes
+fn loop_leave(saved: i64, to_continue: i64, to_break: i64) {
+    loop_depth -= 1;
+    for i: i64 in saved..jumps_count {
+        if jumps[i].kind == JUMP_BREAK {
+            patch_j(jumps[i].at, to_break);
+        } else {
+            patch_j(jumps[i].at, to_continue);
+        }
+    }
+    jumps_count = saved;                    // Done: forget them.
+}
+
+// compile_return: return;  return x;  return x, y;
+//
+// One value goes in a0 (a slice: a0 and a1). Several are pushed one by one,
+// then loaded into a0, a1... (like a call's arguments). Then the epilogue.
+fn compile_return() {
+    lex_next();                             // (return)
+    n: i64 = cur_func.results;              // how many values it must give
+    count: i64 = 0;
+    words: i64 = 0;                         // the registers they take
+    if n != 0 {
+        while true {
+            type: i64 = cur_func.rtypes[count];     // Each of its results'
+            compile_expr_to(type);                  // type.
+            count += 1;
+            if n == 1 {                     // Just one: it's in a0 (and a1).
+                break;
+            }
+            emit_push_value(type);
+            words += type_words(type);
+            if tok.kind != T_COMMA {
+                if count != n {
+                    tok_error("not enough values for this function's results");
+                }
+                for i: i64 in 0..words {    // ld a<i>, (words-1-i)*8(sp)
+                    emit_i(LD, A0 + i, SP, (words - 1 - i) * 8);
+                }
+                break;
+            }
+            if count >= n {
+                tok_error(err_too_many_values);
+            }
+            lex_next();
+        }
+    }
+    if tok.kind != T_SEMICOLON {            // A ; now. (The epilogue sets sp
+        if n == 0 {                         // back from s0: nothing to pop.)
+            tok_error("this function returns nothing: expected ; after return");
+        }
+        if tok.kind == T_COMMA {
+            tok_error(err_too_many_values);
+        }
+        tok_error("expected ;");
+    }
+    lex_next();
+    emit_epilogue();
+}
+
+// compile_name_statement: a statement starting with a name. The token after
+// it says which kind (lex_peek looks at it without moving):
+//
+//   x: ...      a declaration
+//   x, ...      several assignments from a call: q, r = f();
+//   x(...       a call
+//   x = ...     an assignment, or x += ... and the others
+fn compile_name_statement() {
+    next: i64 = lex_peek();
+    if next == T_COLON {
+        compile_declaration();
+    } else if next == T_COMMA {
+        compile_multi_assign();
+    } else if next == T_LPAREN {
+        compile_call_statement();
+    } else {
+        compile_assign();
+    }
+}
+
+// compile_declaration:
+//   x: i64 = e;          a new variable, with a value
+//   x: i64;              with 0 (a slice: empty; an array, a structure: zeros)
+//   q: i64, r: i64 = f();    several, from a function's results
+//   _: i64, r: i64 = f();    _ throws a value away
+//
+// The variable exists only after its declaration: in  x: i64 = x + 1;  the x
+// on the right is an error, not a read of something undefined.
+fn compile_declaration() {
+    count: i64 = 0;                         // how many names
+    while true {
+        if count >= MAX_NAMES {
+            tok_error(err_too_many_names);
+        }
+        decl_count = count;                 // (The names before this one.)
+        if check_new_name() {               // Remember it ("" for _).
+            decl_names[count] = "";
+        } else {
+            decl_names[count] = tok.text;
+        }
+        count += 1;
+        lex_next();                         // (name)
+        expect(T_COLON, "expected : and a type after the name");
+        decl_types[count - 1] = parse_type();
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+        if tok.kind != T_NAME {
+            tok_error("expected a name");
+        }
+    }
+
+    values: i64 = count;
+    if count == 1 {                         // One variable.
+        type: i64 = decl_types[0];
+        if is_aggregate(type) {             // x: [N]T;  p: Point;  zeroed.
+            if tok.kind == T_ASSIGN {       // No = here.
+                tok_error("an array or a structure starts with zeros: set its elements or fields one by one");
+            }
+            if decl_names[0].len != 0 {
+                emit_zero_local(local_add(decl_names[0], type));
+            }
+            expect(T_SEMICOLON, "expected ;");
+            return;
+        }
+        if tok.kind == T_ASSIGN {           // = e, or nothing.
+            lex_next();
+            compile_expr_to(type);          // (Of the variable's type.)
+        } else {
+            emit_li(A0, 0);                 // No value: 0...
+            if is_slice(type) {             // ...and for a slice, a length
+                emit_li(A1, 0);             // of 0 too.
+            }
+        }
+    } else {                                // Several: = f(...), giving that
+        expect(T_ASSIGN, err_multi_value);  // many.
+        compile_results_call(count, decl_types[..]);
+    }
+
+    reg: i64 = 0;                           // Now the variables exist: store
+    for i: i64 in 0..values {               // a0, a1... in them (a slice
+        if decl_names[i].len != 0 {         // takes two). (_: nothing to
+            l: *Local = local_add(decl_names[i], decl_types[i]);    // store.)
+            _ = emit_store_var(l, null, A0 + reg);
+        }
+        reg += type_words(decl_types[i]);
+    }
+    expect(T_SEMICOLON, "expected ;");
+}
+
+// emit_zero_local: emit the code that fills a local with zeros (an array, a
+// structure):
+//
+//   addi a0, s0, offset             its address
+//   sd zero, 0(a0); sd zero, 8(a0)...      64 bytes at most: one by one
+//
+// or, bigger, a loop:
+//
+//   li t1, size / 8
+// loop:
+//   sd zero, 0(a0)
+//   addi a0, a0, 8
+//   addi t1, t1, -1
+//   bne t1, zero, loop
+fn emit_zero_local(l: *Local) {
+    size: i64 = (type_size(l.type) + 7) & -8;   // (its slot)
+    _ = var_access(l, null, MODE_ADDRESS, 0);   // a0 = its address
+    if size <= 64 {                         // Small: one sd per 8 bytes.
+        offset: i64 = 0;
+        while offset < size {
+            emit_s(SD, ZERO, A0, offset);
+            offset += 8;
+        }
+        return;
+    }
+    emit_li(T1, size >> 3);                 // Big: a loop.
+    start: i64 = code_pos;
+    emit_s(SD, ZERO, A0, 0);
+    emit_i(ADDI, A0, A0, 8);
+    emit_i(ADDI, T1, T1, -1);
+    emit_b(BNE, T1, ZERO, start - code_pos);
+}
+
+// frame_access: like var_access, for a slot of the frame that has no name
+// (the end of a for loop).
+fn frame_access(offset: i64, type: i64, mode: i64, reg: i64) {
+    tmp_local.offset = offset;
+    tmp_local.type = type;
+    _ = var_access(&tmp_local, null, mode, reg);
+}
+
+// check_new_name: the current token must be a name that isn't used yet (nor
+// earlier in the same declaration). -> true if it's _
+fn check_new_name() -> bool {
+    if tok.kind != T_NAME {
+        tok_error("expected a name");
+    }
+    if is_underscore() {
+        return true;
+    }
+    if name_taken(tok.text) {
+        tok_error(err_used);
+    }
+    for i: i64 in 0..decl_count {           // Nor one of the same
+        if equal(decl_names[i], tok.text) { // declaration's earlier names.
+            tok_error(err_used);
+        }
+    }
+    return false;
+}
+
+// is_underscore: is the current token the name _?
+fn is_underscore() -> bool {
+    return equal(tok.text, "_");
+}
+
+// declare_param: a parameter, name: type. The name must be new; it becomes
+// a local. -> its entry
+fn declare_param() -> *Local {
+    decl_count = 0;                         // (No other names to compare with.)
+    if check_new_name() {
+        tok_error(err_underscore);
+    }
+    name: []const u8 = tok.text;
+    lex_next();                             // (name)
+    lex_next();                             // (:)  (the first pass checked it)
+    return local_add(name, parse_type());
+}
+
+// compile_results_call: the current token must be the name of a function
+// giving exactly n results, of these types (0 for "any"): f(...). The code
+// leaves them in a0, a1...
+fn compile_results_call(n: i64, types: []i64) {
+    g: *Global = find_function();
+    cur_results = g;
+    if g.results != n {
+        tok_error("this function doesn't give that many results");
+    }
+    for i: i64 in 0..n {                    // Each result's type, as expected?
+        if types[i] != 0 && types[i] != g.rtypes[i] {
+            type_error("this function's results have other types: expected ", types[i],
+                ", found ", g.rtypes[i], tok.line, tok.col);
+        }
+    }
+    lex_next();                             // (name)
+    _ = compile_call(g);
+}
+
+// find_function: the current token must be a function's name -> its entry
+fn find_function() -> *Global {
+    if tok.kind != T_NAME {
+        tok_error(err_not_function);
+    }
+    kind: i64 = SYM_NONE;
+    l: *Local = null;
+    g: *Global = null;
+    kind, l, g = find_name(tok.text);
+    if kind != SYM_FUNC && kind != SYM_BUILTIN {
+        tok_error(err_not_function);
+    }
+    return g;
+}
+
+// compile_call_statement: f(x);  - f must return nothing. Dropping results
+// must be said: _ = f(x);
+fn compile_call_statement() {
+    g: *Global = find_function();
+    if g.results != 0 {
+        tok_error("this call's results would be dropped: say so with _ = f(...);");
+    }
+    lex_next();
+    _ = compile_call(g);
+    expect(T_SEMICOLON, "expected ;");
+}
+
+// compile_assign: x = e;  a[i] = e;  *p = e;  x += e; (and the other op=)
+// _ = e;
+//
+// The left side is a place (see "PLACES" in expr.hob):
+//
+//   a variable        <e>; store a0 into it
+//   x += e            load x; push; <e>; pop t0; add a0, t0, a0; store
+//   another place     <its address>         a0 = the address
+//   (a[i], *p)        push                  keep it
+//                     <e>                   a0 = the value (for +=: ld
+//                                           t0, 0(sp); load; then like x)
+//                     pop t1                t1 = the address
+//                     sd a0, 0(t1)          (or sb, sh, sw: by the type)
+fn compile_assign() {
+    if is_underscore() {
+        compile_discard();
+        return;
+    }
+    line: i64 = tok.line;                   // where the place starts
+    col: i64 = tok.col;
+    if tok.kind == T_NAME {                 // A name: a variable (not a
+        l: *Local = null;                   // constant, not a function: say
+        g: *Global = null;                  // so).
+        l, g = find_variable();
+    }
+    e: Expr;
+    compile_unary_any(&e);                  // The place.
+    if e.place == K_VALUE {
+        report_error("this can't be assigned: only a variable, a[i] or *p", line, col);
+    }
+    if e.place == K_CONST_ADDR {
+        report_error("this is in a []const: it can't be changed", line, col);
+    }
+    type: i64 = e.type;
+    if tok.kind == T_ASSIGN {               // place = e. Not a whole array.
+        if is_aggregate(type) {
+            tok_error("an array or a structure can't be assigned whole: copy its elements or fields");
+        }
+        lex_next();                         // (=)
+        if e.place != K_VAR {
+            emit_push();                    // (keep the address)
+        }
+        compile_expr_to(type);
+    } else {
+        if tok.kind < T_PLUS_ASSIGN || tok.kind > T_SHR_ASSIGN {
+            tok_error("expected = or an op= (+=, -=...)");
+        }
+        if type_words(type) != 1 || is_aggregate(type) {    // op=: not on a
+            type_error("op= works on integers and pointers, found ", type, "", 0, line, col);
+        }                                                   // slice or array.
+        if e.place == K_VAR {               // x op= e: x's value...
+            _ = emit_load_var(e.local, e.global);
+        } else {
+            emit_push();                    // (another place: keep its
+            emit_i(LD, T0, SP, 0);          // address)
+            emit_load_at(type, A0, T0);
+        }
+        t: i64 = 0;                         // ...op e.
+        c: bool = false;
+        v: i64 = 0;
+        t, c, v = compile_op_assign(type, tok.line, tok.col);
+    }
+    if e.place == K_VAR {                   // Store.
+        _ = emit_store_var(e.local, e.global, A0);
+    } else {
+        emit_pop_to(T1);                    // The address, back.
+        emit_store_at(type, A0, T1);
+    }
+    expect(T_SEMICOLON, "expected ;");
+}
+
+// compile_discard: _ = e;  or  _ = f(...); with any results
+fn compile_discard() {
+    lex_next();
+    expect(T_ASSIGN, "expected = after _");
+    if tok.kind == T_NAME && lex_peek() == T_LPAREN {
+        g: *Global = find_function();       // A call to a function that
+        if g.results != 1 {                 // doesn't give exactly one value:
+            if g.results == 0 {             // compile the call alone.
+                tok_error("this function returns nothing: just call it, without _ =");
+            }
+            lex_next();
+            _ = compile_call(g);
+            expect(T_SEMICOLON, "expected ;");
+            return;
+        }
+    }
+    t: i64 = 0;                             // Anything else: compute it, drop
+    c: bool = false;                        // it.
+    v: i64 = 0;
+    t, c, v = compile_expr();
+    expect(T_SEMICOLON, "expected ;");
+}
+
+// find_variable: the current token must be a variable's name -> its entry:
+// a local, or a global
+fn find_variable() -> (*Local, *Global) {
+    kind: i64 = SYM_NONE;
+    l: *Local = null;
+    g: *Global = null;
+    kind, l, g = find_name(tok.text);
+    if kind == SYM_NONE {
+        tok_error("unknown name");
+    }
+    if kind == SYM_CONST {
+        tok_error("this is a constant: it can't be changed");
+    }
+    if kind == SYM_STRUCT {
+        tok_error("this is a structure's name, a type: it can't be assigned");
+    }
+    if kind != SYM_LOCAL && kind != SYM_GLOBAL {
+        tok_error("this is a function: it can't be assigned (a call is f(...);)");
+    }
+    return l, g;
+}
+
+// compile_multi_assign: q, r = f();   (_ for a value to throw away)
+fn compile_multi_assign() {
+    multi_locals: [MAX_NAMES]*Local;
+    multi_globals: [MAX_NAMES]*Global;
+    skip: [MAX_NAMES]bool;
+    count: i64 = 0;
+    while true {
+        if count >= MAX_NAMES {
+            tok_error(err_too_many_names);
+        }
+        skip[count] = is_underscore();
+        if !skip[count] {
+            l: *Local = null;
+            g: *Global = null;
+            l, g = find_variable();
+            multi_locals[count] = l;
+            multi_globals[count] = g;
+        }
+        count += 1;
+        lex_next();                         // (name)
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    for i: i64 in 0..count {                // Their types (0 for _).
+        decl_types[i] = 0;
+        if !skip[i] {
+            if multi_locals[i] != null {
+                decl_types[i] = multi_locals[i].type;
+            } else {
+                decl_types[i] = multi_globals[i].type;
+            }
+        }
+    }
+    expect(T_ASSIGN, err_multi_value);
+    compile_results_call(count, decl_types[..]);
+    reg: i64 = 0;                           // Store a0, a1... in them (a slice
+    for i: i64 in 0..count {                // takes two).
+        if !skip[i] {
+            _ = emit_store_var(multi_locals[i], multi_globals[i], A0 + reg);
+        }
+        reg += type_words(cur_results.rtypes[i]);   // (Its words: from the
+    }                                               // function's result.)
+    expect(T_SEMICOLON, "expected ;");
+}
+
+// --- Jumps -------------------------------------------------------------------
+//
+//   emit_jump_if_false()   bne a0, zero, +8; jal zero, 0  -> the jal's
+//                          position, to patch
+//   emit_jump()            jal zero, 0                    -> its position
+//   patch_to_here(at)      make the jal at that position jump here
+
+fn emit_jump_if_false() -> i64 {
+    emit_b(BNE, A0, ZERO, 8);
+    return emit_jump();
+}
+
+fn emit_jump() -> i64 {
+    at: i64 = code_pos;
+    emit_j(JAL, ZERO, 0);
+    return at;
+}
+
+fn patch_to_here(at: i64) {
+    patch_j(at, code_pos);
+}

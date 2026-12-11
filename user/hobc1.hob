@@ -1,0 +1,110 @@
+// hobc1 - the Hob compiler, written in Hob.
+//
+//   hobc1 <name>.hob       compiles it into the program <name>
+//
+// It does exactly what hobc (user/hobc.s, in assembly) does, and writes the
+// very same bytes: it's the same compiler, function for function, translated
+// into Hob (docs/18-compiler-in-hob.md). Its name says how it's made: the
+// assembly hobc compiles this file, its "stage 1".
+//
+// It reads the source, and the files it imports, twice:
+//   1. decl_first, decl_layout, decl_pass: every declaration (imports,
+//      constants and structures' names, then the structures' fields, then
+//      functions and globals)
+//   2. compile_program: every function's body, into machine code
+//
+// The program it writes:
+//
+//   [ runtime ][ data: the globals' values ][ the functions' code ][ strings ]
+//   ^ the start: the runtime calls main, then exits with its result
+//
+// The parts (user/hob/):
+//   lexer.hob    the source, cut into tokens
+//   decl.hob     pass 1: the declarations
+//   stmt.hob     pass 2: functions and statements
+//   expr.hob     expressions, names and calls
+//   symbols.hob  the tables of names
+//   types.hob    types: sizes, cutting values to size, type errors
+//   emit.hob     the machine code being written
+//   data.hob     the program's data: globals and strings
+//   runtime.hob  the code put at the start of every program
+
+import "std";
+import "lexer";
+import "emit";
+import "runtime";
+import "symbols";
+import "types";
+import "data";
+import "decl";
+import "expr";
+import "stmt";
+
+// The kernel gives every program a 256 KiB stack, just below 0x80000000
+// (src/proc.s). The compiler stops with an error 4 KiB before its end (see
+// check_stack, in expr.hob).
+const STACK_BOTTOM: i64 = 0x7ffc0000;
+
+fn main(args: []u8) -> i64 {
+    stack_limit = STACK_BOTTOM + 4096;
+    end: i64 = 0;                           // The source file's name ends at
+    while end < args.len && args[end] != ' ' {  // a space or at the end.
+        end += 1;
+    }
+    name: []const u8 = args[..end];
+    if name.len < 5 || !equal(name[name.len - 4..], ".hob") {
+        print("Usage: hobc <name>.hob   (writes the program <name>)\n");
+        return 1;                           // "x.hob" at least, ending in ".hob".
+    }
+    file: i64 = lex_add_file(name);         // The main file: number 0.
+    if file == -2 {
+        return no_memory();
+    }
+    if file < 0 {
+        print("hobc: can't read that file\n");
+        return 2;
+    }
+    if !emit_init() || !data_init() {
+        return no_memory();
+    }
+
+    emit_runtime();                         // The runtime first: it's where
+                                            // the program starts.
+    types_init();                           // No types made yet.
+    sym_init();                             // The built-in names.
+    decl_first();                           // Pass 1: imports, constants,
+    decl_layout();                          // structures... the structures'
+    decl_pass();                            // fields... functions and globals.
+
+    while code_pos < data_start {           // The runtime ends on a multiple
+        emit_word(0);                       // of 4: pad it to the data's start
+    }                                       // (a multiple of 8).
+    emit_bytes(data_buf[..data_size]);      // The globals' values, as pass 1
+                                            // wrote them.
+    put_word(rt_bss_size_offset, bss_size); // The runtime must know the bss's
+    put_word(rt_bss_size_offset + 4, bss_size >> 32);   // size.
+
+    compile_program();                      // Pass 2: the code.
+    resolve_calls();                        // Every function's position is
+                                            // known now.
+    patch_j(rt_call_main_offset, find_global("main").value);    // The runtime's
+                                            // call of main: "jal ra, main".
+    data_finish();                          // The strings, after the code.
+
+    program: []const u8 = name[..name.len - 4];     // The same name without
+    if write_file(program, code_buf[..code_pos]) < 0 {  // ".hob".
+        print("hobc: can't write the program (disk full?)\n");
+        return 4;
+    }
+    print("hobc: wrote ");                  // "hobc: wrote calc (52 bytes)"
+    print(program);
+    print(" (");
+    print_int(code_pos);
+    print(" bytes)\n");
+    return 0;
+}
+
+fn no_memory() -> i64 {
+    print("hobc: not enough memory\n");
+    return 3;
+}

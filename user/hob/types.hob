@@ -1,0 +1,533 @@
+// types.hob - types: the table of made types, sizes, and the code that keeps
+// every value the right size.
+//
+//   types_init()                  an empty type table
+//   parse_type()                  read a type in the source -> its number
+//   make_type(kind, elem, count)  the type *T, [N]T, []T or []const T
+//   pointer_to(t)                 the type *t
+//   type_kind(t)                  0 for a basic type, else TK_POINTER...
+//   is_pointer(t), is_array(t), is_slice(t) (either kind of slice)
+//   pointee(t), elem_type(t)      the type a made type is made of
+//   array_len(t)                  an array's N
+//   is_int(t), is_signed(t)       an integer type? signed?
+//   type_size(t)                  its size in bytes
+//   type_words(t)                 how many registers its value takes: a
+//                                 slice 2 (pointer, length), others 1
+//
+//   cut_value(v, t)               v cut to t's size, while compiling
+//   emit_cut(t, reg)              the instructions that cut reg to t's size
+//   emit_load(t, rd, base, off)   rd = the t at base + off
+//   emit_store(t, rs, base, off)  the t at base + off = rs
+//
+//   check_implicit(from, v, to, line, col)   can a value of type "from" go
+//                                 where a "to" is expected? If not, report
+//                                 the error there.
+//   type_error(...)               "expected u8, found i64" and the like
+//
+// (user/hob/types.s, translated to Hob in step 18.)
+//
+// A TYPE is a number. The basic types have fixed numbers, below 16. Every
+// other type is MADE of another one (*T is made of T): it gets the next
+// number from 16 up, and an entry in a table that says what it's made of.
+//
+// HOW VALUES ARE KEPT. The processor computes on 64 bits. A u8 in a register
+// is always kept as a number from 0 to 255: its upper 56 bits are 0
+// ("zero-extended"). An i8 is kept from -128 to 127: its upper bits are
+// copies of its sign bit ("sign-extended"). Then comparing, dividing or
+// shifting the 64-bit registers gives the right answer for the small type.
+//
+// After an operation that can go out of range (200 + 100 in a u8 makes 300),
+// the compiler cuts the result back: emit_cut. That's the wrap-around the
+// language promises: 300 becomes 44.
+
+import "std";
+import "lexer";
+import "emit";
+import "symbols";
+
+const TY_I8: i64 = 1;
+const TY_I16: i64 = 2;
+const TY_I32: i64 = 3;
+const TY_I64: i64 = 4;
+const TY_U8: i64 = 5;
+const TY_U16: i64 = 6;
+const TY_U32: i64 = 7;
+const TY_U64: i64 = 8;
+const TY_BOOL: i64 = 9;
+const TY_NUMBER: i64 = 10;          // a literal, before it gets a type
+const TY_NULL: i64 = 11;            // null, before it becomes a pointer
+const TY_FIRST_MADE: i64 = 16;
+
+const ARRAY_MAX: i64 = 1073741824;  // the biggest array or structure: 1 GiB
+
+// The kinds of made types.
+const TK_POINTER: i64 = 1;
+const TK_ARRAY: i64 = 2;
+const TK_SLICE: i64 = 3;
+const TK_CONST_SLICE: i64 = 4;
+const TK_STRUCT: i64 = 5;
+
+const MAX_TYPES: i64 = 256;
+
+struct TypeEntry {
+    kind: i64,              // TK_POINTER...
+    elem: i64,              // the type it's made of: *T, [N]T, []T; for a
+                            // structure, its entry (a *Global, as a number)
+    count: i64,             // an array: N
+}
+
+types: [MAX_TYPES]TypeEntry;
+types_count: i64;
+
+type_names: [12][]const u8 = {
+    "", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "bool",
+    "a number", "null",
+};
+//                         -  i8 i16 i32 i64 u8 u16 u32 u64 bool number null
+basic_sizes: [12]u8 = { 0, 1, 2,  4,  8,  1, 2,  4,  8,  1,   8,     8 };
+
+loads_signed: [4]i64 = { 0x00000003, 0x00001003, 0x00002003, 0x00003003 };
+loads_unsigned: [4]i64 = { 0x00004003, 0x00005003, 0x00006003, 0x00003003 };
+stores: [4]i64 = { 0x00000023, 0x00001023, 0x00002023, 0x00003023 };
+
+fn types_init() {
+    types_count = 0;
+}
+
+// parse_type: read a type:
+//   i8 ... u64, bool     a basic type
+//   *T                   a pointer
+//   [N]T                 an array: N is a number or a constant's name
+//   []T, []const T       a slice
+//   Name                 a structure
+// -> its number
+fn parse_type() -> i64 {
+    check_stack();                          // (*****...: each * is a call.)
+    if tok.kind == T_STAR {
+        lex_next();                         // *T: a pointer.
+        return pointer_to(parse_type());
+    }
+    if tok.kind == T_LBRACKET {
+        lex_next();
+        if tok.kind == T_RBRACKET {
+            lex_next();                     // []: a slice. []const?
+            kind: i64 = TK_SLICE;
+            if tok.kind == T_CONST {
+                kind = TK_CONST_SLICE;
+                lex_next();
+            }
+            return make_type(kind, parse_type(), 0);
+        }
+        n: i64 = array_count();             // [N]T
+        expect(T_RBRACKET, "expected ] after the array's length");
+        elem: i64 = parse_type();
+        size: i64 = type_size(elem);        // N * size, not too big?
+        if size != 0 && n > ARRAY_MAX / size {  // (Divided rather than
+            tok_error("this array is too big (1 GiB at most)");  // multiplied:
+        }                                   // no overflow.)
+        return make_type(TK_ARRAY, elem, n);
+    }
+    if tok.kind != T_NAME {
+        bad_type();
+    }
+    for t: i64 in TY_I8..TY_BOOL + 1 {      // A basic type's name?
+        if equal(tok.text, type_names[t]) {
+            lex_next();
+            return t;
+        }
+    }
+    g: *Global = find_global(tok.text);     // A structure's name?
+    if g == null || g.kind != SYM_STRUCT {
+        bad_type();
+    }
+    lex_next();
+    return g.type;
+}
+
+fn bad_type() {
+    tok_error("expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T, []T or a structure's name");
+}
+
+// array_count: an array's N: a number, or the name of an integer constant
+// (declared anywhere: constants are read before everything else). 1 at
+// least.
+fn array_count() -> i64 {
+    n: i64 = 0;
+    if tok.kind == T_NUMBER {
+        n = tok.value;
+    } else if tok.kind == T_NAME {
+        g: *Global = find_global(tok.text);
+        if g == null || g.kind != SYM_CONST || !is_int(g.type) {
+            bad_count();
+        }
+        n = g.value;
+    } else {
+        bad_count();
+    }
+    if n <= 0 {
+        bad_count();
+    }
+    lex_next();
+    return n;
+}
+
+fn bad_count() {
+    tok_error("an array's length must be a number or an integer constant, 1 at least");
+}
+
+// make_type: a kind (TK_POINTER...), the type it's made of, an array's N (0
+// for the others) -> the type's number.
+//
+// The type table is searched first: *i64 is made once, and always has the
+// same number.
+fn make_type(kind: i64, elem: i64, count: i64) -> i64 {
+    for i: i64 in 0..types_count {
+        e: *TypeEntry = &types[i];
+        if e.kind == kind && e.elem == elem && e.count == count {
+            return i + TY_FIRST_MADE;
+        }
+    }
+    if types_count >= MAX_TYPES {
+        tok_error("too many different types (256 at most)");
+    }
+    e: *TypeEntry = &types[types_count];
+    e.kind = kind;
+    e.elem = elem;
+    e.count = count;
+    types_count += 1;
+    return types_count - 1 + TY_FIRST_MADE;
+}
+
+fn pointer_to(t: i64) -> i64 {
+    return make_type(TK_POINTER, t, 0);
+}
+
+fn type_entry(t: i64) -> *TypeEntry {
+    return &types[t - TY_FIRST_MADE];
+}
+
+// type_kind: 0 for a basic type, else its TK_ kind.
+fn type_kind(t: i64) -> i64 {
+    if t < TY_FIRST_MADE {
+        return 0;
+    }
+    return type_entry(t).kind;
+}
+
+fn is_pointer(t: i64) -> bool {
+    return type_kind(t) == TK_POINTER;
+}
+
+fn is_array(t: i64) -> bool {
+    return type_kind(t) == TK_ARRAY;
+}
+
+// is_slice: []T or []const T
+fn is_slice(t: i64) -> bool {
+    kind: i64 = type_kind(t);
+    return kind == TK_SLICE || kind == TK_CONST_SLICE;
+}
+
+// pointee, elem_type: the type a made type is made of (what a pointer
+// points to, an array's or a slice's elements).
+fn pointee(t: i64) -> i64 {
+    return type_entry(t).elem;
+}
+
+fn elem_type(t: i64) -> i64 {
+    return type_entry(t).elem;
+}
+
+fn array_len(t: i64) -> i64 {
+    return type_entry(t).count;
+}
+
+// type_words: 2 for a slice, else 1.
+fn type_words(t: i64) -> i64 {
+    if is_slice(t) {
+        return 2;
+    }
+    return 1;
+}
+
+// is_aggregate: an array or a structure: a value that doesn't fit in
+// registers, and is never copied whole.
+fn is_aggregate(t: i64) -> bool {
+    kind: i64 = type_kind(t);
+    return kind == TK_ARRAY || kind == TK_STRUCT;
+}
+
+// struct_entry: a structure's type -> its entry in the table of names.
+fn struct_entry(t: i64) -> *Global {
+    return type_entry(t).elem as *Global;
+}
+
+fn is_struct(t: i64) -> bool {
+    return type_kind(t) == TK_STRUCT;
+}
+
+// type_align: the multiple of which its address must be. A number: its size
+// (an i32 at a multiple of 4). A pointer or a slice: 8. An array: its
+// element's. A structure: its largest field's. The processor needs it: an
+// ld from an address that isn't a multiple of 8 is slow, or a fault on some
+// machines.
+fn type_align(t: i64) -> i64 {
+    while type_kind(t) == TK_ARRAY {
+        t = elem_type(t);
+    }
+    if t < TY_FIRST_MADE {
+        return type_size(t);
+    }
+    if type_kind(t) == TK_STRUCT {
+        return struct_entry(t).align;
+    }
+    return 8;
+}
+
+// type_ready: is its size known? Not for a structure not laid out yet, or an
+// array of them (see decl_layout). A pointer to one is ready: a pointer is 8
+// bytes, whatever it points to.
+fn type_ready(t: i64) -> bool {
+    while type_kind(t) == TK_ARRAY {
+        t = elem_type(t);
+    }
+    if type_kind(t) == TK_STRUCT {
+        return struct_entry(t).done;
+    }
+    return true;
+}
+
+// is_int: i8 ... u64
+fn is_int(t: i64) -> bool {
+    return t >= TY_I8 && t <= TY_U64;
+}
+
+// is_signed: i8 ... i64
+fn is_signed(t: i64) -> bool {
+    return t >= TY_I8 && t <= TY_I64;
+}
+
+// type_size: its size in bytes.
+fn type_size(t: i64) -> i64 {
+    if t < TY_FIRST_MADE {
+        return basic_sizes[t] as i64;
+    }
+    e: *TypeEntry = type_entry(t);
+    if e.kind == TK_POINTER {
+        return 8;
+    }
+    if e.kind == TK_STRUCT {
+        return (e.elem as *Global).size;
+    }
+    if e.kind == TK_ARRAY {
+        return e.count * type_size(e.elem);
+    }
+    return 16;                              // A slice: pointer, length.
+}
+
+// cut_value: a value cut to a type (as emit_cut's instructions would, but
+// now, while compiling: for constants). Not an integer type, or 64 bits:
+// unchanged.
+//
+// The trick, for a u8: shift left by 56, so the 8 bits are at the top, then
+// shift right by 56, bringing in zeros (an unsigned shift). For an i8, the
+// right shift copies the sign bit instead (a signed shift).
+fn cut_value(v: i64, t: i64) -> i64 {
+    if !is_int(t) {
+        return v;
+    }
+    shift: i64 = 64 - 8 * type_size(t);
+    if is_signed(t) {
+        return v << shift >> shift;
+    }
+    return ((v as u64) << shift >> shift) as i64;
+}
+
+// emit_cut: emit what cuts a register's value to a type:
+//
+//   u8    andi  r, r, 255
+//   u16   slli  r, r, 48;  srli r, r, 48
+//   u32   slli  r, r, 32;  srli r, r, 32
+//   i8    slli  r, r, 56;  srai r, r, 56
+//   i16   slli  r, r, 48;  srai r, r, 48
+//   i32   addiw r, r, 0     (the "w" instructions compute on 32 bits, and
+//                            sign-extend the result)
+//   i64, u64, and the others: nothing
+fn emit_cut(t: i64, reg: i64) {
+    if !is_int(t) || type_size(t) == 8 {
+        return;
+    }
+    if t == TY_U8 {
+        emit_i(ANDI, reg, reg, 255);
+    } else if t == TY_I32 {
+        emit_i(ADDIW, reg, reg, 0);
+    } else {
+        shift: i64 = 64 - 8 * type_size(t);
+        emit_i(SLLI, reg, reg, shift);
+        if is_signed(t) {
+            emit_i(SRAI, reg, reg, shift);
+        } else {
+            emit_i(SRLI, reg, reg, shift);
+        }
+    }
+}
+
+// size_index: a size, 1, 2, 4 or 8 -> 0, 1, 2, 3: its place in the tables
+// of loads and stores.
+fn size_index(size: i64) -> i64 {
+    i: i64 = size >> 1;
+    if i == 4 {
+        return 3;
+    }
+    return i;
+}
+
+// emit_load:  rd = the t at offset(base)
+// emit_store: the t at offset(base) = rs
+//
+// The instruction depends on the size: lb/lh/lw/ld, sb/sh/sw/sd. Loads of
+// signed types sign-extend (lb), the others zero-extend (lbu): the value
+// arrives in the register already kept the right way.
+fn emit_load(t: i64, rd: i64, base: i64, offset: i64) {
+    i: i64 = size_index(type_size(t));
+    if is_signed(t) {
+        emit_i(loads_signed[i], rd, base, offset);
+    } else {
+        emit_i(loads_unsigned[i], rd, base, offset);
+    }
+}
+
+fn emit_store(t: i64, rs: i64, base: i64, offset: i64) {
+    emit_s(stores[size_index(type_size(t))], rs, base, offset);
+}
+
+// check_implicit: can a value of type "from" (value: its value, if it's a
+// constant) go where a "to" is expected? line, col: where to report it if
+// not.
+//
+// Hob converts on its own only in these cases:
+//   - a number (a literal) to an integer type, if it fits: 200 in a u8 yes,
+//     300 no. For the 64-bit types, any 64-bit number fits:
+//     0xffff_ffff_ffff_ffff is -1 in an i64, the largest u64 in a u64.
+//   - null to any pointer type
+//   - []T to []const T: it only loses the right to change the elements
+// Everything else needs an "as". Returns only if it's fine.
+fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
+    if from == to {
+        return;
+    }
+    if from == TY_NUMBER {
+        if !is_int(to) {
+            mismatch(from, to, line, col);
+        }
+        if cut_value(value, to) != value {      // (Cutting it changes nothing?)
+            type_error("this number doesn't fit in ", to, "", 0, line, col);
+        }
+        return;
+    }
+    if from == TY_NULL {
+        if !is_pointer(to) {
+            mismatch(from, to, line, col);
+        }
+        return;
+    }
+    if type_kind(from) != TK_SLICE || type_kind(to) != TK_CONST_SLICE
+            || elem_type(from) != elem_type(to) {
+        mismatch(from, to, line, col);
+    }
+}
+
+// mismatch: "expected u8, found i64"
+fn mismatch(from: i64, to: i64, line: i64, col: i64) {
+    type_error("expected ", to, ", found ", from, line, col);
+}
+
+// --- Error messages ----------------------------------------------------------
+//
+// Some messages are made of pieces: texts, types, numbers. They're put
+// together in msg_buf, 127 characters at most (the rest is cut).
+
+const MSG_MAX: i64 = 127;
+
+msg_buf: [128]u8;
+msg_len: i64;
+
+// type_error: report an error made of up to four parts: a text, a type, a
+// text, a type (an empty text or a type 0 if absent). For example
+// ("expected ", u8, ", found ", i64): "expected u8, found i64".
+fn type_error(a: []const u8, t1: i64, b: []const u8, t2: i64, line: i64, col: i64) {
+    msg_len = 0;
+    append_text(a);
+    append_type(t1);
+    append_text(b);
+    append_type(t2);
+    report_error(msg_text(), line, col);
+}
+
+// msg_text: what's in msg_buf.
+fn msg_text() -> []const u8 {
+    return msg_buf[..msg_len];
+}
+
+// append_text: add a text to msg_buf (up to a 0 byte, if it has one).
+fn append_text(text: []const u8) {
+    for i: i64 in 0..text.len {
+        if text[i] == 0 || msg_len >= MSG_MAX {
+            return;
+        }
+        msg_buf[msg_len] = text[i];
+        msg_len += 1;
+    }
+}
+
+// append_type: add a type's name. Made types are written as in the source:
+// *T, [N]T, []T, []const T. Each one starts with its own part, then comes
+// the type it's made of.
+fn append_type(t: i64) {
+    if t == 0 {
+        return;
+    }
+    while t >= TY_FIRST_MADE {
+        kind: i64 = type_kind(t);
+        if kind == TK_STRUCT {              // A structure: its name.
+            append_text(struct_entry(t).name);
+            return;
+        }
+        if kind == TK_POINTER {
+            append_text("*");
+        } else if kind == TK_SLICE {
+            append_text("[]");
+        } else if kind == TK_CONST_SLICE {
+            append_text("[]const ");
+        } else {
+            append_text("[");               // [N]
+            append_number(array_len(t));
+            append_text("]");
+        }
+        t = elem_type(t);
+    }
+    append_text(type_names[t]);
+}
+
+// append_number: add a number (unsigned).
+fn append_number(n: i64) {
+    digits: [20]u8;
+    count: i64 = 0;
+    u: u64 = n as u64;
+    while true {                            // The digits, backwards...
+        digits[count] = (u % 10) as u8 + '0';
+        count += 1;
+        u /= 10;
+        if u == 0 {
+            break;
+        }
+    }
+    while count > 0 {                       // ...then forwards, into the text.
+        count -= 1;
+        if msg_len >= MSG_MAX {
+            return;
+        }
+        msg_buf[msg_len] = digits[count];
+        msg_len += 1;
+    }
+}

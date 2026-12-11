@@ -1,0 +1,605 @@
+// decl.hob - the first pass: reading the declarations.
+//
+// Before compiling any code, the compiler reads every file and records the
+// top-level declarations, in three rounds:
+//
+//   decl_first: imports, constants, and the structures' names
+//     import "std";                      read std.hob too (once)
+//     const NAME: type = value;          its value
+//     struct Name { ... }                Name is a type now
+//
+//   decl_layout: the structures' fields: their offsets, the sizes
+//     struct Name { x: i64, y: i64 }
+//
+//   decl_pass: functions and globals
+//     fn name(params) -> results { ... } its parameters and results; the body
+//                                        is skipped
+//     name: type = value;                a global with a value: in the data
+//     name: type;                        a global without: in the bss
+//
+// Why constants first? So that an array's length can be a constant declared
+// anywhere: buf: [BUF_SIZE]u8; works even if BUF_SIZE comes further down.
+// (A constant's value is a plain number: it never needs anything else.)
+//
+// Then the second pass (stmt.hob) compiles the bodies, and a call to a
+// function defined further down, or in another file, is no problem: its
+// entry is already in the table.
+//
+// (user/hob/decl.s, translated to Hob in step 18.)
+
+import "std";
+import "lexer";
+import "symbols";
+import "types";
+import "data";
+import "runtime";
+import "expr";
+
+const IMPORT_MAX: i64 = 27;         // a name, then ".hob": 31 characters at most
+
+err_global_const: []const u8 = "expected ; : the value must be one constant (a number, a character, true, false or null), not a calculation";
+err_expected_braces: []const u8 = "expected { and the elements' values (or \"text\" for a [N]u8)";
+err_rbrace_init: []const u8 = "expected , or } after a value";
+
+// decl_first: the imports, constants and structures' names of every file.
+// An import adds a file at the end of the table: the loop reaches it too.
+fn decl_first() {
+    file: i64 = 0;
+    while file < files_count {
+        lex_select(file);
+        lex_next();
+        while tok.kind != T_EOF {
+            if tok.kind == T_IMPORT {
+                decl_import();
+            } else if tok.kind == T_CONST {
+                decl_const();
+            } else if tok.kind == T_FN {
+                skip_function();            // (For the next round.)
+            } else if tok.kind == T_NAME {
+                skip_to_semicolon();
+            } else if tok.kind == T_STRUCT {
+                decl_struct_name();
+            } else {
+                tok_error("expected a declaration: fn, const, import, or a global variable (name: type)");
+            }
+        }
+        file += 1;
+    }
+}
+
+// decl_pass: the functions and globals of every file.
+fn decl_pass() {
+    data_start = (rt_size + 7) & -8;        // The globals' data starts after
+    for file: i64 in 0..files_count {       // the runtime, at a multiple of 8
+        lex_select(file);                   // (ld and sd want their 8 bytes
+        lex_next();                         // aligned).
+        while tok.kind != T_EOF {
+            if tok.kind == T_FN {
+                decl_function();
+            } else if tok.kind == T_NAME {
+                decl_global();
+            } else if tok.kind == T_STRUCT {
+                skip_struct();              // Done in decl_layout.
+            } else {
+                skip_to_semicolon();        // import, const: done in the
+            }                               // first round.
+        }
+    }
+    m: *Global = find_global("main");       // A program needs main.
+    if m == null || m.kind != SYM_FUNC {
+        lex_select(0);                      // (Reported at the end of the
+        lex_next();                         // main file, where it could go.)
+        while tok.kind != T_EOF {
+            lex_next();
+        }
+        tok_error("there's no main function: a program needs fn main(args: []u8) -> i64");
+    }
+}
+
+// decl_struct_name: struct Name { ... }  Name becomes a type. Its fields are
+// read later (decl_layout): they can use structures declared further down.
+fn decl_struct_name() {
+    lex_next();                             // (struct)
+    if tok.kind != T_NAME {
+        tok_error("expected the structure's name after struct");
+    }
+    g: *Global = sym_add_global(SYM_STRUCT, tok.text);
+    g.type = make_type(TK_STRUCT, g as i64, 0);     // "the structure of this
+    lex_next();                                     // entry"
+    if tok.kind != T_LBRACE {
+        tok_error("expected { and the fields after the structure's name");
+    }
+    skip_block();
+}
+
+// skip_struct: struct Name { ... }: skip it all
+fn skip_struct() {
+    lex_next();                             // (struct)
+    lex_next();                             // (name)
+    skip_block();
+}
+
+// decl_layout: lay out every structure: where each field goes, and the
+// structure's size.
+//
+//   struct Packet {             offset
+//       kind: u8,               0
+//       length: u32,            4    (a u32 goes at a multiple of 4: 3
+//       data: [8]u8,            8     bytes are left empty, "padding")
+//   }                           size 16
+//
+// A structure that CONTAINS another one (not a pointer to it) needs the
+// other's size first. So this goes round all the files again and again: each
+// time, every structure whose fields' sizes are all known is laid out. One
+// that contains a structure not laid out yet waits for the next round. When a
+// round lays out nothing new, those left are waiting for each other: A
+// contains B, B contains A, an infinitely big structure. The last round
+// reports it.
+fn decl_layout() {
+    report: bool = false;                   // the last round: report what waits
+    while true {
+        laid_out: bool = false;
+        waits: bool = false;
+        for file: i64 in 0..files_count {
+            lex_select(file);
+            lex_next();
+            while tok.kind != T_EOF {
+                if tok.kind == T_STRUCT {
+                    result: i64 = layout_struct(report);
+                    if result == 1 {
+                        laid_out = true;
+                    } else if result == 2 {
+                        waits = true;
+                    }
+                } else if tok.kind == T_FN {
+                    skip_function();
+                } else {
+                    skip_to_semicolon();    // import, const, a global
+                }
+            }
+        }
+        if !waits {                         // None waits: done.
+            return;
+        }
+        if !laid_out {                      // Nothing moves: the last round
+            report = true;                  // reports.
+        }
+    }
+}
+
+// layout_struct: struct Name { field: T, ... } (the current token is struct).
+// report: report a field whose size isn't known yet?
+// -> 0 if it was laid out before, 1 if it is now, 2 if it waits
+fn layout_struct(report: bool) -> i64 {
+    lex_next();                             // (struct)
+    g: *Global = find_global(tok.text);
+    lex_next();                             // (name)
+    if g.done {
+        skip_block();                       // Done in an earlier round.
+        return 0;
+    }
+    lex_next();                             // ({)
+    first: i64 = fields_count;
+    offset: i64 = 0;
+    align: i64 = 1;                         // the largest alignment so far
+    while tok.kind != T_RBRACE {            // A field: name: type
+        if tok.kind != T_NAME {
+            tok_error("expected a field: name: type");
+        }
+        name: []const u8 = tok.text;
+        g.nfields = fields_count - first;   // Not twice in the same structure:
+        g.first = first;                    // look among the fields so far.
+        if find_field(g, name) != null {
+            tok_error("this structure already has a field with this name");
+        }
+        lex_next();                         // (name)
+        expect(T_COLON, "expected : and a type after the name");
+        line: i64 = tok.line;               // (Where the type starts, for an
+        col: i64 = tok.col;                 // error.)
+        type: i64 = parse_type();
+        if !type_ready(type) {
+            // A field's size isn't known yet: forget this round's fields,
+            // skip to the }.
+            if report {
+                report_error("this structure would contain itself, through this field: use a pointer (*T)", line, col);
+            }
+            fields_count = first;
+            depth: i64 = 1;
+            while depth != 0 {
+                if tok.kind == T_LBRACE {
+                    depth += 1;
+                }
+                if tok.kind == T_RBRACE {
+                    depth -= 1;
+                }
+                lex_next();
+            }
+            return 2;
+        }
+        a: i64 = type_align(type);          // Its place: the offset rounded
+        if a > align {                      // up to its alignment.
+            align = a;
+        }
+        offset = (offset + a - 1) & ~(a - 1);
+        _ = field_add(name, type, offset);
+        offset += type_size(type);
+        if offset > ARRAY_MAX {
+            tok_error("this structure is too big (1 GiB at most)");
+        }
+        if tok.kind == T_COMMA {            // , or }
+            lex_next();
+        } else if tok.kind != T_RBRACE {
+            tok_error("expected , or } after a field");
+        }
+    }
+    if fields_count == first {              // The end. At least one field.
+        tok_error("a structure needs at least one field");
+    }
+    g.nfields = fields_count - first;
+    g.first = first;
+    g.size = (offset + align - 1) & ~(align - 1);   // The size: rounded up to
+    g.align = align;                        // the alignment, so that in an
+    g.done = true;                          // array, every element's fields
+    lex_next();                             // (})  are aligned too.
+    return 1;
+}
+
+// skip_to_semicolon: skip tokens up to and including the next ; (or to the
+// end of the file). A global's value can hold { } but never a ;.
+fn skip_to_semicolon() {
+    while tok.kind != T_EOF {
+        if tok.kind == T_SEMICOLON {
+            lex_next();
+            return;
+        }
+        lex_next();
+    }
+}
+
+// skip_function: fn ... { ... }: skip to the {, then the body. (If the {
+// never comes, the second round reports it.)
+fn skip_function() {
+    while tok.kind != T_EOF {
+        if tok.kind == T_LBRACE {
+            skip_block();
+            return;
+        }
+        lex_next();
+    }
+}
+
+// decl_import: import "name";  read name.hob, unless it's read already.
+fn decl_import() {
+    lex_next();                             // (import)
+    if tok.kind != T_STRING || tok.bytes.len == 0 {
+        tok_error("expected a file's name: import \"std\";");
+    }
+    if tok.bytes.len > IMPORT_MAX {
+        tok_error("this file's name is too long");
+    }
+    buf: [32]u8;                            // The file's name: the string,
+    copy(buf[..], tok.bytes);               // then ".hob".
+    copy(buf[tok.bytes.len..], ".hob");
+    name: []const u8 = buf[..tok.bytes.len + 4];
+    if lex_find_file(name) < 0 {            // (Read already: nothing to do.)
+        result: i64 = lex_add_file(name);
+        if result == -3 {
+            tok_error("too many files (16 at most)");
+        }
+        if result == -2 {
+            tok_error("not enough memory");
+        }
+        if result < 0 {                     // "can't read std.hob"
+            type_error("can't read ", 0, name, 0, tok.line, tok.col);
+        }
+    }
+    lex_next();                             // (the string)
+    expect(T_SEMICOLON, "expected ;");
+}
+
+// decl_function: fn name(a: T, b: T) -> T { ... }
+//                fn name() -> (T, T) { ... }
+//                fn name() { ... }
+//
+// The arguments go in a0...a7, and a slice takes two of them (its pointer
+// and its length): 8 registers' worth at most. The results come back the
+// same way.
+fn decl_function() {
+    lex_next();                             // (fn)
+    if tok.kind != T_NAME {
+        tok_error("expected the function's name after fn");
+    }
+    g: *Global = sym_add_global(SYM_FUNC, tok.text);
+    g.value = -1;                           // (Not compiled yet.)
+    lex_next();
+    expect(T_LPAREN, "expected ( after the function's name");
+    count: i64 = 0;
+    regs: i64 = 0;                          // the registers they take
+    while tok.kind != T_RPAREN {            // name: type, name: type...
+        line: i64 = tok.line;               // (Where it is, for an error.)
+        col: i64 = tok.col;
+        expect(T_NAME, "expected a parameter: name: type");
+        expect(T_COLON, "expected a parameter: name: type");
+        type: i64 = parse_type();
+        no_array_here(type);
+        regs += type_words(type);
+        if regs > MAX_REGS {
+            report_error("too many parameters: 8 registers' worth at most (a slice takes 2; use a structure)", line, col);
+        }
+        g.ptypes[count] = type;
+        count += 1;
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    g.params = count;
+    expect(T_RPAREN, "expected ) after the parameters");
+    g.results = skip_results(g.rtypes[..]); // The results, and their types.
+
+    if equal(g.name, "main") {              // main: fn main() -> i64, or
+        if g.results != 1 || g.rtypes[0] != TY_I64 {    // fn main(args: []u8)
+            bad_main();                                 // -> i64.
+        }
+        if g.params != 0 {
+            if g.params != 1 || g.ptypes[0] != make_type(TK_SLICE, TY_U8, 0) {
+                bad_main();
+            }
+        }
+    }
+    skip_block();
+}
+
+fn bad_main() {
+    tok_error("main must be: fn main(args: []u8) -> i64, or fn main() -> i64");
+}
+
+// no_array_here: the type just read, for a parameter or a result. An array
+// or a structure can't be passed or returned: it can be big, and copying it
+// silently would be slow. A slice (a[..]) or a pointer (&s) can.
+fn no_array_here(type: i64) {
+    if is_aggregate(type) {
+        tok_error("an array or a structure can't be passed or returned: use a slice (a[..]) or a pointer (&s)");
+    }
+}
+
+// skip_results: after the parameters: nothing, -> T, or -> (T, T, ...).
+// Their types go into types. -> how many
+fn skip_results(types: []i64) -> i64 {
+    count: i64 = 0;
+    regs: i64 = 0;
+    if tok.kind != T_ARROW {
+        return 0;
+    }
+    lex_next();
+    if tok.kind != T_LPAREN {
+        return one_result(types, 0, 0);     // One result.
+    }
+    lex_next();                             // Several: (T, T, ...)
+    while true {
+        type: i64 = parse_type();
+        no_array_here(type);
+        regs += type_words(type);
+        if regs > MAX_REGS {
+            too_many_results();
+        }
+        types[count] = type;
+        count += 1;
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    expect(T_RPAREN, "expected ) after the results");
+    return count;
+}
+
+// one_result: a single result's type -> 1
+fn one_result(types: []i64, count: i64, regs: i64) -> i64 {
+    type: i64 = parse_type();
+    no_array_here(type);
+    if regs + type_words(type) > MAX_REGS {
+        too_many_results();
+    }
+    types[count] = type;
+    return count + 1;
+}
+
+fn too_many_results() {
+    tok_error("too many results: 8 registers' worth at most (a slice takes 2)");
+}
+
+// skip_block: the current token is {: skip to after the matching }.
+// Counting braces is enough: strings and comments are already gone, they're
+// tokens or nothing.
+fn skip_block() {
+    expect(T_LBRACE, "expected { to start the function's body");
+    depth: i64 = 1;
+    while depth != 0 {
+        if tok.kind == T_EOF {
+            tok_error("the file ends inside a function: a } is missing");
+        }
+        if tok.kind == T_LBRACE {
+            depth += 1;
+        }
+        if tok.kind == T_RBRACE {
+            depth -= 1;
+        }
+        lex_next();
+    }
+}
+
+// decl_const: const NAME: T = value;
+fn decl_const() {
+    lex_next();                             // (const)
+    g: *Global = add_named_global(SYM_CONST);
+    kind: i64 = type_kind(g.type);          // A number, a bool or a pointer:
+    if kind != 0 && kind != TK_POINTER {    // one value.
+        tok_error("a constant is one value: its type can't be an array, a slice or a structure");
+    }
+    expect(T_ASSIGN, "a constant needs a value: const NAME: type = value;");
+    g.value = const_value_for(g);           // (checked against its type)
+    expect(T_SEMICOLON, err_global_const);
+}
+
+// decl_global: name: T;  or  name: T = value;
+//
+// With a value, it goes into the data, and its value is written there now:
+//   counter: i64 = 1;
+//   primes: [5]i64 = { 2, 3, 5, 7, 11 };    (missing elements are 0)
+//   greeting: []const u8 = "hello";
+//   words: [3][]const u8 = { "fn", "if", "else" };
+//   name: [8]u8 = "hob";                     (bytes, then zeros)
+// Without, it goes into the bss: zeros, and nothing in the file.
+fn decl_global() {
+    g: *Global = add_named_global(SYM_GLOBAL);
+    size: i64 = type_size(g.type);
+    if tok.kind == T_ASSIGN {
+        lex_next();                         // With a value: the data.
+        offset: i64 = data_alloc(size);
+        g.value = data_start + offset;
+        parse_init(g.type, offset);
+        expect(T_SEMICOLON, err_global_const);
+    } else {
+        g.value = bss_alloc(size);          // Without: the bss.
+        g.bss = true;
+        expect(T_SEMICOLON, "expected = value or ; after the global's type");
+    }
+}
+
+// parse_init: a global's value, of a type, at an offset in the data. Written
+// there now, in the bytes the program will have.
+//   an array:     { value, value, ... }    each value of the element's type
+//                 "text"                   for an array of u8
+//   a structure:  { value, value, ... }    the fields' values, in order
+//   a slice:      "text"                   (a []const u8)
+//   the rest:     a constant: a number, a character, true, false, null
+fn parse_init(type: i64, offset: i64) {
+    check_stack();                          // ({{{{...}}}}: each { is a call.)
+    line: i64 = tok.line;                   // (Where the value starts.)
+    col: i64 = tok.col;
+    kind: i64 = type_kind(type);
+    if kind == TK_ARRAY {
+        n: i64 = array_len(type);
+        elem: i64 = elem_type(type);
+        size: i64 = type_size(elem);
+        if tok.kind == T_STRING {           // A string, for an array of u8.
+            if elem != TY_U8 {
+                expected_braces();
+            }
+            if tok.bytes.len > n {
+                tok_error("this string is longer than the array");
+            }
+            copy(data_buf[offset..], tok.bytes);
+            lex_next();
+            return;
+        }
+        expect(T_LBRACE, err_expected_braces);  // { value, value, ... }
+        while tok.kind != T_RBRACE {
+            if n == 0 {
+                tok_error("too many values for this array");
+            }
+            parse_init(elem, offset);
+            offset += size;                 // The next element.
+            n -= 1;
+            if tok.kind != T_COMMA {
+                break;
+            }
+            lex_next();
+        }
+        expect(T_RBRACE, err_rbrace_init);
+    } else if kind == TK_STRUCT {           // { value, value, ... }: the
+        s: *Global = struct_entry(type);    // fields, in order
+        left: i64 = s.nfields;
+        field: i64 = s.first;
+        expect(T_LBRACE, "expected { and the fields' values, in order");
+        while tok.kind != T_RBRACE {
+            if left == 0 {
+                tok_error("too many values for this structure");
+            }
+            parse_init(fields[field].type, offset + fields[field].offset);
+            field += 1;
+            left -= 1;
+            if tok.kind != T_COMMA {
+                break;
+            }
+            lex_next();
+        }
+        expect(T_RBRACE, err_rbrace_init);
+    } else if kind == TK_SLICE || kind == TK_CONST_SLICE {
+        if tok.kind != T_STRING {           // "text": a []const u8 (a []u8
+            tok_error("expected a string: a slice's value can only be \"text\"");
+        }                                   // can't take it)
+        check_implicit(make_type(TK_CONST_SLICE, TY_U8, 0), 0, type, line, col);
+        data_string(offset, tok.bytes);
+        lex_next();
+    } else {
+        value_type: i64 = 0;                // A constant.
+        value: i64 = 0;
+        value_type, value = parse_const_value();
+        check_implicit(value_type, value, type, line, col);
+        data_write(offset, value, type_size(type));
+    }
+}
+
+fn expected_braces() {
+    tok_error(err_expected_braces);
+}
+
+// add_named_global: NAME: T at the current token: a new global entry of
+// that kind, with its type.
+fn add_named_global(kind: i64) -> *Global {
+    if tok.kind != T_NAME {
+        tok_error("expected a name");
+    }
+    g: *Global = sym_add_global(kind, tok.text);
+    lex_next();
+    expect(T_COLON, "expected : and a type after the name");
+    g.type = parse_type();
+    return g;
+}
+
+// const_value_for: read a constant, and check that it can have the entry's
+// type: 300 can't be a u8. -> its value
+fn const_value_for(g: *Global) -> i64 {
+    line: i64 = tok.line;                   // (Where it starts, for an error.)
+    col: i64 = tok.col;
+    type: i64 = 0;
+    value: i64 = 0;
+    type, value = parse_const_value();
+    check_implicit(type, value, g.type, line, col);
+    return value;
+}
+
+// parse_const_value: a constant: 42, -42, 'x', true, false, null
+// -> its type (a number, bool or null), its value
+fn parse_const_value() -> (i64, i64) {
+    negative: bool = false;
+    if tok.kind == T_MINUS {
+        negative = true;
+        lex_next();
+    }
+    if tok.kind == T_NUMBER || tok.kind == T_CHAR {
+        value: i64 = tok.value;
+        if negative {
+            value = -value;
+        }
+        lex_next();
+        return TY_NUMBER, value;
+    }
+    if !negative {                          // (No -true.)
+        kind: i64 = tok.kind;
+        if kind == T_TRUE || kind == T_FALSE || kind == T_NULL {
+            lex_next();
+            if kind == T_TRUE {
+                return TY_BOOL, 1;
+            }
+            if kind == T_FALSE {
+                return TY_BOOL, 0;
+            }
+            return TY_NULL, 0;
+        }
+    }
+    tok_error("expected a constant: a number, a character, true, false or null");
+    return 0, 0;
+}

@@ -14,7 +14,7 @@
 #
 #   0x40000000                the program's file, loaded here (R W X U)
 #        ...                  then the heap, which grows with sbrk (R W U)
-#   0x7fffc000 - 0x7fffffff   the stack, 4 pages (R W U); the top 128 bytes
+#   0x7ffc0000 - 0x7fffffff   the stack, 64 pages (R W U); the top 128 bytes
 #                             hold the arguments typed after its name
 #
 # TAKING TURNS. There is one processor, so only one process runs at a time.
@@ -46,7 +46,8 @@
 
 .equ USER_BASE,     0x40000000  # Where programs are loaded
 .equ USER_TOP,      0x80000000  # End of the program's part of memory
-.equ STACK_PAGES,   4
+.equ STACK_PAGES,   64          # 256 KiB (step 18: the compiler, in Hob,
+                                # is recursive and needs room)
 .equ STACK_BOTTOM,  USER_TOP - STACK_PAGES * PAGE_SIZE
 .equ HEAP_LIMIT,    0x60000000  # sbrk won't grow the heap past this
 .equ ARGS_SIZE,     128         # Room for the arguments, at the top

@@ -1,0 +1,308 @@
+// symbols.hob - the compiler's tables of names.
+//
+// When the compiler meets a name, like count in  count + 1 , it must know
+// what count is: a local variable (load it from the stack frame), a global
+// (load it from the program's data), a constant (just its value), a function
+// (call it)... These tables remember it.
+//
+//   sym_init()                    empty tables, plus the built-ins
+//   sym_add_global(kind, name)    a new global name -> its entry
+//   find_global(name)             -> its entry, or null
+//   find_name(name)               -> what it is, and its entry
+//   name_taken(name)              -> can't a new local have it?
+//
+//   locals_reset()                a new function: no locals yet
+//   local_add(name, type)         a new local -> its entry
+//   slot_alloc(size)              room in the frame, nameless
+//   scope_enter() / scope_leave(..)   a block starts / ends
+//
+// Every search is a simple loop over the table, comparing names. With a few
+// hundred names at most, that's fast enough. (Big compilers use hash
+// tables.)
+//
+// (user/hob/symbols.s, translated to Hob in step 18.)
+
+import "std";
+import "lexer";
+import "types";
+import "expr";
+
+const SYM_NONE: i64 = 0;
+const SYM_LOCAL: i64 = 1;
+const SYM_GLOBAL: i64 = 2;
+const SYM_CONST: i64 = 3;
+const SYM_FUNC: i64 = 4;
+const SYM_BUILTIN: i64 = 5;
+const SYM_STRUCT: i64 = 6;
+
+const BUILTIN_SYSCALL: i64 = -1;
+const BUILTIN_SIZE_OF: i64 = -2;
+
+const MAX_GLOBALS: i64 = 1024;
+const MAX_LOCALS: i64 = 128;
+const MAX_FIELDS: i64 = 1024;       // the fields of every structure, together
+const MAX_FRAME: i64 = 12288;       // A function's variables can take 12 KiB,
+                                    // at most (bigger: a global, or alloc).
+const MAX_REGS: i64 = 8;            // arguments in a0-a7, results too
+
+// A global name: a function, a constant, a global variable, a structure, or
+// a built-in.
+struct Global {
+    kind: i64,              // SYM_GLOBAL...
+    name: []const u8,
+    value: i64,             // a constant: its value. A global: its address
+                            // in the data, or its offset in the bss. A
+                            // function: its position in the code (-1 until
+                            // it's compiled). A built-in: BUILTIN_...
+    params: i64,            // a function: how many parameters...
+    results: i64,           // ...and results
+    bss: bool,              // a global: in the bss (no value)?
+    type: i64,              // a constant's or a global's type; a
+                            // structure: the type it is
+    ptypes: [8]i64,         // a function: its parameters' types...
+    rtypes: [8]i64,         // ...and its results'
+    file: i64,              // the file it's declared in (-1: built in)
+
+    // A structure:
+    first: i64,             // its first field, in the table of fields
+    nfields: i64,           // how many
+    size: i64,              // its size...
+    align: i64,             // ...and alignment
+    done: bool,             // laid out yet? (decl_layout)
+}
+
+// A local variable, or a parameter: in the function's stack frame.
+struct Local {
+    name: []const u8,
+    offset: i64,            // where: s0 + offset (negative)
+    type: i64,
+}
+
+// A structure's field.
+struct Field {
+    name: []const u8,
+    offset: i64,            // from the start of the structure
+    type: i64,
+}
+
+globals: [MAX_GLOBALS]Global;
+globals_count: i64;
+locals: [MAX_LOCALS]Local;
+locals_count: i64;
+frame_used: i64;                    // bytes of the frame used right now
+frame_max: i64;                     // the most ever used: the frame's size
+fields: [MAX_FIELDS]Field;
+fields_count: i64;
+
+// sym_init: empty the tables, and add the built-in functions:
+//   syscall(n: i64, a: i64, b: i64, c: i64, d: i64) -> i64
+//                                 not a call at all: an ecall, inline
+//   size_of(type)                 not a call either: a number, while
+//                                 compiling
+fn sym_init() {
+    globals_count = 0;
+    g: *Global = sym_add_global(SYM_BUILTIN, "syscall");
+    g.value = BUILTIN_SYSCALL;
+    g.params = 5;
+    g.results = 1;
+    for i: i64 in 0..5 {
+        g.ptypes[i] = TY_I64;
+    }
+    g.rtypes[0] = TY_I64;
+
+    g = sym_add_global(SYM_BUILTIN, "size_of");
+    g.value = BUILTIN_SIZE_OF;
+    g.params = 1;
+    g.results = 1;
+    g.rtypes[0] = TY_NUMBER;
+}
+
+// sym_add_global: a new global name -> its entry (all its other fields at
+// 0). A name declared twice is an error, reported at the current token.
+fn sym_add_global(kind: i64, name: []const u8) -> *Global {
+    old: *Global = find_global(name);
+    if old != null {                // Declared twice: in this file, or another?
+        if old.file != lex_file && old.file >= 0 {
+            msg_len = 0;            // "...already declared in std.hob"
+            append_text("this name is already declared in ");
+            append_text(lex_file_name(old.file));
+            tok_error(msg_text());
+        }
+        tok_error("this name is already declared");
+    }
+    if globals_count >= MAX_GLOBALS {
+        tok_error("too many functions, constants and globals (1024 at most)");
+    }
+    g: *Global = &globals[globals_count];
+    globals_count += 1;
+    g.kind = kind;                  // Fill it in, and clear the rest.
+    g.name = name;
+    g.value = 0;
+    g.params = 0;
+    g.results = 0;
+    g.bss = false;
+    g.type = 0;
+    for i: i64 in 0..8 {
+        g.ptypes[i] = 0;
+        g.rtypes[i] = 0;
+    }
+    g.file = lex_file;
+    g.first = 0;
+    g.nfields = 0;
+    g.size = 0;
+    g.align = 0;
+    g.done = false;
+    return g;
+}
+
+// find_global: -> the entry of the global of that name, or null
+fn find_global(name: []const u8) -> *Global {
+    for i: i64 in 0..globals_count {
+        if equal(globals[i].name, name) {
+            return &globals[i];
+        }
+    }
+    return null;
+}
+
+// find_name: what a name is: SYM_LOCAL (and its entry), or the global's kind
+// (and its entry), or SYM_NONE if the name isn't declared.
+fn find_name(name: []const u8) -> (i64, *Local, *Global) {
+    l: *Local = find_local(name);
+    if l != null {
+        return SYM_LOCAL, l, null;
+    }
+    g: *Global = find_global(name);
+    if g != null {
+        return g.kind, null, g;
+    }
+    return SYM_NONE, null, null;
+}
+
+// name_taken: can't a new local have this name? Not if a local has it, or a
+// global of the same file (or a built-in).
+//
+// A global of ANOTHER file can be hidden: std.hob's read_file(name: ...)
+// must work even if your program has a global called name. Inside
+// read_file, name is its parameter; everywhere else, your global.
+fn name_taken(name: []const u8) -> bool {
+    kind: i64 = SYM_NONE;
+    l: *Local = null;
+    g: *Global = null;
+    kind, l, g = find_name(name);
+    if kind == SYM_NONE {
+        return false;
+    }
+    if kind == SYM_LOCAL {
+        return true;
+    }
+    return g.file == -1 || g.file == lex_file;
+}
+
+// --- Structures' fields ------------------------------------------------------
+//
+// One table for the fields of all the structures. A structure's fields are
+// together in it, in order: first is the first one's index, nfields how
+// many.
+
+// field_add: -> the new field's index
+fn field_add(name: []const u8, type: i64, offset: i64) -> i64 {
+    if fields_count >= MAX_FIELDS {
+        tok_error("too many fields in this program's structures (1024 at most)");
+    }
+    f: *Field = &fields[fields_count];
+    f.name = name;
+    f.type = type;
+    f.offset = offset;
+    fields_count += 1;
+    return fields_count - 1;
+}
+
+// find_field: a structure's field of that name -> its entry, or null
+fn find_field(s: *Global, name: []const u8) -> *Field {
+    for i: i64 in s.first..s.first + s.nfields {
+        if equal(fields[i].name, name) {
+            return &fields[i];
+        }
+    }
+    return null;
+}
+
+// find_local: -> the entry of the local of that name, or null
+fn find_local(name: []const u8) -> *Local {
+    for i: i64 in 0..locals_count {
+        if equal(locals[i].name, name) {
+            return &locals[i];
+        }
+    }
+    return null;
+}
+
+// --- Locals ------------------------------------------------------------------
+//
+// The stack frame of a function, as it runs (addresses grow upwards):
+//
+//            |  the caller's frame        |
+//            |  saved ra                  |  s0 + 8
+//   s0 ----> |  saved s0 (the caller's)   |  s0 + 0
+//            |  first local or parameter  |  s0 - 8
+//            |  second                    |  s0 - 16
+//            |  ...                       |
+//   sp ----> |  (values pushed while computing expressions, below)
+//
+// s0, the FRAME POINTER, stays put while the function runs, so every local
+// has a fixed address: s0 minus its offset. sp moves as expressions push and
+// pop.
+//
+// A block's variables disappear when the block ends: scope_leave forgets
+// their names, and their slots can be reused by the next block. frame_max
+// remembers the most ever used at once: the frame's size.
+
+fn locals_reset() {
+    locals_count = 0;
+    frame_used = 0;
+    frame_max = 0;
+}
+
+// local_add: a new local -> its entry, with room in the frame for its type.
+// No shadowing: the name can't already mean anything (local or global).
+fn local_add(name: []const u8, type: i64) -> *Local {
+    if name_taken(name) {
+        tok_error("this name is already used (Hob doesn't let a name hide another)");
+    }
+    if locals_count >= MAX_LOCALS {
+        tok_error("too many variables in this function (128 at most)");
+    }
+    l: *Local = &locals[locals_count];
+    locals_count += 1;
+    l.name = name;
+    l.type = type;
+    l.offset = slot_alloc(type_size(type));
+    return l;
+}
+
+// slot_alloc: -> the offset of that many new bytes in the frame (negative:
+// below s0). Every slot starts on a multiple of 8, so ld and sd always find
+// their 8 bytes aligned.
+fn slot_alloc(size: i64) -> i64 {
+    used: i64 = frame_used + ((size + 7) & -8);
+    if used > MAX_FRAME {
+        tok_error("this function's variables take more than 12 KiB: use a global, or alloc");
+    }
+    frame_used = used;
+    if frame_max < used {
+        frame_max = used;
+    }
+    return -used;
+}
+
+// scope_enter: -> what scope_leave needs to forget a block's variables (how
+// many locals, how much frame was used).
+fn scope_enter() -> (i64, i64) {
+    return locals_count, frame_used;
+}
+
+fn scope_leave(count: i64, used: i64) {
+    locals_count = count;
+    frame_used = used;
+}

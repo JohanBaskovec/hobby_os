@@ -4,6 +4,12 @@
     python3 tests/run.py                  run every test   (or: make test)
     python3 tests/run.py ptrs e05         run only the tests with these names
     python3 tests/run.py -v               show every test's output
+    python3 tests/run.py --hobc build/user/hobc1
+                                          test another compiler: that file
+                                          goes on the disks as hobc
+    python3 tests/run.py --save DIR       keep every program compiled, in DIR
+                                          (make test compares hobc's and
+                                          hobc1's, byte for byte)
 
 This runs on your computer. For each group of tests it makes a small disk
 with hobc, tokens, std.hob and the tests' .hob files on it, boots hobby_os
@@ -101,37 +107,67 @@ def find_tests():
 WROTE = re.compile(r"hobc: wrote \S+ \(\d+ bytes\)\n")
 
 
+COMPILER = HOBC        # what goes on the disks as hobc (--hobc)
+SAVE = None             # where to keep the programs compiled (--save)
+
+
 def run_group(tests, tmp):
     """Run some tests on one fresh hobby_os. If one of them hangs, the
     machine is stopped, and the rest run on a new one."""
     d = tempfile.mkdtemp(dir=tmp)
+    compiler = os.path.join(d, "hobc")
+    shutil.copy(COMPILER, compiler)
     files = []
     for t in tests:
         files.append(os.path.join(d, t.name + ".hob"))
         open(files[-1], "w", newline="").write(t.source)
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC, TOKENS, STD] + LIBS + files,
+    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, STD] + LIBS + files,
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
+    compiled = []
     for i, t in enumerate(tests):
         out = m.command(f"{t.tool} {t.name}.hob")
         if t.tool == "hobc" and out is not None and WROTE.search(out):
+            compiled.append(t.name)
             out = WROTE.sub("", out)
             ran = m.command(t.name + t.args)
             out = None if ran is None else out + ran
         if out is None:
             t.output = "(no answer: the test hung or crashed the OS)\n"
             m.stop()
+            save(image, compiled)
             return run_group(tests[i + 1:], tmp) if i + 1 < len(tests) else None
         t.output = out
     m.stop()
+    save(image, compiled)
+
+
+def save(image, names):
+    """--save: copy the programs compiled out of the disk."""
+    if SAVE:
+        for name in names:
+            subprocess.check_call([sys.executable, MKFS, "--get", image, name,
+                                   os.path.join(SAVE, name)], stdout=subprocess.DEVNULL)
 
 
 def main():
+    global COMPILER, SAVE
     args = sys.argv[1:]
     verbose = "-v" in args
-    names = [a for a in args if a != "-v"]
-    for f in (KERNEL, HOBC, TOKENS):
+    names = []
+    while args:
+        a = args.pop(0)
+        if a in ("--hobc", "--save") and args:
+            value = os.path.abspath(args.pop(0))
+            if a == "--hobc":
+                COMPILER = value
+            else:
+                SAVE = value
+                os.makedirs(SAVE, exist_ok=True)
+        elif a != "-v":
+            names.append(a)
+    for f in (KERNEL, COMPILER, TOKENS):
         if not os.path.exists(f):
             sys.exit(f"{f} is missing: run make first")
     tests = find_tests()

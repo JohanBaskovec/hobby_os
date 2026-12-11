@@ -3,6 +3,8 @@
 
     python3 tools/hobbuild.py user/edit.hob build/user/edit
     python3 tools/hobbuild.py user/tokens.hob build/user/tokens user/hob/lexer.hob
+    python3 tools/hobbuild.py --hobc build/user/hobc1 user/edit.hob /tmp/edit
+                        (with another compiler: it goes on the disk as hobc)
 
 This runs on your computer, but the compiling happens in hobby_os: the only
 Hob compiler there is, hobc, is a hobby_os program. So this makes a small
@@ -29,14 +31,20 @@ from machine import Machine, HOBC, MKFS, STD        # tools/machine.py
 
 
 def main():
-    if len(sys.argv) < 3 or not sys.argv[1].endswith(".hob"):
-        sys.exit("Usage: hobbuild.py SOURCE.hob OUTPUT [IMPORTED.hob...]")
-    source, output, imported = sys.argv[1], sys.argv[2], sys.argv[3:]
+    args = sys.argv[1:]
+    compiler = HOBC
+    if args[:1] == ["--hobc"] and len(args) > 1:
+        compiler, args = args[1], args[2:]
+    if len(args) < 2 or not args[0].endswith(".hob"):
+        sys.exit("Usage: hobbuild.py [--hobc COMPILER] SOURCE.hob OUTPUT [IMPORTED.hob...]")
+    source, output, imported = args[0], args[1], args[2:]
     name = os.path.basename(source)[:-len(".hob")]
     tmp = tempfile.mkdtemp(prefix="hobbuild_")
     try:
+        hobc = os.path.join(tmp, "hobc")
+        shutil.copy(compiler, hobc)
         image = os.path.join(tmp, "disk.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC, STD, source] + imported,
+        subprocess.check_call([sys.executable, MKFS, "--new", image, hobc, STD, source] + imported,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
         out = m.command(f"hobc {name}.hob")

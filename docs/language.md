@@ -568,10 +568,11 @@ Once the compiler compiles itself, in roughly this order:
   passed on the stack.
 - For the kernel: a way to read and write control registers, and to write
   trap entry code.
-- In the OS rather than the language: **bigger stacks**. A program's stack
-  is 16 KiB, so one `buf: [8192]u8;` uses half of it, and deep recursion
-  runs out. Running out is a page fault, with no clear message. The kernel
-  should give more, or grow the stack when it's touched.
+- In the OS rather than the language: **stacks that grow**. A program's
+  stack is 256 KiB since step 18 (16 KiB before), all of it mapped when the
+  program starts. Running out is a page fault, with no clear message. The
+  kernel could map the pages only when they're touched, and stop the
+  program with a clear message at the end.
 
 ## Decided
 

@@ -41,11 +41,13 @@
 # -----------------------------------------------------------------------------
 # main: move to a bigger stack, and compile.
 #
-# The kernel gives each program a 16 KiB stack. The compiler is recursive:
-# each level of parentheses or nested blocks costs about 700 bytes of
-# stack, so 16 KiB would stop at about 20 levels. So the compiler takes
-# 256 KiB from the heap (sbrk) and moves sp there: a stack is just memory
-# that sp points into. stack_limit tells check_stack (expr.s) where it ends.
+# The kernel gave each program a 16 KiB stack (256 KiB since step 18). The
+# compiler is recursive: each level of parentheses or nested blocks costs
+# about 700 bytes of stack, so 16 KiB would stop at about 20 levels. So the
+# compiler takes 256 KiB from the heap (sbrk) and moves sp there: a stack is
+# just memory that sp points into. stack_limit tells check_stack (expr.s)
+# where it ends. (hobc1, the compiler in Hob, can't move sp: it uses the
+# kernel's bigger stack instead.)
 # -----------------------------------------------------------------------------
 main:
     addi    sp, sp, -16

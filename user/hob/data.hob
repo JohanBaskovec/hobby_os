@@ -1,0 +1,183 @@
+// data.hob - the program's data: global variables and strings.
+//
+// A program, as the compiler writes it, and as it is in memory once loaded:
+//
+//   0x40000000
+//   [ runtime ][ data ][ code ............ ][ strings ]   the program file
+//                                                        | the heap starts
+//                                                        | at the next page:
+//                                          [ bss: the globals without value ]
+//
+// DATA: the globals with an initial value (counter: i64 = 1;  primes: [5]i64
+// = { 2, 3, 5, 7, 11 };). Their bytes are written into the file, so a table
+// costs nothing when the program starts. The first pass fills data_buf; then
+// hobc copies it after the runtime, before any code.
+//
+// BSS: the globals without a value (buf: [4096]u8;). They're all zeros, so
+// writing them into the file would be a waste. Instead, the runtime asks the
+// kernel for that much memory (sbrk) when the program starts, and keeps its
+// address in the register gp ("global pointer"): a global of the bss is at
+// gp + its offset. (The name comes from 1950s assemblers: "Block Started by
+// Symbol".)
+//
+// STRINGS: "hello\n" in a function, or in a global's value. Their bytes go
+// into a pool, appended after the code at the very end, once the code's size
+// is known. Until then, every use of a string is a FIX-UP to do: an
+// auipc/addi pair in the code, or an address in the data, to fill in with
+// the string's address when it's known (data_finish).
+//
+//   data_init()                   get memory for all this
+//   data_alloc(size)              room for a global with a value -> offset
+//   data_write(offset, v, size)   write a value's bytes there
+//   bss_alloc(size)               room for a global without -> offset
+//   pool_add(bytes)               copy a string into the pool -> its offset
+//   emit_string(bytes)            emit a0 = the string's address (fixed up
+//                                 later), a1 = its length
+//   data_string(offset, bytes)    a []const u8 in the data at offset
+//   data_finish()                 append the pool, do the fix-ups
+//
+// (user/hob/data.s, translated to Hob in step 18.)
+
+import "std";
+import "lexer";
+import "emit";
+
+const DATA_MAX: i64 = 65536;        // globals with a value: 64 KiB at most
+const POOL_MAX: i64 = 65536;        // strings: 64 KiB at most
+const MAX_FIXUPS: i64 = 4096;
+const BSS_MAX: i64 = 0x10000000;    // 256 MiB (the heap stops at 512 MiB)
+const USER_BASE: i64 = 0x40000000;  // where the kernel loads programs
+
+const FIX_CODE: i64 = 0;            // an auipc/addi pair at a code position
+const FIX_DATA: i64 = 1;            // an 8-byte address in the data
+
+struct Fixup {
+    kind: i64,                      // FIX_CODE or FIX_DATA
+    at: i64,                        // a code position, or a data offset
+    offset: i64,                    // the string's offset in the pool
+}
+
+data_buf: []u8;                     // the globals' values, as in the file
+data_start: i64;                    // where the data starts in the program
+data_size: i64;
+bss_size: i64;
+pool_buf: []u8;
+pool_size: i64;
+fixups: [MAX_FIXUPS]Fixup;
+fixups_count: i64;
+
+// data_init: -> false if there's not enough memory. (New memory from the
+// kernel is all zeros.)
+fn data_init() -> bool {
+    data_buf = try_alloc(DATA_MAX);
+    pool_buf = try_alloc(POOL_MAX);
+    data_size = 0;
+    bss_size = 0;
+    pool_size = 0;
+    fixups_count = 0;
+    return data_buf.len == DATA_MAX && pool_buf.len == POOL_MAX;
+}
+
+// data_alloc: -> the offset of that much room in the data (a multiple of 8:
+// ld and sd want their 8 bytes aligned)
+fn data_alloc(size: i64) -> i64 {
+    offset: i64 = data_size;
+    if offset + ((size + 7) & -8) > DATA_MAX {
+        tok_error("too much data in the globals' values (64 KiB at most)");
+    }
+    data_size = offset + ((size + 7) & -8);
+    return offset;
+}
+
+// bss_alloc: -> the offset of that much room in the bss
+fn bss_alloc(size: i64) -> i64 {
+    offset: i64 = bss_size;
+    if offset + ((size + 7) & -8) > BSS_MAX {
+        tok_error("the globals are too big (256 MiB at most)");
+    }
+    bss_size = offset + ((size + 7) & -8);
+    return offset;
+}
+
+// data_write: write a value's bytes (size: 1, 2, 4 or 8) at an offset in the
+// data. Little-endian: the low byte first, like the processor.
+fn data_write(offset: i64, value: i64, size: i64) {
+    for i: i64 in 0..size {
+        data_buf[offset + i] = (value >> (8 * i)) as u8;
+    }
+}
+
+// pool_add: copy bytes into the pool -> their offset in it
+fn pool_add(bytes: []const u8) -> i64 {
+    offset: i64 = pool_size;
+    if offset + bytes.len > POOL_MAX {
+        tok_error("too many strings (64 KiB at most)");
+    }
+    pool_size = offset + bytes.len;
+    copy(pool_buf[offset..pool_size], bytes);
+    return offset;
+}
+
+fn add_fixup(kind: i64, at: i64, offset: i64) {
+    if fixups_count >= MAX_FIXUPS {
+        tok_error("too many strings (4096 at most)");
+    }
+    f: *Fixup = &fixups[fixups_count];
+    fixups_count += 1;
+    f.kind = kind;
+    f.at = at;
+    f.offset = offset;
+}
+
+// emit_string: emit the code that gives a string as a []const u8 value:
+//
+//   auipc a0, hi          a0 = the string's address (hi and lo: fixed up
+//   addi  a0, a0, lo      at the end, when the pool's position is known)
+//   li    a1, length
+fn emit_string(bytes: []const u8) {
+    add_fixup(FIX_CODE, code_pos, pool_add(bytes));
+    emit_u(AUIPC, A0, 0);
+    emit_i(ADDI, A0, A0, 0);
+    emit_li(A1, bytes.len);
+}
+
+// data_string: write a []const u8 at an offset in the data: the address
+// (fixed up later), then the length.
+fn data_string(offset: i64, bytes: []const u8) {
+    add_fixup(FIX_DATA, offset, pool_add(bytes));
+    data_write(offset + 8, bytes.len, 8);
+}
+
+// data_finish: the code is all written. Append the pool of strings after
+// it, then fill in every fix-up, now that the strings' addresses are known:
+//
+//   in the code: the auipc/addi pair gets the distance to the string
+//                (relative, like every address in the code)
+//   in the data: the string's full address, 0x40000000 + its position
+//                (data can't be relative: it isn't an instruction)
+fn data_finish() {
+    pool_pos: i64 = code_pos;
+    emit_bytes(pool_buf[..(pool_size + 3) & -4]);   // (A multiple of 4.)
+    for i: i64 in 0..fixups_count {
+        f: *Fixup = &fixups[i];
+        target: i64 = pool_pos + f.offset;
+        if f.kind == FIX_CODE {
+            patch_auipc_addi(f.at, target);
+        } else {
+            at: i64 = data_start + f.at;
+            put_word(at, USER_BASE + target);
+            put_word(at + 4, (USER_BASE + target) >> 32);
+        }
+    }
+}
+
+// patch_auipc_addi: an auipc at a position, followed by an addi (or a
+// load), must reach a target position. The distance is split as for a
+// global (see var_access): hi = (distance + 0x800) >> 12, lo = the rest.
+fn patch_auipc_addi(at: i64, target: i64) {
+    distance: i64 = target - at;
+    hi: i64 = (distance + 0x800) >> 12;
+    lo: i64 = distance - (hi << 12);
+    put_word(at, get_word(at) & 0xfff | hi << 12);  // (Keep auipc's rd and
+    patch_imm_i(at + 4, lo);                         // opcode.)
+}

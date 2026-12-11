@@ -34,13 +34,15 @@ INCS   := $(wildcard src/*.inc)
 #  - Written in Hob (user/*.hob): compiled by hobc, INSIDE hobby_os (see
 #    tools/hobbuild.py). Their sources go on the disk too, to be changed and
 #    compiled again from inside hobby_os, and so do the parts of the
-#    compiler already written in Hob (user/hob/*.hob), which tokens imports.
+#    compiler written in Hob (user/hob/*.hob), which hobc1 and tokens import.
 #  - Written in assembly (user/*.s), each linked with user/lib.s: the
-#    compiler itself, and evil (which does what Hob won't let a program do).
-HOB_PROGS  := hello upper wc cp spin ticker edit tokens
+#    compiler, hobc, and evil (which does what Hob won't let a program do).
+#    hobc1 is the same compiler, written in Hob (step 18).
+HOB_PROGS  := hello upper wc cp spin ticker edit tokens hobc1
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob)
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
-HOB_PARTS  := user/hob/lexer.hob
+HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
+              types.hob data.hob decl.hob expr.hob stmt.hob)
 ASM_PROGS  := evil hobc
 ASM_BINS   := $(ASM_PROGS:%=$(BUILD)/user/%)
 USER_BINS  := $(HOB_BINS) $(ASM_BINS)
@@ -131,6 +133,7 @@ $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(BUILD)/user/hobc disk/std.hob | $(KER
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
+$(BUILD)/user/hobc1: $(HOB_PARTS)
 
 .PRECIOUS: $(BUILD)/user/%.o $(BUILD)/user/%.elf $(BUILD)/user/hob/%.o
 
@@ -153,8 +156,15 @@ disasm:
 	$(OBJDUMP) -D -b binary -m riscv:rv64 --adjust-vma=0x40000000 $(BUILD)/disasm.bin
 
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
-test: $(KERNEL) $(BUILD)/user/hobc $(BUILD)/user/tokens
-	python3 tests/run.py $(TESTS)
+# They run twice: with hobc, then with hobc1, the compiler written in Hob.
+# Both must pass every test, and write the very same programs, byte for
+# byte (diff -r compares the two folders of programs).
+test: $(KERNEL) $(BUILD)/user/hobc $(BUILD)/user/hobc1 $(BUILD)/user/tokens
+	rm -rf $(BUILD)/tests
+	python3 tests/run.py --save $(BUILD)/tests/hobc $(TESTS)
+	python3 tests/run.py --hobc $(BUILD)/user/hobc1 --save $(BUILD)/tests/hobc1 $(TESTS)
+	diff -r $(BUILD)/tests/hobc $(BUILD)/tests/hobc1
+	@echo "hobc and hobc1 wrote the same programs."
 
 newdisk: $(USER_BINS)
 	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS)
