@@ -47,17 +47,17 @@ fn main(args: []u8) -> i64 {
         print("Usage: wc <file>\n");
         return 1;
     }
-    var text, err = read_file(args);
+    text: []u8, err: i64 = read_file(args);
     if err != 0 {
         print("wc: can't read that file\n");
         return 2;
     }
 
-    var lines = 0;
-    var words = 0;
-    var in_word = false;
-    for i in 0..text.len {
-        var c = text[i];
+    lines: i64 = 0;
+    words: i64 = 0;
+    in_word: bool = false;
+    for i: i64 in 0..text.len {
+        c: u8 = text[i];
         if c == '\n' {
             lines += 1;
         }
@@ -83,11 +83,12 @@ Things to notice:
 
 - `args` and `text` are **slices**: a pointer and a length together.
   `text.len` is always there, and `text[i]` is checked against it.
-- Declarations start with a keyword (`fn`, `var`), and the type comes after
-  the name.
+- **Every variable states its type**, after its name: `lines: i64 = 0;`.
+  The compiler never guesses a type, so you never have to either: reading a
+  line tells you everything about it. Parameters and structure fields are
+  written the same way.
 - `read_file` returns **two values**: the contents and an error code.
 - `if` and `for` need no parentheses, but always need braces.
-- `var lines = 0;` doesn't say the type: it's `i64`, the default for numbers.
 
 ## The changes from C, and why
 
@@ -99,7 +100,7 @@ redesigned. Here is what we keep from it, and how.
 | Arrays turn into bare pointers and lose their length | Slices `[]T`, with a length; indexing is bounds-checked | core |
 | Strings end with a zero byte (slow `strlen`, `strcpy` overflows) | Strings are slices of bytes, `[]u8` | core |
 | `x & MASK == 0` means `x & (MASK == 0)` | Bitwise operators bind tighter than comparisons | core |
-| Declarations like `void (*signal(int, void (*)(int)))(int)` | Keyword first, type after the name | core |
+| Declarations like `void (*signal(int, void (*)(int)))(int)` | `name: type`, always written; functions start with `fn` | core |
 | Undefined behavior (signed overflow...) | Everything is defined; there's no optimizer to exploit it anyway | core |
 | Integer types of unclear size, implicit conversions, `017` is octal | `i8`...`u64`, no implicit conversions, no octal | core |
 | `#include` pastes text, macros leak everywhere | `import` compiles another file; no preprocessor | core (simple) |
@@ -112,27 +113,28 @@ redesigned. Here is what we keep from it, and how.
 Several of these make the **compiler simpler**, not just the language
 better. C's declarations are the hardest part of parsing C: in `a * b;`, you
 can't tell whether it multiplies or declares a pointer without knowing
-whether `a` is a type name. When every declaration starts with a keyword,
-the parser always knows from the first word what comes next.
+whether `a` is a type name. In Hob, a declaration starts with a keyword
+(`fn`, `struct`, `const`, `import`) or with a name followed by `:`, so the
+parser always knows from the first two words what comes next.
 
 ## The core language
 
 ### Files and declarations
 
 A program is one or more files. At the top level there are only these
-declarations, each starting with its keyword:
+declarations:
 
 ```
 import "std";                    // compile std too (once)
 
-const BUF_SIZE = 512;            // a named constant
+const BUF_SIZE: i64 = 512;       // a named constant
 
 struct Point {                   // a structure
     x: i64,
     y: i64,
 }
 
-var counter: i64 = 0;            // a global variable
+counter: i64 = 0;                // a global variable
 
 fn add(a: i64, b: i64) -> i64 {  // a function
     return a + b;
@@ -171,9 +173,10 @@ smaller without them.
   undefined.
 - **No implicit conversions.** Both sides of `+` or `==` must have the same
   type. To convert, write `x as u8` (cut to 8 bits) or `c as i64` (extend).
-- **Number literals take the type they're used as**: in `var b: u8 = 65;`,
-  `65` is a `u8`. If it doesn't fit (`var b: u8 = 300;`), it's a compile
-  error. With nothing to say otherwise, a number is an `i64`.
+- **Number literals take the type they're used as**: in `b: u8 = 65;`,
+  `65` is a `u8`. If it doesn't fit (`b: u8 = 300;`), it's a compile
+  error. With nothing to say otherwise (`print_int(2 * 3)` takes an `i64`
+  anyway, but `2 * 3 == 6` alone says nothing), a number is an `i64`.
 - **Literals:** `42`, `0x2a` (hex), `0b101010` (binary), `1_000_000` (the
   `_` is ignored). Characters: `'a'`, with escapes `'\n'` `'\t'` `'\r'`
   `'\0'` `'\\'` `'\''` `'\x41'`. No octal.
@@ -186,25 +189,29 @@ smaller without them.
 ### Variables
 
 ```
-var x: i64 = 5;      // type and value
-var y = x * 2;       // type from the value: i64
-var buf: [512]u8;    // no value: all zeros
+x: i64 = 5;          // name, type, value
+y: i64 = x * 2;
+buf: [512]u8;        // no value: all zeros
 ```
 
-**Every variable starts initialized**: with its value, or with zeros. Reading
-garbage from an uninitialized variable is impossible. Variables are visible
-in the block where they're declared.
+- **The type is always written.** There's no type inference: `y = x * 2;`
+  with no `y` declared is an error, not a new variable. It's more to type,
+  but every declaration reads the same way, and a typo in a name can't
+  silently create a new variable.
+- **Every variable starts initialized**: with its value, or with zeros.
+  Reading garbage from an uninitialized variable is impossible.
+- Variables are visible in the block where they're declared.
 
 ### Slices and arrays
 
 ```
-var buf: [64]u8;               // an array: 64 bytes, right here
-var s: []u8 = buf[0..10];      // a slice of its first 10 bytes
+buf: [64]u8;                   // an array: 64 bytes, right here
+s: []u8 = buf[0..10];          // a slice of its first 10 bytes
 s[3] = 'x';                    // checked: 3 < s.len
-var rest = buf[10..];          // from 10 to the end
-var all = buf[..];             // the whole array
-var n = s.len;                 // the length, an i64
-var p = s.ptr;                 // the pointer, a *u8
+rest: []u8 = buf[10..];        // from 10 to the end
+all: []u8 = buf[..];           // the whole array
+n: i64 = s.len;                // the length
+p: *u8 = s.ptr;                // the pointer
 ```
 
 - `a[i..j]` makes a slice of elements `i` to `j - 1`, from an array, a
@@ -218,10 +225,10 @@ var p = s.ptr;                 // the pointer, a *u8
 ### Pointers
 
 ```
-var x = 5;
-var p: *i64 = &x;     // address of x
+x: i64 = 5;
+p: *i64 = &x;         // address of x
 *p = 6;               // x is now 6
-var q = p + 1;        // the next i64 in memory (8 bytes further)
+q: *i64 = p + 1;      // the next i64 in memory (8 bytes further)
 if p != null { ... }
 ```
 
@@ -237,7 +244,7 @@ a copy function takes), and turning it into another pointer type always takes
 an `as` that you can see:
 
 ```
-var p = alloc(size_of(Point)) as *Point;
+p: *Point = alloc(size_of(Point)) as *Point;
 ```
 
 There's no `void` return type either: a function without `->` returns
@@ -260,7 +267,7 @@ fn move_by(p: *Point, dx: i64, dy: i64) {
 }
 
 fn main(args: []u8) -> i64 {
-    var a: Point;            // all zeros
+    a: Point;                // all zeros
     move_by(&a, 3, 4);
     print_int(a.x);          // 3
     return 0;
@@ -277,17 +284,17 @@ comes later.
 Arrays and slices of structures work like any others:
 
 ```
-var points: [10]Point;          // 10 × 16 bytes, all zeros
-var some = points[2..5];        // a []Point of 3 elements
+points: [10]Point;              // 10 × 16 bytes, all zeros
+some: []Point = points[2..5];   // 3 elements
 some[0].x = 7;                  // checked index, then the field
-var p = &some[1];               // a *Point to one element
-var many = (alloc(100 * size_of(Point)) as *Point)[0..100];
+p: *Point = &some[1];           // a pointer to one element
+many: []Point = (alloc(100 * size_of(Point)) as *Point)[0..100];
 ```
 
 `some[i]` is at `some.ptr + i * size_of(Point)`: the compiler multiplies the
 index by the element's size (a shift when the size is a power of two).
 Because copying a structure comes later, the core doesn't allow
-`var q = some[0];`: use `&some[0]` or the fields.
+`q: Point = some[0];`: use `&some[0]` or the fields.
 
 ### Functions
 
@@ -296,9 +303,9 @@ fn divmod(a: i64, b: i64) -> (i64, i64) {
     return a / b, a % b;
 }
 
-var q, r = divmod(17, 5);    // q = 3, r = 2
-q, r = divmod(20, 6);        // assign existing variables
-var _, rem = divmod(9, 4);   // _ throws a value away
+q: i64, r: i64 = divmod(17, 5);    // q = 3, r = 2
+q, r = divmod(20, 6);               // assign existing variables
+_: i64, rem: i64 = divmod(9, 4);    // _ throws a value away
 ```
 
 - Arguments go in registers `a0`...`a7`, results come back in `a0`, `a1`...
@@ -313,7 +320,7 @@ x = 5;                  // assignment: a statement, not an expression
 x += 1;                 // also -= *= /= %= &= |= ^= <<= >>=
 if x > 3 { ... } else if x == 3 { ... } else { ... }
 while x < 10 { ... }
-for i in 0..n { ... }   // i = 0, 1, ..., n - 1
+for i: i64 in 0..n { ... }   // i = 0, 1, ..., n - 1
 break;  continue;  return x;
 f(x);                   // a call, ignoring its result
 ```
@@ -324,7 +331,8 @@ f(x);                   // a call, ignoring its result
 - **Conditions must be `bool`.** Write `if n != 0`, not `if n`.
 - **Assignment isn't an expression**, so `if x = 0` can't be written. There's
   no `++` or `--`: use `x += 1`.
-- `for i in a..b`: `b` is computed once, and `i` exists only inside the loop.
+- `for i: i64 in a..b`: `b` is computed once, and `i` exists only inside the
+  loop. Its type is written too, like any variable's.
 
 ### Operators
 
@@ -400,7 +408,7 @@ for a moment, then exit, and the kernel takes everything back.
 Once the compiler compiles itself, in roughly this order:
 
 - **`switch`** without fall-through: `case 'a', 'b': { ... }`.
-- **Constant expressions**: `const HALF = BUF_SIZE / 2;` (the core only
+- **Constant expressions**: `const HALF: i64 = BUF_SIZE / 2;` (the core only
   takes a number).
 - **Copying structures** with `=`, and structure values written in place.
 - **Function pointers**, for tables like the shell's commands.
