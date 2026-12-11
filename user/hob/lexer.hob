@@ -256,6 +256,37 @@ fn lex_rewind() {
     peek_valid = false;
 }
 
+// lex_mark: remember where the lexer is (in the current file); lex_back: go
+// back there, to read the same tokens again. (stmt.hob compiles a function
+// a second time when its first code doesn't work out.)
+mark_pos: i64;
+mark_line: i64;
+mark_line_start: i64;
+mark_strings: i64;
+mark_tok: Token;
+mark_peeked: Token;
+mark_peek_valid: bool;
+
+fn lex_mark() {
+    mark_pos = lex_pos;
+    mark_line = lex_line;
+    mark_line_start = lex_line_start;
+    mark_strings = lex_strings;
+    copy_token(&mark_tok, &tok);
+    copy_token(&mark_peeked, &peeked);
+    mark_peek_valid = peek_valid;
+}
+
+fn lex_back() {
+    lex_pos = mark_pos;
+    lex_line = mark_line;
+    lex_line_start = mark_line_start;
+    lex_strings = mark_strings;             // (Strings are decoded again, in
+    copy_token(&tok, &mark_tok);            // the same place.)
+    copy_token(&peeked, &mark_peeked);
+    peek_valid = mark_peek_valid;
+}
+
 // lex_peek: the kind of the next token, without moving.
 //
 // At the start of a statement, the compiler sees a name, x, and must know

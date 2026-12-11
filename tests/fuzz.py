@@ -7,12 +7,13 @@
 
 The tests in tests/programs check what their authors thought of. This makes
 programs nobody wrote: random expressions nested up to 7 deep, with calls,
-indexes, fields, && and ||, op=, loops, local variables of every integer
-type, constants at the edges of what fits in an instruction (2047, 2048,
--2049...). Each one is compiled and run twice, in hobby_os: by the compiler
-being tested (--hobc, build/user/hobc by default) and by a reference
-compiler (--ref, seed/hobc by default: an older code generator). The two
-must print exactly the same thing.
+indexes, fields, && and || (in values and in conditions), op=, loops,
+if/else, local variables of every integer type, constants at the edges of
+what fits in an instruction (2047, 2048, -2049...). Each one is compiled
+and run twice, in hobby_os: by the compiler being tested (--hobc,
+build/user/hobc by default) and by a reference compiler (--ref, seed/hobc
+by default: an older code generator). The two must print exactly the same
+thing.
 
 Nobody has to know what the programs should print: two compilers that
 disagree mean that one of them is wrong. That's "differential testing".
@@ -106,6 +107,38 @@ class Gen:
             return "flags[(%s) & 3]" % self.expr("i64", d - 1)
         return "(%s == %s)" % (self.cond(d - 1), self.cond(d - 1))
 
+    def condition(self, d):
+        """An if's or a while's condition, the way people write them:
+        a < b && c != 0 || !d, without parentheses, so that && and || make
+        jumps and each comparison is one branch (step 23). (cond's are all
+        in parentheses: values.)"""
+        terms = []
+        for _ in range(self.r.randrange(1, 4)):
+            terms.append(" && ".join(self.cond_side(d) for _ in range(self.r.randrange(1, 4))))
+        return " || ".join(terms)
+
+    def cond_side(self, d):
+        """A side of && or ||: a comparison (signed or unsigned, with a
+        constant or not), !x, a bool, a constant, or a value in ()."""
+        x = self.r.random()
+        if x < 0.45:
+            right = self.number() if self.chance(0.5) else self.expr("i64", d - 2)
+            return "%s %s %s" % (self.expr("i64", d - 1), self.pick(self.COMPARE), right)
+        if x < 0.6:
+            t = self.pick(["u8", "i32"])
+            if t == "u8" and self.chance(0.5):
+                right = str(self.r.randrange(256))
+            else:
+                right = self.expr(t, d - 2)
+            return "%s %s %s" % (self.expr(t, d - 1), self.pick(self.COMPARE), right)
+        if x < 0.7:
+            return "!%s" % self.cond(d - 1)
+        if x < 0.8:
+            return "flags[(%s) & 3]" % self.expr("i64", d - 1)
+        if x < 0.83:
+            return self.pick(["true", "false"])
+        return self.cond(d - 1)
+
     def expr(self, t, d):
         """An expression of type t (i64, u8 or i32), d levels deep at most."""
         if d <= 0 or self.chance(0.15):
@@ -164,7 +197,7 @@ class Gen:
                 value = self.expr(t, 3)
             out.append(pad + "%s %s= %s;" % (target, op, value))
         elif x < 0.7 and depth > 0:
-            out.append(pad + "if %s {" % self.cond(3))
+            out.append(pad + "if %s {" % self.condition(3))
             self.block(depth - 1, out, indent + 1)
             out.append(pad + "} else {")
             self.block(depth - 1, out, indent + 1)
@@ -181,7 +214,10 @@ class Gen:
         elif x < 0.87 and depth > 0:
             v = self.new_name("n")                      # A while loop that
             out.append(pad + "%s: i64 = %d;" % (v, self.r.randrange(1, 5)))   # ends.
-            out.append(pad + "while %s > 0 {" % v)
+            if self.chance(0.5):
+                out.append(pad + "while %s > 0 {" % v)
+            else:                                   # (Still ends: v > 0 &&...)
+                out.append(pad + "while %s > 0 && (%s) {" % (v, self.condition(2)))
             out.append(pad + "    %s -= 1;" % v)
             self.vars["i64"].append(v)
             self.block(depth - 1, out, indent + 1, loop=True)
@@ -209,7 +245,7 @@ class Gen:
         for _ in range(self.r.randrange(1, 4)):
             self.statement(depth, out, indent)
         if loop and self.chance(0.2):
-            out.append("    " * indent + "if %s { %s; }" % (self.cond(2), self.pick(["break", "continue"])))
+            out.append("    " * indent + "if %s { %s; }" % (self.condition(2), self.pick(["break", "continue"])))
 
     def function_body(self, statements):
         out = []

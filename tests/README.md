@@ -9,8 +9,8 @@ each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds.
 
 ```
-Running 289 tests...
-289/289 passed
+Running 291 tests...
+291/291 passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -107,9 +107,9 @@ make fuzz FUZZ="--count 500 --seed 7"
 
 The tests check what someone thought of. [`fuzz.py`](fuzz.py) makes
 programs nobody wrote: random expressions nested up to 7 deep, with calls,
-indexes, fields, `&&` and `||`, `op=`, `if`, loops with `break` and
-`continue`, local variables of every integer type, and constants at the
-edges of what fits in an instruction. It compiles each one twice, with
+indexes, fields, `&&` and `||` (in values and in conditions), `op=`, `if`,
+loops with `break` and `continue`, local variables of every integer type,
+and constants at the edges of what fits in an instruction. It compiles each one twice, with
 `build/user/hobc` and with `seed/hobc`, runs both, and compares what they
 print:
 

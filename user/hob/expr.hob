@@ -464,12 +464,18 @@ fn mismatched(ltype: i64, rtype: i64, line: i64, col: i64) {
 fn place_operands(lconst: bool, lvalue: i64, rconst: bool, rvalue: i64, push_at: i64) -> (i64, i64) {
     if lconst {
         r: i64 = a0_source();
+        if lvalue == 0 {                    // (0 is already in a register:
+            return ZERO, r;                 // zero.)
+        }
         emit_li(T0, lvalue);
         return T0, r;
     }
     if rconst {
         tmp_unpush(push_at, 1);
         l: i64 = a0_source();
+        if rvalue == 0 {
+            return l, ZERO;
+        }
         emit_li(T0, rvalue);
         return l, T0;
     }

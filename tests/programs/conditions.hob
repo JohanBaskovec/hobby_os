@@ -1,0 +1,232 @@
+// Conditions (step 23): an if's condition is compiled into branches
+// (blt s1, s2, else), not into a value. Each comparison here must give
+// what the same comparison gives as a value (r: bool = a < b), for every
+// pair of values: signed and unsigned, variables in registers and in
+// memory, constants that fit in an instruction and some that don't, with
+// !, && and ||, in if, while and for.
+import "std";
+
+vals: [12]i64 = {
+    -4611686018427387904, -2049, -2048, -5, -1, 0, 1, 2, 7, 2047, 2048,
+    4611686018427387904,
+};
+
+bytes: [8]u8 = { 0, 1, 7, 97, 98, 127, 128, 255 };
+
+checks: i64;
+wrong: i64;
+sum: i64;           // where the conditions were true: a checksum
+
+fn show(n: i64) {
+    print_int(n);
+    print_char('\n');
+}
+
+// agree: the branches' answer and the value's must be the same.
+fn agree(got: bool, want: bool, weight: i64) {
+    checks += 1;
+    if got != want {
+        wrong += 1;
+    }
+    if got {
+        sum += weight;
+    }
+}
+
+// The six comparisons, chosen by op, as branches: && and || in a condition.
+fn by_branch(op: i64, a: i64, b: i64) -> bool {
+    if op == 0 && a == b || op == 1 && a != b || op == 2 && a < b
+        || op == 3 && a <= b || op == 4 && a > b || op == 5 && a >= b {
+        return true;
+    }
+    return false;
+}
+
+// The same, as a value (logical_chain and compile_cmp, as before).
+fn by_value(op: i64, a: i64, b: i64) -> bool {
+    r: bool = op == 0 && a == b || op == 1 && a != b || op == 2 && a < b
+        || op == 3 && a <= b || op == 4 && a > b || op == 5 && a >= b;
+    return r;
+}
+
+// a and b in memory (&a, &b keep them out of registers).
+fn by_branch_memory(op: i64, a: i64, b: i64) -> bool {
+    pa: *i64 = &a;
+    pb: *i64 = &b;
+    if op == 0 && a == b || op == 1 && a != b || op == 2 && a < b
+        || op == 3 && a <= b || op == 4 && a > b || op == 5 && a >= b {
+        return *pa == *pb || *pa != *pb;    // (true)
+    }
+    return false;
+}
+
+// Unsigned: bltu, bgeu.
+fn by_branch_unsigned(op: i64, a: u64, b: u64) -> bool {
+    if op == 0 && a == b || op == 1 && a != b || op == 2 && a < b
+        || op == 3 && a <= b || op == 4 && a > b || op == 5 && a >= b {
+        return true;
+    }
+    return false;
+}
+
+fn by_value_unsigned(op: i64, a: u64, b: u64) -> bool {
+    r: bool = op == 0 && a == b || op == 1 && a != b || op == 2 && a < b
+        || op == 3 && a <= b || op == 4 && a > b || op == 5 && a >= b;
+    return r;
+}
+
+fn pairs() {
+    for op: i64 in 0..6 {
+        for i: i64 in 0..vals.len {
+            for j: i64 in 0..vals.len {
+                a: i64 = vals[i];
+                b: i64 = vals[j];
+                w: i64 = op * 144 + i * 12 + j;
+                agree(by_branch(op, a, b), by_value(op, a, b), w);
+                agree(by_branch_memory(op, a, b), by_value(op, a, b), w);
+                agree(by_branch_unsigned(op, a as u64, b as u64),
+                    by_value_unsigned(op, a as u64, b as u64), w);
+            }
+        }
+    }
+}
+
+// Constants: 0 (the register zero), small ones (li t0), 2048 and -2049
+// (too big for an immediate), on the right or on the left. A bit for each
+// condition that holds.
+fn consts(a: i64) -> i64 {
+    m: i64 = 0;
+    if a == 0 { m |= 1; }
+    if a != 0 { m |= 2; }
+    if a < 0 { m |= 4; }
+    if a >= 0 { m |= 8; }
+    if a > 0 { m |= 16; }
+    if a <= 0 { m |= 32; }
+    if a == 7 { m |= 64; }
+    if a != 7 { m |= 128; }
+    if a < 7 { m |= 256; }
+    if a >= 7 { m |= 512; }
+    if a > 7 { m |= 1024; }
+    if a <= 7 { m |= 2048; }
+    if a == 2048 { m |= 4096; }
+    if a < 2048 { m |= 8192; }
+    if a > -2049 { m |= 16384; }
+    if 7 < a { m |= 32768; }
+    if 0 == a { m |= 65536; }
+    if !(a < 7) { m |= 131072; }
+    if !(a == 0) { m |= 262144; }
+    if a < -2048 { m |= 524288; }
+    return m;
+}
+
+// The same with u8: unsigned, and 128...255 above 127.
+fn consts8(c: u8) -> i64 {
+    m: i64 = 0;
+    if c == 0 { m |= 1; }
+    if c < 128 { m |= 2; }
+    if c >= 200 { m |= 4; }
+    if c > 'a' { m |= 8; }
+    if c == 255 { m |= 16; }
+    if c != 7 { m |= 32; }
+    if 100 <= c { m |= 64; }
+    if !(c > 1) { m |= 128; }
+    return m;
+}
+
+// Bools: in registers, in memory (a global), constants, !, && and ||.
+flag: bool;
+
+fn bools(x: bool, y: bool, z: bool) -> i64 {
+    m: i64 = 0;
+    if x { m |= 1; }
+    if !x { m |= 2; }
+    if x && y { m |= 4; }
+    if x || y { m |= 8; }
+    if !x && !y { m |= 16; }
+    if x && !y || z { m |= 32; }
+    if !(x || y) { m |= 64; }
+    if x == y { m |= 128; }
+    if x != y { m |= 256; }
+    if true { m |= 512; }
+    if false { m |= 1024; }
+    if x && true { m |= 2048; }
+    if false || y { m |= 4096; }
+    if flag { m |= 8192; }
+    if !flag && x { m |= 16384; }
+    if (x || y) && z { m |= 32768; }
+    if x || y && z { m |= 65536; }
+    if !x || !y || !z { m |= 131072; }
+    if (x || y == z) { m |= 262144; }       // (Values in (): a jump lands
+    if (x && y != z) { m |= 524288; }       // after the last comparison.)
+    return m;
+}
+
+// Pointers: unsigned, against null.
+fn pointers(p: *i64) -> i64 {
+    m: i64 = 0;
+    if p == null { m |= 1; }
+    if p != null && *p > 3 { m |= 2; }
+    if p == null || *p == 5 { m |= 4; }
+    return m;
+}
+
+// Loops: while with && and break, for with signed, unsigned and constant
+// ends (0: zero; 5000: too big for an immediate).
+fn loops() {
+    n: i64 = 0;
+    i: i64 = 10;
+    while i > 0 && n < 25 {
+        n += i;
+        i -= 1;
+        if n == 19 || i == 3 && n > 100 {
+            break;
+        }
+    }
+    show(n * 100 + i);
+    t: i64 = 0;
+    for k: i64 in -3..0 {
+        t += k;
+    }
+    for k: i64 in -3..2 {
+        t += k * 10;
+    }
+    for k: u8 in 250..255 {
+        t += k as i64;
+    }
+    e: u8 = 3;
+    for k: u8 in 0..e {
+        t += 1000;
+    }
+    for k: i64 in 4990..5000 {
+        t += 1;
+    }
+    show(t);
+}
+
+fn main() -> i64 {
+    pairs();
+    show(checks);
+    show(wrong);
+    show(sum);
+    for i: i64 in 0..vals.len {
+        print_int(consts(vals[i]));
+        print_char(' ');
+    }
+    print_char('\n');
+    for i: i64 in 0..bytes.len {
+        print_int(consts8(bytes[i]));
+        print_char(' ');
+    }
+    print_char('\n');
+    for b: i64 in 0..16 {
+        flag = b & 8 != 0;
+        print_int(bools(b & 1 != 0, b & 2 != 0, b & 4 != 0));
+        print_char(' ');
+    }
+    print_char('\n');
+    five: i64 = 5;
+    two: i64 = 2;
+    show(pointers(null) * 100 + pointers(&five) * 10 + pointers(&two));
+    loops();
+    return 0;
+}

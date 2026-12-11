@@ -114,6 +114,7 @@ const SD: i64 = 0x00003023;
 // --- B format ---
 const BEQ: i64 = 0x00000063;
 const BNE: i64 = 0x00001063;
+const BLT: i64 = 0x00004063;
 const BGE: i64 = 0x00005063;
 const BLTU: i64 = 0x00006063;       // (branch if less than, unsigned...
 const BGEU: i64 = 0x00007063;       // ...or greater or equal)
