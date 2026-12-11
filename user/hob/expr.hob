@@ -305,7 +305,7 @@ fn compile_cmp() -> (i64, bool, i64) {
         result = fold_compare(op, lvalue, rvalue, unsigned);
     } else if rconst && !lconst && compare_imm(op, rvalue) {
         tmp_unpush(push_at, 1);             // x stays in a0 (no push).
-        emit_compare_imm(op, rvalue, unsigned);
+        emit_compare_imm(op, rvalue, unsigned, a0_source());
     } else {
         l: i64 = 0;                         // Otherwise: left in L, right in
         r: i64 = 0;                         // R...
@@ -339,7 +339,7 @@ fn compile_cmp() -> (i64, bool, i64) {
 }
 
 // compare_imm: can x OP constant be done with an immediate?
-// emit_compare_imm: emit it, with x in a0:
+// emit_compare_imm: emit it, with x in src (a0, or a variable's register):
 //   x == 0: seqz a0, a0     x == 5: addi a0, a0, -5; seqz a0, a0
 //   x != 0: snez a0, a0     x < 5:  slti a0, a0, 5   x >= 5: the same, xori 1
 // (seqz is sltiu a0, a0, 1: below 1, unsigned, is 0. snez is sltu a0, zero,
@@ -351,22 +351,23 @@ fn compare_imm(op: i64, value: i64) -> bool {
     return (op == CMP_LT || op == CMP_GE) && imm_fits(value);
 }
 
-fn emit_compare_imm(op: i64, value: i64, unsigned: bool) {
+fn emit_compare_imm(op: i64, value: i64, unsigned: bool, src: i64) {
     if op == CMP_EQ || op == CMP_NE {
         if value != 0 {
-            emit_i(ADDI, A0, A0, -value);   // x - value: 0 if equal.
+            emit_i(ADDI, A0, src, -value);  // x - value: 0 if equal.
+            src = A0;
         }
         if op == CMP_EQ {
-            emit_i(SLTIU, A0, A0, 1);
+            emit_i(SLTIU, A0, src, 1);
         } else {
-            emit_r(SLTU, A0, ZERO, A0);
+            emit_r(SLTU, A0, ZERO, src);
         }
         return;
     }
     if unsigned {
-        emit_i(SLTIU, A0, A0, value);
+        emit_i(SLTIU, A0, src, value);
     } else {
-        emit_i(SLTI, A0, A0, value);
+        emit_i(SLTI, A0, src, value);
     }
     if op == CMP_GE {
         emit_i(XORI, A0, A0, 1);
@@ -454,20 +455,26 @@ fn mismatched(ltype: i64, rtype: i64, line: i64, col: i64) {
 //                    li t0, right                               -> a0, t0
 //   neither:         the left is a temporary: t3, say           -> t3, a0
 //
+// (A side in a0 that is a variable in a register is used from there: s1
+// rather than a0. See a0_source.)
+//
 // "No push after all": the left side was pushed before the right side was
 // compiled. The right side turned out to be a constant, with no code: so the
 // push is the last thing emitted, and it can simply be taken back.
 fn place_operands(lconst: bool, lvalue: i64, rconst: bool, rvalue: i64, push_at: i64) -> (i64, i64) {
     if lconst {
+        r: i64 = a0_source();
         emit_li(T0, lvalue);
-        return T0, A0;
+        return T0, r;
     }
     if rconst {
         tmp_unpush(push_at, 1);
+        l: i64 = a0_source();
         emit_li(T0, rvalue);
-        return A0, T0;
+        return l, T0;
     }
-    return tmp_pop(T0), A0;
+    right: i64 = a0_source();
+    return tmp_pop(T0), right;
 }
 
 // op_imm: the instruction that does an operation with a constant inside it
@@ -727,7 +734,7 @@ fn finish_binop(op: i64, push_at: i64, line: i64, col: i64) -> (i64, bool, i64) 
             pinstr, pimm = op_imm(op, rvalue, false);
             if pinstr != 0 {
                 tmp_unpush(push_at, 1);
-                emit_i(pinstr, A0, A0, pimm);
+                emit_i(pinstr, A0, a0_source(), pimm);
                 return ltype, false, 0;
             }
         }
@@ -764,7 +771,7 @@ fn finish_binop(op: i64, push_at: i64, line: i64, col: i64) -> (i64, bool, i64) 
         instr, imm = op_imm(op, rvalue, unsigned);
         if instr != 0 {
             tmp_unpush(push_at, 1);         // (x stays in a0.)
-            emit_i(instr, A0, A0, imm);
+            emit_i(instr, A0, a0_source(), imm);
             if flags & F_CUT != 0 {
                 emit_cut(type, A0);
             }
@@ -1144,17 +1151,21 @@ fn compile_index(e: *Expr) {
                 }
                 emit_add_imm(A0, ivalue * size);    // a0 += i * size
             } else {
-                length: i64 = T1;           // A variable i: the length...
+                index: i64 = a0_source();   // A variable i (in a0, or in a
+                length: i64 = T1;           // register): the length...
                 if kind == TK_ARRAY {
                     emit_li(T1, n);
                 } else {
                     length = tmp_get(0, T1);
                 }
-                emit_index_check(A0, length, line); // ...checked...
+                emit_index_check(index, length, line);  // ...checked...
                 address: i64 = tmp_get(pushed - 1, T0); // ...the address...
                 tmp_drop(pushed);
-                emit_scale(A0, size, T1);           // ...plus i * size.
-                emit_r(ADD, A0, address, A0);
+                if size != 1 {                          // ...plus i * size.
+                    emit_scale(A0, index, size, T1);
+                    index = A0;
+                }
+                emit_r(ADD, A0, address, index);
             }
             if read_only {                  // The element: a place.
                 set_expr(e, elem, false, 0, K_CONST_ADDR);
@@ -1219,7 +1230,7 @@ fn compile_index(e: *Expr) {
     emit_r(SUB, A1, A0, T0);                // sub a1, a0, t0
     pointer: i64 = tmp_get(pushed - 1, T1); // the pointer
     tmp_drop(pushed);
-    emit_scale(T0, size, T2);               // t0 * size
+    emit_scale(T0, T0, size, T2);           // t0 * size
     emit_r(ADD, A0, pointer, T0);
     if read_only {                          // The type: []T, or []const T from
         set_expr(e, make_type(TK_CONST_SLICE, elem, 0), false, 0, K_VALUE);
@@ -1263,10 +1274,13 @@ fn emit_panic_call(line: i64, routine: i64) {
 }                                           // the code: its offsets are
                                             // positions.)
 
-// emit_scale: emit reg *= size (a shift for 1, 2, 4, 8...; a mul otherwise,
-// through the register tmp).
-fn emit_scale(reg: i64, size: i64, tmp: i64) {
-    if size == 1 {                          // times 1: nothing.
+// emit_scale: emit rd = rs * size (a shift for 1, 2, 4, 8...; a mul
+// otherwise, through the register tmp).
+fn emit_scale(rd: i64, rs: i64, size: i64, tmp: i64) {
+    if size == 1 {                          // times 1: a move, or nothing.
+        if rd != rs {
+            emit_i(ADDI, rd, rs, 0);
+        }
         return;
     }
     if size & (size - 1) == 0 {             // A power of 2:
@@ -1274,10 +1288,10 @@ fn emit_scale(reg: i64, size: i64, tmp: i64) {
         while (size as u64) >> shift != 1 {
             shift += 1;
         }
-        emit_i(SLLI, reg, reg, shift);
-    } else {                                // li tmp, size; mul reg, reg, tmp
+        emit_i(SLLI, rd, rs, shift);
+    } else {                                // li tmp, size; mul rd, rs, tmp
         emit_li(tmp, size);
-        emit_r(MUL, reg, reg, tmp);
+        emit_r(MUL, rd, rs, tmp);
     }
 }
 
@@ -1337,7 +1351,15 @@ fn compile_field(e: *Expr) {
     if !is_len && !equal(tok.text, "ptr") {
         tok_error("a slice or an array has two fields: .len and .ptr");
     }
-    if is_slice_kind {
+    if is_slice_kind && place == K_VAR && e.local != null && e.local.reg != 0 {
+        if is_len {                         // A slice in registers: s.len is
+            emit_i(ADDI, A0, e.local.reg2, 0);  // mv a0, s3; s.ptr is mv a0,
+            set_expr(e, TY_I64, false, 0, K_VALUE);     // s2.
+        } else {
+            emit_i(ADDI, A0, e.local.reg, 0);
+            set_expr(e, pointer_to(elem_type(type)), false, 0, K_VALUE);
+        }
+    } else if is_slice_kind {
         to_value(e);                        // A slice: its value...
         if is_len {
             emit_i(ADDI, A0, A1, 0);        // ...len: mv a0, a1.
@@ -1577,7 +1599,12 @@ fn resolve_calls() {
 // The variable is the local l, or if l is null, the global g. All return the
 // variable's type.
 //
-// There are three kinds of variables, each found from a register:
+// A local that decl.hob put in a register (s1...s11) is just moved:
+//
+//   a local in a     mv a0, s1      (store: mv s1, a0)
+//   register         a slice: mv a1, s3; mv a0, s2
+//
+// The others are in memory, each found from a register:
 //
 //   a local          s0 + its offset:       ld a0, -16(s0)
 //   a global in      gp + its offset:       ld a0, 24(gp)
@@ -1608,6 +1635,22 @@ fn emit_store_var(l: *Local, g: *Global, reg: i64) -> i64 {
 }
 
 fn var_access(l: *Local, g: *Global, mode: i64, reg: i64) -> i64 {
+    if l != null && l.reg != 0 {            // A local in registers (decl.hob
+        if mode == MODE_LOAD {              // chose it): just moves.
+            if l.reg2 != 0 {                // (A slice: mv a1, s2, first,
+                emit_i(ADDI, A1, l.reg2, 0);    // like a slice's loads.)
+            }
+            emit_i(ADDI, A0, l.reg, 0);     // mv a0, s1
+        } else if mode == MODE_STORE {
+            emit_mv(l.reg, reg);            // mv s1, a0
+            if l.reg2 != 0 {
+                emit_mv(l.reg2, reg + 1);   // (mv s2, a1)
+            }
+        } else {                            // (&x keeps x in the frame.)
+            tok_error("hobc's own bug: the address of a variable in a register");
+        }
+        return l.type;
+    }
     type: i64 = 0;
     base: i64 = 0;
     offset: i64 = 0;
@@ -1680,17 +1723,37 @@ fn var_access(l: *Local, g: *Global, mode: i64, reg: i64) -> i64 {
 // t3-t6 are "caller-saved": a function can change them without putting them
 // back. So a call made while temporaries wait saves them first, and loads
 // them back after (compile_call).
+//
+// Since step 21, a value pushed may be a variable kept in a register:
+// "mv a0, s1", then the push. Then there's no need for t3 at all: the
+// value is in s1, and stays there until the statement ends (nothing in an
+// expression can change a local that's in a register: a call doesn't touch
+// s1-s11, see stmt.hob). So the mv is taken back, and the temporary IS s1.
+// A call has nothing to save for it.
 
 const TMP_REGS: i64 = 4;            // t3, t4, t5, t6
 
 tmp_depth: i64;                     // the temporaries now (words)
-tmp_retargeted: [4]i64;             // each one in a register: the position
+tmp_reg: [4]i64;                    // each one in a register: which one
+tmp_retargeted: [4]i64;             // (t3..., or a variable's), the position
 tmp_was: [4]i64;                    // of the instruction retargeted (-1:
-                                    // none), and its register before
+tmp_removed: [4]i64;                // none), and its register before; or
+                                    // the mv a0, s1 taken back (0: none)
 
 fn tmp_push(reg: i64) {
     if tmp_depth < TMP_REGS {
-        tmp_retargeted[tmp_depth] = -1;
+        k: i64 = tmp_depth;
+        tmp_reg[k] = T3 + k;
+        tmp_retargeted[k] = -1;
+        tmp_removed[k] = 0;
+        source: i64 = reg_source(reg);      // A variable's register, just
+        if source != reg {                  // copied into reg? Then it's the
+            tmp_reg[k] = source;            // temporary.
+            tmp_retargeted[k] = code_pos;
+            tmp_removed[k] = get_word(code_pos);    // (to put it back)
+            tmp_depth += 1;
+            return;
+        }
         if try_retarget(reg, T3 + tmp_depth) {
             tmp_retargeted[tmp_depth] = code_pos - 4;
             tmp_was[tmp_depth] = reg;
@@ -1716,7 +1779,7 @@ fn tmp_push_value(type: i64) {
 fn tmp_get(i: i64, scratch: i64) -> i64 {
     k: i64 = tmp_depth - 1 - i;
     if k < TMP_REGS {
-        return T3 + k;
+        return tmp_reg[k];
     }
     emit_i(LD, scratch, SP, i * 8);
     return scratch;
@@ -1751,8 +1814,10 @@ fn tmp_pop(scratch: i64) -> i64 {
 fn tmp_unpush(at: i64, n: i64) {
     for i: i64 in 0..n {
         k: i64 = tmp_depth - 1 - i;
-        if k < TMP_REGS && tmp_retargeted[k] >= 0 {
-            set_rd(tmp_retargeted[k], tmp_was[k]);  // Put it back.
+        if k < TMP_REGS && tmp_removed[k] != 0 {    // Put it back: the mv
+            put_word(tmp_retargeted[k], tmp_removed[k]);    // taken back...
+        } else if k < TMP_REGS && tmp_retargeted[k] >= 0 {
+            set_rd(tmp_retargeted[k], tmp_was[k]);  // ...or the register.
         }
     }
     code_pos = at;
@@ -1783,6 +1848,37 @@ fn try_retarget(from: i64, to: i64) -> bool {
     return true;
 }
 
+// a0_source: the register that holds a0's value. If the last instruction
+// only copied a variable's register into a0 (mv a0, s1, from var_access),
+// it's taken back, and the value is used where it is -> s1. Otherwise ->
+// a0. (Only for a caller that reads the value and doesn't need it in a0
+// afterwards: x + 5 is "addi a0, s1, 5".)
+//
+// Not if a jump lands just after the mv (label_pos): code arriving by it
+// has the value in a0. One landing ON the mv is fine: it now lands on the
+// instruction that reads s1.
+//
+// reg_source(reg) is the same for any register (a1, for a slice's length).
+fn a0_source() -> i64 {
+    return reg_source(A0);
+}
+
+fn reg_source(reg: i64) -> i64 {
+    if code_pos < 4 || label_pos == code_pos {
+        return reg;
+    }
+    word: i64 = get_word(code_pos - 4);
+    if word & 0xfff07fff != (ADDI | reg << 7) { // addi reg, <any>, 0 ?
+        return reg;
+    }
+    from: i64 = (word >> 15) & 31;
+    if from != S1 && (from < S2 || from > S2 + 9) { // From s1...s11 ?
+        return reg;
+    }
+    code_pos -= 4;
+    return from;
+}
+
 // set_rd: change the destination register (bits 11-7) of an instruction.
 fn set_rd(at: i64, rd: i64) {
     put_word(at, (get_word(at) & ~(31 << 7)) | (rd << 7));
@@ -1796,36 +1892,47 @@ fn emit_mv(rd: i64, rs: i64) {
     }
 }
 
-// tmp_save, tmp_restore: around a call, the temporaries in registers (the
-// ones on the stack are safe there):
+// tmp_save, tmp_restore: around a call, the temporaries in t3-t6 (the ones
+// on the stack are safe there, and so are those in a variable's register):
 //   addi sp, sp, -8*n; sd t3, 0(sp); sd t4, 8(sp)...
 //   jal ra, f
 //   ld t3, 0(sp); ld t4, 8(sp)...; addi sp, sp, 8*n
-fn tmp_in_regs() -> i64 {
-    if tmp_depth < TMP_REGS {
-        return tmp_depth;
+// -> how many there are to save: n (0 if none)
+fn tmp_to_save() -> i64 {
+    n: i64 = tmp_depth;
+    if n > TMP_REGS {
+        n = TMP_REGS;
     }
-    return TMP_REGS;
+    for k: i64 in 0..n {
+        if tmp_reg[k] >= T3 {               // (t3-t6 are 28-31: above the
+            return n;                       // s registers.)
+        }
+    }
+    return 0;
 }
 
 fn tmp_save() {
-    n: i64 = tmp_in_regs();
+    n: i64 = tmp_to_save();
     if n == 0 {
         return;
     }
     emit_i(ADDI, SP, SP, -8 * n);
     for k: i64 in 0..n {
-        emit_s(SD, T3 + k, SP, k * 8);
+        if tmp_reg[k] >= T3 {
+            emit_s(SD, tmp_reg[k], SP, k * 8);
+        }
     }
 }
 
 fn tmp_restore() {
-    n: i64 = tmp_in_regs();
+    n: i64 = tmp_to_save();
     if n == 0 {
         return;
     }
     for k: i64 in 0..n {
-        emit_i(LD, T3 + k, SP, k * 8);
+        if tmp_reg[k] >= T3 {
+            emit_i(LD, tmp_reg[k], SP, k * 8);
+        }
     }
     emit_i(ADDI, SP, SP, 8 * n);
 }

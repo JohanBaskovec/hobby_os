@@ -76,9 +76,12 @@ class Gen:
         if t == "i64":
             if self.chance(0.3):
                 return self.number()
-            return self.pick(self.vars["i64"] + ["arr[%d]" % self.r.randrange(8),
-                                                 "arr[(%s & 7)]" % self.pick(self.vars["i64"]),
-                                                 "g"])
+            slices = []
+            if "t.len" in self.vars["i64"]:     # (work's t: 4 bytes or more)
+                slices = ["(t[(%s & 3)] as i64)" % self.pick(self.vars["i64"])]
+            return self.pick(self.vars["i64"] + slices + ["arr[%d]" % self.r.randrange(8),
+                                                          "arr[(%s & 7)]" % self.pick(self.vars["i64"]),
+                                                          "g"])
         if t == "u8":
             if self.chance(0.3):
                 return "(%d as u8)" % self.r.randrange(256)
@@ -147,6 +150,8 @@ class Gen:
                 out.append(pad + "show(%s);" % e)
             else:
                 out.append(pad + "show((%s) as i64);" % e)
+        elif x < 0.38 and "t.len" in self.vars["i64"]:
+            out.append(pad + "if t.len > 4 { t = t[1..]; }")    # (A slice changes.)
         elif x < 0.6:
             t = self.pick(["i64", "i64", "u8", "i32"])
             target = self.pick(self.changeable[t])
@@ -214,12 +219,13 @@ class Gen:
 
     def program(self):
         lines = [HEADER]
-        # work: 3 parameters and 14 locals, more than there are registers
-        # to keep variables in.
+        # work: 4 parameters (one a slice) and 14 locals, more than there
+        # are registers to keep variables in.
         self.vars = {"i64": ["x", "y", "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"],
                      "u8": ["z", "w8", "w9"], "i32": ["w10", "w11", "w12", "w13"]}
         self.changeable = {t: list(v) for t, v in self.vars.items()}
-        lines.append("fn work(x: i64, y: i64, z: u8) -> i64 {")
+        self.vars["i64"].append("t.len")
+        lines.append("fn work(x: i64, t: []const u8, y: i64, z: u8) -> i64 {")
         lines.append("    q: i64 = x;")
         lines.append("    r: *i64 = &q;")
         everything = self.vars
@@ -232,7 +238,7 @@ class Gen:
         for i in range(10, 14):
             lines.append("    w%d: i32 = %d;" % (i, self.r.randrange(-100000, 100000)))
         lines += self.function_body(4)
-        lines.append("    return w0 + w1 * 3 + w7 - q + (w8 as i64) + (w12 as i64);")
+        lines.append("    return w0 + w1 * 3 + w7 - q + (w8 as i64) + (w12 as i64) + t.len;")
         lines.append("}")
         lines.append("")
         self.vars = {"i64": ["a", "b", "c", "p.x", "pp.y", "s.len"],
@@ -240,7 +246,7 @@ class Gen:
         self.changeable = {"i64": ["a", "b", "c", "p.x", "pp.y"], "u8": ["k"], "i32": ["m", "m2"]}
         lines.append(MAIN)
         lines += self.function_body(10)
-        lines.append("    show(work(a, b, k) + work(%s, c, (%s) as u8));" % (self.expr("i64", 3), self.expr("i64", 2)))
+        lines.append('    show(work(a, "abcdefgh", b, k) + work(%s, s, c, (%s) as u8));' % (self.expr("i64", 3), self.expr("i64", 2)))
         lines.append("    show(a + b + c + arr[0] + arr[2] + p.x + q + (k as i64) + (m as i64));")
         lines.append("    return 0;")
         lines.append("}")

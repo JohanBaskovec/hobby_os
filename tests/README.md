@@ -9,8 +9,8 @@ each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds.
 
 ```
-Running 287 tests...
-287/287 passed
+Running 289 tests...
+289/289 passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of

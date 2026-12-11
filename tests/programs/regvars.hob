@@ -1,0 +1,238 @@
+// Variables in registers (step 21): locals in s1-s11, more locals than
+// registers, values that must survive calls, &x, slices (two registers),
+// the same name in two blocks, for loops' hidden ends, many returns.
+import "std";
+
+struct P { x: i64, y: i64, }
+
+fn show(n: i64) {
+    print_int(n);
+    print_char('\n');
+}
+
+fn show_text(s: []const u8) {
+    print(s);
+    print_char('\n');
+}
+
+// Thirteen locals, all used in the loop: eleven registers, so some stay in
+// the frame.
+fn many() -> i64 {
+    a: i64 = 1;
+    b: i64 = 2;
+    c: i64 = 3;
+    d: i64 = 4;
+    e: i64 = 5;
+    f: i64 = 6;
+    g: i64 = 7;
+    h: i64 = 8;
+    i: i64 = 9;
+    j: i64 = 10;
+    k: i64 = 11;
+    l: i64 = 12;
+    m: i64 = 13;
+    for n: i64 in 0..3 {
+        a += b; b += c; c += d; d += e; e += f; f += g; g += h;
+        h += i; i += j; j += k; k += l; l += m; m += n;
+    }
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8
+        + i * 9 + j * 10 + k * 11 + l * 12 + m * 13;
+}
+
+// Locals that must still be right after a call that uses the same
+// registers for its own locals (it saves and restores them).
+fn depth(n: i64) -> i64 {
+    if n == 0 {
+        return 0;
+    }
+    x: i64 = n * 10;
+    y: i64 = n + 1;
+    z: i64 = depth(n - 1);
+    return x + y + z + depth(0);
+}
+
+// &q keeps q in the frame; the others can be in registers.
+fn address() -> i64 {
+    q: i64 = 5;
+    w: i64 = 6;
+    p: *i64 = &q;
+    *p += w;
+    w = *p * 2;
+    return q * 100 + w;
+}
+
+// Slices: two registers each.
+fn count_char(s: []const u8, c: u8) -> i64 {
+    n: i64 = 0;
+    for i: i64 in 0..s.len {
+        if s[i] == c {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn rest(s: []const u8) -> []const u8 {
+    if s.len == 0 {
+        return s;
+    }
+    return s[1..];
+}
+
+fn slices() {
+    t: []const u8 = "hello, world";
+    show(count_char(t, 'o'));
+    while t.len > 7 {
+        t = rest(t);
+    }
+    show_text(t);
+    u: []const u8 = t[1..3];
+    show(u.len);
+    show_text(u);
+    show((u.ptr as i64) - (t.ptr as i64));
+    buf: [4]u8;
+    b: []u8 = buf[..];
+    for i: i64 in 0..b.len {
+        b[i] = 'a' + (i as u8);
+    }
+    show_text(b);
+    v: []const u8 = "";
+    show(v.len);
+}
+
+// The same name in two blocks: an i64, then a slice, then a structure.
+fn same_name() {
+    {
+        v: i64 = 40;
+        v += 2;
+        show(v);
+    }
+    {
+        v: []const u8 = "abc";
+        show(v.len);
+    }
+    {
+        v: P;
+        v.x = 3;
+        v.y = 4;
+        show(v.x * v.y);
+    }
+}
+
+// for loops: ends that are constants (an immediate), and ends in hidden
+// variables, loops inside loops.
+fn loops(n: i64) -> i64 {
+    total: i64 = 0;
+    for i: i64 in 0..n {
+        for j: i64 in i..n {
+            for k: i64 in 0..j {
+                total += k;
+            }
+        }
+        for j: i64 in 0..3 {
+            total += j;
+        }
+    }
+    return total;
+}
+
+// A u8 loop variable set to 255 in the loop: i += 1 makes it 0 again, as
+// if it were in memory.
+fn wrap() {
+    n: i64 = 0;
+    for i: u8 in 250..255 {
+        print_int(i as i64);
+        print_char(' ');
+        if i == 252 {
+            i = 255;
+        }
+        n += 1;
+        if n > 6 {
+            break;
+        }
+    }
+    print_char('\n');
+}
+
+// Many returns: each one jumps to the function's one epilogue.
+fn classify(x: i64) -> i64 {
+    if x < 0 {
+        return -1;
+    }
+    for i: i64 in 0..10 {
+        if x == i {
+            return i * 10;
+        }
+    }
+    if x == 100 {
+        return 100;
+    } else {
+        return 1000;
+    }
+}
+
+// || whose last value is a variable in a register: "mv a0, s1", and the
+// jump of the || lands just after it, with a0 = 1. The mv must stay.
+fn either(a: i64, flag: bool) -> i64 {
+    n: i64 = 0;
+    if a > 0 || flag {
+        n += 1;
+    }
+    if (a > 0 || flag) == true {
+        n += 10;
+    }
+    x: bool = (a > 0 || flag) != (a < 0 && flag);
+    if x {
+        n += 100;
+    }
+    // flag's mv is taken back for ==, then the right side writes code
+    // where it was, and takes it back (true || false is a constant): the
+    // mv must be written again.
+    if flag == (true || false) {
+        n += 1000;
+    }
+    return n;
+}
+
+// bool and pointer locals.
+fn flags(p: *P) -> i64 {
+    found: bool = false;
+    done: bool = p == null;
+    n: i64 = 0;
+    while !done {
+        n += p.x;
+        if n > 20 {
+            found = true;
+        }
+        done = found || n > 100;
+    }
+    if found {
+        return n;
+    }
+    return -n;
+}
+
+fn main() -> i64 {
+    show(many());
+    show(depth(5));
+    show(address());
+    slices();
+    same_name();
+    show(loops(5));
+    wrap();
+    for x: i64 in -1..12 {
+        print_int(classify(x));
+        print_char(' ');
+    }
+    show(classify(100));
+    pt: P;
+    pt.x = 7;
+    show(flags(&pt));
+    show(flags(null));
+    show(either(1, false));
+    show(either(0, true));
+    show(either(0, false));
+    d: i64 = 0;
+    show(100 / d);
+    return 0;
+}

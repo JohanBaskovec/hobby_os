@@ -13,7 +13,8 @@
 //
 //   decl_pass: functions and globals
 //     fn name(params) -> results { ... } its parameters and results; the body
-//                                        is skipped
+//                                        is skipped, counting its names (to
+//                                        choose the locals in registers)
 //     name: type = value;                a global with a value: in the data
 //     name: type;                        a global without: in the bss
 //
@@ -316,13 +317,22 @@ fn decl_function() {
     expect(T_LPAREN, "expected ( after the function's name");
     count: i64 = 0;
     regs: i64 = 0;                          // the registers they take
+    scan_count = 0;                         // (Its names, for registers.)
     while tok.kind != T_RPAREN {            // name: type, name: type...
         line: i64 = tok.line;               // (Where it is, for an error.)
         col: i64 = tok.col;
+        param: i64 = 0;                     // (Its entry, to count it.)
+        if tok.kind == T_NAME {
+            param = scan_find(tok.text);
+            if param < 0 {
+                param = scan_add(tok.text);
+            }
+        }
         expect(T_NAME, "expected a parameter: name: type");
         expect(T_COLON, "expected a parameter: name: type");
         type: i64 = parse_type();
         no_array_here(type);
+        scan_words[param] = type_words(type);       // (A slice: 2.)
         regs += type_words(type);
         if regs > MAX_REGS {
             report_error("too many parameters: 8 registers' worth at most (a slice takes 2; use a structure)", line, col);
@@ -348,7 +358,8 @@ fn decl_function() {
             }
         }
     }
-    skip_block();
+    scan_body();                            // The body: skipped, counting.
+    choose_registers(g);
 }
 
 fn bad_main() {
@@ -427,6 +438,232 @@ fn skip_block() {
             depth -= 1;
         }
         lex_next();
+    }
+}
+
+// --- Choosing the variables that go in registers -----------------------------
+//
+// A local in the frame costs a memory access each time it's used: ld a0,
+// -24(s0), sd a0, -24(s0). The processor has registers for that: s1 to s11
+// (s0 is the frame pointer). They're "callee-saved": a function that uses
+// one saves it first (its prologue) and puts it back before returning (its
+// epilogue), so a call never changes them. A local kept in s1 stays there
+// across calls, and using it is a move, mv a0, s1, or less (expr.hob).
+//
+// Eleven registers; a function can have more locals. Which ones get them?
+// This pass reads every function's body anyway, to skip it. While it does,
+// it counts how often each local's name appears. A name inside a loop
+// counts 8 times more (a loop's code runs many times), in a loop in a loop
+// 64 times... The eleven with the highest counts win: their names go in
+// reg_pool, and the second pass puts the locals with those names in
+// registers (local_add).
+//
+// Not every local can be in a register:
+//   - &x: x needs an address, and a register has none. A name that
+//     appears after a & (one that isn't "a & b") stays in the frame.
+//   - an array or a structure: they're memory. A name declared with [N]
+//     or a structure's name doesn't count (and local_add checks the type).
+//   - a slice takes two registers: its pointer, and its length. A name
+//     declared with [] (a parameter: with its type) counts for two.
+//
+// The counting is approximate (two variables in two blocks can have the
+// same name: they count as one), but a wrong choice only makes the code
+// slower, never wrong.
+
+const SCAN_MAX: i64 = 128;          // names counted, in one function
+const SCAN_DEPTH: i64 = 64;         // { } inside each other
+
+scan_names: [SCAN_MAX][]const u8;
+scan_count: i64;
+scan_weight: [SCAN_MAX]i64;         // how often it appears (8x in a loop...)
+scan_words: [SCAN_MAX]i64;          // the registers its type needs: 1, 2 for
+                                    // a slice; 0: it can't be in registers
+scan_address: [SCAN_MAX]bool;       // its address is taken: &x
+scan_loop: [SCAN_DEPTH]i64;         // each { open: a loop's? (0, T_WHILE,
+                                    // T_FOR)
+
+// A for loop's end is a hidden variable (stmt.hob): it can go in a register
+// too. Its name is made of dots, one per for loop it's in: no variable can
+// have that name.
+for_end_names: []const u8 = "................";
+const FOR_DEPTH_MAX: i64 = 16;
+
+// scan_body: like skip_block (the current token is the {), counting the
+// names of the function's locals.
+fn scan_body() {
+    if tok.kind != T_LBRACE {
+        tok_error("expected { to start the function's body");
+    }
+    depth: i64 = 0;                         // { } open
+    loops: i64 = 0;                         // loops we're in
+    fors: i64 = 0;                          // for loops we're in
+    header: i64 = 0;                        // T_WHILE or T_FOR between the
+                                            // keyword and its {
+    declared: i64 = -1;                     // a name just declared (x:)
+    bracket: i64 = -1;                      // a name declared with a [
+    prev: i64 = T_LPAREN;                   // the two tokens before this one
+    prev2: i64 = T_LPAREN;
+    prev_text: []const u8 = "";             // (the one before's text)
+    while true {
+        kind: i64 = tok.kind;
+        if kind == T_EOF {
+            tok_error("the file ends inside a function: a } is missing");
+        }
+        if bracket >= 0 {                   // x: [ : [] is a slice, two
+            if kind == T_RBRACKET {         // registers; [N] an array, none.
+                scan_words[bracket] = 2;
+            }
+            bracket = -1;
+        }
+        if declared >= 0 {                  // x: T. The type's start: a
+            scan_words[declared] = 1;       // structure's name: no.
+            if kind == T_NAME {
+                g: *Global = find_global(tok.text);
+                if g != null && g.kind == SYM_STRUCT {
+                    scan_words[declared] = 0;
+                }
+            } else if kind == T_LBRACKET {
+                scan_words[declared] = 0;
+                bracket = declared;
+            }
+            declared = -1;
+        }
+        level: i64 = loops;                 // How much a name here counts:
+        if header != 0 {                    // 1, 8, 64... (A loop's
+            level += 1;                     // condition runs each time too.)
+        }
+        if level > 4 {
+            level = 4;
+        }
+        if kind == T_LBRACE {
+            depth += 1;
+            if depth < SCAN_DEPTH {
+                scan_loop[depth] = header;
+            }
+            if header == T_FOR && fors < FOR_DEPTH_MAX - 1 {
+                fors += 1;                  // A for loop's end, unless it's
+                if prev2 != T_DOTDOT || !is_constant(prev, prev_text) {
+                    i: i64 = scan_find(for_end_names[..fors]);  // a constant:
+                    if i < 0 {                                  // its hidden
+                        i = scan_add(for_end_names[..fors]);    // variable,
+                    }                                           // read each
+                    if i >= 0 {                                 // time round.
+                        scan_words[i] = 1;
+                        scan_weight[i] += 1 << (3 * level);
+                    }
+                }
+            }
+            if header != 0 {
+                loops += 1;
+            }
+            header = 0;
+        } else if kind == T_RBRACE {
+            if depth < SCAN_DEPTH && scan_loop[depth] != 0 {
+                loops -= 1;
+                if scan_loop[depth] == T_FOR {
+                    fors -= 1;
+                }
+            }
+            depth -= 1;
+            if depth == 0 {
+                lex_next();                 // The function's end.
+                return;
+            }
+        } else if kind == T_WHILE || kind == T_FOR {
+            header = kind;
+        } else if kind == T_COLON && prev == T_NAME {   // A declaration: x:
+            i: i64 = scan_find(prev_text);
+            if i < 0 {                      // (A new name. If it's not new,
+                i = scan_add(prev_text);    // it was counted already.)
+                if i >= 0 {
+                    scan_weight[i] = 1 << (3 * level);
+                }
+            }
+            declared = i;
+        } else if kind == T_NAME && prev != T_DOT {     // (Not a field.)
+            i: i64 = scan_find(tok.text);
+            if i >= 0 {
+                scan_weight[i] += 1 << (3 * level);
+                if prev == T_AMP && !ends_value(prev2) {    // &x
+                    scan_address[i] = true;
+                }
+            }
+        }
+        prev2 = prev;
+        prev = kind;
+        prev_text = tok.text;
+        lex_next();
+    }
+}
+
+// is_constant: is this token a number, or a constant's name?
+fn is_constant(kind: i64, text: []const u8) -> bool {
+    if kind == T_NUMBER {
+        return true;
+    }
+    if kind != T_NAME {
+        return false;
+    }
+    g: *Global = find_global(text);
+    return g != null && g.kind == SYM_CONST;
+}
+
+// scan_add: a new name -> its place in scan_names (-1 if it's full)
+fn scan_add(name: []const u8) -> i64 {
+    if scan_count >= SCAN_MAX {
+        return -1;
+    }
+    i: i64 = scan_count;
+    scan_count += 1;
+    scan_names[i] = name;
+    scan_weight[i] = 1;
+    scan_words[i] = 0;
+    scan_address[i] = false;
+    return i;
+}
+
+// scan_find: -> the name's place in scan_names, or -1. (The length and the
+// first letter are compared first: most names differ there.)
+fn scan_find(name: []const u8) -> i64 {
+    for i: i64 in 0..scan_count {
+        other: []const u8 = scan_names[i];
+        if other.len == name.len && other[0] == name[0] && equal(other, name) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// ends_value: can a token of this kind end a value? Then a & after it is
+// "a & b", not "&x".
+fn ends_value(kind: i64) -> bool {
+    return kind == T_NAME || kind == T_NUMBER || kind == T_CHAR || kind == T_STRING
+        || kind == T_RPAREN || kind == T_RBRACKET || kind == T_TRUE
+        || kind == T_FALSE || kind == T_NULL;
+}
+
+// choose_registers: the function's most used names that can go in
+// registers, as long as there are registers left (eleven), into reg_pool.
+fn choose_registers(g: *Global) {
+    g.regs_first = reg_pool_count;
+    left: i64 = 11;
+    while reg_pool_count < REG_POOL {
+        best: i64 = -1;
+        for i: i64 in 0..scan_count {
+            if scan_words[i] != 0 && scan_words[i] <= left && !scan_address[i]
+                    && (best < 0 || scan_weight[i] > scan_weight[best]) {
+                best = i;
+            }
+        }
+        if best < 0 {
+            return;
+        }
+        reg_pool[reg_pool_count] = scan_names[best];
+        reg_pool_words[reg_pool_count] = scan_words[best];
+        reg_pool_count += 1;
+        g.regs_count += 1;
+        left -= scan_words[best];
+        scan_words[best] = 0;               // (Chosen: not again.)
     }
 }
 

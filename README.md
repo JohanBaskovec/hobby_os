@@ -74,6 +74,7 @@ Each step has a lesson in `docs/`:
 | 18 | The compiler in Hob, part 2: all of it, writing the same bytes (`hobc1`) | [docs/18-compiler-in-hob.md](docs/18-compiler-in-hob.md) |
 | 19 | The compiler compiles itself: a seed, three stages, the assembly compiler removed | [docs/19-self-hosting.md](docs/19-self-hosting.md) |
 | 20 | A better code generator: temporaries in registers, immediates, a peephole | [docs/20-temporaries.md](docs/20-temporaries.md) |
+| 21 | Variables in registers: callee-saved registers, choosing them, one epilogue; a profiler | [docs/21-registers.md](docs/21-registers.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -186,7 +187,10 @@ compiler written in assembly.
   included, gets smaller and faster:
   - [x] 20. Temporaries in registers, constants in instructions: 25% smaller
     and faster
-  - [ ] Variables in registers
+  - [x] 21. Variables in registers: about 10% smaller and faster
+  - [ ] Branches: compare and jump in one instruction
+  - [ ] hobc's names in a hash table (a third of its time goes into
+    looking them up)
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

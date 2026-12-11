@@ -12,6 +12,7 @@
 //   name_taken(name)              -> can't a new local have it?
 //
 //   locals_reset()                a new function: no locals yet
+//   reg_assign(name, words)       a local of that name goes in registers
 //   local_add(name, type)         a new local -> its entry
 //   slot_alloc(size)              room in the frame, nameless
 //   scope_enter() / scope_leave(..)   a block starts / ends
@@ -24,6 +25,7 @@
 
 import "std";
 import "lexer";
+import "emit";
 import "types";
 import "expr";
 
@@ -35,6 +37,8 @@ const SYM_FUNC: i64 = 4;
 const SYM_BUILTIN: i64 = 5;
 const SYM_STRUCT: i64 = 6;
 
+const REG_POOL: i64 = 4096;         // names chosen for registers, in all
+                                    // (more: no registers for the others)
 const BUILTIN_SYSCALL: i64 = -1;
 const BUILTIN_SIZE_OF: i64 = -2;
 
@@ -69,13 +73,21 @@ struct Global {
     size: i64,              // its size...
     align: i64,             // ...and alignment
     done: bool,             // laid out yet? (decl_layout)
+
+    // A function: the names of the locals that go in registers (in
+    // reg_pool, chosen by decl.hob)
+    regs_first: i64,
+    regs_count: i64,
 }
 
-// A local variable, or a parameter: in the function's stack frame.
+// A local variable, or a parameter: in the function's stack frame, or in a
+// register.
 struct Local {
     name: []const u8,
     offset: i64,            // where: s0 + offset (negative)
     type: i64,
+    reg: i64,               // or in this register (s1-s11); 0: in the frame
+    reg2: i64,              // a slice: its length's register
 }
 
 // A structure's field.
@@ -93,6 +105,14 @@ frame_used: i64;                    // bytes of the frame used right now
 frame_max: i64;                     // the most ever used: the frame's size
 fields: [MAX_FIELDS]Field;
 fields_count: i64;
+reg_pool: [REG_POOL][]const u8;     // every function's names for registers
+reg_pool_words: [REG_POOL]i64;      // (and how many: 2 for a slice)
+reg_pool_count: i64;
+reg_names: [11][]const u8;          // the function being compiled: the names
+reg_first: [11]i64;                 // whose locals go in registers, and in
+reg_second: [11]i64;                // which (a slice: its length in the
+reg_count: i64;                     // second; 0 for one register)
+reg_used: i64;                      // the registers they take: s1, s2...
 
 // sym_init: empty the tables, and add the built-in functions:
 //   syscall(n: i64, a: i64, b: i64, c: i64, d: i64) -> i64
@@ -152,6 +172,8 @@ fn sym_add_global(kind: i64, name: []const u8) -> *Global {
     g.size = 0;
     g.align = 0;
     g.done = false;
+    g.regs_first = 0;
+    g.regs_count = 0;
     return g;
 }
 
@@ -254,6 +276,11 @@ fn find_local(name: []const u8) -> *Local {
 // has a fixed address: s0 minus its offset. sp moves as expressions push and
 // pop.
 //
+// Since step 21, the most used locals are in registers instead (s1-s11:
+// reg_assign, chosen by decl.hob), and have no slot. The frame has a slot
+// for each of those registers instead: the prologue saves the caller's
+// value there (stmt.hob).
+//
 // A block's variables disappear when the block ends: scope_leave forgets
 // their names, and their slots can be reused by the next block. frame_max
 // remembers the most ever used at once: the frame's size.
@@ -262,10 +289,40 @@ fn locals_reset() {
     locals_count = 0;
     frame_used = 0;
     frame_max = 0;
+    reg_count = 0;
+    reg_used = 0;
 }
 
-// local_add: a new local -> its entry, with room in the frame for its type.
-// No shadowing: the name can't already mean anything (local or global).
+// reg_assign: from now on, a local with that name goes in the next register
+// (if its type fits: see local_add); words = 2: in the next two (a slice).
+fn reg_assign(name: []const u8, words: i64) {
+    reg_names[reg_count] = name;
+    reg_first[reg_count] = reg_number(reg_used);
+    reg_second[reg_count] = 0;
+    if words == 2 {
+        reg_second[reg_count] = reg_number(reg_used + 1);
+    }
+    reg_count += 1;
+    reg_used += words;
+}
+
+// reg_number: -> the register number of s1, s2... s11 (k = 0...10). s1 is
+// 9, s2 to s11 are 18 to 27.
+fn reg_number(k: i64) -> i64 {
+    if k == 0 {
+        return S1;
+    }
+    return S2 + k - 1;
+}
+
+// local_add: a new local -> its entry, with room in the frame for its type,
+// or its register. No shadowing: the name can't already mean anything (local
+// or global).
+//
+// A register holds one word: an integer, a bool or a pointer. A slice takes
+// two (its pointer, then its length). An array or a structure stays in the
+// frame, and so does a local whose name was given fewer registers than it
+// needs.
 fn local_add(name: []const u8, type: i64) -> *Local {
     if name_taken(name) {
         tok_error("this name is already used (Hob doesn't let a name hide another)");
@@ -277,6 +334,24 @@ fn local_add(name: []const u8, type: i64) -> *Local {
     locals_count += 1;
     l.name = name;
     l.type = type;
+    l.reg = 0;
+    l.reg2 = 0;
+    l.offset = 0;
+    if !is_aggregate(type) {
+        for i: i64 in 0..reg_count {
+            if equal(reg_names[i], name) {
+                if !is_slice(type) {        // One word: the first register.
+                    l.reg = reg_first[i];
+                    return l;
+                }
+                if reg_second[i] != 0 {     // A slice: two.
+                    l.reg = reg_first[i];
+                    l.reg2 = reg_second[i];
+                    return l;
+                }
+            }
+        }
+    }
     l.offset = slot_alloc(type_size(type));
     return l;
 }

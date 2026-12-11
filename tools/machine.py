@@ -21,15 +21,17 @@ PROMPT = b"hobby> "
 
 
 class Machine:
-    """hobby_os running in QEMU, on its own disk image."""
+    """hobby_os running in QEMU, on its own disk image (qemu_args: more
+    options for QEMU, as tools/profile.py adds)."""
 
-    def __init__(self, image):
+    def __init__(self, image, qemu_args=()):
         self.p = subprocess.Popen(
             ["qemu-system-riscv64", "-machine", "virt", "-bios", "default",
              "-nographic", "-m", "128M", "-kernel", KERNEL,
              "-global", "virtio-mmio.force-legacy=false",
              "-drive", f"file={image},if=none,format=raw,id=disk0",
-             "-device", "virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0"],
+             "-device", "virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0",
+             *qemu_args],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL)
         os.set_blocking(self.p.stdout.fileno(), False)

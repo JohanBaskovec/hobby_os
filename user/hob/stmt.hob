@@ -47,6 +47,8 @@ const MAX_JUMPS: i64 = 256;         // pending break/continue jumps
 const JUMP_BREAK: i64 = 0;
 const JUMP_CONTINUE: i64 = 1;
 const MAX_NAMES: i64 = 8;           // in one declaration: q: i64, r: i64 = f();
+const MAX_RETURNS: i64 = 256;       // returns in one function, jumping to its
+                                    // epilogue (more: their own epilogue)
 
 struct Jump {
     at: i64,                        // the jal's position
@@ -61,8 +63,11 @@ decl_names: [MAX_NAMES][]const u8;  // the names of one declaration ("" for _)
 decl_types: [MAX_NAMES]i64;         // and their types
 decl_count: i64;
 param_entries: [MAX_NAMES]*Local;   // the function's parameters
-tmp_local: Local;                   // a slot with no name (frame_access)
+for_depth: i64;                     // for loops we're in
 cur_results: *Global;               // the function of compile_results_call
+saved_slots: [11]i64;               // where the prologue saves s1, s2...
+returns: [MAX_RETURNS]i64;          // the function's returns: their jal, to
+returns_count: i64;                 // the epilogue (patched at its end)
 
 err_rbrace: []const u8 = "expected } (or the file ends inside a block)";
 err_multi_value: []const u8 = "several variables get their values from a call: a, b = f(...);";
@@ -106,8 +111,10 @@ fn compile_program() {
 //   addi s0, sp, 0            s0 = this frame
 //   addi sp, sp, -SIZE        room for the locals (SIZE: patched at the end,
 //   addi zero, zero, 0        once every local is known)
+//   sd   s1, -24(s0)          save the s registers its locals use (below)
+//   sd   s2, -32(s0)
 //   sd   a0, -8(s0)           the parameters, stored as the first locals
-//   sd   a1, -16(s0)
+//   mv   s1, a1               (or moved to their registers)
 //
 // The frame gets two instructions: an addi reaches 2 KiB at most. A bigger
 // frame (a local array of 1000 i64s...) needs
@@ -118,8 +125,11 @@ fn compile_program() {
 // and a small one leaves the second as a "nop", an instruction that does
 // nothing: addi zero, zero, 0 (writing to zero changes nothing).
 //
-// Each return runs the EPILOGUE, which undoes it:
+// The EPILOGUE undoes it. It's at the function's end, once: each return
+// jumps there (jal zero, epilogue), with its value in a0.
 //
+//   ld   s1, -24(s0)          the caller's s registers, back
+//   ld   s2, -32(s0)
 //   addi sp, s0, 0            drop the locals (and anything pushed)
 //   ld   ra, 8(sp)
 //   ld   s0, 0(sp)            the caller's frame pointer, back
@@ -131,9 +141,14 @@ fn compile_function() {
     g.value = code_pos;                     // The function starts here.
     cur_func = g;
     tmp_depth = 0;                          // (No temporaries yet.)
+    returns_count = 0;
+    for_depth = 0;
     lex_next();                             // (name)
+    locals_reset();                         // Which locals go in registers:
+    for i: i64 in g.regs_first..g.regs_first + g.regs_count {   // the first
+        reg_assign(reg_pool[i], reg_pool_words[i]);             // pass chose
+    }                                                           // them.
     lex_next();                             // (()
-    locals_reset();
     count: i64 = 0;                         // The parameters become the first
     while tok.kind != T_RPAREN {            // locals.
         param_entries[count] = declare_param();     // (name: type)
@@ -152,6 +167,10 @@ fn compile_function() {
     frame_at: i64 = code_pos;               // the frame's two instructions
     emit_nop();
     emit_nop();
+    for k: i64 in 0..reg_used {             // Save the s registers the
+        saved_slots[k] = slot_alloc(8);     // locals will use: the caller
+        emit_s(SD, reg_number(k), S0, saved_slots[k]);  // expects them
+    }                                                   // unchanged.
     reg: i64 = 0;                           // Store each parameter: its
     for i: i64 in 0..g.params {             // registers, in order (a slice
         type: i64 = emit_store_var(param_entries[i], null, A0 + reg);   // takes
@@ -163,12 +182,26 @@ fn compile_function() {
     line: i64 = tok.line;                   // (The line of the closing }.)
     expect(T_RBRACE, err_rbrace);
 
-    if g.results != 0 {                     // The end of the body. A function
-        emit_li(A0, line);                  // that returns values mustn't get
-        emit_j(JAL, RA, rt_no_return_offset - code_pos);    // here: it's a
-    } else {                                // panic, "the function ended
-        emit_epilogue();                    // without a return". One that
-    }                                       // returns nothing just returns.
+    // The end of the body. Can the code get here? Not if the last
+    // instruction is a jump (jal zero: a return, or a loop's jump back to
+    // its start) and no jump lands here (label_pos).
+    reachable: bool = true;
+    if code_pos >= 4 && label_pos != code_pos && get_word(code_pos - 4) & 0xfff == JAL {
+        reachable = false;
+        if returns_count != 0 && returns[returns_count - 1] == code_pos - 4 {
+            code_pos -= 4;                  // The last statement is a return:
+            returns_count -= 1;             // no need to jump to the epilogue,
+        }                                   // it comes next.
+    }
+    if reachable && g.results != 0 {        // A function that returns values
+        emit_li(A0, line);                  // mustn't get here: it's a panic,
+        emit_j(JAL, RA, rt_no_return_offset - code_pos);    // "the function
+    }                                       // ended without a return". One
+    epilogue: i64 = code_pos;               // that returns nothing just
+    emit_epilogue();                        // returns: the epilogue, where
+    for i: i64 in 0..returns_count {        // every return jumps.
+        patch_j(returns[i], epilogue);
+    }
 
     end: i64 = code_pos;                    // Now the frame's size is known:
     code_pos = frame_at;                    // write its instructions, going
@@ -188,6 +221,9 @@ fn emit_nop() {
 
 // emit_epilogue: the code of a return (see compile_function)
 fn emit_epilogue() {
+    for k: i64 in 0..reg_used {
+        emit_i(LD, reg_number(k), S0, saved_slots[k]);
+    }
     emit_i(ADDI, SP, S0, 0);
     emit_i(LD, RA, SP, 8);
     emit_i(LD, S0, SP, 0);
@@ -305,7 +341,7 @@ fn compile_while() {
 //   <a>; sd a0, i
 //   <b>; sd a0, end
 // top:
-//   ld a0, end; mv t0, a0; ld a0, i
+//   ld t0, end; ld a0, i
 //   slt a0, a0, t0                  i < end ?
 //   bne a0, zero, +8; jal zero, exit
 //   <the block>                     continue: jal zero, next
@@ -313,6 +349,17 @@ fn compile_while() {
 //   ld a0, i; addi a0, a0, 1; sd a0, i
 //   jal zero, top                   break: jal zero, exit
 // exit:
+//
+// With i in a register (s1), and an end that's a constant small enough
+// for an immediate (for i: i64 in 0..10), there's no hidden variable:
+//
+// top:
+//   slti a0, s1, 10
+//   bne a0, zero, +8; jal zero, exit
+//   <the block>
+// next:
+//   addi s1, s1, 1
+//   jal zero, top
 fn compile_for() {
     lex_next();                             // (for)
     count: i64 = 0;                         // i and the end exist only in the
@@ -334,26 +381,58 @@ fn compile_for() {
     i: *Local = local_add(name, type);      // ...that exists after a.
     _ = emit_store_var(i, null, A0);
     expect(T_DOTDOT, "expected .. : for i: i64 in a..b { ... }");
-    compile_expr_to(type);                  // b
-    end: i64 = slot_alloc(8);               // The hidden end variable.
-    frame_access(end, type, MODE_STORE, A0);
+    line: i64 = tok.line;                   // b
+    col: i64 = tok.col;
+    btype: i64 = 0;
+    constant: bool = false;
+    value: i64 = 0;
+    btype, constant, value = compile_expr();
+    check_implicit(btype, value, type, line, col);
+    for_depth += 1;                         // (for loops inside each other)
+    end: *Local = null;                     // A constant in an immediate: no
+    if !constant || !imm_fits(value) {      // hidden variable.
+        materialize(constant, value);       // The hidden end variable: its
+        if for_depth >= FOR_DEPTH_MAX {     // name is dots, one per loop
+            tok_error("too many for loops inside each other (15 at most)");
+        }                                   // (see decl.hob).
+        end = local_add(for_end_names[..for_depth], type);
+        _ = emit_store_var(end, null, A0);
+    }
 
     top: i64 = code_pos;                    // top:
-    frame_access(end, type, MODE_LOAD, 0);  // (end in t0)
-    emit_i(ADDI, T0, A0, 0);
+    end_reg: i64 = T0;                      // (where the end is)
+    if end != null {
+        _ = emit_load_var(end, null);
+        end_reg = a0_source();              // In a register: there. In the
+        if end_reg == A0 {                  // frame: loaded into t0.
+            emit_mv(T0, A0);
+            end_reg = T0;
+        }
+    }
     _ = emit_load_var(i, null);
-    if is_signed(type) {                    // (slt, or sltu for an unsigned
-        emit_r(SLT, A0, A0, T0);            // type)
+    src: i64 = a0_source();                 // (i: in a0, or its register)
+    if end == null {                        // i < end: slti, or sltiu for an
+        if is_signed(type) {                // unsigned type
+            emit_i(SLTI, A0, src, value);
+        } else {
+            emit_i(SLTIU, A0, src, value);
+        }
+    } else if is_signed(type) {             // (slt, sltu)
+        emit_r(SLT, A0, src, end_reg);
     } else {
-        emit_r(SLTU, A0, A0, T0);
+        emit_r(SLTU, A0, src, end_reg);
     }
     exit: i64 = emit_jump_if_false();
     saved: i64 = loop_enter();
     compile_block();
+    for_depth -= 1;
 
     next: i64 = code_pos;                   // next: i += 1
     _ = emit_load_var(i, null);
-    emit_i(ADDI, A0, A0, 1);
+    emit_i(ADDI, A0, a0_source(), 1);
+    if i.reg != 0 {                         // (In a register, cut it to its
+        emit_cut(type, A0);                 // type: sb would have, for a u8
+    }                                       // in memory.)
     _ = emit_store_var(i, null, A0);
     patch_j(emit_jump(), top);              // Back to the top.
     patch_to_here(exit);
@@ -412,8 +491,9 @@ fn loop_leave(saved: i64, to_continue: i64, to_break: i64) {
 // compile_return: return;  return x;  return x, y;
 //
 // One value goes in a0 (a slice: a0 and a1). Several are kept as
-// temporaries, then moved into a0, a1... (like a call's arguments). Then the
-// epilogue.
+// temporaries, then moved into a0, a1... (like a call's arguments). Then a
+// jump to the epilogue, at the function's end (or the epilogue itself, for
+// a function with more than 256 returns).
 fn compile_return() {
     lex_next();                             // (return)
     n: i64 = cur_func.results;              // how many values it must give
@@ -455,7 +535,12 @@ fn compile_return() {
         tok_error("expected ;");
     }
     lex_next();
-    emit_epilogue();
+    if returns_count < MAX_RETURNS {
+        returns[returns_count] = emit_jump();
+        returns_count += 1;
+    } else {
+        emit_epilogue();
+    }
 }
 
 // compile_name_statement: a statement starting with a name. The token after
@@ -580,14 +665,6 @@ fn emit_zero_local(l: *Local) {
     emit_i(ADDI, A0, A0, 8);
     emit_i(ADDI, T1, T1, -1);
     emit_b(BNE, T1, ZERO, start - code_pos);
-}
-
-// frame_access: like var_access, for a slot of the frame that has no name
-// (the end of a for loop).
-fn frame_access(offset: i64, type: i64, mode: i64, reg: i64) {
-    tmp_local.offset = offset;
-    tmp_local.type = type;
-    _ = var_access(&tmp_local, null, mode, reg);
 }
 
 // check_new_name: the current token must be a name that isn't used yet (nor
@@ -844,7 +921,8 @@ fn compile_multi_assign() {
 //   patch_to_here(at)      make the jal at that position jump here
 
 fn emit_jump_if_false() -> i64 {
-    emit_b(BNE, A0, ZERO, 8);
+    emit_b(BNE, a0_source(), ZERO, 8);      // (a0, or a bool variable's
+                                            // register: bne s1, zero)
     return emit_jump();
 }
 
