@@ -10,6 +10,8 @@
 #   make newdisk  recreate disk.img from the files in disk/ and the programs
 #                 (this ERASES whatever you wrote on the disk from hobby_os)
 #   make test     run the compiler's tests (see tests/README.md)
+#   make fuzz     compile random programs with hobc and with seed/hobc, and
+#                 compare what they print (FUZZ="--count 500 --seed 7")
 #   make seed     make the compiler just built the new seed/hobc (see below)
 #   make clean    delete build outputs (disk.img is kept)
 
@@ -73,7 +75,7 @@ QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(KERNEL)
               -drive file=$(DISK),if=none,format=raw,id=disk0 \
               -device virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0
 
-.PHONY: all run dump disasm test seed newdisk clean
+.PHONY: all run dump disasm test fuzz seed newdisk clean
 
 # A rule that fails leaves no half-made file behind.
 .DELETE_ON_ERROR:
@@ -173,6 +175,10 @@ disasm:
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
 test: $(KERNEL) $(HOBC) $(BUILD)/user/tokens
 	python3 tests/run.py $(TESTS)
+
+# Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
+fuzz: $(KERNEL) $(HOBC)
+	python3 tests/fuzz.py $(FUZZ)
 
 newdisk: $(USER_BINS)
 	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS)

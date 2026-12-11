@@ -252,8 +252,9 @@ every program. The old check, "the same bytes", is gone. So:
 - **The fixed point**: the new hobc compiles itself into itself. It does,
   on the first build.
 - **The old compiler as a reference.** `seed/hobc` still has step 19's
-  code generator. So I wrote a script (not in the repository) that makes
-  random programs. It nests expressions up to 7 deep, with calls of 1, 3 and
+  code generator. So I wrote a script,
+  [`tests/fuzz.py`](../tests/fuzz.py) (`make fuzz`), that makes random
+  programs. It nests expressions up to 7 deep, with calls of 1, 3 and
   6 arguments inside them, indexes, fields, `&&` and `||`, `op=`, constants
   at the edges of 12 bits (2047, 2048, −2049...) and all the integer types.
   It compiles each one with the seed and with the new hobc, runs both, and

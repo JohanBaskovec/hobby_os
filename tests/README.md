@@ -97,3 +97,37 @@ python3 tests/run.py -v ptrs
 When a change in the compiler is meant to change an output (a better error
 message, say), delete those `.expect` files, run `make test` again, and
 check the new ones the same way.
+
+## Random programs
+
+```bash
+make fuzz
+make fuzz FUZZ="--count 500 --seed 7"
+```
+
+The tests check what someone thought of. [`fuzz.py`](fuzz.py) makes
+programs nobody wrote: random expressions nested up to 7 deep, with calls,
+indexes, fields, `&&` and `||`, `op=`, `if`, loops with `break` and
+`continue`, local variables of every integer type, and constants at the
+edges of what fits in an instruction. It compiles each one twice, with
+`build/user/hobc` and with `seed/hobc`, runs both, and compares what they
+print:
+
+```
+100 random programs (--seed 482113), with build/user/hobc and seed/hobc...
+100/100 the same (100 compiled and ran)
+```
+
+Nobody has to know what the programs should print: if the two compilers
+disagree, one of them is wrong. A program that differs is saved in
+`build/fuzz/`, with what each version printed. The same `--seed` makes the
+same programs again, so a failure can be reproduced.
+
+It's only useful while `seed/hobc` has an *older* code generator, which is
+the case between a step that changes the code generator and the next
+`make seed`. After that, compare with an older compiler:
+
+```bash
+git show 2edd8a4:seed/hobc > build/old_hobc
+python3 tests/fuzz.py --ref build/old_hobc
+```
