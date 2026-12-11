@@ -158,6 +158,10 @@ FAIL li
      420 bytes, like GNU's; first difference at 0x40000000: asm 0000051b, GNU 00000513
 ```
 
+These tests need GNU's tools for RISC-V (`binutils-riscv64-unknown-elf`),
+which hobby_os itself doesn't need any more. Without them, only the error
+tests run.
+
 To run only some tests, or more random programs:
 
 ```bash

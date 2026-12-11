@@ -5,9 +5,10 @@ types commands into its shell as you would, and returns what they printed.
 The compiler's tests (tests/run.py) and the build of the programs written in
 Hob (tools/hobbuild.py) both use it.
 
-It boots build/kernel.elf, or the kernel named by the environment variable
-HOBBY_KERNEL: for example one that hobby_os assembled itself (step 25),
-    HOBBY_KERNEL=build/kernel python3 tests/run.py
+It boots build/kernel, the kernel hobby_os assembled (step 26), or the one
+named by the environment variable HOBBY_KERNEL: make builds everything on
+the seed kernel, with HOBBY_KERNEL=seed/kernel. Or, by hand,
+    HOBBY_KERNEL=seed/kernel python3 tests/run.py
 """
 
 import os
@@ -16,7 +17,7 @@ import subprocess
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KERNEL = os.environ.get("HOBBY_KERNEL", os.path.join(ROOT, "build", "kernel.elf"))
+KERNEL = os.environ.get("HOBBY_KERNEL", os.path.join(ROOT, "build", "kernel"))
 HOBC = os.path.join(ROOT, "build", "user", "hobc")
 MKFS = os.path.join(ROOT, "tools", "mkfs.py")
 STD = os.path.join(ROOT, "disk", "std.hob")      # the library, for import "std"

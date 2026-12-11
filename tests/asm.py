@@ -262,8 +262,9 @@ def main():
     for f in (KERNEL, ASM):
         if not os.path.exists(f):
             sys.exit(f"{f} is missing: run make first")
-    if shutil.which(GNU_AS[0]) is None:
-        sys.exit(f"{GNU_AS[0]} is missing: the tests compare asm with it")
+    # hobby_os doesn't need GNU's tools any more (step 26), but most of
+    # these tests compare asm with them.
+    gnu_here = shutil.which(GNU_AS[0]) is not None
 
     tmp = tempfile.mkdtemp(prefix="hobby_asm_")
     try:
@@ -275,6 +276,10 @@ def main():
             path = os.path.join(tmp, f"random{seed}.s")
             open(path, "w").write(random_program(seed))
             same.append(Test(f"random{seed}", [path]))
+        if not gnu_here:
+            print(f"{GNU_AS[0]} isn't installed: only the error tests run, not the"
+                  " comparisons with GNU's tools.")
+            same = []
         errors = find_tests(ERRORS, True)
         tests = same + errors
         if names:

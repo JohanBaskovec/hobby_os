@@ -3,16 +3,27 @@
 A small operating system for 64-bit RISC-V, written from scratch in assembly,
 one step at a time, with a lesson for every step. Its programs are now
 written in its own language, Hob, and compiled inside the OS itself, by a
-compiler written in Hob that compiles itself.
+compiler written in Hob that compiles itself. And the OS rebuilds itself:
+its kernel is assembled inside it, by an assembler written in Hob.
 
 ## Running it
 
-You need the RISC-V GNU assembler and linker, QEMU, and Python 3 (to create
-the disk image):
+You need QEMU and Python 3. hobby_os builds itself, inside QEMU, starting
+from a kernel and a compiler kept in `seed/` (see
+[docs/26-seed-kernel.md](docs/26-seed-kernel.md)):
 
 ```bash
-sudo apt install binutils-riscv64-unknown-elf qemu-system-misc   # Debian/Ubuntu
-brew tap riscv-software-src/riscv && brew install riscv-tools qemu   # macOS
+sudo apt install qemu-system-misc   # Debian/Ubuntu
+brew install qemu                   # macOS
+```
+
+GNU's tools for RISC-V are optional: the assembler's tests compare hobby_os's
+assembler with them, `make dump` and `make disasm` use their `objdump`, and
+`tools/seedcheck.py` starts from them.
+
+```bash
+sudo apt install binutils-riscv64-unknown-elf                       # Debian/Ubuntu
+brew tap riscv-software-src/riscv && brew install riscv-tools       # macOS
 ```
 
 Then:
@@ -41,7 +52,7 @@ first, then `cmp hobc hobc.old` says it's the same file. `make disasm PROG=prime
 `asm evil2 lib.s evil.s` assembles a program written in assembly, with
 hobby_os's own assembler (`cmp evil evil2`: the same file), and
 `asm @kernel.args` assembles the kernel; `make kernel-out`, then
-`make run BOOT=build/kernel`, boots it.
+`make run BOOT=build/disk-kernel`, boots it.
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
@@ -83,6 +94,7 @@ Each step has a lesson in `docs/`:
 | 23 | Compare and branch: conditions as jumps, && and || as jumps, branches that don't reach | [docs/23-branches.md](docs/23-branches.md) |
 | 24 | An assembler in Hob: instruction formats, two passes, `li`, sections and layout, the same bytes as GNU | [docs/24-assembler.md](docs/24-assembler.md) |
 | 25 | The kernel assembled inside hobby_os: `.include`, linker scripts, flat binaries, response files | [docs/25-kernel.md](docs/25-kernel.md) |
+| 26 | hobby_os boots the kernel it built: a seed kernel, two stages, no GNU tools needed | [docs/26-seed-kernel.md](docs/26-seed-kernel.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -157,13 +169,16 @@ until it chooses to sleep: two pieces of kernel code never interleave, so
 the file system and the drivers need no locks. That's how Linux worked
 until 2003; it's simple and plenty fast with one core.
 
-**The compiler is built from a seed.** hobc is written in Hob, so building
-it takes a Hob compiler: `seed/hobc`, kept in the repository as bytes, like
-Go's bootstrap toolchain or Rust's stage 0. `make` builds hobc in three
-stages and checks that it compiles itself into the very same file, as GCC's
-bootstrap does. A binary in the repository has to be trusted, so
-`tools/seedcheck.py` rebuilds every seed from the previous one, back to the
-compiler written in assembly.
+**The compiler and the kernel are built from seeds.** hobc is written in
+Hob, so building it takes a Hob compiler: `seed/hobc`, kept in the
+repository as bytes, like Go's bootstrap toolchain or Rust's stage 0. And
+everything is built inside hobby_os, so building it takes a hobby_os:
+`seed/kernel`. `make` builds hobc in three stages and checks that it
+compiles itself into the very same file, as GCC's bootstrap does; the
+kernel in two, the same way. A binary in the repository has to be trusted,
+so `tools/seedcheck.py` rebuilds every seed from the previous one, back to
+the compiler written in assembly and the last kernel GNU's tools
+assembled.
 
 ## Roadmap
 
@@ -204,19 +219,22 @@ compiler written in assembly.
   - [x] 22. hobc's names in a hash table: hobc compiles itself almost 4
     times faster
   - [x] 23. Branches: compare and jump in one instruction, 4 to 8% smaller
-- [ ] 24-26. The kernel rebuilt inside the OS, with an assembler written in
+- [x] 24-26. The kernel rebuilt inside the OS, with an assembler written in
   Hob:
   - [x] 24. An assembler, `asm`, for the programs in assembly: the same
     bytes as GNU's tools
   - [x] 25. The kernel assembled by `asm`: `.include`, its linker script
-  - [ ] 26. hobby_os boots the kernel it built
+  - [x] 26. hobby_os boots the kernel it built, and builds without GNU's
+    tools
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous
 one: the GNU assembler builds the first OS and the first compiler (written in
 assembly); from then on, the OS and the compiler are rebuilt inside the OS.
-The compiler part is done: since step 19, hobc is built by an earlier hobc,
-in a chain that goes back to the assembly compiler
-([`tools/seedcheck.py`](tools/seedcheck.py) checks it). Since step 25,
-hobby_os can also assemble its own kernel, but the kernel `make` boots is
-still assembled on your computer.
+That's done. Since step 19, hobc is built by an earlier hobc, in a chain
+that goes back to the assembly compiler. Since step 26, the kernel is
+assembled inside hobby_os too, running on an earlier kernel, in a chain
+that goes back to the last one GNU's tools assembled
+([`tools/seedcheck.py`](tools/seedcheck.py) checks both chains). `make`
+needs nothing but QEMU, Python (for the disk images, and to type into
+hobby_os's shell), and the repository.

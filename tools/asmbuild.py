@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
-"""asmbuild.py - assemble a program, INSIDE hobby_os.
+"""asmbuild.py - assemble a program, or the kernel, INSIDE hobby_os.
 
     python3 tools/asmbuild.py build/user/evil user/lib.s user/evil.s
+    python3 tools/asmbuild.py build/kernel @src/kernel.args
 
 The assembler, asm, is a hobby_os program (user/asm.hob). So, as
-hobbuild.py does for hobc, this makes a small disk with asm and the .s
-files on it, boots hobby_os in QEMU, types into its shell:
+hobbuild.py does for hobc, this makes a small disk with asm and the files
+on it, boots hobby_os in QEMU, types into its shell:
 
     hobby> asm evil lib.s evil.s
     asm: wrote evil (1065 bytes)
 
 and copies the program out of the disk, to build/user/evil.
+
+With @FILE, the arguments are in FILE, as for asm (src/kernel.args: "-T
+linker.ld kernel kernel.s trap.s..."). The disk then gets FILE, the
+linker script and the .s files it names, and the .inc files next to them;
+the shell runs "asm @kernel.args".
+
+The kernel that runs is build/kernel, or the one HOBBY_KERNEL names (see
+tools/machine.py): make builds with seed/kernel.
 """
 
 import os
@@ -29,18 +38,32 @@ USER_LD = os.path.join(ROOT, "user", "user.ld")    # where asm puts what
 
 def main():
     args = sys.argv[1:]
-    if len(args) < 2 or not all(a.endswith(".s") for a in args[1:]):
-        sys.exit("Usage: asmbuild.py OUTPUT FILE.s...")
-    output, sources = args[0], args[1:]
-    name = os.path.basename(output)
+    if len(args) == 2 and args[1].startswith("@"):
+        output, args_file = args[0], args[1][1:]
+        folder = os.path.dirname(args_file)
+        words = re.sub(r"#.*", "", open(args_file).read()).split()
+        script = words[words.index("-T") + 1] if "-T" in words else None
+        names = [w for i, w in enumerate(words) if w != "-T" and (i == 0 or words[i - 1] != "-T")]
+        name = names[0]
+        files = [args_file] + [os.path.join(folder, w) for w in names[1:]]
+        files += [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith(".inc")]
+        if script:
+            files.append(os.path.join(folder, script))
+        command = "asm @" + os.path.basename(args_file)
+    elif len(args) >= 2 and all(a.endswith(".s") for a in args[1:]):
+        output, sources = args[0], args[1:]
+        name = os.path.basename(output)
+        files = sources
+        command = f"asm {name} " + " ".join(os.path.basename(s) for s in sources)
+    else:
+        sys.exit("Usage: asmbuild.py OUTPUT FILE.s...  or  asmbuild.py OUTPUT @ARGUMENTS")
     tmp = tempfile.mkdtemp(prefix="asmbuild_")
     try:
         image = os.path.join(tmp, "disk.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", image, ASM, USER_LD] + sources,
+        subprocess.check_call([sys.executable, MKFS, "--new", image, ASM, USER_LD] + files,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
-        files = " ".join(os.path.basename(s) for s in sources)
-        out = m.command(f"asm {name} {files}")
+        out = m.command(command)
         m.stop()
         if out is None:
             sys.exit(f"{output}: asm didn't answer (it hung, or crashed the OS)")

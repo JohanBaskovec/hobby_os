@@ -1,12 +1,14 @@
 # hobby_os build file.
 #
-#   make          build build/kernel.elf
+#   make          build the kernel (build/kernel) and the programs, all of
+#                 them inside hobby_os
 #   make run      boot it in QEMU; the serial console is your terminal.
 #                 Quit with the shell command "shutdown", or Ctrl-A then X.
-#   make dump     show the machine code next to each instruction
+#   make dump     show the kernel's machine code (needs GNU's objdump)
 #   make kernel-out
-#                 copy the kernel that hobby_os assembled itself (with
-#                 "asm @kernel.args") out of the disk, to build/kernel
+#                 copy the kernel you assembled in hobby_os's shell (with
+#                 "asm @kernel.args") out of the disk, to build/disk-kernel
+#                 (then: make run BOOT=build/disk-kernel)
 #   make disasm PROG=calc
 #                 show the machine code of a program from the disk, for
 #                 example one that hobc compiled inside hobby_os
@@ -16,30 +18,31 @@
 #                 tests/README.md)
 #   make fuzz     compile random programs with hobc and with seed/hobc, and
 #                 compare what they print (FUZZ="--count 500 --seed 7")
-#   make seed     make the compiler just built the new seed/hobc (see below)
+#   make seed     make the compiler and the kernel just built the new seeds,
+#                 seed/hobc and seed/kernel (see below)
 #   make clean    delete build outputs (disk.img is kept)
 
-CROSS  := riscv64-unknown-elf-
-AS     := $(CROSS)as
-LD     := $(CROSS)ld
-OBJDUMP:= $(CROSS)objdump
-OBJCOPY:= $(CROSS)objcopy
-
-# rv64imac: 64-bit base integer instructions + multiply (m), atomics (a),
-# compressed 16-bit encodings (c). zicsr: the instructions that read and
-# write control registers, which a kernel needs. (For the kernel only: the
-# programs in assembly are assembled by hobby_os's own assembler, below.)
-ASFLAGS := -march=rv64imac_zicsr -mabi=lp64
+# GNU's tools for RISC-V aren't needed to build hobby_os any more: only to
+# look at machine code (make dump, make disasm), and for the assembler's
+# tests, which compare asm with them.
+OBJDUMP:= riscv64-unknown-elf-objdump
 
 BUILD  := build
-KERNEL := $(BUILD)/kernel.elf
-# The kernel's files, in order, are listed in src/kernel.args: the
-# arguments of hobby_os's assembler, to assemble the kernel inside hobby_os
-# (asm @kernel.args).
+
+# EVERYTHING IS BUILT INSIDE HOBBY_OS, which runs in QEMU (see
+# tools/hobbuild.py and tools/asmbuild.py). So it takes a hobby_os to build
+# hobby_os: seed/kernel, a kernel kept in the repository, as seed/hobc is a
+# compiler (the first one was assembled by GNU's tools, until step 25). Every
+# build runs on it: HOBBY_KERNEL tells tools/machine.py which kernel to boot.
+SEED_KERNEL := seed/kernel
+ON_SEED     := HOBBY_KERNEL=$(SEED_KERNEL)
+
+# The kernel, a flat binary, assembled by asm inside hobby_os. Its files,
+# in order, are listed in src/kernel.args: asm's arguments (asm
+# @kernel.args). They go on the disk too.
+KERNEL := $(BUILD)/kernel
 SRCS   := $(basename $(filter %.s,$(shell sed 's/\#.*//' src/kernel.args)))
-OBJS   := $(SRCS:%=$(BUILD)/%.o)
 INCS   := $(wildcard src/*.inc)
-# The kernel's sources go on the disk too.
 KERNEL_SRCS := $(SRCS:%=src/%.s) $(INCS) src/linker.ld src/kernel.args
 
 # The programs. They end up as files on the disk, named like their source:
@@ -76,9 +79,8 @@ QEMU       := qemu-system-riscv64
 # -machine virt  : a simple generic RISC-V board
 # -bios default  : run QEMU's built-in OpenSBI firmware first
 # -nographic     : no window; connect the serial port to this terminal
-# -kernel        : load our ELF file into memory. Or another kernel: "make
-#                  run BOOT=build/kernel" boots the one hobby_os assembled
-#                  itself (copied out of the disk with "make kernel-out").
+# -kernel        : load our kernel into memory, at 0x80200000, where OpenSBI
+#                  jumps. Another one: make run BOOT=seed/kernel, say.
 # -m             : amount of RAM. Try "make run MEM=512M": the kernel finds
 #                  out by itself, from the device tree.
 # -drive/-device : attach disk.img as a virtio disk, in the first virtio slot
@@ -98,26 +100,26 @@ QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(BOOT) \
 
 all: $(KERNEL) $(USER_BINS)
 
-$(BUILD):
-	mkdir -p $(BUILD)
-
 $(BUILD)/user:
 	mkdir -p $(BUILD)/user
 
-# Each .s file is assembled separately into an object file (.o); the linker
-# then joins them. Labels marked .global in one file can be used in others.
-$(BUILD)/%.o: src/%.s $(INCS) | $(BUILD)
-	$(AS) $(ASFLAGS) -I src $< -o $@
-
-# The linker joins the object files, placing everything as linker.ld says.
-$(KERNEL): $(OBJS) src/linker.ld
-	$(LD) -T src/linker.ld $(OBJS) -o $@
+# The kernel, in two stages, as hobc is built:
+#   stage 1: on the seed kernel, asm assembles the kernel  -> build/kernel
+#   stage 2: on build/kernel, asm assembles it again       -> build/stage2/kernel
+# which must be the very same file: the new kernel works well enough to
+# rebuild itself, into itself.
+$(KERNEL): $(KERNEL_SRCS) $(BUILD)/user/asm user/user.ld $(SEED_KERNEL)
+	$(ON_SEED) python3 tools/asmbuild.py $@ @src/kernel.args
+	@mkdir -p $(BUILD)/stage2
+	HOBBY_KERNEL=$@ python3 tools/asmbuild.py $(BUILD)/stage2/kernel @src/kernel.args
+	cmp $@ $(BUILD)/stage2/kernel
+	@echo "    the kernel assembled itself into the same bytes."
 
 # A program in Hob: boot hobby_os in QEMU, compile it there with hobc, and
-# copy the result out of its disk. (| $(KERNEL): the kernel must exist, but
-# changing it doesn't mean compiling the programs again.)
-$(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(KERNEL)
-	python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob,$^)
+# copy the result out of its disk. (| $(SEED_KERNEL): the kernel must exist,
+# but changing it doesn't mean compiling the programs again.)
+$(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
+	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob,$^)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
@@ -126,8 +128,8 @@ $(BUILD)/user/tokens: user/hob/lexer.hob
 # writes the program, at 0x40000000, as user/user.ld describes it (GNU's
 # linker used that file until step 24; tests/asm.py still does, to check
 # that asm writes the same bytes).
-$(ASM_BINS): $(BUILD)/user/%: user/lib.s user/%.s user/user.ld $(BUILD)/user/asm | $(KERNEL)
-	python3 tools/asmbuild.py $@ user/lib.s user/$*.s
+$(ASM_BINS): $(BUILD)/user/%: user/lib.s user/%.s user/user.ld $(BUILD)/user/asm | $(SEED_KERNEL)
+	$(ON_SEED) python3 tools/asmbuild.py $@ user/lib.s user/$*.s
 
 # The compiler. It's written in Hob, so it takes a compiler to build it:
 # seed/hobc, a hobc kept in the repository (the first one was built by the
@@ -144,22 +146,25 @@ $(ASM_BINS): $(BUILD)/user/%: user/lib.s user/%.s user/user.ld $(BUILD)/user/asm
 # compiled by the new compiler.
 HOBC_SRCS  := user/hobc.hob $(HOB_PARTS) disk/std.hob
 
-$(BUILD)/stage1/hobc: $(HOBC_SRCS) seed/hobc | $(KERNEL)
+$(BUILD)/stage1/hobc: $(HOBC_SRCS) seed/hobc | $(SEED_KERNEL)
 	@mkdir -p $(@D)
-	python3 tools/hobbuild.py --hobc seed/hobc user/hobc.hob $@ $(HOB_PARTS)
+	$(ON_SEED) python3 tools/hobbuild.py --hobc seed/hobc user/hobc.hob $@ $(HOB_PARTS)
 
 $(HOBC): $(BUILD)/stage1/hobc | $(BUILD)/user
-	python3 tools/hobbuild.py --hobc $< user/hobc.hob $@ $(HOB_PARTS)
+	$(ON_SEED) python3 tools/hobbuild.py --hobc $< user/hobc.hob $@ $(HOB_PARTS)
 	@mkdir -p $(BUILD)/stage3
-	python3 tools/hobbuild.py --hobc $@ user/hobc.hob $(BUILD)/stage3/hobc $(HOB_PARTS)
+	$(ON_SEED) python3 tools/hobbuild.py --hobc $@ user/hobc.hob $(BUILD)/stage3/hobc $(HOB_PARTS)
 	cmp $@ $(BUILD)/stage3/hobc
 	@echo "    hobc compiled itself into the same bytes."
 
-# make seed: the compiler just built becomes the seed. Needed before the
-# compiler's own source can use something new in the language: the seed has
-# to understand it first (docs/19-self-hosting.md).
-seed: $(HOBC)
+# make seed: the compiler and the kernel just built become the seeds.
+# Needed before the compiler's own source can use something new in the
+# language: the seed has to understand it first (docs/19-self-hosting.md);
+# and before the programs that build hobby_os (hobc, asm) can use something
+# new in the kernel, a new system call for example (docs/26-seed-kernel.md).
+seed: $(HOBC) $(KERNEL)
 	cp $(HOBC) seed/hobc
+	cp $(KERNEL) seed/kernel
 
 # $? = the prerequisites that changed (all of them if disk.img is missing).
 $(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) $(KERNEL_SRCS) $(DISK_FILES)
@@ -168,22 +173,23 @@ $(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) $(KERNEL_SRCS) $(DISK
 run: $(KERNEL) $(DISK)
 	$(QEMU) $(QEMU_FLAGS)
 
+# A flat binary has no labels or sections: just bytes. -b binary -m
+# riscv:rv64 tells objdump to read it as raw RISC-V code, from its address
+# (0x80200000 for the kernel, 0x40000000 for a program). (After the code,
+# it shows the read-only data as if it were instructions too.)
 dump: $(KERNEL)
-	$(OBJDUMP) -d $(KERNEL)
+	$(OBJDUMP) -D -b binary -m riscv:rv64 --adjust-vma=0x80200000 $(KERNEL)
 
-# A program file has no labels or sections: just bytes, loaded at 0x40000000.
-# -b binary -m riscv:rv64 tells objdump to read it as raw RISC-V code.
 disasm:
 	@test -n "$(PROG)" || (echo "Usage: make disasm PROG=<a program on the disk>"; exit 1)
 	@mkdir -p $(BUILD)
 	python3 tools/mkfs.py --get $(DISK) $(PROG) $(BUILD)/disasm.bin
 	$(OBJDUMP) -D -b binary -m riscv:rv64 --adjust-vma=0x40000000 $(BUILD)/disasm.bin
 
-# The kernel hobby_os assembled: "asm @kernel.args" in its shell, then this
-# (QEMU loads a flat binary at 0x80200000, like the ELF file).
+# The kernel you assembled in hobby_os's shell, with "asm @kernel.args".
 kernel-out:
 	@mkdir -p $(BUILD)
-	python3 tools/mkfs.py --get $(DISK) kernel $(BUILD)/kernel
+	python3 tools/mkfs.py --get $(DISK) kernel $(BUILD)/disk-kernel
 
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
 # Then the assembler's: see tests/asm.py.
