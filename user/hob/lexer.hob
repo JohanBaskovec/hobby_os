@@ -28,7 +28,9 @@
 // compiler reports its errors the same way, with tok_error.
 //
 // This is the assembly compiler's lexer.s, rewritten in Hob (step 17): the
-// same lexer, function for function.
+// same lexer, function for function. Since step 22, it finds keywords and
+// symbols in hash tables (name_hash, at the end), and so does the compiler
+// for its names (symbols.hob).
 
 import "std";
 
@@ -190,6 +192,9 @@ lex_strings: i64;           // where the next decoded string goes
 // be longer than the source that contains them, so a second area the size of
 // the source is always enough: no allocator needed.
 fn lex_add_file(name: []const u8) -> i64 {
+    if !lex_tables_ready {                  // (The first time: the tables of
+        lex_tables_init();                  // keywords and symbols.)
+    }
     if name.len > FILE_NAME_MAX {           // (No file has a longer name.)
         return -1;
     }
@@ -458,14 +463,18 @@ fn read_token() {
         kind = T_STRING;
     } else {
         // A symbol: the longest one that matches, so that "<<=" is one
-        // symbol, not "<<" then "=", or "<" then "<=".
-        length: i64 = 0;
-        for i: i64 in 0..symbol_texts.len {
-            text: []const u8 = symbol_texts[i];
-            if text.len > length && starts_with(src[pos..], text) {
-                kind = T_FIRST_SYMBOL + i;
-                length = text.len;
+        // symbol, not "<<" then "=", or "<" then "<=". The longest are 3
+        // characters: try 3, then 2, then 1.
+        length: i64 = 3;
+        while length > 0 {
+            if pos + length < src.len {     // (Not past the 0 at the end.)
+                n: i64 = symbol_slots[text_slot(symbol_slots, symbol_texts[..], src[pos..pos + length])];
+                if n != 0 {
+                    kind = T_FIRST_SYMBOL + n - 1;
+                    break;
+                }
             }
+            length -= 1;
         }
         if length == 0 {
             lex_error("this character can't start anything in Hob", pos);
@@ -478,18 +487,13 @@ fn read_token() {
     lex_pos = pos;
 }
 
-fn starts_with(text: []const u8, start: []const u8) -> bool {
-    return text.len >= start.len && equal(text[..start.len], start);
-}
-
 // find_keyword: a keyword's kind, or T_NAME if the name isn't one.
 fn find_keyword(name: []const u8) -> i64 {
-    for i: i64 in 0..keyword_texts.len {
-        if equal(keyword_texts[i], name) {
-            return T_FIRST_KEYWORD + i;
-        }
+    n: i64 = keyword_slots[text_slot(keyword_slots, keyword_texts[..], name)];
+    if n == 0 {
+        return T_NAME;
     }
-    return T_NAME;
+    return T_FIRST_KEYWORD + n - 1;
 }
 
 // read_escape: decode an escape sequence, in a character or a string ->
@@ -550,4 +554,96 @@ fn report_error(message: []const u8, line: i64, col: i64) {
     print(message);
     print_char('\n');
     exit(1);
+}
+
+// --- Hash tables -------------------------------------------------------------
+//
+// Is this name a keyword? The obvious way compares it with each of the 16
+// keywords. The compiler does that for every name it reads, and it reads
+// tens of thousands. Worse, it looks up every name among its globals (630
+// of them in hobc), one after another.
+//
+// A HASH TABLE finds a name in one or two comparisons. A hash function
+// turns the name into a number, always the same for the same bytes, and
+// different names into numbers that look random. The number's low bits
+// choose a SLOT in a table: the name is in that slot, or nowhere.
+//
+// Two names can land in the same slot (a COLLISION). Then the second one
+// goes in the next free slot, and a search goes on to the next slot until
+// it finds the name, or an empty slot: the name isn't there. That's "open
+// addressing", with "linear probing". With a table at most half full, a
+// search looks at one or two slots on average.
+//
+// A slot holds a number: the name's index in its list + 1 (0: empty). The
+// table's size is a power of 2, so the low bits are "hash & (size - 1)".
+//
+// The tables are on the heap (slot_table), not in the bss: a global far
+// from gp costs 3 more instructions at each use (li t1, offset; add t1, gp,
+// t1), and 1.5 KiB of tables here would push every global after them that
+// far.
+
+const KEYWORD_SLOTS: i64 = 64;      // for 16 keywords
+const SYMBOL_SLOTS: i64 = 128;      // for 43 symbols
+
+keyword_slots: []i64;
+symbol_slots: []i64;
+lex_tables_ready: bool;
+
+// slot_table: a new table of count empty slots, on the heap.
+fn slot_table(count: i64) -> []i64 {
+    slots: []i64 = (alloc(count * 8).ptr as *i64)[0..count];
+    for i: i64 in 0..count {
+        slots[i] = 0;
+    }
+    return slots;
+}
+
+// name_hash: a name -> its hash. First h = h * 31 + each byte: every byte
+// changes h, and its place in the name too ("ab" and "ba" differ). The
+// multiplications overflow and wrap around: that's fine, only the bits
+// matter.
+//
+// But alone, that puts similar names in neighbor slots: a one-letter name's
+// hash is its byte, so "(", ")", "*", "+", ",", "-", "." and "/" (40 to 47)
+// would fill 8 slots in a row, and a search landing there would walk along
+// all of them. So the end mixes the bits: a multiplication by a big odd
+// number spreads every bit of h over the high bits of the product, and
+// ">> 40" brings some of those down. (With that, searches look at 1.4 slots
+// on average, against 2 without.)
+fn name_hash(name: []const u8) -> i64 {
+    h: i64 = 0;
+    for i: i64 in 0..name.len {
+        h = h * 31 + (name[i] as i64);
+    }
+    return (h * 0x2545F4914F6CDD1D) >> 40;
+}
+
+// text_slot: in a table of slots for a list of texts: the slot where name
+// is, or the empty slot where it would go.
+fn text_slot(slots: []i64, texts: [][]const u8, name: []const u8) -> i64 {
+    mask: i64 = slots.len - 1;
+    i: i64 = name_hash(name) & mask;
+    while true {
+        n: i64 = slots[i];
+        if n == 0 || equal(texts[n - 1], name) {
+            return i;
+        }
+        i = (i + 1) & mask;                 // Taken by another: the next one.
+    }
+}
+
+// lex_tables_init: put the keywords and the symbols in their tables.
+fn lex_tables_init() {
+    keyword_slots = slot_table(KEYWORD_SLOTS);
+    fill_slots(keyword_slots, keyword_texts[..]);
+    symbol_slots = slot_table(SYMBOL_SLOTS);
+    fill_slots(symbol_slots, symbol_texts[..]);
+    lex_tables_ready = true;
+}
+
+// fill_slots: put each text of the list in the table.
+fn fill_slots(slots: []i64, texts: [][]const u8) {
+    for i: i64 in 0..texts.len {
+        slots[text_slot(slots, texts, texts[i])] = i + 1;
+    }
 }

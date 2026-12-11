@@ -17,9 +17,9 @@
 //   slot_alloc(size)              room in the frame, nameless
 //   scope_enter() / scope_leave(..)   a block starts / ends
 //
-// Every search is a simple loop over the table, comparing names. With a few
-// hundred names at most, that's fast enough. (Big compilers use hash
-// tables.)
+// The globals are found with a hash table (since step 22: see the end of
+// lexer.hob). The locals and a structure's fields are few: a loop over
+// them, comparing names, is fast enough.
 //
 // (Translated from the assembly compiler's symbols.s in step 18.)
 
@@ -43,6 +43,7 @@ const BUILTIN_SYSCALL: i64 = -1;
 const BUILTIN_SIZE_OF: i64 = -2;
 
 const MAX_GLOBALS: i64 = 1024;
+const GLOBAL_SLOTS: i64 = 2048;     // twice as many: at most half full
 const MAX_LOCALS: i64 = 128;
 const MAX_FIELDS: i64 = 1024;       // the fields of every structure, together
 const MAX_FRAME: i64 = 12288;       // A function's variables can take 12 KiB,
@@ -99,6 +100,7 @@ struct Field {
 
 globals: [MAX_GLOBALS]Global;
 globals_count: i64;
+global_slots: []i64;               // the hash table: an index + 1, or 0
 locals: [MAX_LOCALS]Local;
 locals_count: i64;
 frame_used: i64;                    // bytes of the frame used right now
@@ -121,6 +123,7 @@ reg_used: i64;                      // the registers they take: s1, s2...
 //                                 compiling
 fn sym_init() {
     globals_count = 0;
+    global_slots = slot_table(GLOBAL_SLOTS);    // (on the heap: lexer.hob)
     g: *Global = sym_add_global(SYM_BUILTIN, "syscall");
     g.value = BUILTIN_SYSCALL;
     g.params = 5;
@@ -155,6 +158,7 @@ fn sym_add_global(kind: i64, name: []const u8) -> *Global {
     }
     g: *Global = &globals[globals_count];
     globals_count += 1;
+    global_slots[text_slot_global(name)] = globals_count;  // (index + 1)
     g.kind = kind;                  // Fill it in, and clear the rest.
     g.name = name;
     g.value = 0;
@@ -179,12 +183,24 @@ fn sym_add_global(kind: i64, name: []const u8) -> *Global {
 
 // find_global: -> the entry of the global of that name, or null
 fn find_global(name: []const u8) -> *Global {
-    for i: i64 in 0..globals_count {
-        if equal(globals[i].name, name) {
-            return &globals[i];
-        }
+    n: i64 = global_slots[text_slot_global(name)];
+    if n == 0 {
+        return null;
     }
-    return null;
+    return &globals[n - 1];
+}
+
+// text_slot_global: like text_slot (lexer.hob), for the globals' names:
+// -> the slot where the name is, or the empty one where it would go.
+fn text_slot_global(name: []const u8) -> i64 {
+    i: i64 = name_hash(name) & (GLOBAL_SLOTS - 1);
+    while true {
+        n: i64 = global_slots[i];
+        if n == 0 || equal(globals[n - 1].name, name) {
+            return i;
+        }
+        i = (i + 1) & (GLOBAL_SLOTS - 1);
+    }
 }
 
 // find_name: what a name is: SYM_LOCAL (and its entry), or the global's kind
