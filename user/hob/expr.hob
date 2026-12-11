@@ -703,8 +703,10 @@ fn is_unsigned_int(type: i64) -> bool {
 }
 
 // op_assign_ops: the operator of each op= (in token order, from += to >>=).
-op_assign_ops: [10]i64 = { 67, 68, 69, 70, 71, 72, 73, 74, 79, 80 };
-//                         +   -   *   /   %   &   |   ^   <<  >>
+op_assign_ops: [10]i64 = {
+    T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT, T_AMP, T_PIPE, T_CARET,
+    T_SHL, T_SHR,
+};
 
 // compile_op_assign: x += e, and the other op=. The current token is the
 // op=; x's value (of type xtype) is in a0, emitted. line, col: the position.

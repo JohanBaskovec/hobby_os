@@ -2,7 +2,8 @@
 
 A small operating system for 64-bit RISC-V, written from scratch in assembly,
 one step at a time, with a lesson for every step. Its programs are now
-written in its own language, Hob, and compiled inside the OS itself.
+written in its own language, Hob, and compiled inside the OS itself, by a
+compiler written in Hob that compiles itself.
 
 ## Running it
 
@@ -35,14 +36,17 @@ run it (`ls` lists them); `edit <file>` opens the text editor, and
 `tokens wc.hob` shows how the Hob compiler's lexer reads a source file,
 and `hobc primes.hob` compiles a Hob program (then run it: `primes`; try
 `guess.hob`, `wc.hob` (`wc hello.txt`) and `words.hob` (`words hobbyfs.txt`)
-too). `make disasm PROG=primes` shows the machine code it produced.
+too). `hobc hobc.hob` makes the compiler compile itself: `cp hobc hobc.old`
+first, then `cmp hobc hobc.old` says it's the same file. `make disasm PROG=primes` shows the machine code it produced.
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
 wrote).
 
 `make test` runs the Hob compiler's tests in hobby_os: see
-[tests/README.md](tests/README.md).
+[tests/README.md](tests/README.md). The compiler itself is built from
+`seed/hobc`, a compiler kept in the repository, in three stages: see
+[docs/19-self-hosting.md](docs/19-self-hosting.md).
 
 ## The lessons
 
@@ -68,6 +72,7 @@ Each step has a lesson in `docs/`:
 | 16 | The OS's programs in Hob (the editor too), compiled inside hobby_os | [docs/16-programs-in-hob.md](docs/16-programs-in-hob.md) |
 | 17 | The compiler in Hob, part 1: the lexer, and `tokens` | [docs/17-lexer-in-hob.md](docs/17-lexer-in-hob.md) |
 | 18 | The compiler in Hob, part 2: all of it, writing the same bytes (`hobc1`) | [docs/18-compiler-in-hob.md](docs/18-compiler-in-hob.md) |
+| 19 | The compiler compiles itself: a seed, three stages, the assembly compiler removed | [docs/19-self-hosting.md](docs/19-self-hosting.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -135,6 +140,14 @@ until it chooses to sleep: two pieces of kernel code never interleave, so
 the file system and the drivers need no locks. That's how Linux worked
 until 2003; it's simple and plenty fast with one core.
 
+**The compiler is built from a seed.** hobc is written in Hob, so building
+it takes a Hob compiler: `seed/hobc`, kept in the repository as bytes, like
+Go's bootstrap toolchain or Rust's stage 0. `make` builds hobc in three
+stages and checks that it compiles itself into the very same file, as GCC's
+bootstrap does. A binary in the repository has to be trusted, so
+`tools/seedcheck.py` rebuilds every seed from the previous one, back to the
+compiler written in assembly.
+
 ## Roadmap
 
 - [x] 1. Hello world on the serial port
@@ -159,15 +172,21 @@ until 2003; it's simple and plenty fast with one core.
   - [x] 15. Structures
 - [x] 16. Rewrite parts of the OS in Hob, compiled inside the OS: its
   programs, the text editor included
-- [ ] 17-19. Rewrite the compiler in Hob: the compiler compiles itself,
+- [x] 17-19. Rewrite the compiler in Hob: the compiler compiles itself,
   and the language can grow, in itself. In stages, each one checked
   against the assembly compiler:
   - [x] 17. The lexer in Hob, and `tokens` with it
   - [x] 18. The whole compiler in Hob, writing the same bytes as the
     assembly one
-  - [ ] 19. The compiler compiles itself
+  - [x] 19. The compiler compiles itself, and the assembly one is removed
+- [ ] Next: a better code generator (values kept in registers), so that
+  every program, the compiler included, gets smaller and faster
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous
 one: the GNU assembler builds the first OS and the first compiler (written in
 assembly); from then on, the OS and the compiler are rebuilt inside the OS.
+The compiler part is done: since step 19, hobc is built by an earlier hobc,
+in a chain that goes back to the assembly compiler
+([`tools/seedcheck.py`](tools/seedcheck.py) checks it). The kernel is still
+assembled on your computer.

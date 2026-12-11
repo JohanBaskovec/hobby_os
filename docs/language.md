@@ -147,8 +147,11 @@ fn add(a: i64, b: i64) -> i64 {  // a function
   a structure can use one declared later. The compiler reads all the
   declarations first (see [How the compiler will work](#how-the-compiler-will-work)).
 - **A global's initial value is a constant**: a number, a character, a
-  string, `true`, `false`, `null`, or for an array, a list of them in
-  braces. The compiler writes these values straight into the program file,
+  string, `true`, `false`, `null`, a constant's name (since step 19), or for
+  an array, a list of them in braces: `stores: [4]i64 = { SB, SH, SW, SD };`.
+  Not a calculation: `SIZE + 1` is refused. (A constant's own value has to
+  be a literal: constants are read first, in order, so another constant
+  might not be known yet.) The compiler writes these values straight into the program file,
   so tables cost nothing when the program starts. Missing elements are zero:
   `{ 1, 2 }` for a `[5]i64` gives `1, 2, 0, 0, 0`. Too many is an error.
 - **Names** are global across all files for now. Namespaces (`io.print`)

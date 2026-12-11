@@ -86,9 +86,9 @@ type_names: [12][]const u8 = {
 //                         -  i8 i16 i32 i64 u8 u16 u32 u64 bool number null
 basic_sizes: [12]u8 = { 0, 1, 2,  4,  8,  1, 2,  4,  8,  1,   8,     8 };
 
-loads_signed: [4]i64 = { 0x00000003, 0x00001003, 0x00002003, 0x00003003 };
-loads_unsigned: [4]i64 = { 0x00004003, 0x00005003, 0x00006003, 0x00003003 };
-stores: [4]i64 = { 0x00000023, 0x00001023, 0x00002023, 0x00003023 };
+loads_signed: [4]i64 = { LB, LH, LW, LD };       // 1, 2, 4, 8 bytes
+loads_unsigned: [4]i64 = { LBU, LHU, LWU, LD };
+stores: [4]i64 = { SB, SH, SW, SD };
 
 fn types_init() {
     types_count = 0;
