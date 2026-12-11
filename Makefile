@@ -28,7 +28,7 @@ INCS   := $(wildcard src/*.inc)
 
 # The programs (user/*.s), each linked with user/lib.s. They end up as files
 # on the disk, named like the source: user/hello.s -> hello.
-USER_PROGS := hello upper wc cp spin ticker edit evil
+USER_PROGS := hello upper wc cp spin ticker edit evil tokens
 USER_BINS  := $(USER_PROGS:%=$(BUILD)/user/%)
 
 # The disk image. It lives outside build/ so that "make clean" doesn't erase
@@ -63,6 +63,9 @@ $(BUILD):
 $(BUILD)/user:
 	mkdir -p $(BUILD)/user
 
+$(BUILD)/user/hob:
+	mkdir -p $(BUILD)/user/hob
+
 # Each .s file is assembled separately into an object file (.o); the linker
 # then joins them. Labels marked .global in one file can be used in others.
 $(BUILD)/%.o: src/%.s $(INCS) | $(BUILD)
@@ -75,7 +78,17 @@ $(KERNEL): $(OBJS) src/linker.ld
 # A program: assemble, link at 0x40000000 (see user/user.ld), then keep only
 # the raw bytes ("flat binary"): our kernel doesn't read ELF files.
 $(BUILD)/user/%.o: user/%.s | $(BUILD)/user
-	$(AS) $(ASFLAGS) $< -o $@
+	$(AS) $(ASFLAGS) -I user/hob $< -o $@
+
+# The parts of the Hob compiler (user/hob/), shared by the programs that
+# use them: tokens (step 10) and, later, the compiler itself.
+HOB_INC  := user/hob/tokens.inc
+HOB_OBJS := $(BUILD)/user/hob/lexer.o
+
+$(BUILD)/user/hob/%.o: user/hob/%.s $(HOB_INC) | $(BUILD)/user/hob
+	$(AS) $(ASFLAGS) -I user/hob $< -o $@
+
+$(BUILD)/user/tokens.o: $(HOB_INC)
 
 # (--no-warn-rwx-segments: yes, a program is one block that's readable,
 # writable and executable; the kernel maps its pages R W X. Separating code
@@ -83,10 +96,14 @@ $(BUILD)/user/%.o: user/%.s | $(BUILD)/user
 $(BUILD)/user/%.elf: $(BUILD)/user/lib.o $(BUILD)/user/%.o user/user.ld
 	$(LD) --no-warn-rwx-segments -T user/user.ld $(BUILD)/user/lib.o $(BUILD)/user/$*.o -o $@
 
+# tokens is made of two parts: its own file and the lexer.
+$(BUILD)/user/tokens.elf: $(BUILD)/user/lib.o $(BUILD)/user/tokens.o $(HOB_OBJS) user/user.ld
+	$(LD) --no-warn-rwx-segments -T user/user.ld $(filter %.o,$^) -o $@
+
 $(USER_BINS): $(BUILD)/user/%: $(BUILD)/user/%.elf
 	$(OBJCOPY) -O binary $< $@
 
-.PRECIOUS: $(BUILD)/user/%.o $(BUILD)/user/%.elf
+.PRECIOUS: $(BUILD)/user/%.o $(BUILD)/user/%.elf $(BUILD)/user/hob/%.o
 
 # $? = the prerequisites that changed (all of them if disk.img is missing).
 $(DISK): $(USER_BINS) $(DISK_FILES)

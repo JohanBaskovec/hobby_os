@@ -1,0 +1,22 @@
+// A tour of every kind of token. It isn't a sensible program:
+// the lexer doesn't care, it only cuts text into words.
+
+const MASK: u64 = 0xff_ff;          // hexadecimal, with a _ separator
+const BITS: u8 = 0b1010_1010;       // binary
+const BIG: i64 = 1_000_000;
+
+struct Point { x: i64, y: i64, }
+
+fn tour(p: *Point, s: []u8) -> (i64, bool) {
+    c: u8 = '\x41';                 // 'A', written in hexadecimal
+    t: []u8 = "tab:\t quote:\" backslash:\\ end\n";
+    x <<= 2; x >>= 1; x += 1; x -= 1; x *= 3; x /= 3; x %= 7;
+    x &= MASK; x |= 1; x ^= 2;
+    ok: bool = a < b && b <= c || c > d && d >= e;
+    if x & MASK == 0 && x != 1 { return -1, false; } else { x = 0; }
+    while !ok { break; }
+    for i: i64 in 0..s.len { continue; }
+    q: *u8 = null;
+    n: i64 = ~x % 5 + (y as i64) * -2 / 3 - 1 | 4 ^ 8 << 1 >> 1;
+    return p.x, true;
+}

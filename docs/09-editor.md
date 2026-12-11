@@ -2,7 +2,7 @@
 
 **Goal:** a full-screen text editor, running inside hobby_os as a program,
 to create and change files without leaving the OS. It's the tool we'll use
-to write C code for the compiler, later.
+to write Hob code for the compiler, later.
 
 **Code:**
 [`user/edit.s`](../user/edit.s) (the editor),
@@ -259,7 +259,8 @@ make run
 
 ## Next
 
-Steps 10 to 13: **hcc, a C compiler written in assembly**, running inside
-hobby_os. You'll write C code with this editor, and hcc will turn it into
-programs. Step 10 is the first stage: the **lexer**, which cuts source code
-into tokens (numbers, names, symbols, keywords).
+Steps 10 to 13: **a compiler for Hob**, our own language (see
+[its design](language.md)), written in assembly and running inside
+hobby_os. You'll write Hob code with this editor, and the compiler will
+turn it into programs. Step 10 is the first stage: the **lexer**, which
+cuts source code into tokens (numbers, names, symbols, keywords).
