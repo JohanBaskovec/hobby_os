@@ -119,6 +119,8 @@ compile_file:
     bltz    a0, .Lno_file
     call    emit_init
     bnez    a0, .Lno_memory
+    call    calls_init
+    bnez    a0, .Lno_memory
     call    data_init
     bnez    a0, .Lno_memory
 

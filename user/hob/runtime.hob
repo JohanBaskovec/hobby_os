@@ -1,0 +1,355 @@
+// runtime.hob - the code the compiler puts at the start of every Hob program.
+//
+// This code is NOT run by the compiler: emit_runtime writes its
+// instructions into the program, at its start:
+//
+//   [ the runtime ][ the program's own code ... ]
+//   ^ 0x40000000: where the kernel loads programs and starts them
+//
+// It does what the language promises around the program's own code:
+//   - start: get memory for the globals without a value (the bss, see
+//     data.hob), turn the arguments into a []u8, call main(args), then exit
+//     with what main returned
+//   - panics: print "panic: <what>, line N" and exit with code 255
+//
+// In the assembly compiler, this was runtime.s: written in assembly, and
+// assembled by the GNU assembler, on your computer. Here, the compiler
+// writes it itself, instruction by instruction, with the same emit_
+// functions it uses for every program. The result is the same bytes.
+//
+// It's written as an assembler does it: in TWO PASSES. A jump forward, to a
+// label further down, needs the label's position, which isn't known yet.
+// So the code is emitted twice: the first time, every label's position is
+// recorded (the jumps are wrong, nobody cares); the second time, every
+// jump is right, and overwrites the first.
+//
+// Because it's copied somewhere else, it must work at any address: only
+// jumps and addresses RELATIVE to the current instruction (jal, branches,
+// lla = auipc + addi).
+
+import "std";
+import "lexer";
+import "emit";
+
+const RT_SYS_EXIT: i64 = 0;
+const RT_SYS_WRITE: i64 = 1;
+const RT_SYS_SBRK: i64 = 6;
+
+// The labels, numbered.
+const L_NO_MEMORY: i64 = 0;
+const L_CALL_MAIN: i64 = 1;
+const L_PRINT_INT: i64 = 2;
+const L_PRINT_CHAR: i64 = 3;
+const L_INDEX: i64 = 4;
+const L_SLICE: i64 = 5;
+const L_LENGTH: i64 = 6;
+const L_NO_RETURN: i64 = 7;
+const L_NULL: i64 = 8;
+const L_DIV_ZERO: i64 = 9;
+const L_PANIC: i64 = 10;
+const L_LINE: i64 = 11;
+const L_PRINT: i64 = 12;
+const L_PRINT_DEC: i64 = 13;
+const L_MSG_PANIC: i64 = 14;
+const L_MSG_DIV_ZERO: i64 = 15;
+const L_MSG_NULL: i64 = 16;
+const L_MSG_NO_RETURN: i64 = 17;
+const L_MSG_LINE: i64 = 18;
+const L_MSG_NEWLINE: i64 = 19;
+const L_MSG_INDEX: i64 = 20;
+const L_MSG_SLICE: i64 = 21;
+const L_MSG_DOTDOT: i64 = 22;
+const L_MSG_LENGTH: i64 = 23;
+const L_MSG_RPAREN: i64 = 24;
+const L_MSG_NO_MEMORY: i64 = 25;
+const L_BSS_SIZE: i64 = 26;
+const L_END: i64 = 27;
+const L_LOOP1: i64 = 28;            // the little loops' labels
+const L_LOOP2: i64 = 29;
+const L_LOOP3: i64 = 30;
+const L_LOOP4: i64 = 31;
+const L_LOOP5: i64 = 32;
+const RT_LABELS: i64 = 33;
+
+rt_labels: [RT_LABELS]i64;          // each label's position in the runtime
+rt_start: i64;                      // where the runtime starts in the code
+
+// For the compiler: the runtime's size, and where things are in it.
+rt_size: i64;
+rt_div_zero_offset: i64;
+rt_no_return_offset: i64;
+rt_null_offset: i64;
+rt_index_offset: i64;
+rt_slice_offset: i64;
+rt_call_main_offset: i64;
+rt_bss_size_offset: i64;
+
+// emit_runtime: write the runtime at the current position.
+fn emit_runtime() {
+    rt_start = code_pos;
+    runtime_code();                 // pass 1: the labels' positions
+    code_pos = rt_start;
+    runtime_code();                 // pass 2: the right jumps
+    rt_size = rt_labels[L_END];
+    rt_div_zero_offset = rt_labels[L_DIV_ZERO];
+    rt_no_return_offset = rt_labels[L_NO_RETURN];
+    rt_null_offset = rt_labels[L_NULL];
+    rt_index_offset = rt_labels[L_INDEX];
+    rt_slice_offset = rt_labels[L_SLICE];
+    rt_call_main_offset = rt_labels[L_CALL_MAIN];
+    rt_bss_size_offset = rt_labels[L_BSS_SIZE];
+}
+
+// --- A small assembler -------------------------------------------------------
+
+fn rt_label(l: i64) {
+    rt_labels[l] = code_pos - rt_start;
+}
+
+// to: the offset from here to a label, for a jump or a branch.
+fn rt_to(l: i64) -> i64 {
+    return rt_start + rt_labels[l] - code_pos;
+}
+
+fn rt_mv(rd: i64, rs: i64) {
+    emit_i(ADDI, rd, rs, 0);
+}
+
+fn rt_li(rd: i64, value: i64) {
+    emit_i(ADDI, rd, ZERO, value);
+}
+
+// lla: an address, relative to here: auipc adds the upper bits to the pc,
+// addi the lower ones (with the same +0x800 as emit_lui_addiw).
+fn rt_lla(rd: i64, l: i64) {
+    offset: i64 = rt_to(l);
+    upper: i64 = (offset + 0x800) >> 12;
+    emit_u(AUIPC, rd, upper);
+    emit_i(ADDI, rd, rd, offset - (upper << 12));
+}
+
+fn rt_jal(l: i64) {
+    emit_j(JAL, RA, rt_to(l));
+}
+
+fn rt_j(l: i64) {
+    emit_j(JAL, ZERO, rt_to(l));
+}
+
+fn rt_ret() {
+    emit_i(JALR, ZERO, RA, 0);
+}
+
+fn rt_ecall() {
+    emit_word(ECALL);
+}
+
+// text: a string's bytes, and the 0 after them (".asciz").
+fn rt_text(s: []const u8) {
+    for i: i64 in 0..s.len {
+        code_buf[code_pos] = s[i];
+        code_pos += 1;
+    }
+    code_buf[code_pos] = 0;
+    code_pos += 1;
+}
+
+// --- The runtime -------------------------------------------------------------
+
+fn runtime_code() {
+    // The kernel starts the program here, with a0 = the arguments typed
+    // after its name: a string ending with a 0.
+    rt_mv(S1, A0);
+    rt_lla(T0, L_BSS_SIZE);            // the bss: that many bytes of zeros,
+    emit_i(LD, A0, T0, 0);          // from the heap. gp = their address.
+    rt_li(A7, RT_SYS_SBRK);
+    rt_ecall();
+    rt_li(T0, -1);
+    emit_b(BEQ, A0, T0, rt_to(L_NO_MEMORY));
+    rt_mv(GP, A0);
+    rt_mv(A0, S1);                     // args: a0 = the address, a1 = the
+    rt_mv(T0, A0);                     // length (up to the 0)
+    rt_label(L_LOOP1);
+    emit_i(LBU, T1, T0, 0);
+    emit_b(BEQ, T1, ZERO, rt_to(L_LOOP2));
+    emit_i(ADDI, T0, T0, 1);
+    rt_j(L_LOOP1);
+    rt_label(L_LOOP2);
+    emit_r(SUB, A1, T0, A0);
+    rt_label(L_CALL_MAIN);
+    emit_j(JAL, RA, rt_start - code_pos);   // patched by the compiler: "call main"
+    rt_li(A7, RT_SYS_EXIT);            // exit(main's result, still in a0)
+    rt_ecall();
+
+    rt_label(L_NO_MEMORY);
+    rt_lla(A0, L_MSG_NO_MEMORY);
+    rt_jal(L_PRINT);
+    rt_li(A0, 255);
+    rt_li(A7, RT_SYS_EXIT);
+    rt_ecall();
+
+    // print_int(n): print a signed number.
+    rt_label(L_PRINT_INT);
+    emit_b(BGE, A0, ZERO, rt_to(L_PRINT_DEC));     // not negative: as unsigned
+    emit_i(ADDI, SP, SP, -16);
+    emit_s(SD, RA, SP, 8);
+    emit_s(SD, A0, SP, 0);
+    rt_li(A0, '-');
+    rt_jal(L_PRINT_CHAR);
+    emit_i(LD, A0, SP, 0);
+    emit_r(SUB, A0, ZERO, A0);
+    rt_jal(L_PRINT_DEC);
+    emit_i(LD, RA, SP, 8);
+    emit_i(ADDI, SP, SP, 16);
+    rt_ret();
+
+    // print_char(c): print one character.
+    rt_label(L_PRINT_CHAR);
+    emit_i(ADDI, SP, SP, -16);
+    emit_s(SB, A0, SP, 0);          // write needs it in memory
+    rt_mv(A0, SP);
+    rt_li(A1, 1);
+    rt_li(A7, RT_SYS_WRITE);
+    rt_ecall();
+    emit_i(ADDI, SP, SP, 16);
+    rt_ret();
+
+    // The panics: a0 = the line number in the source.
+
+    // index: a1 = the index, a2 = the length
+    //   "panic: index 12 out of bounds (length 10), line 27"
+    rt_label(L_INDEX);
+    rt_mv(S0, A0);
+    rt_mv(S1, A1);
+    rt_mv(S2, A2);
+    rt_lla(A0, L_MSG_INDEX);
+    rt_jal(L_PRINT);
+    rt_mv(A0, S1);
+    rt_jal(L_PRINT_INT);
+    rt_j(L_LENGTH);
+
+    // slice: a1, a2 = the slice's start and end, a3 = the length
+    //   "panic: slice 3..12 out of bounds (length 10), line 27"
+    rt_label(L_SLICE);
+    rt_mv(S0, A0);
+    rt_mv(S1, A1);
+    rt_mv(S2, A3);
+    rt_mv(S3, A2);
+    rt_lla(A0, L_MSG_SLICE);
+    rt_jal(L_PRINT);
+    rt_mv(A0, S1);
+    rt_jal(L_PRINT_INT);
+    rt_lla(A0, L_MSG_DOTDOT);
+    rt_jal(L_PRINT);
+    rt_mv(A0, S3);
+    rt_jal(L_PRINT_INT);
+    rt_label(L_LENGTH);                // (s0 = the line, s2 = the length)
+    rt_lla(A0, L_MSG_LENGTH);
+    rt_jal(L_PRINT);
+    rt_mv(A0, S2);
+    rt_jal(L_PRINT_DEC);
+    rt_lla(A0, L_MSG_RPAREN);
+    rt_jal(L_PRINT);
+    rt_mv(S1, S0);
+    rt_j(L_LINE);
+
+    rt_label(L_NO_RETURN);
+    rt_mv(A1, A0);
+    rt_lla(A0, L_MSG_NO_RETURN);
+    rt_j(L_PANIC);
+
+    rt_label(L_NULL);
+    rt_mv(A1, A0);
+    rt_lla(A0, L_MSG_NULL);
+    rt_j(L_PANIC);
+
+    rt_label(L_DIV_ZERO);
+    rt_mv(A1, A0);
+    rt_lla(A0, L_MSG_DIV_ZERO);
+
+    // panic: a0 = what went wrong, a1 = the line
+    rt_label(L_PANIC);
+    rt_mv(S0, A0);
+    rt_mv(S1, A1);
+    rt_lla(A0, L_MSG_PANIC);
+    rt_jal(L_PRINT);
+    rt_mv(A0, S0);
+    rt_jal(L_PRINT);
+    rt_label(L_LINE);                  // (s1 = the line)
+    rt_lla(A0, L_MSG_LINE);
+    rt_jal(L_PRINT);
+    rt_mv(A0, S1);
+    rt_jal(L_PRINT_DEC);
+    rt_lla(A0, L_MSG_NEWLINE);
+    rt_jal(L_PRINT);
+    rt_li(A0, 255);
+    rt_li(A7, RT_SYS_EXIT);
+    rt_ecall();
+
+    // print: a0 = a zero-terminated string
+    rt_label(L_PRINT);
+    rt_mv(T0, A0);
+    rt_label(L_LOOP3);
+    emit_i(LBU, T1, T0, 0);
+    emit_b(BEQ, T1, ZERO, rt_to(L_LOOP4));
+    emit_i(ADDI, T0, T0, 1);
+    rt_j(L_LOOP3);
+    rt_label(L_LOOP4);
+    emit_r(SUB, A1, T0, A0);
+    rt_li(A7, RT_SYS_WRITE);
+    rt_ecall();
+    rt_ret();
+
+    // print_dec: a0 = an unsigned number
+    rt_label(L_PRINT_DEC);
+    emit_i(ADDI, SP, SP, -32);
+    emit_i(ADDI, T0, SP, 24);
+    rt_li(T1, 10);
+    rt_label(L_LOOP5);
+    emit_r(REMU, T2, A0, T1);
+    emit_i(ADDI, T2, T2, '0');
+    emit_i(ADDI, T0, T0, -1);
+    emit_s(SB, T2, T0, 0);
+    emit_r(DIVU, A0, A0, T1);
+    emit_b(BNE, A0, ZERO, rt_to(L_LOOP5));
+    rt_mv(A0, T0);
+    emit_i(ADDI, A1, SP, 24);
+    emit_r(SUB, A1, A1, T0);
+    rt_li(A7, RT_SYS_WRITE);
+    rt_ecall();
+    emit_i(ADDI, SP, SP, 32);
+    rt_ret();
+
+    rt_label(L_MSG_PANIC);
+    rt_text("panic: ");
+    rt_label(L_MSG_DIV_ZERO);
+    rt_text("division by zero");
+    rt_label(L_MSG_NULL);
+    rt_text("null pointer");
+    rt_label(L_MSG_NO_RETURN);
+    rt_text("the function ended without a return");
+    rt_label(L_MSG_LINE);
+    rt_text(", line ");
+    rt_label(L_MSG_NEWLINE);
+    rt_text("\n");
+    rt_label(L_MSG_INDEX);
+    rt_text("panic: index ");
+    rt_label(L_MSG_SLICE);
+    rt_text("panic: slice ");
+    rt_label(L_MSG_DOTDOT);
+    rt_text("..");
+    rt_label(L_MSG_LENGTH);
+    rt_text(" out of bounds (length ");
+    rt_label(L_MSG_RPAREN);
+    rt_text(")");
+    rt_label(L_MSG_NO_MEMORY);
+    rt_text("panic: not enough memory for the globals\n");
+    while (code_pos - rt_start) % 8 != 0 {
+        code_buf[code_pos] = 0;     // (".balign 8")
+        code_pos += 1;
+    }
+    rt_label(L_BSS_SIZE);
+    emit_word(0);                   // patched by the compiler: the bss's
+    emit_word(0);                   // size
+    rt_label(L_END);
+}

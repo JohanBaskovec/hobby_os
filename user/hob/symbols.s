@@ -28,7 +28,7 @@
 .include "types.inc"
 .include "tokens.inc"
 
-.equ MAX_GLOBALS,   256
+.equ MAX_GLOBALS,   1024
 .equ MAX_LOCALS,    128
 .equ MAX_FIELDS,    1024        # the fields of every structure, together
 .equ MAX_FRAME,     12288       # A program's stack is 16 KiB: a function's
@@ -48,12 +48,24 @@
 #                                 compiling
 # (print_int and print_char were built in until step 13: now they're
 # written in Hob, in the library, std.hob.)
+sym_no_memory:
+    la      a0, err_no_memory
+    call    print
+    li      a0, 3
+    call    exit
+
 # -----------------------------------------------------------------------------
 sym_init:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     la      t0, globals_count
     sd      zero, 0(t0)
+    li      a0, MAX_GLOBALS * G_SIZE    # The table: 256 KiB, from the heap
+    call    sbrk                        # (in the .bss, it would make
+    li      t0, -1                      # hobc's file that much bigger).
+    beq     a0, t0, sym_no_memory
+    la      t0, globals
+    sd      a0, 0(t0)
 
     li      a0, SYM_BUILTIN
     la      a1, name_syscall
@@ -115,6 +127,7 @@ sym_add_global:
     sd      t2, 0(t0)
     slli    t1, t1, G_SIZE_SHIFT # * G_SIZE
     la      a0, globals
+    ld      a0, 0(a0)
     add     a0, a0, t1
     li      t0, 0               # Clear the entry...
 1:  add     t1, a0, t0
@@ -168,6 +181,7 @@ find_global:
     mv      s0, a0
     mv      s1, a1
     la      s2, globals         # s2 = the entry being looked at
+    ld      s2, 0(s2)
     la      t0, globals_count
     ld      s3, 0(t0)           # s3 = how many are left
 1:  beqz    s3, 2f
@@ -476,7 +490,8 @@ name_syscall:       .ascii "syscall"
 name_size_of:       .ascii "size_of"
 err_twice:          .asciz "this name is already declared"
 err_twice_in:       .asciz "this name is already declared in "
-err_globals_full:   .asciz "too many functions, constants and globals (256 at most)"
+err_no_memory:      .asciz "hobc: not enough memory\n"
+err_globals_full:   .asciz "too many functions, constants and globals (1024 at most)"
 err_shadow:         .asciz "this name is already used (Hob doesn't let a name hide another)"
 err_too_many_fields: .asciz "too many fields in this program's structures (1024 at most)"
 err_too_many_locals: .asciz "too many variables in this function (128 at most)"
@@ -484,7 +499,7 @@ err_frame_full:     .asciz "this function's variables take more than 12 KiB (the
 
 .section .bss
 .balign 8
-globals:        .space MAX_GLOBALS * G_SIZE
+globals:        .dword 0        # the table: MAX_GLOBALS entries (sym_init)
 globals_count:  .dword 0
 locals:         .space MAX_LOCALS * L_SIZE
 locals_count:   .dword 0

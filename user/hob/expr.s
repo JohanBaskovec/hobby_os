@@ -50,7 +50,7 @@
 .include "symbols.inc"
 .include "types.inc"
 
-.equ MAX_CALLS, 4096            # calls to patch at the end
+.equ MAX_CALLS, 16384           # calls to patch at the end
 
 # An operator, in the tables add_ops and mul_ops:
 .equ OP_TOKEN,      0
@@ -68,6 +68,7 @@
 
 .section .text
 .global compile_expr, compile_expr_to, compile_unary, expect, check_stack
+.global calls_init
 .global emit_push, emit_pop, emit_pop_to, emit_check, materialize
 .global compile_call, emit_load_var, emit_store_var, resolve_calls
 .global compile_op_assign, compile_unary_any, to_value, to_address
@@ -2475,6 +2476,7 @@ compile_call:
     sd      t2, 0(t0)
     slli    t1, t1, 4
     la      t0, calls
+    ld      t0, 0(t0)
     add     t0, t0, t1
     la      t1, code_pos
     ld      t1, 0(t1)
@@ -2515,6 +2517,23 @@ compile_call:
     la      a0, err_too_many_calls
     call    tok_error
 
+# calls_init: get memory for the calls to patch -> a0 = 0, or -1 if there's
+# not enough. (256 KiB: in the .bss, it would make hobc's file that much
+# bigger.)
+calls_init:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    li      a0, MAX_CALLS * 16
+    call    sbrk
+    li      t0, -1
+    beq     a0, t0, 1f
+    la      t0, calls
+    sd      a0, 0(t0)
+    li      a0, 0
+1:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
 # resolve_calls: every function's position is known now: patch every jal.
 resolve_calls:
     addi    sp, sp, -32
@@ -2522,6 +2541,7 @@ resolve_calls:
     sd      s0, 16(sp)
     sd      s1, 8(sp)
     la      s0, calls
+    ld      s0, 0(s0)
     la      t0, calls_count
     ld      s1, 0(t0)
 1:  beqz    s1, 2f
@@ -2792,7 +2812,7 @@ err_call_lparen:        .asciz "a function can only be called: expected ( after 
 err_call_rparen:        .asciz "expected ) after the arguments"
 err_size_of:            .asciz "expected ) after the type"
 err_wrong_args:         .asciz "wrong number of arguments"
-err_too_many_calls:     .asciz "too many calls in this program (4096 at most)"
+err_too_many_calls:     .asciz "too many calls in this program (16384 at most)"
 err_div_zero:           .asciz "division by zero"
 err_mismatched:         .asciz "mismatched types: "
 msg_and:                .asciz " and "
@@ -2822,5 +2842,5 @@ slice_panic_regs:       .byte T0, A0, T2
 .balign 8
 bo_left:        .space 24       # a binary operation's sides: type,
 bo_right:       .space 24       # constant?, value (see finish_binop)
-calls:          .space MAX_CALLS * 16   # (position of the jal, function)
+calls:          .dword 0        # MAX_CALLS * (position of the jal, function)
 calls_count:    .dword 0

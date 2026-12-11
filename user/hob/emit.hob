@@ -1,0 +1,288 @@
+// emit.hob - writing machine code: the compiler's output.
+//
+// The compiler writes the program's instructions, one 32-bit word at a time,
+// into code_buf. When it's done, code_buf[..code_pos] is the program file.
+// The kernel loads it at 0x40000000 and starts at its first byte.
+//
+// Positions are offsets in code_buf (0 = the program's first byte). A jump
+// from position P to position T has the offset T - P: RISC-V jumps and
+// branches are relative to the instruction itself, so the code works
+// wherever it's loaded, and the compiler never needs absolute addresses.
+//
+//   emit_init()                       get memory for the code
+//   emit_word(word)                   append any 32-bit word
+//   emit_bytes(bytes)                 append bytes (a multiple of 4)
+//   emit_r(instr, rd, rs1, rs2)       append an R-format instruction
+//   emit_i(instr, rd, rs1, imm)       I format
+//   emit_s(instr, rs2, rs1, imm)      S format (store rs2 at imm(rs1))
+//   emit_b(instr, rs1, rs2, offset)   B format (branch)
+//   emit_u(instr, rd, imm20)          U format
+//   emit_j(instr, rd, offset)         J format (jal)
+//   emit_li(rd, value)                load any 64-bit constant into rd
+//   patch_b(position, target)         fix a branch's target, once known
+//   patch_j(position, target)         fix a jal's target
+//   patch_imm_i(position, imm)        fix the immediate of an I instruction
+//
+// (user/hob/emit.s, translated to Hob in step 18.)
+//
+// Every RISC-V instruction is 32 bits. Its fields depend on its FORMAT:
+//
+//   R  (register-register: add a0, t0, a0)
+//      | funct7 | rs2 | rs1 | funct3 |  rd  | opcode |
+//        31-25   24-20 19-15  14-12   11-7     6-0
+//
+//   I  (register-immediate, loads, jalr: addi a0, zero, 42)
+//      |   imm[11:0]  | rs1 | funct3 |  rd  | opcode |
+//
+//   S  (stores: sd a0, 0(sp))
+//      | imm[11:5] | rs2 | rs1 | funct3 | imm[4:0] | opcode |
+//
+//   B  (branches: beq a0, zero, label)   the offset's bits are shuffled
+//   U  (lui: the upper 20 bits)          | imm[31:12] | rd | opcode |
+//   J  (jal: jump and link)              the offset's bits are shuffled
+//
+// Below, each instruction is its 32 bits with all register and immediate
+// fields at zero: the opcode, funct3 and funct7 that identify it. The emit_
+// functions OR the registers and the immediate into place.
+
+import "std";
+import "lexer";
+
+// --- Registers (their numbers: a0 is x10) ---
+const ZERO: i64 = 0;
+const RA: i64 = 1;
+const SP: i64 = 2;
+const GP: i64 = 3;                  // (the "global pointer": the bss, data.hob)
+const T0: i64 = 5;
+const T1: i64 = 6;
+const T2: i64 = 7;
+const S0: i64 = 8;                  // (also called fp: the frame pointer)
+const S1: i64 = 9;
+const A0: i64 = 10;                 // a0-a7 are 10-17
+const A1: i64 = 11;
+const A2: i64 = 12;
+const A3: i64 = 13;
+const A7: i64 = 17;
+const S2: i64 = 18;
+const S3: i64 = 19;
+
+// --- R format: opcode 0x33 ---
+const ADD: i64 = 0x00000033;
+const SUB: i64 = 0x40000033;
+const SLL: i64 = 0x00001033;
+const SLT: i64 = 0x00002033;
+const SLTU: i64 = 0x00003033;
+const XOR: i64 = 0x00004033;
+const SRL: i64 = 0x00005033;        // (shift right, bringing in zeros: unsigned)
+const SRA: i64 = 0x40005033;        // (copying the sign bit: signed)
+const OR: i64 = 0x00006033;
+const AND: i64 = 0x00007033;
+const MUL: i64 = 0x02000033;        // (the M extension: funct7 = 1)
+const DIV: i64 = 0x02004033;
+const REM: i64 = 0x02006033;
+const DIVU: i64 = 0x02005033;       // (unsigned division and remainder)
+const REMU: i64 = 0x02007033;
+
+// --- I format ---
+const ADDI: i64 = 0x00000013;
+const SLLI: i64 = 0x00001013;       // (shifts by a constant: the amount goes
+const SLTIU: i64 = 0x00003013;      // in the low 6 bits of the immediate)
+const XORI: i64 = 0x00004013;
+const SRLI: i64 = 0x00005013;
+const SRAI: i64 = 0x40005013;
+const ANDI: i64 = 0x00007013;
+const ADDIW: i64 = 0x0000001b;      // (addiw rd, rs, 0: keep 32 bits, sign-extended)
+const LB: i64 = 0x00000003;         // loads: 1, 2, 4, 8 bytes, sign-extended...
+const LH: i64 = 0x00001003;
+const LW: i64 = 0x00002003;
+const LD: i64 = 0x00003003;
+const LBU: i64 = 0x00004003;        // ...or zero-extended ("unsigned")
+const LHU: i64 = 0x00005003;
+const LWU: i64 = 0x00006003;
+const JALR: i64 = 0x00000067;
+const ECALL: i64 = 0x00000073;
+
+// --- S format ---
+const SB: i64 = 0x00000023;
+const SH: i64 = 0x00001023;
+const SW: i64 = 0x00002023;
+const SD: i64 = 0x00003023;
+
+// --- B format ---
+const BEQ: i64 = 0x00000063;
+const BNE: i64 = 0x00001063;
+const BGE: i64 = 0x00005063;
+const BLTU: i64 = 0x00006063;       // (branch if less than, unsigned...
+const BGEU: i64 = 0x00007063;       // ...or greater or equal)
+
+// --- U and J formats ---
+const LUI: i64 = 0x00000037;
+const AUIPC: i64 = 0x00000017;
+const JAL: i64 = 0x0000006f;
+
+const CODE_MAX: i64 = 262144;       // the biggest program we can produce
+
+code_buf: []u8;                     // where the code is written
+code_pos: i64;                      // how many bytes so far
+
+// emit_init: -> false if there's not enough memory.
+fn emit_init() -> bool {
+    code_buf = try_alloc(CODE_MAX);
+    code_pos = 0;
+    return code_buf.len == CODE_MAX;
+}
+
+// get_word, put_word: the 32-bit word at a position of the code. The bytes
+// are little-endian, like the processor: the lowest byte first.
+fn get_word(pos: i64) -> i64 {
+    return code_buf[pos] as i64 | (code_buf[pos + 1] as i64) << 8
+        | (code_buf[pos + 2] as i64) << 16 | (code_buf[pos + 3] as i64) << 24;
+}
+
+fn put_word(pos: i64, word: i64) {
+    code_buf[pos] = word as u8;
+    code_buf[pos + 1] = (word >> 8) as u8;
+    code_buf[pos + 2] = (word >> 16) as u8;
+    code_buf[pos + 3] = (word >> 24) as u8;
+}
+
+// emit_word: append a 32-bit word.
+fn emit_word(word: i64) {
+    if code_pos > CODE_MAX - 4 {
+        tok_error("the program is too big (256 KiB at most)");
+    }
+    put_word(code_pos, word);
+    code_pos += 4;
+}
+
+// emit_bytes: append bytes, a multiple of 4.
+fn emit_bytes(bytes: []const u8) {
+    for i: i64 in 0..bytes.len / 4 {
+        emit_word(bytes[i * 4] as i64 | (bytes[i * 4 + 1] as i64) << 8
+            | (bytes[i * 4 + 2] as i64) << 16 | (bytes[i * 4 + 3] as i64) << 24);
+    }
+}
+
+fn emit_r(instr: i64, rd: i64, rs1: i64, rs2: i64) {
+    emit_word(instr | rd << 7 | rs1 << 15 | rs2 << 20);
+}
+
+// emit_i: imm is -2048..2047: its low 12 bits go to bits 20-31.
+fn emit_i(instr: i64, rd: i64, rs1: i64, imm: i64) {
+    emit_word(instr | rd << 7 | rs1 << 15 | (imm & 0xfff) << 20);
+}
+
+// emit_s: store rs2 at imm(rs1). The immediate is split: bits 4-0 go where
+// rd would be, bits 11-5 where funct7 would be.
+fn emit_s(instr: i64, rs2: i64, rs1: i64, imm: i64) {
+    emit_word(instr | rs2 << 20 | rs1 << 15 | (imm & 0x1f) << 7 | (imm >> 5 & 0x7f) << 25);
+}
+
+// emit_u: the upper 20 bits.
+fn emit_u(instr: i64, rd: i64, imm20: i64) {
+    emit_word(instr | rd << 7 | (imm20 & 0xfffff) << 12);
+}
+
+fn emit_b(instr: i64, rs1: i64, rs2: i64, offset: i64) {
+    emit_word(instr | rs1 << 15 | rs2 << 20 | b_offset_bits(offset));
+}
+
+fn emit_j(instr: i64, rd: i64, offset: i64) {
+    emit_word(instr | rd << 7 | j_offset_bits(offset));
+}
+
+// b_offset_bits: a branch offset's bits, placed as the B format wants them:
+//
+//   bit 31     30-25     11-8     7
+//   off[12]  off[10:5]  off[4:1]  off[11]
+//
+// (Bit 0 is always 0: instructions are at even addresses.) Why this
+// shuffle? So that in every format, each bit of an immediate is at the same
+// place as often as possible: the processor needs fewer wires. It makes the
+// compiler's life a little harder, once, here.
+//
+// A branch reaches -4096 .. +4094 bytes. Further than that is an error.
+fn b_offset_bits(off: i64) -> i64 {
+    if off < -4096 || off >= 4096 {
+        tok_error("this code is too long: a branch can't jump over more than 4 KiB");
+    }
+    return (off >> 12 & 1) << 31 | (off >> 5 & 0x3f) << 25
+        | (off >> 1 & 0xf) << 8 | (off >> 11 & 1) << 7;
+}
+
+// j_offset_bits: a jal offset's bits, J format:
+//
+//   bit 31     30-21     20       19-12
+//   off[20]  off[10:1]  off[11]  off[19:12]
+//
+// A jal reaches +-1 MiB: more than any program we can produce.
+fn j_offset_bits(off: i64) -> i64 {
+    return (off >> 20 & 1) << 31 | (off >> 1 & 0x3ff) << 21
+        | (off >> 11 & 1) << 20 | (off >> 12 & 0xff) << 12;
+}
+
+// patch_b, patch_j: position is a branch (or jal) emitted earlier with
+// offset 0, target the position it should go to.
+//
+// When the compiler emits a jump forward, it doesn't know yet where to: the
+// code it jumps over isn't written. So it emits the jump with offset 0,
+// remembers its position, and patches it once the target is known.
+fn patch_b(position: i64, target: i64) {
+    word: i64 = get_word(position) & 0x01fff07f;    // the bits that aren't
+    put_word(position, word | b_offset_bits(target - position));    // the offset
+}
+
+fn patch_j(position: i64, target: i64) {
+    word: i64 = get_word(position) & 0x00000fff;
+    put_word(position, word | j_offset_bits(target - position));
+}
+
+// patch_imm_i: the new immediate (-2048..2047) of an I-format instruction.
+fn patch_imm_i(position: i64, imm: i64) {
+    put_word(position, get_word(position) & 0x000fffff | (imm & 0xfff) << 20);
+}
+
+// emit_li: emit the instructions that load any 64-bit value into a
+// register.
+//
+// An instruction is 32 bits, so it can't contain a 64-bit constant. It takes
+// one, two or eight instructions, depending on the value:
+//
+//   -2048 .. 2047       addi rd, zero, value        (12 bits fit in an I)
+//   fits in 32 bits     lui rd, upper 20 bits       (bits 31-12)
+//                       addiw rd, rd, lower 12      (bits 11-0)
+//   anything else       the upper half, shifted left 32, plus the lower
+//                       half (each loaded as above)
+fn emit_li(rd: i64, value: i64) {
+    if value >= -2048 && value < 2048 {
+        emit_i(ADDI, rd, ZERO, value);
+    } else if value == sign_extend_32(value) {
+        emit_lui_addiw(rd, value);
+    } else {
+        emit_lui_addiw(rd, value >> 32);            // the upper half...
+        emit_i(SLLI, rd, rd, 32);                   // ...moved up...
+        emit_lui_addiw(T1, sign_extend_32(value));  // ...the lower half in t1...
+        emit_i(SLLI, T1, T1, 32);                   // ...without its sign
+        emit_i(SRLI, T1, T1, 32);                   // extension...
+        emit_r(ADD, rd, rd, T1);                    // ...and both together
+    }
+}
+
+// sign_extend_32: the low 32 bits of a value, as a signed number.
+fn sign_extend_32(value: i64) -> i64 {
+    return value << 32 >> 32;
+}
+
+// emit_lui_addiw: load a value that fits in 32 bits (signed).
+//
+// A detail: addiw ADDS a SIGNED 12-bit value. If bit 11 of the value is 1,
+// the low part counts as negative, so the upper part must be one more to
+// compensate. Adding 0x800 before taking the upper bits does exactly that.
+fn emit_lui_addiw(rd: i64, value: i64) {
+    upper: i64 = (value + 0x800) >> 12;
+    lower: i64 = value - (upper << 12);             // -2048..2047
+    emit_u(LUI, rd, upper);
+    if lower != 0 {                                 // (lui alone is enough)
+        emit_i(ADDIW, rd, rd, lower);
+    }
+}
