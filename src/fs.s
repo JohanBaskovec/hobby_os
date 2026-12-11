@@ -1,5 +1,5 @@
 # =============================================================================
-# fs.s - HobbyFS, a small FAT-style file system
+# fs.s - HobbyFS, a small FAT-style file system, with folders
 # =============================================================================
 #
 # The disk is a row of 512-byte blocks (one block = one sector):
@@ -9,20 +9,37 @@
 #                        0      = free
 #                        0xFFFF = last block of a file (or reserved)
 #                        n      = the file continues in block n
-#   blocks 17-24     directory: 128 entries of 32 bytes
-#                        name (24 bytes, zero-terminated), first block (32
-#                        bits, 0 if the file is empty), size in bytes (32)
-#   blocks 25-...    file contents
+#   blocks 17-24     the root folder: 128 entries of 32 bytes
+#                        name (24 bytes, zero-terminated; "" = a free entry)
+#                        first block (16 bits, 0 if the file is empty)
+#                        type (8 bits): 0 = a file, 1 = a folder
+#                        (8 bits unused, 0)
+#                        size in bytes (32 bits; 0 for a folder)
+#   blocks 25-...    file contents, and the other folders
 #
-# A file is a CHAIN of blocks: the directory gives the first one, and the FAT
+# A file is a CHAIN of blocks: its entry gives the first one, and the FAT
 # says which one comes next, until 0xFFFF:
 #
-#   directory: "hobbyfs.txt", first block 22, 1306 bytes
-#   FAT:       [22] = 23    [23] = 24    [24] = 0xFFFF
+#   entry:  "hobbyfs.txt", first block 22, 1306 bytes
+#   FAT:    [22] = 23    [23] = 24    [24] = 0xFFFF
 #
-# The FAT and the directory are small (12 KiB), so we keep a copy in memory:
-# reading them is then instant. After every change we write them back to the
-# disk, so nothing is lost if the machine stops.
+# A FOLDER (step 29) is a chain of blocks too, holding entries like the
+# root's: 16 per block. It starts with one block, and gets one more when
+# it's full. Only the root has a fixed size, and fixed blocks (17-24, not a
+# chain). A folder is known by its first block: the root's is 17.
+#
+# A PATH names a file through folders: "src/kernel.s", "/disk/hello.txt",
+# "../notes". It starts at the root if it begins with "/", or else at the
+# process's CURRENT FOLDER (proc_cwd, which "cd" changes). "." is the folder
+# itself, ".." the one above. A path is first NORMALIZED, as text: with the
+# current folder "/work", "../src/./kernel.s" becomes "/src/kernel.s". Then
+# it's WALKED from the root: find "src" in the root, it must be a folder,
+# find "kernel.s" in it. ".." never reaches the disk: folders don't know
+# their parent, the text does.
+#
+# The FAT is small (8 KiB), so we keep a copy in memory, and write it back
+# after every change. Folders are read from the disk when needed, a block at
+# a time (into fs_dirbuf).
 #
 # Numbers on this disk are little-endian, like RISC-V (unlike the device
 # tree), so plain lhu/lwu instructions read them.
@@ -40,17 +57,22 @@
 .equ SB_DIR_BLOCKS,     24
 .equ SB_DATA_START,     28
 
-# Directory entry fields (offsets)
+# Entry fields (offsets)
 .equ ENTRY_SIZE,        32
 .equ E_NAME,            0
 .equ NAME_MAX,          23      # 24 bytes, including the terminating zero
-.equ E_FIRST,           24
-.equ E_SIZE,            28
+.equ E_FIRST,           24      # 16 bits
+.equ E_TYPE,            26      # 8 bits
+.equ E_SIZE,            28      # 32 bits
+.equ T_FILE,            0
+.equ T_FOLDER,          1
 
-.equ MAX_FAT_BLOCKS,    16      # Room we reserve for the in-memory copies
-.equ MAX_DIR_BLOCKS,    8
+.equ PATH_MAX,          127     # A normalized path: 128 bytes with its 0
+                                # (proc.s keeps the current folder in as many)
+.equ MAX_FAT_BLOCKS,    16      # Room we reserve for the in-memory FAT
 
-# Error codes returned by fs_cat, fs_read, fs_write, fs_delete
+# Error codes returned by the functions below (system calls return them
+# negated: -1 for "no such file")
 .equ FS_OK,             0
 .equ FS_NOT_FOUND,      1
 .equ FS_BAD_NAME,       2
@@ -58,6 +80,10 @@
 .equ FS_DISK_FULL,      4
 .equ FS_NO_FS,          5
 .equ FS_BAD_ADDRESS,    6       # (Used by system calls: a bad pointer.)
+.equ FS_NOT_FOLDER,     7       # "a/b" where a is a file; cd to a file
+.equ FS_IS_FOLDER,      8       # reading or writing a folder as a file
+.equ FS_NOT_EMPTY,      9       # deleting a folder that holds something
+.equ FS_EXISTS,         10      # mkdir with a name that's taken
 
 .section .text
 .global fs_init
@@ -66,6 +92,8 @@
 .global fs_read
 .global fs_write
 .global fs_delete
+.global fs_mkdir
+.global fs_chdir
 .global fs_print_error
 
 # -----------------------------------------------------------------------------
@@ -102,7 +130,7 @@ transfer_blocks:
     ret
 
 # -----------------------------------------------------------------------------
-# fs_flush: write the in-memory FAT and directory back to the disk.
+# fs_flush: write the in-memory FAT back to the disk.
 # -----------------------------------------------------------------------------
 fs_flush:
     addi    sp, sp, -16
@@ -114,19 +142,12 @@ fs_flush:
     la      a2, fs_fat
     la      a3, disk_write
     call    transfer_blocks
-    la      t0, fs_dir_start
-    ld      a0, 0(t0)
-    la      t0, fs_dir_blocks
-    ld      a1, 0(t0)
-    la      a2, fs_dir
-    la      a3, disk_write
-    call    transfer_blocks
     ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
 
 # -----------------------------------------------------------------------------
-# fs_init: read the superblock, the FAT and the directory.
+# fs_init: read the superblock and the FAT.
 # Prints what it finds. If it all works, fs_ready becomes 1.
 # -----------------------------------------------------------------------------
 fs_init:
@@ -145,7 +166,7 @@ fs_init:
     call    str_equal
     beqz    a0, .Lnot_hobbyfs
 
-    # Copy the layout into variables, and check it fits our buffers.
+    # Copy the layout into variables, and check the FAT fits our buffer.
     la      t0, fs_super
     lwu     t1, SB_BLOCK_COUNT(t0)
     la      t2, fs_block_count
@@ -164,16 +185,16 @@ fs_init:
     lwu     t1, SB_DIR_START(t0)
     la      t2, fs_dir_start
     sd      t1, 0(t2)
+    la      t2, fs_root_entry   # The root's made-up entry: a folder, at
+    sh      t1, E_FIRST(t2)     # its first block. (See fs_walk.)
     lwu     t1, SB_DIR_BLOCKS(t0)
     la      t2, fs_dir_blocks
     sd      t1, 0(t2)
-    li      t3, MAX_DIR_BLOCKS
-    bgtu    t1, t3, .Lunsupported
     lwu     t1, SB_DATA_START(t0)
     la      t2, fs_data_start
     sd      t1, 0(t2)
 
-    # Load the FAT and the directory into memory.
+    # Load the FAT into memory.
     la      t0, fs_fat_start
     ld      a0, 0(t0)
     la      t0, fs_fat_blocks
@@ -181,23 +202,12 @@ fs_init:
     la      a2, fs_fat
     la      a3, disk_read
     call    transfer_blocks
-    la      t0, fs_dir_start
-    ld      a0, 0(t0)
-    la      t0, fs_dir_blocks
-    ld      a1, 0(t0)
-    la      a2, fs_dir
-    la      a3, disk_read
-    call    transfer_blocks
 
     li      t1, 1
     la      t0, fs_ready
     sd      t1, 0(t0)
 
-    la      a0, msg_fs          # "File system: HobbyFS, 2 files, 2035 KiB free"
-    call    uart_puts
-    call    count_files
-    call    print_dec
-    la      a0, msg_files
+    la      a0, msg_fs          # "File system: HobbyFS, 2035 KiB free"
     call    uart_puts
     call    count_free_blocks
     srli    a0, a0, 1           # 2 blocks = 1 KiB
@@ -219,7 +229,7 @@ fs_init:
     ret
 
 # -----------------------------------------------------------------------------
-# Small helpers on the in-memory FAT and directory
+# Small helpers on the in-memory FAT
 # -----------------------------------------------------------------------------
 
 # fat_get: a0 = block -> a0 = its FAT entry
@@ -239,7 +249,7 @@ fat_set:
     ret
 
 # is_data_block: a0 = block -> a0 = 1 if it's a valid block for file
-# contents (so neither 0, nor 0xFFFF, nor the superblock/FAT/directory).
+# contents (so neither 0, nor 0xFFFF, nor the superblock/FAT/root).
 is_data_block:
     la      t0, fs_data_start
     ld      t0, 0(t0)
@@ -292,55 +302,285 @@ alloc_block:
 2:  li      a0, 0
     ret
 
-# dir_end: -> a0 = address just past the last directory entry
-dir_end:
-    la      t0, fs_dir_blocks
-    ld      t0, 0(t0)
-    slli    t0, t0, 9           # * 512
-    la      a0, fs_dir
-    add     a0, a0, t0
+# free_chain: mark every block of a chain free. a0 = its first block
+free_chain:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+1:  mv      a0, s0
+    call    is_data_block
+    beqz    a0, 2f              # 0 or 0xFFFF: the end of the chain.
+    mv      a0, s0
+    call    fat_get
+    mv      s1, a0              # s1 = the next block
+    mv      a0, s0
+    li      a1, 0
+    call    fat_set             # This block is free now.
+    mv      s0, s1
+    j       1b
+2:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
 
-# count_files: -> a0 = number of used directory entries
-count_files:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    call    dir_end
-    mv      t1, a0              # t1 = end
-    la      t0, fs_dir          # t0 = entry
+# clear_buffer: fill a block's buffer with zeros. a0 = its address
+clear_buffer:
+    li      t1, BLOCK_SIZE
+    add     t1, a0, t1
+1:  sd      zero, 0(a0)
+    addi    a0, a0, 8
+    bltu    a0, t1, 1b
+    ret
+
+# -----------------------------------------------------------------------------
+# Folders, a block at a time
+#
+# Each function below goes through a folder's blocks, reading each one into
+# fs_dirbuf. One that returns an entry returns its address IN fs_dirbuf,
+# and the block it's in: to change the entry, change fs_dirbuf, then write
+# it back to that block.
+# -----------------------------------------------------------------------------
+
+# folder_next: the block after this one in a folder, or 0 at the end.
+#   a0 = the folder (its first block), a1 = the block
+folder_next:
+    la      t0, fs_dir_start
+    ld      t0, 0(t0)
+    bne     a0, t0, 1f
+    addi    a0, a1, 1           # The root: blocks that follow each other.
+    la      t1, fs_dir_blocks
+    ld      t1, 0(t1)
+    add     t0, t0, t1
+    bltu    a0, t0, 2f
     li      a0, 0
-1:  bgeu    t0, t1, 2f
-    lbu     t2, E_NAME(t0)
-    beqz    t2, 3f
-    addi    a0, a0, 1
-3:  addi    t0, t0, ENTRY_SIZE
-    j       1b
-2:  ld      ra, 8(sp)
+2:  ret
+1:  addi    sp, sp, -16         # Another folder: a chain, as for a file.
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      a0, a1
+    call    fat_get
+    mv      s0, a0
+    call    is_data_block       # 0xFFFF (or a damaged FAT): the end.
+    beqz    a0, 3f
+    mv      a0, s0
+3:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
     addi    sp, sp, 16
     ret
 
-# find_file: a0 = name -> a0 = its directory entry, or 0
-find_file:
+# find_in_folder: a0 = the folder, a1 = a name
+#   -> a0 = its entry (in fs_dirbuf), or 0 if there's none; a1 = the block
+find_in_folder:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    mv      s0, a0              # s0 = the folder
+    mv      s1, a1              # s1 = the name
+    mv      s2, a0              # s2 = the block
+1:  mv      a0, s2
+    la      a1, fs_dirbuf
+    call    disk_read
+    la      s3, fs_dirbuf       # s3 = the entry
+2:  lbu     t0, E_NAME(s3)
+    beqz    t0, 3f              # A free entry: skip.
+    mv      a0, s3
+    mv      a1, s1
+    call    str_equal
+    bnez    a0, 4f
+3:  addi    s3, s3, ENTRY_SIZE
+    la      t0, fs_dirbuf + BLOCK_SIZE
+    bltu    s3, t0, 2b
+    mv      a0, s0
+    mv      a1, s2
+    call    folder_next
+    mv      s2, a0
+    bnez    s2, 1b
+    li      s3, 0               # No more blocks: not found.
+4:  mv      a0, s3
+    mv      a1, s2
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
+    ret
+
+# find_free_entry: a0 = the folder
+#   -> a0 = a free entry (in fs_dirbuf), a1 = the block. Or a0 = 0, and
+#      a1 = FS_DIR_FULL (the root is full) or FS_DISK_FULL.
+# If every entry is taken, a folder grows by a block: linked in the FAT
+# (in memory), and empty in fs_dirbuf. The caller writes both.
+find_free_entry:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    sd      s4, 0(sp)
+    mv      s0, a0              # s0 = the folder
+    mv      s2, a0              # s2 = the block
+1:  mv      a0, s2
+    la      a1, fs_dirbuf
+    call    disk_read
+    la      s3, fs_dirbuf
+2:  lbu     t0, E_NAME(s3)
+    beqz    t0, .Lfree_found
+    addi    s3, s3, ENTRY_SIZE
+    la      t0, fs_dirbuf + BLOCK_SIZE
+    bltu    s3, t0, 2b
+    mv      s4, s2              # s4 = the last block seen
+    mv      a0, s0
+    mv      a1, s2
+    call    folder_next
+    mv      s2, a0
+    bnez    s2, 1b
+
+    la      t0, fs_dir_start    # All taken. The root can't grow...
+    ld      t0, 0(t0)
+    li      a1, FS_DIR_FULL
+    beq     s0, t0, .Lfree_none
+    call    alloc_block         # ...another folder can.
+    li      a1, FS_DISK_FULL
+    beqz    a0, .Lfree_none
+    mv      s2, a0
+    mv      a0, s4              # The last block -> the new one.
+    mv      a1, s2
+    call    fat_set
+    la      a0, fs_dirbuf
+    call    clear_buffer
+    la      s3, fs_dirbuf
+.Lfree_found:
+    mv      a0, s3
+    mv      a1, s2
+    j       .Lfree_return
+.Lfree_none:
+    li      a0, 0
+.Lfree_return:
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    ld      s4, 0(sp)
+    addi    sp, sp, 48
+    ret
+
+# folder_is_empty: a0 = the folder -> a0 = 1 if all its entries are free
+folder_is_empty:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    mv      s1, a0
+1:  mv      a0, s1
+    la      a1, fs_dirbuf
+    call    disk_read
+    la      t0, fs_dirbuf
+    la      t1, fs_dirbuf + BLOCK_SIZE
+2:  lbu     t2, E_NAME(t0)
+    li      a0, 0
+    bnez    t2, 3f              # Something's there.
+    addi    t0, t0, ENTRY_SIZE
+    bltu    t0, t1, 2b
+    mv      a0, s0
+    mv      a1, s1
+    call    folder_next
+    mv      s1, a0
+    bnez    s1, 1b
+    li      a0, 1
+3:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
+# Paths
+# -----------------------------------------------------------------------------
+
+# fs_normalize: turn a path into fs_path: "/a/b", from the root, without
+# ".", ".." or doubled "/" (and "" for the root itself).
+#   a0 = the path -> a0 = FS_OK, or FS_BAD_NAME: a name longer than 23
+#   characters, or a path longer than 127.
+fs_normalize:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
     sd      s2, 0(sp)
-    mv      s0, a0
-    call    dir_end
-    mv      s2, a0
-    la      s1, fs_dir
-1:  bgeu    s1, s2, 3f          # Past the end: not found.
-    lbu     t0, E_NAME(s1)
-    beqz    t0, 2f              # Free entry: skip.
-    mv      a0, s1
-    mv      a1, s0
-    call    str_equal
-    bnez    a0, 4f
-2:  addi    s1, s1, ENTRY_SIZE
+    mv      s0, a0              # s0 = where we are in the path
+    la      s1, fs_path         # s1 = the end of fs_path so far
+    lbu     t0, 0(s0)
+    li      t1, '/'
+    beq     t0, t1, .Lnorm_next # "/...": from the root.
+    call    proc_cwd            # Else from the current folder, which is
+1:  lbu     t0, 0(a0)           # normalized already: copy it.
+    beqz    t0, .Lnorm_next
+    sb      t0, 0(s1)
+    addi    a0, a0, 1
+    addi    s1, s1, 1
     j       1b
-3:  li      s1, 0
-4:  mv      a0, s1
+
+.Lnorm_next:                    # The next name in the path:
+    li      t1, '/'
+1:  lbu     t0, 0(s0)           # skip the "/"s before it,
+    bne     t0, t1, 2f
+    addi    s0, s0, 1
+    j       1b
+2:  beqz    t0, .Lnorm_done     # (the end of the path)
+    mv      s2, s0              # s2 = its start
+3:  lbu     t0, 0(s0)           # and find its end.
+    beqz    t0, 4f
+    beq     t0, t1, 4f
+    addi    s0, s0, 1
+    j       3b
+4:  sub     t2, s0, s2          # t2 = its length
+    lbu     t3, 0(s2)
+    li      t4, '.'
+    li      t5, 1
+    bne     t2, t5, 5f
+    beq     t3, t4, .Lnorm_next # ".": stay here.
+5:  li      t5, 2
+    bne     t2, t5, 7f
+    bne     t3, t4, 7f
+    lbu     t3, 1(s2)
+    bne     t3, t4, 7f
+    la      t0, fs_path         # "..": remove the last "/name". (At the
+6:  beq     s1, t0, .Lnorm_next # root, there's none: stay.)
+    addi    s1, s1, -1
+    lbu     t3, 0(s1)
+    bne     t3, t1, 6b
+    j       .Lnorm_next
+
+7:  li      a0, FS_BAD_NAME     # A name: add "/name".
+    li      t5, NAME_MAX
+    bgtu    t2, t5, .Lnorm_return
+    la      t0, fs_path
+    sub     t5, s1, t0
+    add     t5, t5, t2
+    addi    t5, t5, 1           # The length with "/name".
+    li      t6, PATH_MAX
+    bgtu    t5, t6, .Lnorm_return
+    sb      t1, 0(s1)
+    addi    s1, s1, 1
+8:  lbu     t0, 0(s2)
+    sb      t0, 0(s1)
+    addi    s2, s2, 1
+    addi    s1, s1, 1
+    bltu    s2, s0, 8b
+    j       .Lnorm_next
+
+.Lnorm_done:
+    sb      zero, 0(s1)
+    li      a0, FS_OK
+.Lnorm_return:
     ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
@@ -348,94 +588,309 @@ find_file:
     addi    sp, sp, 32
     ret
 
-# find_free_entry: -> a0 = a free directory entry, or 0
-find_free_entry:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    call    dir_end
-    mv      t1, a0
-    la      a0, fs_dir
-1:  bgeu    a0, t1, 2f
-    lbu     t0, E_NAME(a0)
-    beqz    t0, 3f
-    addi    a0, a0, ENTRY_SIZE
-    j       1b
-2:  li      a0, 0
-3:  ld      ra, 8(sp)
-    addi    sp, sp, 16
-    ret
-
-# -----------------------------------------------------------------------------
-# fs_list: print every file with its size, then the free space.
-# -----------------------------------------------------------------------------
-fs_list:
+# fs_walk: find what a normalized path names, from the root.
+#   a0 = the path ("/a/b", or "" for the root)
+#   -> a0 = FS_OK, FS_NOT_FOUND or FS_NOT_FOLDER;
+#      a1 = the entry (in fs_dirbuf; for the root, fs_root_entry, made up:
+#      a folder, at the root's first block); a2 = its block (0: the root)
+fs_walk:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
-    sd      s2, 0(sp)
+    mv      s0, a0              # s0 = where we are in the path
+    la      t0, fs_dir_start
+    ld      s1, 0(t0)           # s1 = the folder: the root, to start with
+    la      a1, fs_root_entry
+    li      a2, 0
+    li      a0, FS_OK
+    lbu     t0, 0(s0)
+    beqz    t0, .Lwalk_return   # "": the root itself.
 
+.Lwalk_name:                    # s0 is on a "/": copy the name after it
+    addi    s0, s0, 1           # into fs_name.
+    la      t1, fs_name
+    li      t2, '/'
+1:  lbu     t0, 0(s0)
+    beqz    t0, 2f
+    beq     t0, t2, 2f
+    sb      t0, 0(t1)
+    addi    s0, s0, 1
+    addi    t1, t1, 1
+    j       1b
+2:  sb      zero, 0(t1)
+    mv      a0, s1
+    la      a1, fs_name
+    call    find_in_folder
+    mv      a2, a1
+    mv      a1, a0
+    li      a0, FS_NOT_FOUND
+    beqz    a1, .Lwalk_return
+    li      a0, FS_OK
+    lbu     t0, 0(s0)
+    beqz    t0, .Lwalk_return   # The last name: found.
+    lbu     t0, E_TYPE(a1)      # Else it must be a folder, to go in.
+    li      t1, T_FOLDER
+    li      a0, FS_NOT_FOLDER
+    bne     t0, t1, .Lwalk_return
+    lhu     s1, E_FIRST(a1)
+    j       .Lwalk_name
+
+.Lwalk_return:
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# fs_lookup: find what a path names.
+#   a0 = the path -> as fs_walk (or FS_BAD_NAME)
+fs_lookup:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    fs_normalize
+    bnez    a0, 1f
+    la      a0, fs_path
+    call    fs_walk
+1:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# fs_parent: find the folder a path's last name goes in, to create it.
+#   a0 = the path -> a0 = FS_OK (or an error), a1 = the folder.
+#   The last name is copied into fs_last.
+fs_parent:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    fs_normalize
+    bnez    a0, .Lparent_return
+    la      t0, fs_path
+    lbu     t1, 0(t0)
+    li      a0, FS_BAD_NAME     # The root: it has no name to create.
+    beqz    t1, .Lparent_return
+    li      t2, '/'             # t3 = the last "/".
+1:  lbu     t1, 0(t0)
+    beqz    t1, 2f
+    bne     t1, t2, 3f
+    mv      t3, t0
+3:  addi    t0, t0, 1
+    j       1b
+2:  addi    t0, t3, 1           # Copy the name after it,
+    la      t1, fs_last
+4:  lbu     t2, 0(t0)
+    sb      t2, 0(t1)
+    addi    t0, t0, 1
+    addi    t1, t1, 1
+    bnez    t2, 4b
+    sb      zero, 0(t3)         # and cut it off: the folder's path is left.
+    la      a0, fs_path
+    call    fs_walk
+    bnez    a0, .Lparent_return
+    lbu     t0, E_TYPE(a1)
+    li      t1, T_FOLDER
+    li      a0, FS_NOT_FOLDER
+    bne     t0, t1, .Lparent_return
+    lhu     a1, E_FIRST(a1)
+    li      a0, FS_OK
+.Lparent_return:
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# delete_entry: delete what an entry describes, and the entry.
+#   a0 = the entry (in fs_dirbuf), a1 = its block
+delete_entry:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    lhu     a0, E_FIRST(s0)     # Free its blocks (only in the FAT: fs_dirbuf
+    call    free_chain          # doesn't change).
+    sd      zero, 0(s0)         # Clear the 32-byte entry: its name now
+    sd      zero, 8(s0)         # starts with 0, so it's free.
+    sd      zero, 16(s0)
+    sd      zero, 24(s0)
+    mv      a0, s1
+    la      a1, fs_dirbuf
+    call    disk_write
+    call    fs_flush
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# fill_entry: write a new entry, in fs_dirbuf, and fs_dirbuf to the disk.
+#   a0 = the entry, a1 = its block, a2 = first block, a3 = type, a4 = size
+#   The name is fs_last.
+fill_entry:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      zero, 0(a0)         # Start from zeros...
+    sd      zero, 8(a0)
+    sd      zero, 16(a0)
+    sd      zero, 24(a0)
+    sh      a2, E_FIRST(a0)
+    sb      a3, E_TYPE(a0)
+    sw      a4, E_SIZE(a0)
+    la      t0, fs_last         # ...and copy the name (fs_normalize
+    mv      t1, a0              # checked it fits).
+1:  lbu     t2, 0(t0)
+    sb      t2, 0(t1)
+    addi    t0, t0, 1
+    addi    t1, t1, 1
+    bnez    t2, 1b
+    mv      a0, a1
+    la      a1, fs_dirbuf
+    call    disk_write
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# check_ready: a0 = FS_OK if there's a file system, else FS_NO_FS
+check_ready:
     la      t0, fs_ready
     ld      t0, 0(t0)
+    li      a0, FS_OK
     bnez    t0, 1f
     li      a0, FS_NO_FS
-    call    fs_print_error
+1:  ret
+
+# -----------------------------------------------------------------------------
+# fs_list: print what a folder holds, then the free space. (Given a file,
+# print just its line.)
+#   a0 = the path
+# -----------------------------------------------------------------------------
+fs_list:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    sd      s4, 0(sp)
+    mv      s0, a0
+    call    check_ready
+    bnez    a0, .Llist_error
+    mv      a0, s0
+    call    fs_lookup
+    bnez    a0, .Llist_error
+    lbu     t0, E_TYPE(a1)
+    li      t1, T_FOLDER
+    beq     t0, t1, 1f
+    mv      a0, a1              # A file.
+    call    print_entry
     j       .Llist_done
 
-1:  call    dir_end
-    mv      s1, a0
-    la      s0, fs_dir
+1:  lhu     s0, E_FIRST(a1)     # s0 = the folder
+    mv      s1, s0              # s1 = the block
+    li      s3, 0               # s3 = files
+    li      s4, 0               # s4 = folders
+.Llist_block:
+    mv      a0, s1
+    la      a1, fs_dirbuf
+    call    disk_read
+    la      s2, fs_dirbuf       # s2 = the entry
 .Llist_entry:
-    bgeu    s0, s1, .Llist_footer
-    lbu     t0, E_NAME(s0)
+    lbu     t0, E_NAME(s2)
     beqz    t0, .Llist_next
-    la      a0, msg_indent
-    call    uart_puts
-    mv      a0, s0
-    call    uart_puts           # The name...
-    mv      a0, s0
-    call    str_len
-    li      s2, NAME_MAX + 1    # ...padded to a column...
-    sub     s2, s2, a0
-2:  li      a0, ' '
-    call    uart_putc
-    addi    s2, s2, -1
-    bgtz    s2, 2b
-    lwu     a0, E_SIZE(s0)      # ...then the size...
-    call    print_dec
-    la      a0, msg_bytes
-    call    uart_puts
-    lwu     a0, E_FIRST(s0)     # ...and where it starts on the disk.
-    call    print_dec
-    la      a0, msg_close
-    call    uart_puts
+    lbu     t0, E_TYPE(s2)
+    beqz    t0, 2f
+    addi    s4, s4, 1
+    j       3f
+2:  addi    s3, s3, 1
+3:  mv      a0, s2
+    call    print_entry
 .Llist_next:
-    addi    s0, s0, ENTRY_SIZE
-    j       .Llist_entry
+    addi    s2, s2, ENTRY_SIZE
+    la      t0, fs_dirbuf + BLOCK_SIZE
+    bltu    s2, t0, .Llist_entry
+    mv      a0, s0
+    mv      a1, s1
+    call    folder_next
+    mv      s1, a0
+    bnez    s1, .Llist_block
 
-.Llist_footer:
-    call    count_files
+    mv      a0, s3              # "12 files, 2 folders, 1180 KiB free"
     call    print_dec
     la      a0, msg_files
+    call    uart_puts
+    mv      a0, s4
+    call    print_dec
+    la      a0, msg_folders
     call    uart_puts
     call    count_free_blocks
     srli    a0, a0, 1
     call    print_dec
     la      a0, msg_kib_free
     call    uart_puts
+    j       .Llist_done
 
+.Llist_error:
+    call    fs_print_error
 .Llist_done:
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    ld      s4, 0(sp)
+    addi    sp, sp, 48
+    ret
+
+# print_entry: one line of ls. a0 = the entry
+#   "  hello.txt               67 bytes   (first block 67)"
+#   "  work/                   folder     (first block 812)"
+print_entry:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    la      a0, msg_indent
+    call    uart_puts
+    mv      a0, s0
+    call    uart_puts           # The name,
+    mv      a0, s0
+    call    str_len
+    li      s1, NAME_MAX + 1    # (s1 = the spaces to the next column)
+    sub     s1, s1, a0
+    lbu     t0, E_TYPE(s0)
+    beqz    t0, 1f
+    li      a0, '/'             # with a "/" if it's a folder,
+    call    uart_putc
+    addi    s1, s1, -1
+1:  li      a0, ' '             # padded to a column...
+    call    uart_putc
+    addi    s1, s1, -1
+    bgtz    s1, 1b
+    lbu     t0, E_TYPE(s0)
+    beqz    t0, 2f
+    la      a0, msg_folder      # ...then "folder",
+    call    uart_puts
+    j       3f
+2:  lwu     a0, E_SIZE(s0)      # or the size...
+    call    print_dec
+    la      a0, msg_bytes
+    call    uart_puts
+3:  la      a0, msg_first       # ...and where it starts on the disk.
+    call    uart_puts
+    lhu     a0, E_FIRST(s0)
+    call    print_dec
+    la      a0, msg_close
+    call    uart_puts
     ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
-    ld      s2, 0(sp)
     addi    sp, sp, 32
     ret
 
 # -----------------------------------------------------------------------------
 # fs_cat: print a file's contents.
-#   a0 = file name
-#   returns a0 = FS_OK, FS_NOT_FOUND or FS_NO_FS
+#   a0 = the path
+#   returns a0 = FS_OK or an error code
 # -----------------------------------------------------------------------------
 fs_cat:
     addi    sp, sp, -48
@@ -444,16 +899,17 @@ fs_cat:
     sd      s1, 24(sp)
     sd      s2, 16(sp)
     sd      s3, 8(sp)
-
-    la      t0, fs_ready
-    ld      t0, 0(t0)
-    li      s0, FS_NO_FS
-    beqz    t0, .Lcat_return
-    call    find_file
-    li      s0, FS_NOT_FOUND
-    beqz    a0, .Lcat_return
-    lwu     s0, E_FIRST(a0)     # s0 = current block
-    lwu     s1, E_SIZE(a0)      # s1 = bytes left to print
+    mv      s0, a0
+    call    check_ready
+    bnez    a0, .Lcat_error
+    mv      a0, s0
+    call    fs_lookup
+    bnez    a0, .Lcat_error
+    lbu     t0, E_TYPE(a1)
+    li      a0, FS_IS_FOLDER
+    bnez    t0, .Lcat_error
+    lhu     s0, E_FIRST(a1)     # s0 = current block
+    lwu     s1, E_SIZE(a1)      # s1 = bytes left to print
 
 .Lcat_block:
     beqz    s1, .Lcat_ok
@@ -489,9 +945,8 @@ fs_cat:
     la      a0, msg_damaged
     call    uart_puts
 .Lcat_ok:
-    li      s0, FS_OK
-.Lcat_return:
-    mv      a0, s0
+    li      a0, FS_OK
+.Lcat_error:
     ld      ra, 40(sp)
     ld      s0, 32(sp)
     ld      s1, 24(sp)
@@ -502,9 +957,9 @@ fs_cat:
 
 # -----------------------------------------------------------------------------
 # fs_read: copy a file's contents into memory.
-#   a0 = file name, a1 = destination, a2 = maximum number of bytes to copy
+#   a0 = the path, a1 = destination, a2 = maximum number of bytes to copy
 #   returns a0 = the file's FULL size (even if only "maximum" bytes were
-#   copied), or a negative error code: -FS_NOT_FOUND or -FS_NO_FS
+#   copied), or a negative error code: -FS_NOT_FOUND, -FS_IS_FOLDER...
 #
 # Returning the full size lets a caller ask "how big is it?" with a maximum
 # of 0, make room, then call again.
@@ -517,20 +972,25 @@ fs_read:
     sd      s2, 16(sp)
     sd      s3, 8(sp)
     sd      s4, 0(sp)
+    mv      s0, a0
     mv      s2, a1              # s2 = where to copy next
     mv      s3, a2              # s3 = bytes still to copy
 
-    la      t0, fs_ready
-    ld      t0, 0(t0)
-    li      s4, -FS_NO_FS
-    beqz    t0, .Lread_return
-    call    find_file
-    li      s4, -FS_NOT_FOUND
-    beqz    a0, .Lread_return
-    lwu     s0, E_FIRST(a0)     # s0 = current block
-    lwu     s4, E_SIZE(a0)      # s4 = the size, our return value
+    call    check_ready
+    bnez    a0, 1f
+    mv      a0, s0
+    call    fs_lookup
+    bnez    a0, 1f
+    lbu     t0, E_TYPE(a1)
+    li      a0, FS_IS_FOLDER
+    bnez    t0, 1f
+    lhu     s0, E_FIRST(a1)     # s0 = current block
+    lwu     s4, E_SIZE(a1)      # s4 = the size, our return value
     bleu    s3, s4, .Lread_block
     mv      s3, s4              # Never copy more than the file holds.
+    j       .Lread_block
+1:  neg     s4, a0              # An error: return it, negative.
+    j       .Lread_return
 
 .Lread_block:
     beqz    s3, .Lread_return
@@ -568,49 +1028,217 @@ fs_read:
     ret
 
 # -----------------------------------------------------------------------------
-# fs_delete: delete a file.
-#   a0 = file name
-#   returns a0 = FS_OK, FS_NOT_FOUND or FS_NO_FS
+# fs_delete: delete a file, or an empty folder.
+#   a0 = the path
+#   returns a0 = FS_OK or an error code
 # -----------------------------------------------------------------------------
 fs_delete:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
-    sd      s2, 0(sp)
+    mv      s0, a0
+    call    check_ready
+    bnez    a0, .Ldel_return
+    mv      a0, s0
+    call    fs_lookup
+    bnez    a0, .Ldel_return
+    li      a0, FS_BAD_NAME     # Not the root!
+    beqz    a2, .Ldel_return
+    mv      s0, a2              # s0 = the entry's block
+    la      t0, fs_dirbuf
+    sub     s1, a1, t0          # s1 = where it is in the block
+    lbu     t0, E_TYPE(a1)
+    beqz    t0, 1f
+    lhu     a0, E_FIRST(a1)     # A folder: only if it's empty. (That reads
+    call    folder_is_empty     # its blocks into fs_dirbuf: read the
+    mv      t0, a0              # entry's block again after.)
+    li      a0, FS_NOT_EMPTY
+    beqz    t0, .Ldel_return
+    mv      a0, s0
+    la      a1, fs_dirbuf
+    call    disk_read
+1:  la      a0, fs_dirbuf
+    add     a0, a0, s1
+    mv      a1, s0
+    call    delete_entry
+    li      a0, FS_OK
+.Ldel_return:
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
 
-    la      t0, fs_ready
-    ld      t0, 0(t0)
-    beqz    t0, .Ldel_no_fs     # (a0 still holds the name: don't touch it.)
-    call    find_file
-    mv      s0, a0              # s0 = the entry
-    li      a0, FS_NOT_FOUND
-    beqz    s0, .Ldel_return
+# -----------------------------------------------------------------------------
+# fs_write: create a file (replacing any file of the same name).
+#   a0 = the path, a1 = address of the data, a2 = size in bytes
+#   returns a0 = FS_OK or an error code
+#
+# The order of the writes matters: first the contents, then the entry and
+# the FAT. If the machine stopped halfway, the disk would still be
+# consistent: the new blocks wouldn't be marked as used.
+# -----------------------------------------------------------------------------
+fs_write:
+    addi    sp, sp, -80
+    sd      ra, 72(sp)
+    sd      s0, 64(sp)
+    sd      s1, 56(sp)
+    sd      s2, 48(sp)
+    sd      s3, 40(sp)
+    sd      s4, 32(sp)
+    sd      s5, 24(sp)
+    sd      s6, 16(sp)
 
-    lwu     s1, E_FIRST(s0)     # Free every block of the chain.
-1:  mv      a0, s1
-    call    is_data_block
-    beqz    a0, 2f              # 0 or 0xFFFF: end of the chain.
-    mv      a0, s1
-    call    fat_get
-    mv      s2, a0              # s2 = next block
-    mv      a0, s1
-    li      a1, 0
-    call    fat_set             # This block is free now.
-    mv      s1, s2
-    j       1b
+    mv      s0, a0              # s0 = the path, then the folder
+    mv      s1, a1              # s1 = data still to write
+    mv      s2, a2              # s2 = bytes still to write
+    sd      a2, 8(sp)           # (and the size, for the entry)
+    call    check_ready
+    bnez    a0, .Lwrite_return
+    mv      a0, s0
+    call    fs_parent           # The folder, and the name in fs_last.
+    bnez    a0, .Lwrite_return
+    mv      s0, a1
 
-2:  sd      zero, 0(s0)         # Clear the 32-byte entry: its name now
-    sd      zero, 8(s0)         # starts with 0, so it's free.
-    sd      zero, 16(s0)
-    sd      zero, 24(s0)
+    mv      a0, s0              # Replace a file of that name, if any.
+    la      a1, fs_last
+    call    find_in_folder
+    beqz    a0, 1f
+    lbu     t0, E_TYPE(a0)
+    li      t1, FS_IS_FOLDER    # (Not a folder!)
+    bnez    t0, .Lwrite_error
+    call    delete_entry        # (a0, a1: the entry and its block)
+
+1:  call    count_free_blocks   # Enough room? Blocks needed: (size + 511)
+    li      t0, BLOCK_SIZE - 1  # / 512, and one more in case the folder
+    add     t0, s2, t0          # has to grow.
+    srli    t0, t0, 9
+    addi    t0, t0, 1
+    li      t1, FS_DISK_FULL
+    bgtu    t0, a0, .Lwrite_error
+
+    mv      a0, s0
+    call    find_free_entry
+    beqz    a0, 2f
+    mv      s3, a0              # s3 = the new entry, in fs_dirbuf
+    mv      s6, a1              # s6 = its block
+    j       3f
+2:  mv      t1, a1              # (The error.)
+    j       .Lwrite_error
+
+3:  li      s4, 0               # s4 = previous block of the chain
+    li      s5, 0               # s5 = first block (0 for an empty file)
+.Lwrite_block:
+    beqz    s2, .Lwrite_entry
+    call    alloc_block
+    mv      s0, a0              # s0 = this block (the folder isn't needed
+    beqz    s4, 4f              # any more)
+    mv      a0, s4              # Link it after the previous one...
+    mv      a1, s0
+    call    fat_set
+    j       5f
+4:  mv      s5, s0              # ...or it's the first.
+
+5:  la      a0, fs_buf          # Clear the buffer, so the end of the last
+    call    clear_buffer        # block holds zeros rather than leftovers.
+    li      t2, BLOCK_SIZE      # t2 = bytes for this block: 512 or fewer.
+    bleu    t2, s2, 6f
+    mv      t2, s2
+6:  sub     s2, s2, t2
+    la      t0, fs_buf
+7:  lbu     t1, 0(s1)           # Copy them into the buffer.
+    sb      t1, 0(t0)
+    addi    s1, s1, 1
+    addi    t0, t0, 1
+    addi    t2, t2, -1
+    bnez    t2, 7b
+
+    mv      a0, s0
+    la      a1, fs_buf
+    call    disk_write
+    mv      s4, s0
+    j       .Lwrite_block
+
+.Lwrite_entry:
+    mv      a0, s3
+    mv      a1, s6
+    mv      a2, s5
+    li      a3, T_FILE
+    ld      a4, 8(sp)           # The size.
+    call    fill_entry
     call    fs_flush
     li      a0, FS_OK
-    j       .Ldel_return
+    j       .Lwrite_return
 
-.Ldel_no_fs:
-    li      a0, FS_NO_FS
-.Ldel_return:
+.Lwrite_error:
+    mv      a0, t1
+.Lwrite_return:
+    ld      ra, 72(sp)
+    ld      s0, 64(sp)
+    ld      s1, 56(sp)
+    ld      s2, 48(sp)
+    ld      s3, 40(sp)
+    ld      s4, 32(sp)
+    ld      s5, 24(sp)
+    ld      s6, 16(sp)
+    addi    sp, sp, 80
+    ret
+
+# -----------------------------------------------------------------------------
+# fs_mkdir: create a folder, empty: one block of free entries.
+#   a0 = the path
+#   returns a0 = FS_OK or an error code
+# -----------------------------------------------------------------------------
+fs_mkdir:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    mv      s0, a0
+    call    check_ready
+    bnez    a0, .Lmkdir_return
+    mv      a0, s0
+    call    fs_parent
+    bnez    a0, .Lmkdir_return
+    mv      s0, a1              # s0 = the folder it goes in
+
+    mv      a0, s0
+    la      a1, fs_last
+    call    find_in_folder
+    mv      t0, a0
+    li      a0, FS_EXISTS
+    bnez    t0, .Lmkdir_return
+    call    count_free_blocks   # Its block, and one if its folder grows.
+    mv      t0, a0
+    li      a0, FS_DISK_FULL
+    li      t1, 2
+    bltu    t0, t1, .Lmkdir_return
+
+    mv      a0, s0
+    call    find_free_entry
+    bnez    a0, 1f
+    mv      a0, a1              # (The error.)
+    j       .Lmkdir_return
+1:  mv      s1, a0              # s1 = the entry
+    mv      s2, a1              # s2 = its block
+    call    alloc_block
+    mv      s0, a0              # s0 = the new folder's block: empty.
+    la      a0, fs_buf
+    call    clear_buffer
+    mv      a0, s0
+    la      a1, fs_buf
+    call    disk_write
+    mv      a0, s1
+    mv      a1, s2
+    mv      a2, s0
+    li      a3, T_FOLDER
+    li      a4, 0
+    call    fill_entry
+    call    fs_flush
+    li      a0, FS_OK
+.Lmkdir_return:
     ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
@@ -619,118 +1247,35 @@ fs_delete:
     ret
 
 # -----------------------------------------------------------------------------
-# fs_write: create a file (replacing any file of the same name).
-#   a0 = file name, a1 = address of the data, a2 = size in bytes
-#   returns a0 = FS_OK, FS_BAD_NAME, FS_DIR_FULL, FS_DISK_FULL or FS_NO_FS
-#
-# The order of the writes matters: first the contents, then the FAT and the
-# directory. If the machine stopped halfway, the disk would still be
-# consistent: the new blocks wouldn't be marked as used, nothing else changed.
+# fs_chdir: change the current process's current folder.
+#   a0 = the path
+#   returns a0 = FS_OK or an error code
 # -----------------------------------------------------------------------------
-fs_write:
-    addi    sp, sp, -64
-    sd      ra, 56(sp)
-    sd      s0, 48(sp)
-    sd      s1, 40(sp)
-    sd      s2, 32(sp)
-    sd      s3, 24(sp)
-    sd      s4, 16(sp)
-    sd      s5, 8(sp)
-    sd      s6, 0(sp)
-
-    mv      s0, a0              # s0 = name
-    mv      s1, a1              # s1 = data still to write
-    mv      s2, a2              # s2 = bytes still to write
-
-    la      t0, fs_ready
-    ld      t0, 0(t0)
-    li      a0, FS_NO_FS
-    beqz    t0, .Lwrite_return
-    mv      a0, s0              # Name: 1 to 23 characters.
-    call    str_len
-    mv      t0, a0
-    li      a0, FS_BAD_NAME
-    beqz    t0, .Lwrite_return
-    li      t1, NAME_MAX
-    bgtu    t0, t1, .Lwrite_return
-
-    mv      a0, s0              # Replace an existing file of that name.
-    call    fs_delete
-
-    call    find_free_entry
-    mv      s3, a0              # s3 = the new directory entry
-    li      a0, FS_DIR_FULL
-    beqz    s3, .Lwrite_return
-    sw      s2, E_SIZE(s3)      # Remember the size now (s2 will count down).
-
-    call    count_free_blocks   # Enough room? Blocks needed:
-    li      t0, BLOCK_SIZE - 1  # (size + 511) / 512
-    add     t0, s2, t0
-    srli    t0, t0, 9
-    mv      t1, a0
-    li      a0, FS_DISK_FULL
-    bgtu    t0, t1, .Lwrite_return
-
-    li      s4, 0               # s4 = previous block of the chain
-    li      s5, 0               # s5 = first block (0 for an empty file)
-.Lwrite_block:
-    beqz    s2, .Lwrite_entry
-    call    alloc_block
-    mv      s6, a0              # s6 = this block
-    beqz    s4, 1f
-    mv      a0, s4              # Link it after the previous one...
-    mv      a1, s6
-    call    fat_set
-    j       2f
-1:  mv      s5, s6              # ...or it's the first.
-
-2:  la      t0, fs_buf          # Clear the buffer, so the end of the last
-    li      t1, BLOCK_SIZE      # block holds zeros rather than leftovers.
-    add     t1, t0, t1
-3:  sd      zero, 0(t0)
-    addi    t0, t0, 8
-    bltu    t0, t1, 3b
-
-    li      t2, BLOCK_SIZE      # t2 = bytes for this block: 512 or fewer.
-    bleu    t2, s2, 4f
-    mv      t2, s2
-4:  sub     s2, s2, t2
-    la      t0, fs_buf
-5:  lbu     t1, 0(s1)           # Copy them into the buffer.
-    sb      t1, 0(t0)
-    addi    s1, s1, 1
+fs_chdir:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    call    check_ready
+    bnez    a0, 2f
+    mv      a0, s0
+    call    fs_lookup
+    bnez    a0, 2f
+    lbu     t0, E_TYPE(a1)
+    li      t1, T_FOLDER
+    li      a0, FS_NOT_FOLDER
+    bne     t0, t1, 2f
+    call    proc_cwd            # It's a folder: fs_path, its normalized
+    la      t0, fs_path         # path, becomes the current folder.
+1:  lbu     t1, 0(t0)
+    sb      t1, 0(a0)
     addi    t0, t0, 1
-    addi    t2, t2, -1
-    bnez    t2, 5b
-
-    mv      a0, s6
-    la      a1, fs_buf
-    call    disk_write
-    mv      s4, s6
-    j       .Lwrite_block
-
-.Lwrite_entry:
-    sw      s5, E_FIRST(s3)
-    mv      t0, s0              # Copy the name (str_len checked it fits;
-    mv      t1, s3              # the entry's other bytes are already 0).
-6:  lbu     t2, 0(t0)
-    sb      t2, 0(t1)
-    addi    t0, t0, 1
-    addi    t1, t1, 1
-    bnez    t2, 6b
-    call    fs_flush
+    addi    a0, a0, 1
+    bnez    t1, 1b
     li      a0, FS_OK
-
-.Lwrite_return:
-    ld      ra, 56(sp)
-    ld      s0, 48(sp)
-    ld      s1, 40(sp)
-    ld      s2, 32(sp)
-    ld      s3, 24(sp)
-    ld      s4, 16(sp)
-    ld      s5, 8(sp)
-    ld      s6, 0(sp)
-    addi    sp, sp, 64
+2:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
     ret
 
 # -----------------------------------------------------------------------------
@@ -753,24 +1298,40 @@ fs_print_error:
 str_magic:          .asciz "HOBBYFS"
 msg_fs:             .asciz "File system: HobbyFS, "
 msg_files:          .asciz " files, "
+msg_folders:        .asciz " folders, "
 msg_kib_free:       .asciz " KiB free\r\n"
 msg_not_hobbyfs:    .asciz "File system: the disk isn't formatted with HobbyFS\r\n"
 msg_unsupported:    .asciz "File system: HobbyFS, but too big for this kernel\r\n"
 msg_indent:         .asciz "  "
-msg_bytes:          .asciz " bytes   (first block "
+msg_bytes:          .asciz " bytes"
+msg_folder:         .asciz "folder"
+msg_first:          .asciz "   (first block "
 msg_close:          .asciz ")\r\n"
 msg_damaged:        .asciz "\r\n(The file system is damaged: this file's chain is broken.)\r\n"
 err_ok:             .asciz "OK\r\n"
-err_not_found:      .asciz "No such file.\r\n"
-err_bad_name:       .asciz "File names must be 1 to 23 characters long.\r\n"
-err_dir_full:       .asciz "The directory is full (128 files).\r\n"
+err_not_found:      .asciz "No such file or folder.\r\n"
+err_bad_name:       .asciz "Bad name: 1 to 23 characters, and 127 for a whole path.\r\n"
+err_dir_full:       .asciz "The root folder is full (128 entries).\r\n"
 err_disk_full:      .asciz "Not enough free space on the disk.\r\n"
 err_no_fs:          .asciz "There's no file system (no disk, or not HobbyFS).\r\n"
 err_bad_address:    .asciz "Bad memory address.\r\n"
+err_not_folder:     .asciz "Not a folder.\r\n"
+err_is_folder:      .asciz "That's a folder.\r\n"
+err_not_empty:      .asciz "The folder isn't empty.\r\n"
+err_exists:         .asciz "That name is taken.\r\n"
 .balign 8
 error_messages:     .dword err_ok, err_not_found, err_bad_name
                     .dword err_dir_full, err_disk_full, err_no_fs
-                    .dword err_bad_address
+                    .dword err_bad_address, err_not_folder, err_is_folder
+                    .dword err_not_empty, err_exists
+
+.section .data
+.balign 8
+fs_root_entry:                          # The root's made-up entry:
+    .space  24                          # no name,
+    .half   0                           # its first block (set by fs_init),
+    .byte   T_FOLDER, 0                 # a folder,
+    .word   0                           # no size.
 
 .section .bss
 .balign 8
@@ -783,5 +1344,8 @@ fs_dir_blocks:  .dword 0
 fs_data_start:  .dword 0
 fs_super:       .space BLOCK_SIZE
 fs_buf:         .space BLOCK_SIZE               # For one block of a file
+fs_dirbuf:      .space BLOCK_SIZE               # For one block of a folder
 fs_fat:         .space MAX_FAT_BLOCKS * BLOCK_SIZE   # In-memory copy of the FAT
-fs_dir:         .space MAX_DIR_BLOCKS * BLOCK_SIZE   # ... of the directory
+fs_path:        .space PATH_MAX + 1             # A normalized path
+fs_name:        .space NAME_MAX + 1             # A name, while walking
+fs_last:        .space NAME_MAX + 1             # The name to create

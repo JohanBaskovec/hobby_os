@@ -31,9 +31,11 @@
 #                                                or -2 if none came in time
 #
 # Errors are negative numbers: minus the file system's error codes (see
-# fs.s), and -6 for an address that isn't the program's.
+# fs.s: -1 for "no such file", ...), and -6 for an address that isn't the
+# program's.
 #
-# File names are passed as an address AND a length, with no zero at the end:
+# File names (paths, since step 29: "src/kernel.s", from the program's
+# current folder) are passed as an address AND a length, with no zero at the end:
 # that's how Hob, our language, stores text. (Until step 9 they ended with a
 # zero byte, the C way.) Text for write is passed the same way.
 #
@@ -46,7 +48,7 @@
 .equ SYS_COUNT,         9
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
-.equ NAME_SIZE,         32      # Longer than any valid name (23 characters)
+.equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
 
 .section .text
 .global syscall_handle

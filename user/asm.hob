@@ -8,8 +8,8 @@
 // the pieces together into a program, the way GNU's assembler (as), linker
 // (ld) and objcopy do on your computer, in one go: no object files in
 // between. Where each part goes is said by a linker script, as for ld:
-// user.ld for a program, unless -T names another one (linker.ld, for the
-// kernel). Its output is the same, byte for byte (see
+// user.ld for a program (in the current folder, or else in the root),
+// unless -T names another one (linker.ld, for the kernel). Its output is the same, byte for byte (see
 // docs/24-assembler.md, docs/25-kernel.md and tests/asm.py).
 //
 // The language it reads is the one of GNU as, for the instructions of
@@ -2656,6 +2656,12 @@ fn main(args: []u8) -> i64 {
         print("Usage: asm [-T <script.ld>] [-march=rv64imac] <program> <file.s>...\n");
         print("       asm @<file>   (the arguments are in the file)\n");
         return 1;
+    }
+    if equal(script_name, "user.ld") {     // The default script: here, or
+        data: []u8, err: i64 = read_file(script_name);  // else in the root
+        if err != 0 {                       // folder (from another folder).
+            script_name = "/user.ld";
+        }
     }
     script_text = read_or_stop(script_name);
     tables_init();

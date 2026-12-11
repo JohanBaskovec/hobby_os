@@ -11,20 +11,26 @@ each block of the disk. 0 means the block is free. 0xFFFF means "this is the
 last block of a file". Any other number is the block where the file
 continues. A file is a chain: start at its first block, then follow the FAT.
 
-Blocks 17 to 24 hold the directory: 128 entries of 32 bytes. Each entry has
-a name (up to 23 characters), the number of the file's first block, and the
-file's size in bytes.
+Blocks 17 to 24 hold the root folder: 128 entries of 32 bytes. Each entry
+has a name (up to 23 characters), the number of the file's first block, its
+type (a file, or a folder), and the file's size in bytes.
 
-This file is about 1300 bytes: more than two blocks can hold, so it uses
-three. Try "ls" to find its first block, then "sector 1" to look at the FAT
+A folder is a chain of blocks too, full of entries like the root's: 16 in
+each block. It gets one more block when they're all taken. "mkdir notes"
+makes one, "cd notes" goes in, "cd .." comes back out.
+
+This file is about 1700 bytes: more than three blocks can hold, so it uses
+four. Try "ls" to find its first block, then "sector 1" to look at the FAT
 and find which blocks come next.
 
 To read a file, the OS:
-  1. finds its name in the directory,
+  1. finds its name in its folder (for "notes/todo.txt": "notes" in the
+     root, which must be a folder, then "todo.txt" in it),
   2. reads its first block,
   3. looks up that block in the FAT to find the next one,
   4. and so on, until it has read as many bytes as the size says.
 
 That's the idea behind FAT, the file system of USB sticks and SD cards,
-invented in 1977. The real one adds folders, longer names, dates, and
-support for much bigger disks, but the chain of blocks is the same.
+invented in 1977. The real one adds longer names, dates, and support for
+much bigger disks, but the chain of blocks is the same, and so are folders:
+files of entries.

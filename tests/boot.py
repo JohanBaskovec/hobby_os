@@ -11,7 +11,8 @@ QEMU loads the loader instead of the kernel, and the loader must:
   sources, its banner changed, "asm @kernel.args" writes a new kernel, and
   after "reboot" (QEMU starts again, from the loader) the new banner shows;
 - say what's wrong, and stop, when it can't: no disk, a disk that isn't
-  HobbyFS, no file "kernel", an empty one, one whose FAT chain is too short.
+  HobbyFS, no file "kernel" (a folder of that name doesn't count), an
+  empty one, one whose FAT chain is too short.
 """
 
 import os
@@ -127,6 +128,11 @@ def main():
         mkfs(image, [HELLO])
         out = boot_until(image, "boot: ")
         check("no kernel", 'boot: there is no file "kernel" on the disk\n' in out, out)
+
+        mkfs(image, [f"kernel/kernel={KERNEL}"])
+        out = boot_until(image, "boot: ")
+        check("a folder called kernel", 'boot: there is no file "kernel" on the disk\n' in out,
+              out)
 
         empty = os.path.join(tmp, "kernel")
         open(empty, "w").close()

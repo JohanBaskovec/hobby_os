@@ -270,7 +270,8 @@ fn skip_function() {
     }
 }
 
-// decl_import: import "name";  read name.hob, unless it's read already.
+// decl_import: import "name";  read name.hob, from the current folder or
+// else from the root (step 29), unless it was read already.
 fn decl_import() {
     lex_next();                             // (import)
     if tok.kind != T_STRING || tok.bytes.len == 0 {
@@ -279,12 +280,17 @@ fn decl_import() {
     if tok.bytes.len > IMPORT_MAX {
         tok_error("this file's name is too long");
     }
-    buf: [32]u8;                            // The file's name: the string,
-    copy(buf[..], tok.bytes);               // then ".hob".
-    copy(buf[tok.bytes.len..], ".hob");
-    name: []const u8 = buf[..tok.bytes.len + 4];
-    if lex_find_file(name) < 0 {            // (Read already: nothing to do.)
-        result: i64 = lex_add_file(name);
+    buf: [33]u8;                            // The file's name: "/", the
+    buf[0] = '/';                           // string, then ".hob".
+    copy(buf[1..], tok.bytes);
+    copy(buf[1 + tok.bytes.len..], ".hob");
+    name: []const u8 = buf[1..tok.bytes.len + 5];  // "std.hob", here,
+    in_root: []const u8 = buf[..tok.bytes.len + 5]; // or "/std.hob".
+    if lex_find_file(name) < 0 && lex_find_file(in_root) < 0 {  // (Read
+        result: i64 = lex_add_file(name);   // already: nothing to do.)
+        if result == -1 {                   // Not in the current folder:
+            result = lex_add_file(in_root); // in the root, where std.hob is.
+        }
         if result == -3 {
             tok_error("too many files (16 at most)");
         }

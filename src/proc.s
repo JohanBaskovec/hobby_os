@@ -70,7 +70,10 @@
 .equ P_DETACHED,    88          # 1 = background: nobody waits for it
 .equ P_NAME,        96          # Program name, 24 bytes
 .equ P_CONTEXT,     128         # Saved registers, while it's switched out
-.equ PROC_SIZE,     256
+.equ P_CWD,         256         # Its current folder, 128 bytes: "/src", or
+                                # "" for the root (step 29; see fs.s)
+.equ CWD_SIZE,      128
+.equ PROC_SIZE,     384
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -100,6 +103,7 @@
 .global proc_print_current
 .global proc_list
 .global proc_sbrk
+.global proc_cwd
 .global proc_sleep_ms
 .global check_user_range
 .global yield
@@ -243,11 +247,25 @@ proc_spawn:
     sd      zero, P_CHAN(s3)
     sd      zero, P_EXIT(s3)
     sd      s2, P_DETACHED(s3)
-    mv      t0, s0              # The name (it was found on the disk, so it
-    addi    t1, s3, P_NAME      # fits: 23 characters at most).
-9:  lbu     t2, 0(t0)
-    sb      t2, 0(t1)
+    mv      t0, s0              # The name: what follows the path's last
+    li      t1, '/'             # "/", if any ("src/hello" -> "hello").
+    mv      t3, s0              # It was found on the disk, so it fits: 23
+9:  lbu     t2, 0(t0)           # characters at most.
     addi    t0, t0, 1
+    bne     t2, t1, 13f
+    mv      t3, t0
+13: bnez    t2, 9b
+    addi    t1, s3, P_NAME
+9:  lbu     t2, 0(t3)
+    sb      t2, 0(t1)
+    addi    t3, t3, 1
+    addi    t1, t1, 1
+    bnez    t2, 9b
+    call    proc_cwd            # The current folder: the shell's.
+    addi    t1, s3, P_CWD
+9:  lbu     t2, 0(a0)
+    sb      t2, 0(t1)
+    addi    a0, a0, 1
     addi    t1, t1, 1
     bnez    t2, 9b
 
@@ -861,6 +879,18 @@ print_dec_padded:
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_cwd: -> a0 = the address of the current process's current folder, a
+# path from the root without the final "/" ("/src"; "" for the root). The
+# file system resolves the paths that don't start with "/" from it, and
+# "cd" changes it (fs_chdir). A program starts in its parent's (the shell's).
+# -----------------------------------------------------------------------------
+proc_cwd:
+    la      a0, current_proc
+    ld      a0, 0(a0)
+    addi    a0, a0, P_CWD
     ret
 
 # -----------------------------------------------------------------------------

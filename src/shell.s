@@ -33,11 +33,35 @@
 shell_run:
     la      a0, msg_welcome
     call    uart_puts
-1:  la      a0, msg_prompt
-    call    uart_puts
+1:  call    print_prompt
     call    read_line
     call    execute_line
     j       1b
+
+# -----------------------------------------------------------------------------
+# print_prompt: "hobby> " in the root folder, else "hobby:/src> ", with the
+# current folder.
+# -----------------------------------------------------------------------------
+print_prompt:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    la      a0, msg_prompt_start
+    call    uart_puts
+    call    proc_cwd
+    mv      s0, a0
+    lbu     t0, 0(s0)
+    beqz    t0, 1f
+    li      a0, ':'
+    call    uart_putc
+    mv      a0, s0
+    call    uart_puts
+1:  la      a0, msg_prompt_end
+    call    uart_puts
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
 
 # -----------------------------------------------------------------------------
 # read_line: read a line of text into line_buf, echoing and editing it.
@@ -229,6 +253,14 @@ execute_line:
     mv      a2, s3              # Background or not.
     call    proc_spawn          # a0 = its PID, or an error (negative).
     li      t0, -1
+    bne     a0, t0, 12f         # -1: no such file. Then, if the name has no
+    mv      a0, s0              # "/" (it isn't a path: "hello", not
+    call    root_path           # "work/hello"), try in the root folder:
+    beqz    a0, 7f              # "/hello". That's where the programs are.
+    mv      a1, s1
+    mv      a2, s3
+    call    proc_spawn
+12: li      t0, -1
     beq     a0, t0, 7f          # -1: no such file.
     li      t0, -2
     beq     a0, t0, 8f          # -2: not enough memory.
@@ -483,9 +515,62 @@ cmd_peek:
     addi    sp, sp, 32
     ret
 
-# --- ls: list the files on the disk ---------------------------------------------
+# root_path: a0 = a name -> a0 = "/" and the name (in path_buf), or 0 if
+# the name has a "/" already, or is too long to be a file's name.
+root_path:
+    la      t1, path_buf
+    li      t2, '/'
+    sb      t2, 0(t1)
+    li      t3, 24              # 23 characters, and the 0.
+1:  lbu     t0, 0(a0)
+    beq     t0, t2, 2f
+    addi    t1, t1, 1
+    sb      t0, 0(t1)
+    beqz    t0, 3f
+    addi    a0, a0, 1
+    addi    t3, t3, -1
+    bnez    t3, 1b
+2:  li      a0, 0
+    ret
+3:  la      a0, path_buf
+    ret
+
+# --- ls: list the files of a folder -------------------------------------------
 cmd_ls:
-    j       fs_list             # Tail call: fs_list returns to our caller.
+    lbu     t0, 0(a0)
+    bnez    t0, 1f
+    la      a0, str_dot         # No folder given: the current one.
+1:  j       fs_list             # Tail call: fs_list returns to our caller.
+
+# --- cd: change the current folder ----------------------------------------------
+cmd_cd:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    lbu     t0, 0(a0)
+    bnez    t0, 1f
+    la      a0, str_slash       # No folder given: the root.
+1:  call    fs_chdir
+    beqz    a0, 2f
+    call    fs_print_error
+2:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- mkdir: create a folder -----------------------------------------------------
+cmd_mkdir:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    lbu     t0, 0(a0)
+    beqz    t0, 1f
+    call    fs_mkdir
+    beqz    a0, 2f
+    call    fs_print_error
+    j       2f
+1:  la      a0, msg_mkdir_usage
+    call    uart_puts
+2:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
 
 # --- cat: print a file ------------------------------------------------------------
 cmd_cat:
@@ -895,7 +980,9 @@ commands:
     .dword name_peek,     usage_peek,     desc_peek,     cmd_peek
     .dword name_poke,     usage_poke,     desc_poke,     cmd_poke
     .dword name_translate,usage_translate,desc_translate,cmd_translate
-    .dword name_ls,       name_ls,        desc_ls,       cmd_ls
+    .dword name_ls,       usage_ls,       desc_ls,       cmd_ls
+    .dword name_cd,       usage_cd,       desc_cd,       cmd_cd
+    .dword name_mkdir,    usage_mkdir,    desc_mkdir,    cmd_mkdir
     .dword name_cat,      usage_cat,      desc_cat,      cmd_cat
     .dword name_write,    usage_write,    desc_write,    cmd_write
     .dword name_rm,       usage_rm,       desc_rm,       cmd_rm
@@ -922,7 +1009,14 @@ name_peek:      .asciz "peek"
 usage_peek:     .asciz "peek <address>"
 desc_peek:      .asciz "show 64 bytes of memory (hex address)"
 name_ls:        .asciz "ls"
-desc_ls:        .asciz "list the files on the disk"
+usage_ls:       .asciz "ls [folder]"
+desc_ls:        .asciz "list the files of a folder"
+name_cd:        .asciz "cd"
+usage_cd:       .asciz "cd [folder]"
+desc_cd:        .asciz "go into a folder (.. = up, / = the root)"
+name_mkdir:     .asciz "mkdir"
+usage_mkdir:    .asciz "mkdir <folder>"
+desc_mkdir:     .asciz "create a folder"
 name_cat:       .asciz "cat"
 usage_cat:      .asciz "cat <file>"
 desc_cat:       .asciz "print a file"
@@ -931,7 +1025,7 @@ usage_write:    .asciz "write <file> <text>"
 desc_write:     .asciz "create a file with a line of text"
 name_rm:        .asciz "rm"
 usage_rm:       .asciz "rm <file>"
-desc_rm:        .asciz "delete a file"
+desc_rm:        .asciz "delete a file, or an empty folder"
 name_sector:    .asciz "sector"
 usage_sector:   .asciz "sector <number>"
 desc_sector:    .asciz "show a raw sector of the disk"
@@ -959,14 +1053,17 @@ name_shutdown:  .asciz "shutdown"
 desc_shutdown:  .asciz "power off (this quits QEMU)"
 
 msg_welcome:      .asciz "\r\nWelcome to hobby_os! Type 'help' to see the commands.\r\n\r\n"
-msg_prompt:       .asciz "hobby> "
+msg_prompt_start: .asciz "hobby"
+msg_prompt_end:   .asciz "> "
+str_dot:          .asciz "."
+str_slash:        .asciz "/"
 msg_newline:      .asciz "\r\n"
 msg_erase:        .asciz "\b \b"
 msg_ctrl_c:       .asciz "^C\r\n"
 msg_unknown:      .asciz "Unknown command or program: "
 msg_try_help:     .asciz ". Type 'help' to see the commands.\r\n"
 msg_help_title:   .asciz "Commands:\r\n"
-msg_help_programs:.asciz "To run a program from the disk, type its name, for example: hello\r\nAdd & at the end to run it in the background: spin &\r\n"
+msg_help_programs:.asciz "To run a program from the disk, type its name, for example: hello\r\n(It's looked for in the current folder, then in the root.)\r\nAdd & at the end to run it in the background: spin &\r\n"
 msg_exit_code:    .asciz "[exited with code "
 msg_exit_end:     .asciz "]\r\n"
 msg_no_memory:    .asciz "Not enough memory to run it.\r\n"
@@ -1000,6 +1097,7 @@ msg_freed:        .asciz "Freed the page at "
 msg_free_usage:   .asciz "Usage: free <address>, with an address given by alloc\r\n"
 msg_cat_usage:    .asciz "Usage: cat <file>. Type 'ls' to see the files.\r\n"
 msg_rm_usage:     .asciz "Usage: rm <file>\r\n"
+msg_mkdir_usage:  .asciz "Usage: mkdir <folder>\r\n"
 msg_write_usage:  .asciz "Usage: write <file> <text>, for example: write notes.txt Buy milk\r\n"
 msg_wrote:        .asciz "Wrote "
 msg_bytes_to:     .asciz " bytes to "
@@ -1016,4 +1114,5 @@ msg_reset_failed: .asciz "The firmware refused.\r\n"
 # --- The line being typed ------------------------------------------------------
 .section .bss
 line_buf:   .space LINE_MAX
+path_buf:   .space 32            # "/" and a program's name
 sector_buf: .space 512           # For the "sector" command

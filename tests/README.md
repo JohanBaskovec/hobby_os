@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler and the boot loader
+# Tests for the Hob compiler, the assembler, the boot loader and the file system
 
 ```bash
 make test
@@ -7,8 +7,9 @@ make test
 `make test` boots hobby_os in QEMU and, in its shell, compiles and runs
 each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds. Then
-it tests the assembler, asm (see [below](#the-assembler)), and the boot
-loader (see [the end](#the-boot-loader)).
+it tests the assembler, asm (see [below](#the-assembler)), the boot
+loader (see [further](#the-boot-loader)), and the file system's folders (see
+[the end](#folders)).
 
 ```
 Running 291 tests...
@@ -20,6 +21,10 @@ python3 tests/boot.py
 ok   loads the kernel
 ...
 All the boot loader tests passed
+python3 tests/fs.py
+ok   mkdir work
+...
+All the file system tests passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -190,4 +195,19 @@ short. The loader must say so.
 
 ```bash
 python3 tests/boot.py
+```
+
+## Folders
+
+[`fs.py`](fs.py) tests the folders of step 29
+([docs/29-folders.md](../docs/29-folders.md)). It types commands into the
+shell and checks what they print: `mkdir`, `cd` and the prompt, `ls`, `rm`,
+paths with `.`, `..` and `//`, a folder that grows past one block, hobc and
+asm working in a folder, a program using paths; and the errors: names and
+paths too long, a full root, a full disk, a folder used as a file and the
+other way round. Then it checks that `tools/mkfs.py` and the kernel agree
+on folders, both ways.
+
+```bash
+python3 tests/fs.py
 ```

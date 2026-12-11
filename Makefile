@@ -17,8 +17,8 @@
 #                 example one that hobc compiled inside hobby_os
 #   make newdisk  recreate disk.img from the files in disk/ and the programs
 #                 (this ERASES whatever you wrote on the disk from hobby_os)
-#   make test     run the compiler's, the assembler's and the boot loader's
-#                 tests (see tests/README.md)
+#   make test     run the compiler's, the assembler's, the boot loader's and
+#                 the file system's tests (see tests/README.md)
 #   make fuzz     compile random programs with hobc and with seed/hobc, and
 #                 compare what they print (FUZZ="--count 500 --seed 7")
 #   make seed     make the compiler and the kernel just built the new seeds,
@@ -213,12 +213,13 @@ kernel-out:
 	python3 tools/mkfs.py --get $(DISK) kernel $(BUILD)/disk-kernel
 
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
-# Then the assembler's: see tests/asm.py. Then the boot loader's: see
-# tests/boot.py.
-test: $(KERNEL) $(LOADER) $(HOBC) $(BUILD)/user/tokens $(BUILD)/user/asm
+# Then the assembler's: see tests/asm.py. Then the boot loader's
+# (tests/boot.py), and the file system's folders (tests/fs.py).
+test: $(KERNEL) $(LOADER) $(USER_BINS)
 	python3 tests/run.py $(TESTS)
 	python3 tests/asm.py $(TESTS)
 	python3 tests/boot.py
+	python3 tests/fs.py
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)

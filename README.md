@@ -54,13 +54,15 @@ hobby_os's own assembler (`cmp evil evil2`: the same file), and
 `asm @kernel.args` assembles the kernel, and `reboot` boots it: QEMU starts
 a boot loader, which loads the file `kernel` from the disk (see
 [docs/28-boot-loader.md](docs/28-boot-loader.md)).
+`mkdir work`, then `cd work`, makes a folder and goes in (see
+[docs/29-folders.md](docs/29-folders.md)).
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
 wrote).
 
-`make test` runs the Hob compiler's tests, the assembler's and the boot
-loader's, in hobby_os: see [tests/README.md](tests/README.md). The compiler itself is built from
+`make test` runs the Hob compiler's tests, the assembler's, the boot
+loader's and the file system's, in hobby_os: see [tests/README.md](tests/README.md). The compiler itself is built from
 `seed/hobc`, a compiler kept in the repository, in three stages: see
 [docs/19-self-hosting.md](docs/19-self-hosting.md).
 
@@ -98,6 +100,7 @@ Each step has a lesson in `docs/`:
 | 26 | hobby_os boots the kernel it built: a seed kernel, two stages, no GNU tools needed | [docs/26-seed-kernel.md](docs/26-seed-kernel.md) |
 | 27 | Compressed instructions: 2-byte forms, branches sized by their distance, measure passes, ties | [docs/27-compressed.md](docs/27-compressed.md) |
 | 28 | A boot loader: the kernel loaded from HobbyFS, position-independent code, polling the disk | [docs/28-boot-loader.md](docs/28-boot-loader.md) |
+| 29 | Folders: entries with a type, paths normalized as text, a current folder per process | [docs/29-folders.md](docs/29-folders.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -236,7 +239,8 @@ assembled.
   - [x] 27. Compressed instructions in `asm`: the kernel's code 20% smaller
   - [x] 28. A boot loader: the kernel loaded from HobbyFS, so a kernel
     assembled inside hobby_os boots with `reboot`
-  - [ ] 29. Folders in HobbyFS
+  - [x] 29. Folders in HobbyFS: `mkdir`, `cd`, paths, a current folder
+    per process
   - [ ] 30. Parts of the kernel in Hob
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

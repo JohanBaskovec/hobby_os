@@ -154,7 +154,7 @@ fn copy_token(to: *Token, from: *Token) {
 // --- Files -------------------------------------------------------------------
 
 const MAX_FILES: i64 = 16;
-const FILE_NAME_MAX: i64 = 31;
+const FILE_NAME_MAX: i64 = 127;         // A path (see src/fs.s)
 
 struct SourceFile {
     name: []u8,             // its name, for error messages

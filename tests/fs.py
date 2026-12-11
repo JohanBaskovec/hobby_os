@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""fs.py - test HobbyFS's folders (step 29), in hobby_os.
+
+    python3 tests/fs.py             (make test runs it too)
+
+On disks made by tools/mkfs.py, this types commands into hobby_os's shell
+and checks what they print: mkdir, cd, ls, rm, paths with "." and "..",
+folders that grow past one block, programs run from a folder, hobc and asm
+working in a folder (std.hob and user.ld are in the root), the errors (a
+name too long, a full root, a full disk...), and mkfs.py's PATH=FILE and
+--get, which must agree with the kernel.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from machine import Machine, MKFS      # tools/machine.py
+
+BUILD = os.path.join(ROOT, "build", "user")
+STD = os.path.join(ROOT, "disk", "std.hob")
+HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
+
+# A program that reads and writes files through paths, from its folder.
+PATHS_HOB = """import "std";
+
+fn main(args: []u8) -> i64 {
+    data: []u8, err: i64 = read_file("../data.txt");
+    if err != 0 {
+        print("can't read ../data.txt\\n");
+        return 1;
+    }
+    print(data);
+    if write_file("out/copy.txt", data) != 0 {
+        print("can't write out/copy.txt\\n");
+        return 1;
+    }
+    none: []u8, err2: i64 = read_file("nowhere/x");
+    print_int(err2);
+    print_char('\\n');
+    return 0;
+}
+"""
+
+FAR_S = """# in a folder, assembled with the default user.ld, from the root
+.section .text.entry
+.global _start
+_start:
+    li      a0, 7
+    li      a7, 0           # exit(7)
+    ecall
+"""
+
+failed = 0
+
+
+def check(name, got, expected):
+    """expected: the exact text, or a regex (re.compile) it must match."""
+    global failed
+    ok = (expected.fullmatch(got or "") is not None if isinstance(expected, re.Pattern)
+          else got == expected)
+    if ok:
+        print(f"ok   {name}")
+    else:
+        failed += 1
+        print(f"FAIL {name}")
+        print("     expected: " + (expected.pattern if isinstance(expected, re.Pattern)
+                                    else repr(expected)))
+        print("     got:      " + repr(got))
+
+
+def mkfs(image, files):
+    subprocess.check_call([sys.executable, MKFS, "--new", image] + files,
+                          stdout=subprocess.DEVNULL)
+
+
+def free_line(files, folders):
+    return re.compile(rf"(.*\n)*{files} files, {folders} folders, \d+ KiB free\n")
+
+
+def session(image):
+    """The commands, in one hobby_os."""
+    m = Machine(image)
+    try:
+        def run(line, expected, name=None):
+            check(name or line, m.command(line), expected)
+
+        def prompt(expected, name):
+            check(name, m.prompt, expected)
+
+        run("mkdir work", "")
+        run("ls work", free_line(0, 0))
+        run("cd work", "")
+        prompt("hobby:/work> ", "the prompt shows the folder")
+        run("write a.txt one", "Wrote 4 bytes to a.txt\n")
+        run("cat a.txt", "one\n")
+        run("cat /work/a.txt", "one\n")
+        run("cat ../work/./a.txt", "one\n")
+        run("cat //work//a.txt", "one\n")
+        run("cat ../../../work/a.txt", "one\n", "cat ../../../work/a.txt (.. stops at the root)")
+        run("hello", "Hello from Hob!\n", "a program from the root, run in a folder")
+        run("cp a.txt b.txt", "4 bytes copied.\n")
+        run("cat b.txt", "one\n")
+        run("mkdir sub", "")
+        run("cd sub", "")
+        prompt("hobby:/work/sub> ", "the prompt in /work/sub")
+        run("cd ..", "")
+        prompt("hobby:/work> ", "cd ..")
+        run("cd", "")
+        prompt("hobby> ", "cd alone: the root")
+        run("cd work/sub/../..", "")
+        prompt("hobby> ", "cd work/sub/../..")
+
+        # Errors.
+        run("cd nowhere", "No such file or folder.\n")
+        run("cd work/a.txt", "Not a folder.\n")
+        run("cat work", "That's a folder.\n")
+        run("cat work/a.txt/x", "Not a folder.\n")
+        run("write work/sub x", "That's a folder.\n", "write over a folder")
+        run("write nope/a.txt x", "No such file or folder.\n")
+        run("mkdir work", "That name is taken.\n")
+        run("mkdir work/a.txt", "That name is taken.\n")
+        run("mkdir abcdefghijklmnopqrstuvwx", "Bad name: 1 to 23 characters, and 127 for a whole path.\n",
+            "a name of 24 characters")
+        run("mkdir abcdefghijklmnopqrstuvw", "", "a name of 23 characters")
+        run("rm abcdefghijklmnopqrstuvw", "")
+        # Paths of 127 characters at most: 5 folders of 23 characters make
+        # one of 120 ("/" and the name, 5 times). (The shell's lines are
+        # 127 characters long at most: a longer path can't be typed.)
+        name = "abcdefghijklmnopqrstuvw"
+        for i in range(5):
+            m.command(f"mkdir {name}")
+            m.command(f"cd {name}")
+        run("write abcdef x", "Wrote 2 bytes to abcdef\n", "a path of 127 characters")
+        run("write abcdefg x", "Bad name: 1 to 23 characters, and 127 for a whole path.\n",
+            "a path of 128 characters")
+        run("cat ../abcdefg", "No such file or folder.\n", "a path that's shorter once normalized")
+        run("rm abcdef", "")
+        for i in range(5):
+            m.command("cd ..")
+            m.command(f"rm {name}")
+        run("ls " + name, "No such file or folder.\n", "and they're gone")
+        run("rm /", "Bad name: 1 to 23 characters, and 127 for a whole path.\n")
+        run("rm work", "The folder isn't empty.\n")
+        run("rm work/sub", "", "rm an empty folder")
+        run("ls work", free_line(2, 0))
+
+        # A folder that grows past its first block (16 entries).
+        for i in range(20):
+            m.command(f"write work/f{i}.txt {i}")
+        run("ls work", free_line(22, 0), "a folder of 22 files (2 blocks)")
+        run("cat work/f19.txt", "19\n")
+        for i in range(20):
+            m.command(f"rm work/f{i}.txt")
+        run("ls work", free_line(2, 0), "and the 20 deleted")
+
+        # Programs: by path, from a folder.
+        run("rm work/a.txt", "")
+        run("rm work/b.txt", "")
+        run("rm work", "")
+        run("cd progs", "")
+        run("hobc paths.hob", re.compile(r"hobc: wrote paths \(\d+ bytes\)\n"),
+            "hobc in a folder (std.hob in the root)")
+        run("mkdir out", "")
+        run("paths", "the data\n-1\n", "a program reading and writing with paths")
+        run("cat out/copy.txt", "the data\n")
+        run("asm far far.s", re.compile(r"asm: wrote far \(\d+ bytes\)\n"),
+            "asm in a folder (user.ld in the root)")
+        run("far", "[exited with code 7]\n")
+        run("cd /", "")
+        run("progs/paths", "the data\ncan't write out/copy.txt\n[exited with code 1]\n",
+            "a program run by its path, from the root (no /out)")
+        run("paths", "Unknown command or program: paths. Type 'help' to see the commands.\n",
+            "a program in a folder isn't found from the root")
+        run("ls progs/paths", re.compile(r"  paths +\d+ bytes   \(first block \d+\)\n"),
+            "ls of a file")
+    finally:
+        m.stop()
+
+
+def main():
+    for f in ("hello", "cp", "asm"):
+        if not os.path.exists(os.path.join(BUILD, f)):
+            sys.exit(f"build/user/{f} is missing: run make first.")
+    tmp = tempfile.mkdtemp(prefix="hobby_fs_")
+    try:
+        image = os.path.join(tmp, "disk.img")
+        paths = os.path.join(tmp, "paths.hob")
+        open(paths, "w").write(PATHS_HOB)
+        far = os.path.join(tmp, "far.s")
+        open(far, "w").write(FAR_S)
+        data = os.path.join(tmp, "data.txt")
+        open(data, "w").write("the data\n")
+        mkfs(image, [os.path.join(BUILD, f) for f in ("hello", "cp", "hobc", "asm")]
+             + [STD, HELLO_TXT, os.path.join(ROOT, "user", "user.ld"),
+                data, f"progs/paths.hob={paths}", f"progs/far.s={far}"])
+        session(image)
+
+        # A full root: 128 entries.
+        files = [HELLO_TXT] + [f"r{i}={HELLO_TXT}" for i in range(126)]
+        mkfs(image, files)
+        m = Machine(image)
+        check("the 128th entry", m.command("mkdir d"), "")
+        check("a full root", m.command("write x y"), "The root folder is full (128 entries).\n")
+        check("a folder isn't limited", m.command("write d/x y"), "Wrote 2 bytes to d/x\n")
+        m.stop()
+
+        # A full disk: one block left.
+        big = os.path.join(tmp, "big")
+        open(big, "wb").write(b"x" * (4096 - 25 - 1) * 512)
+        mkfs(image, [big])
+        m = Machine(image)
+        check("mkdir on a full disk", m.command("mkdir d"), "Not enough free space on the disk.\n")
+        check("write on a full disk", m.command("write a b"), "Not enough free space on the disk.\n")
+        m.stop()
+
+        # mkfs.py and the kernel agree: files deep in folders, a folder of
+        # 40 files (3 blocks), and --get.
+        files = [f"a/b/c/f{i}.txt={HELLO_TXT}" for i in range(40)]
+        mkfs(image, files + [f"a/hello={os.path.join(BUILD, 'hello')}"])
+        m = Machine(image)
+        check("mkfs.py's folders", m.command("ls a/b/c"), free_line(40, 0))
+        check("a program in a folder made by mkfs.py", m.command("a/hello x"),
+              'Hello from Hob!\nYou said: "x"\n')
+        m.command("write a/b/new.txt made in hobby_os")
+        m.stop()
+        out = os.path.join(tmp, "got")
+        subprocess.check_call([sys.executable, MKFS, "--get", image, "a/b/new.txt", out])
+        check("mkfs.py --get a/b/new.txt", open(out).read(), "made in hobby_os\n")
+        subprocess.check_call([sys.executable, MKFS, "--get", image, "a/b/c/f39.txt", out])
+        check("mkfs.py --get a/b/c/f39.txt", open(out).read(), open(HELLO_TXT).read())
+    finally:
+        shutil.rmtree(tmp)
+
+    if failed:
+        print(f"{failed} file system tests failed")
+        sys.exit(1)
+    print("All the file system tests passed")
+
+
+if __name__ == "__main__":
+    main()

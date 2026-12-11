@@ -20,7 +20,7 @@
 #      runs as well as the original.
 #   2. Set up the virtio disk, as src/disk.s does, but without interrupts:
 #      we wait for each request by watching the used ring ("polling").
-#   3. Read the superblock, then the directory, to find "kernel".
+#   3. Read the superblock, then the root folder, to find "kernel".
 #   4. Read its blocks, following the FAT, straight to 0x80200000.
 #   5. Reset the disk, so the kernel finds it as OpenSBI left it, and jump.
 #
@@ -36,7 +36,7 @@
 
 # The loader's memory, after its code at HIGH:
 .equ QUEUE,     HIGH + 0x1000   # The virtio queue (one page)
-.equ BUFFER,    HIGH + 0x2000   # One block, for the superblock, directory, FAT
+.equ BUFFER,    HIGH + 0x2000   # One block, for the superblock, root, FAT
 .equ HEADER,    HIGH + 0x2200   # A request's header (16 bytes)
 .equ STATUS,    HIGH + 0x2210   # A request's status byte
 .equ STACK_TOP, HIGH + 0x4000
@@ -70,8 +70,9 @@
 .equ SB_FAT_START,  12          # Superblock fields (32 bits each)
 .equ SB_DIR_START,  20
 .equ SB_DIR_BLOCKS, 24
-.equ ENTRY_SIZE,    32          # A directory entry: name (24 bytes, "" for
-.equ E_FIRST,       24          # a free entry), first block (32 bits),
+.equ ENTRY_SIZE,    32          # An entry: name (24 bytes, "" for
+.equ E_FIRST,       24          # a free entry), first block (16 bits),
+.equ E_TYPE,        26          # type (8 bits: 0 = file, 1 = folder),
 .equ E_SIZE,        28          # size in bytes (32 bits)
 .equ FAT_END,       0xffff      # In the FAT: the last block of a file
 
@@ -110,7 +111,7 @@ moved:                          # From here on, we run at HIGH.
     # --- 2. The disk ----------------------------------------------------------
     call    disk_init
 
-    # --- 3. The superblock, then the directory --------------------------------
+    # --- 3. The superblock, then the root folder ------------------------------
     li      a0, 0
     call    read_buffer
     li      t0, BUFFER
@@ -119,19 +120,21 @@ moved:                          # From here on, we run at HIGH.
     la      a0, msg_not_hobbyfs
     bne     t1, t2, fail
     lwu     s2, SB_FAT_START(t0)    # s2 = first block of the FAT
-    lwu     s3, SB_DIR_START(t0)    # s3 = the directory block being read
+    lwu     s3, SB_DIR_START(t0)    # s3 = the root block being read
     lwu     s4, SB_DIR_BLOCKS(t0)
-    add     s4, s4, s3              # s4 = the block after the directory
+    add     s4, s4, s3              # s4 = the block after the root
 
 .Lnext_dir_block:
     la      a0, msg_no_kernel
-    bgeu    s3, s4, fail        # The whole directory, and no "kernel".
+    bgeu    s3, s4, fail        # The whole root, and no "kernel".
     mv      a0, s3
     call    read_buffer
     li      s5, BUFFER          # s5 = the entry
 .Lnext_entry:
     lbu     t0, 0(s5)
     beqz    t0, 1f              # A free entry: no name.
+    lbu     t0, E_TYPE(s5)
+    bnez    t0, 1f              # A folder (step 29): not a kernel.
     mv      a0, s5
     la      a1, name_kernel
     call    streq
@@ -144,7 +147,7 @@ moved:                          # From here on, we run at HIGH.
 
     # --- 4. Read the kernel ---------------------------------------------------
 .Lfound:
-    lwu     s3, E_FIRST(s5)     # s3 = the block to read
+    lhu     s3, E_FIRST(s5)     # s3 = the block to read
     lwu     s4, E_SIZE(s5)      # s4 = the bytes still to read
     la      a0, msg_empty
     beqz    s4, fail

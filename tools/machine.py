@@ -12,6 +12,7 @@ the seed kernel, with HOBBY_KERNEL=seed/kernel. Or, by hand,
 """
 
 import os
+import re
 import select
 import subprocess
 import time
@@ -22,14 +23,15 @@ HOBC = os.path.join(ROOT, "build", "user", "hobc")
 MKFS = os.path.join(ROOT, "tools", "mkfs.py")
 STD = os.path.join(ROOT, "disk", "std.hob")      # the library, for import "std"
 TIMEOUT = 30            # seconds for one command, at most
-PROMPT = b"hobby> "
+PROMPT = re.compile(rb"hobby(:/[^\r\n>]*)?> ")  # "hobby> ", or "hobby:/src> " in a folder
 
 
 class Machine:
     """hobby_os running in QEMU, on its own disk image (qemu_args: more
     options for QEMU, as tools/profile.py adds; boot: what QEMU loads, if
     not the kernel: the boot loader, say, as tests/boot.py does).
-    boot_text is what it printed before the first prompt."""
+    boot_text is what it printed before the first prompt, and prompt the
+    last prompt: "hobby> ", or "hobby:/work> " in a folder."""
 
     def __init__(self, image, qemu_args=(), boot=None):
         self.p = subprocess.Popen(
@@ -51,10 +53,11 @@ class Machine:
         Returns what came before it, or None after TIMEOUT seconds."""
         end = time.time() + TIMEOUT
         while True:
-            i = self.out.find(PROMPT, start)
-            if i >= 0:
-                text = self.out[start:i]
-                self.out = self.out[i + len(PROMPT):]
+            found = PROMPT.search(self.out, start)
+            if found:
+                self.prompt = found.group().decode()
+                text = self.out[start:found.start()]
+                self.out = self.out[found.end():]
                 return text
             if time.time() > end or self.p.poll() is not None:
                 return None
