@@ -1,2 +1,2 @@
-main_args.hob:1:24: error: main must be: fn main() -> i64 (arguments come in step 14)
+main_args.hob:1:24: error: main must be: fn main(args: []u8) -> i64, or fn main() -> i64
 [exited with code 1]

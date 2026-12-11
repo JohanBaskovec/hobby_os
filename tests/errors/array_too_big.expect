@@ -1,0 +1,2 @@
+array_too_big.hob:1:20: error: this array is too big (1 GiB at most)
+[exited with code 1]

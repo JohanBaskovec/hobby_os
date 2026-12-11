@@ -1,0 +1,9 @@
+// A library for the test imports.hob.
+const TEN: i64 = 10;
+
+total: i64;
+
+fn square(x: i64) -> i64 {
+    total += 1;
+    return x * x;
+}

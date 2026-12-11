@@ -6,7 +6,7 @@
     python3 tests/run.py -v               show every test's output
 
 This runs on your computer. For each group of tests it makes a small disk
-with hobc and the tests' .hob files on it, boots hobby_os in QEMU, and types
+with hobc, std.hob and the tests' .hob files on it, boots hobby_os in QEMU, and types
 into its shell, as you would:
 
     hobby> hobc ptrs.hob
@@ -21,6 +21,9 @@ A test is either:
   generator does), then, if it compiled, what the program prints, including
   the shell's "[exited with code N]";
 - or one of the expressions of tests/exprs.py, generated as a program.
+
+A test whose first line is "// args: x y" runs as "NAME x y". A file named
+lib_*.hob isn't a test: it's put on every disk, for the tests to import.
 
 A new NAME.hob without a NAME.expect: the output is saved as NAME.expect,
 and shown. Check it! From then on, it's what the test must print.
@@ -41,10 +44,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KERNEL = os.path.join(ROOT, "build", "kernel.elf")
 HOBC = os.path.join(ROOT, "build", "user", "hobc")
 MKFS = os.path.join(ROOT, "tools", "mkfs.py")
+STD = os.path.join(ROOT, "disk", "std.hob")      # the library, for import "std"
 DIRS = ["tests/programs", "tests/errors"]
 
 # The disk has 64 directory entries. Each test takes two (NAME.hob, and the
-# program NAME), plus one for hobc itself.
+# program NAME), plus two for hobc and std.hob.
 PER_DISK = 30
 TIMEOUT = 30            # seconds for one command, at most
 PROMPT = b"hobby> "
@@ -60,6 +64,13 @@ class Test:
         self.expect_path = expect_path  # NAME.expect, or None (generated)
         self.expected = expected        # the expected output, or None (new)
         self.output = None              # what it printed
+        self.args = ""                  # "// args: x y" on its first line
+        first = source.split("\n", 1)[0]
+        if first.startswith("// args:"):
+            self.args = " " + first[len("// args:"):].strip()
+
+
+LIBS = []               # tests/*/lib_*.hob: on every disk, for import
 
 
 def find_tests():
@@ -69,6 +80,9 @@ def find_tests():
             if not f.endswith(".hob"):
                 continue
             path = os.path.join(ROOT, d, f)
+            if f.startswith("lib_"):        # a file to import, not a test
+                LIBS.append(path)
+                continue
             expect = path[:-4] + ".expect"
             expected = open(expect).read() if os.path.exists(expect) else None
             tests.append(Test(f[:-4], open(path).read(), expect, expected))
@@ -151,14 +165,14 @@ def run_group(tests, tmp):
         files.append(os.path.join(d, t.name + ".hob"))
         open(files[-1], "w").write(t.source)
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC] + files,
+    subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC, STD] + LIBS + files,
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
     for i, t in enumerate(tests):
         out = m.command(f"hobc {t.name}.hob")
         if out is not None and WROTE.search(out):
             out = WROTE.sub("", out)
-            ran = m.command(t.name)
+            ran = m.command(t.name + t.args)
             out = None if ran is None else out + ran
         if out is None:
             t.output = "(no answer: the test hung or crashed the OS)\n"

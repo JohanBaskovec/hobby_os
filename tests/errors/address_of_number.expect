@@ -1,2 +1,2 @@
-address_of_number.hob:2:15: error: & needs a variable's name
+address_of_number.hob:2:15: error: & needs a place: a variable, a[i] or *p
 [exited with code 1]

@@ -1,0 +1,9 @@
+import "std";
+
+fn main() -> i64 {
+    s: []const u8 = "hello";
+    i: i64 = 4;
+    j: i64 = 2;
+    print(s[i..j]);
+    return 0;
+}

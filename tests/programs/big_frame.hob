@@ -1,0 +1,19 @@
+import "std";
+
+// Locals far from s0: offsets beyond what one instruction reaches.
+fn deep() -> i64 {
+    filler: [300]i64;
+    s: []const u8 = "far away";
+    n: i64 = 5;
+    filler[299] = n;
+    print(s);
+    print_char(' ');
+    n += filler[299] + filler[0];
+    return n;
+}
+
+fn main() -> i64 {
+    print_int(deep());
+    print_char('\n');
+    return 0;
+}

@@ -1,0 +1,2 @@
+frame_too_big.hob:2:17: error: this function's variables take more than 12 KiB (the stack has 16): use a global, or alloc
+[exited with code 1]

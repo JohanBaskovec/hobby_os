@@ -1,0 +1,48 @@
+import "std";
+
+const N: i64 = 5;
+primes: [N]i64 = { 2, 3, 5, 7, 11, };
+counts: [3]u8;                          // in the bss: zeros
+grid: [3][4]i32;
+
+fn sum(s: []const i64) -> i64 {
+    total: i64 = 0;
+    for i: i64 in 0..s.len {
+        total += s[i];
+    }
+    return total;
+}
+
+fn main() -> i64 {
+    a: [4]i64;
+    print_int(a[0] + a[1] + a[2] + a[3]);       // zeroed: 0
+    print_char('\n');
+    for i: i64 in 0..a.len {
+        a[i] = i * i;
+    }
+    a[3] += 100;
+    print_int(sum(a[..]));                      // 0+1+4+109 = 114
+    print_char('\n');
+    print_int(sum(primes[1..4]));               // 3+5+7 = 15
+    print_char('\n');
+    counts[2] = 250;
+    counts[2] += 10;                            // wraps: 4
+    print_int(counts[0] as i64 + counts[2] as i64);
+    print_char('\n');
+    for r: i64 in 0..3 {
+        for c: i64 in 0..4 {
+            grid[r][c] = (r * 10 + c) as i32;
+        }
+    }
+    print_int(grid[2][3] as i64);               // 23
+    print_char('\n');
+    big: [1000]i64;                             // a frame of 8 KB
+    big[999] = 7;
+    print_int(big[999] + big[500] + big.len);   // 1007
+    print_char('\n');
+    p: *i64 = &a[2];
+    *p = 40;
+    print_int(a[2]);                            // 40
+    print_char('\n');
+    return 0;
+}

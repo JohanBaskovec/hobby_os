@@ -1,0 +1,2 @@
+slice_compare.hob:4:10: error: this comparison doesn't work on []const u8
+[exited with code 1]

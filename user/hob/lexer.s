@@ -13,7 +13,10 @@
 #
 # How to use it:
 #
-#     lex_load(name, name_length)   read the file; 0, or < 0 if impossible
+#     lex_add_file(name, length)    read a file (a program is made of
+#                                   several: import) -> its number
+#     lex_find_file(name, length)   its number if it's read already, or -1
+#     lex_select(number)            cut this file into tokens, from its start
 #     lex_next()                    read the next token into the tok_ variables
 #     lex_peek()                    the kind of the token AFTER the current
 #                                   one, without moving (lookahead)
@@ -38,22 +41,34 @@
 
 .include "tokens.inc"
 
+.equ MAX_FILES,     16
+.equ FILE_NAME_MAX, 31
+.equ F_NAME,        0           # A file's entry: its name (32 bytes)...
+.equ F_NAME_LEN,    32
+.equ F_SRC,         40          # ...its source...
+.equ F_END,         48          # ...the 0 after it...
+.equ F_STRINGS,     56          # ...and the area for decoded strings
+.equ FILE_SIZE,     64
+.equ FILE_SHIFT,    6
+
 .equ QUOTE,         39          # '
 .equ DOUBLE_QUOTE,  34          # "
 .equ BACKSLASH,     92          # \
 
 .section .text
-.global lex_load, lex_next, lex_peek, lex_rewind, lex_error, tok_error, report_error
+.global lex_add_file, lex_find_file, lex_select, files_count, lex_file
+.global lex_file_name
+.global lex_next, lex_peek, lex_rewind, lex_error, tok_error, report_error
 .global tok_kind, tok_start, tok_len, tok_value, tok_value_len
 .global tok_line, tok_col
 
 # -----------------------------------------------------------------------------
-# lex_load: read a source file and get ready to cut it into tokens.
+# lex_add_file: read a source file, and add it to the table of files.
 #   a0 = the file's name, a1 = the name's length
-#   returns a0 = 0, -1 if the file can't be read, -2 if there's not enough
-#   memory
+#   returns a0 = its number (0, 1...), or -1 if the file can't be read,
+#   -2 if there's not enough memory, -3 if there are too many files
 #
-# Memory layout, from one sbrk:
+# Memory for each file, from one sbrk:
 #
 #   [ the source ][ 0 ][ room for the strings' decoded bytes ]
 #
@@ -66,19 +81,25 @@
 # be longer than the source that contains them, so a second area the size of
 # the source is always enough: no allocator needed.
 # -----------------------------------------------------------------------------
-lex_load:
+lex_add_file:
     addi    sp, sp, -48
     sd      ra, 40(sp)
     sd      s0, 32(sp)
     sd      s1, 24(sp)
     sd      s2, 16(sp)
     sd      s3, 8(sp)
+    sd      s4, 0(sp)
     mv      s0, a0              # s0 = name
     mv      s1, a1              # s1 = its length
-    la      t0, lex_name        # (Kept for error messages.)
-    sd      a0, 0(t0)
-    la      t0, lex_name_len
-    sd      a1, 0(t0)
+    li      t0, FILE_NAME_MAX   # (No file has a longer name.)
+    bgtu    s1, t0, .Lload_unreadable
+    la      t0, files_count
+    ld      t1, 0(t0)
+    li      t2, MAX_FILES
+    bgeu    t1, t2, .Lload_too_many
+    slli    t1, t1, FILE_SHIFT
+    la      s4, files
+    add     s4, s4, t1          # s4 = its entry
 
     li      a2, 0               # Buffer size 0: just ask for the size.
     li      a3, 0
@@ -100,28 +121,114 @@ lex_load:
 
     add     t0, s3, s2          # The end marker.
     sb      zero, 0(t0)
-    la      t1, lex_end
-    sd      t0, 0(t1)
+    sd      t0, F_END(s4)
+    sd      s3, F_SRC(s4)
     addi    t0, t0, 1           # The strings' area starts after it.
-    la      t1, lex_strings_start
-    sd      t0, 0(t1)
-    la      t1, lex_src
-    sd      s3, 0(t1)
-    call    lex_rewind          # Start at the beginning of line 1.
-    li      a0, 0
-    j       1f
+    sd      t0, F_STRINGS(s4)
+    sd      s1, F_NAME_LEN(s4)
+    li      t0, 0               # Its name, kept for error messages.
+1:  beq     t0, s1, 2f
+    add     t1, s0, t0
+    lbu     t1, 0(t1)
+    add     t2, s4, t0
+    sb      t1, F_NAME(t2)
+    addi    t0, t0, 1
+    j       1b
+2:  la      t0, files_count     # One more file.
+    ld      a0, 0(t0)
+    addi    t1, a0, 1
+    sd      t1, 0(t0)
+    j       9f
 .Lload_unreadable:
     li      a0, -1
-    j       1f
+    j       9f
 .Lload_no_memory:
     li      a0, -2
-1:  ld      ra, 40(sp)
+    j       9f
+.Lload_too_many:
+    li      a0, -3
+9:  ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    ld      s4, 0(sp)
+    addi    sp, sp, 48
+    ret
+
+# lex_find_file: a0 = a name, a1 = its length -> a0 = the number of the file
+# of that name, or -1 if it isn't read yet
+lex_find_file:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    li      s2, 0               # s2 = the file's number
+1:  la      t0, files_count
+    ld      t0, 0(t0)
+    bgeu    s2, t0, 2f
+    slli    t0, s2, FILE_SHIFT
+    la      s3, files
+    add     s3, s3, t0
+    ld      t0, F_NAME_LEN(s3)  # The same length...
+    bne     t0, s1, 5f
+    li      t0, 0               # ...and the same characters?
+4:  beq     t0, s1, 3f
+    add     t1, s3, t0
+    lbu     t1, F_NAME(t1)
+    add     t2, s0, t0
+    lbu     t2, 0(t2)
+    bne     t1, t2, 5f
+    addi    t0, t0, 1
+    j       4b
+5:  addi    s2, s2, 1
+    j       1b
+2:  li      s2, -1
+3:  mv      a0, s2
+    ld      ra, 40(sp)
     ld      s0, 32(sp)
     ld      s1, 24(sp)
     ld      s2, 16(sp)
     ld      s3, 8(sp)
     addi    sp, sp, 48
     ret
+
+# lex_file_name: a0 = a file's number -> a0 = its name (zero-terminated)
+lex_file_name:
+    slli    a0, a0, FILE_SHIFT
+    la      t0, files
+    add     a0, a0, t0
+    addi    a0, a0, F_NAME
+    ret
+
+# lex_select: a0 = a file's number. From now on, the tokens come from this
+# file, from its start.
+lex_select:
+    la      t0, lex_file
+    sd      a0, 0(t0)
+    slli    a0, a0, FILE_SHIFT
+    la      t0, files
+    add     t0, t0, a0
+    addi    t1, t0, F_NAME
+    la      t2, lex_name
+    sd      t1, 0(t2)
+    ld      t1, F_NAME_LEN(t0)
+    la      t2, lex_name_len
+    sd      t1, 0(t2)
+    ld      t1, F_SRC(t0)
+    la      t2, lex_src
+    sd      t1, 0(t2)
+    ld      t1, F_END(t0)
+    la      t2, lex_end
+    sd      t1, 0(t2)
+    ld      t1, F_STRINGS(t0)
+    la      t2, lex_strings_start
+    sd      t1, 0(t2)
+    j       lex_rewind
 
 # -----------------------------------------------------------------------------
 # lex_rewind: go back to the start of the source.
@@ -777,5 +884,12 @@ tok_value_len:  .dword 0
 tok_line:       .dword 0
 tok_col:        .dword 0
 
+files:          .space MAX_FILES * FILE_SIZE
+files_count:    .dword 0
+
 peek_kind:      .space 7 * 8    # the token after (same layout as tok_)
 saved_tok:      .space 7 * 8
+
+.section .data
+.balign 8
+lex_file:       .dword -1       # the selected file's number (-1: none yet)

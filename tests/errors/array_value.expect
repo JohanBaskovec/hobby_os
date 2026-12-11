@@ -1,0 +1,2 @@
+array_value.hob:2:15: error: an array starts with every element 0: set them one by one (a[0] = ...;)
+[exited with code 1]

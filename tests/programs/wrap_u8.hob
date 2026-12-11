@@ -1,3 +1,4 @@
+import "std";
 fn add_u8(a: u8, b: u8) -> u8 {
     return a + b;
 }

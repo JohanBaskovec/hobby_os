@@ -1,0 +1,12 @@
+import "std";
+
+fn main() -> i64 {
+    print("Hello from Hob!\n");
+    print_int(42);
+    print_char('\n');
+    print_int(-9223372036854775807 - 1);
+    print_char('\n');
+    print_int(0);
+    print_char('\n');
+    return 0;
+}

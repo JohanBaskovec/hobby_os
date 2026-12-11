@@ -1,3 +1,4 @@
+import "std";
 // Pointers: &, *, null, arithmetic, pointers to pointers, through calls.
 counter: i64 = 0;
 bytes: u64 = 0x0807_0605_0403_0201;

@@ -1,2 +1,2 @@
 fn main() -> i64 { return 0; }
-fn print_int(x: i64) {}
+fn syscall(x: i64) {}

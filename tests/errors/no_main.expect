@@ -1,2 +1,2 @@
-no_main.hob:2:1: error: there's no main function: a program needs fn main() -> i64
+no_main.hob:2:1: error: there's no main function: a program needs fn main(args: []u8) -> i64
 [exited with code 1]

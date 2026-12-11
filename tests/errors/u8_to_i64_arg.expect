@@ -1,2 +1,2 @@
-u8_to_i64_arg.hob:3:15: error: expected i64, found u8
+u8_to_i64_arg.hob:4:15: error: expected i64, found u8
 [exited with code 1]

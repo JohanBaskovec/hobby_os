@@ -1,3 +1,4 @@
+import "std";
 fn main() -> i64 {
     // while, break, continue
     n: i64 = 0;

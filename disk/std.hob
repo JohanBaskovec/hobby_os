@@ -1,0 +1,134 @@
+// std.hob - Hob's standard library: what most programs need.
+//
+// A program gets it with:   import "std";
+//
+// It's ordinary Hob, compiled with the program: every function here could
+// be in your own file. Underneath, they all come down to syscall(n, ...),
+// the one door into the kernel (see docs/09-syscalls.md for the numbers).
+
+const SYS_EXIT: i64 = 0;
+const SYS_WRITE: i64 = 1;
+const SYS_GETC: i64 = 2;
+const SYS_READ_FILE: i64 = 3;
+const SYS_WRITE_FILE: i64 = 4;
+const SYS_UPTIME: i64 = 5;
+const SYS_SBRK: i64 = 6;
+const SYS_SLEEP: i64 = 7;
+
+// --- The program -------------------------------------------------------------
+
+// exit: stop the program now, with this exit code.
+fn exit(code: i64) {
+    _ = syscall(SYS_EXIT, code, 0, 0, 0);
+}
+
+// --- Writing to the screen ---------------------------------------------------
+
+fn print(text: []const u8) {
+    _ = syscall(SYS_WRITE, text.ptr as i64, text.len, 0, 0);
+}
+
+fn print_char(c: u8) {
+    _ = syscall(SYS_WRITE, &c as i64, 1, 0, 0);
+}
+
+// print_int: the digits are found from the last: 1234 % 10 is 4, then
+// 123 % 10 is 3... so they're written from the end of a buffer backwards.
+// The number is made negative first, not positive: the smallest i64,
+// -9223372036854775808, has no positive twin (the largest is ...807).
+fn print_int(n: i64) {
+    buf: [20]u8;
+    i: i64 = buf.len;
+    m: i64 = n;
+    if m > 0 {
+        m = -m;
+    }
+    while true {
+        i -= 1;
+        buf[i] = ('0' - m % 10) as u8;     // m % 10 is between -9 and 0
+        m /= 10;
+        if m == 0 {
+            break;
+        }
+    }
+    if n < 0 {
+        i -= 1;
+        buf[i] = '-';
+    }
+    print(buf[i..]);
+}
+
+// --- Reading the keyboard ----------------------------------------------------
+
+// getc: wait for a key -> its character, or -1 if Ctrl-C was pressed.
+fn getc() -> i64 {
+    return syscall(SYS_GETC, 0, 0, 0, 0);
+}
+
+// --- Memory ------------------------------------------------------------------
+
+// alloc: size new bytes, all 0. The program's heap grows (sbrk); nothing
+// is ever given back. Out of memory, the program stops.
+fn alloc(size: i64) -> []u8 {
+    start: i64 = syscall(SYS_SBRK, (size + 7) & ~7, 0, 0, 0);
+    if start == -1 {
+        print("out of memory\n");
+        exit(99);
+    }
+    return (start as *u8)[0..size];
+}
+
+// copy: from's bytes into the start of to (which must be long enough).
+fn copy(to: []u8, from: []const u8) {
+    for i: i64 in 0..from.len {
+        to[i] = from[i];
+    }
+}
+
+// equal: do a and b hold the same bytes?
+fn equal(a: []const u8, b: []const u8) -> bool {
+    if a.len != b.len {
+        return false;
+    }
+    for i: i64 in 0..a.len {
+        if a[i] != b[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+// --- Files -------------------------------------------------------------------
+
+// read_file: a whole file -> its bytes, and 0. Or, if it can't be read: no
+// bytes, and the kernel's error code (negative).
+fn read_file(name: []const u8) -> ([]u8, i64) {
+    none: []u8;
+    size: i64 = syscall(SYS_READ_FILE, name.ptr as i64, name.len, 0, 0);
+    if size < 0 {
+        return none, size;
+    }
+    data: []u8 = alloc(size);
+    got: i64 = syscall(SYS_READ_FILE, name.ptr as i64, name.len, data.ptr as i64, size);
+    if got < 0 {
+        return none, got;
+    }
+    return data, 0;
+}
+
+// write_file: make the file hold these bytes -> 0, or an error code.
+fn write_file(name: []const u8, data: []const u8) -> i64 {
+    return syscall(SYS_WRITE_FILE, name.ptr as i64, name.len, data.ptr as i64, data.len);
+}
+
+// --- Time --------------------------------------------------------------------
+
+// uptime: milliseconds since the computer started.
+fn uptime() -> i64 {
+    return syscall(SYS_UPTIME, 0, 0, 0, 0);
+}
+
+// sleep: wait this many milliseconds (other programs run meanwhile).
+fn sleep(ms: i64) {
+    _ = syscall(SYS_SLEEP, ms, 0, 0, 0);
+}

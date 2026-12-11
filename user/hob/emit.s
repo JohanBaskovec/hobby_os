@@ -28,7 +28,7 @@
 
 .include "emit.inc"
 
-.equ CODE_MAX,  65536           # The biggest program we can produce.
+.equ CODE_MAX,  262144          # The biggest program we can produce.
 
 .section .text
 .global emit_init, emit_word, emit_bytes
@@ -385,7 +385,7 @@ emit_lui_addiw:
     ret
 
 .section .rodata
-err_too_big:    .asciz "the program is too big (64 KiB at most)"
+err_too_big:    .asciz "the program is too big (256 KiB at most)"
 err_too_far:    .asciz "this code is too long: a branch can't jump over more than 4 KiB"
 
 .section .bss

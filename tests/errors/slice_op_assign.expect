@@ -1,0 +1,2 @@
+slice_op_assign.hob:3:5: error: op= works on integers and pointers, found []const u8
+[exited with code 1]

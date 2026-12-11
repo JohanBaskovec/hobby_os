@@ -1,0 +1,9 @@
+// args: one two
+import "std";
+
+fn main(args: []u8) -> i64 {
+    print("[");
+    print(args);
+    print("]\n");
+    return args.len;
+}

@@ -1,0 +1,2 @@
+array_zero.hob:2:5: error: an array's length must be a number or an integer constant, 1 at least
+[exited with code 1]

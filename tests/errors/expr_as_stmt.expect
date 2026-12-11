@@ -1,2 +1,2 @@
-expr_as_stmt.hob:3:7: error: expected a statement
+expr_as_stmt.hob:3:7: error: expected = or an op= (+=, -=...)
 [exited with code 1]

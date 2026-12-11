@@ -1,3 +1,4 @@
+import "std";
 // Every integer type wraps around, and keeps its own arithmetic.
 small: u8 = 250;
 neg: i16 = -300;

@@ -1,0 +1,40 @@
+import "std";
+
+// 8 registers' worth: three slices (2 each) and two i64s.
+fn total(a: []const u8, b: []const u8, c: []const u8, d: i64, e: i64) -> i64 {
+    return a.len + b.len + c.len + d + e;
+}
+
+fn pick(s: []const u8, first: bool) -> ([]const u8, i64, []const u8) {
+    if first {
+        return s[0..1], 1, s[1..];
+    }
+    return s[..s.len - 1], 2, s[s.len - 1..];
+}
+
+fn main() -> i64 {
+    print_int(total("a", "bb", "ccc", 10, 20));         // 36
+    print_char('\n');
+    a: [4]i64;
+    p: *[4]i64 = &a;
+    (*p)[2] = 9;
+    print_int(a[2] + (*p).len);                         // 13
+    print_char('\n');
+    grid: [2][3]u8;
+    print_int(grid[1].len * 10 + grid.len);             // 32
+    print_char('\n');
+    x: []const u8, n: i64, y: []const u8 = pick("hello", false);
+    print(x); print_char('/'); print_int(n); print_char('/'); print(y);
+    print_char('\n');
+    x, n, y = pick("hello", true);
+    print(x); print_char('/'); print_int(n); print_char('/'); print(y);
+    print_char('\n');
+    empty: []u8;
+    print_int(empty.ptr as i64);                        // 0: null
+    print_char('\n');
+    print_int(a.len * 2);                               // 8, folded
+    print_char('\n');
+    i: i8 = -1;
+    print_int(a[i]);
+    return 0;
+}

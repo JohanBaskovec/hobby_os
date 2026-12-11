@@ -1,0 +1,11 @@
+import "std";
+import "lib_math";
+import "std";            // twice: read once
+
+fn main() -> i64 {
+    print_int(square(TEN) + square(3));
+    print_char('\n');
+    print_int(total);
+    print_char('\n');
+    return 0;
+}

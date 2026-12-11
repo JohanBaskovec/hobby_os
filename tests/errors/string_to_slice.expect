@@ -1,0 +1,2 @@
+string_to_slice.hob:2:15: error: expected []u8, found []const u8
+[exited with code 1]

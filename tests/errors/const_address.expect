@@ -1,0 +1,2 @@
+const_address.hob:3:15: error: this is in a []const: it can't be changed, so it has no pointer
+[exited with code 1]

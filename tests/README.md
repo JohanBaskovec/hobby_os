@@ -9,8 +9,8 @@ each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds.
 
 ```
-Running 197 tests...
-197/197 passed
+Running 232 tests...
+232/232 passed
 ```
 
 ## The three kinds of tests
@@ -27,6 +27,9 @@ The `.expect` file of a test holds what the shell printed:
   line, since sizes change each time the code generator improves;
 - then, if it compiled, what `NAME` printed, including the shell's
   `[exited with code N]` (shown when the code isn't 0).
+
+Every test disk also has [`disk/std.hob`](../disk/std.hob), so a test can
+`import "std";` for `print`, `print_int`...
 
 So for an error test, the `.expect` file is the error and hobc's exit code:
 
@@ -68,7 +71,10 @@ python3 tests/run.py -v ptrs
 ## Adding a test
 
 1. Write `programs/NAME.hob` or `errors/NAME.hob`. NAME has 19 characters
-   at most: HobbyFS names have 23, `.hob` included.
+   at most: HobbyFS names have 23, `.hob` included. A test whose first
+   line is `// args: one two` is run as `NAME one two` (for `main(args)`).
+   A file named `lib_NAME.hob` isn't a test: it's put on every disk, for
+   tests to `import "lib_NAME";`.
 2. Run `make test`. With no `NAME.expect` yet, the runner saves the test's
    output there, shows it, and says "NEW".
 3. **Read it.** Is it really the right output? If it is, commit it: from

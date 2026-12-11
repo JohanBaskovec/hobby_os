@@ -1,3 +1,4 @@
+import "std";
 g1: i64 = -5;
 g2: i64;
 flag: bool = true;

@@ -1,0 +1,2 @@
+array_param.hob:1:15: error: an array can't be passed or returned: use a slice of it (a[..])
+[exited with code 1]

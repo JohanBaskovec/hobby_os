@@ -1,0 +1,2 @@
+len_assign.hob:3:5: error: this can't be assigned: only a variable, a[i] or *p
+[exited with code 1]

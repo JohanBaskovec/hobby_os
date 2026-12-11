@@ -16,7 +16,8 @@
 #   compile_mul      a * b    a / b    a % b   a << b   a >> b   a & b
 #   compile_as       a as T
 #   compile_unary    -a   !a   ~a   *p   &x
-#   compile_primary  42   'x'   true   false   null   ( expression )
+#   compile_postfix  a[i]   a[i..j]   s.len   s.ptr
+#   compile_primary  42   'x'   true   false   null   "text"   ( expression )
 #                    a name: a variable, a constant, or a call f(a, b)
 #
 # CODE: a value is computed into a0. For  left OP right :
@@ -64,16 +65,13 @@
 .equ F_SHIFT,       4           # << or >>: the right side is any integer
 .equ F_POINTER,     8           # + or -: also pointer + integer
 
-# What var_access does with a variable
-.equ MODE_LOAD,     0
-.equ MODE_STORE,    1
-.equ MODE_ADDRESS,  2
 
 .section .text
 .global compile_expr, compile_expr_to, compile_unary, expect, check_stack
 .global emit_push, emit_pop, emit_pop_to, emit_check, materialize
 .global compile_call, emit_load_var, emit_store_var, resolve_calls
-.global compile_op_assign
+.global compile_op_assign, compile_unary_any, to_value, to_address
+.global emit_push_value, emit_load_at, emit_store_at, access_at, var_access
 
 # -----------------------------------------------------------------------------
 # compile_expr_to: a0 = the type expected. Compile an expression that must
@@ -1134,15 +1132,44 @@ compile_as:
     call    type_error
 
 # -----------------------------------------------------------------------------
-# compile_unary: -a, !a, ~a, *p, &x, or a primary
+# PLACES (step 14). Some expressions are more than a value: they're a PLACE
+# in memory, which can be assigned (a[i] = 5;), and whose address can be
+# taken (&a[i]). The levels below can return one, with a3 = its kind:
+#
+#   K_VALUE  just a value (a0, a1, a2 as above)
+#   K_VAR    a variable: a4 = SYM_LOCAL or SYM_GLOBAL, a5 = its entry.
+#            Nothing emitted yet: its value can be loaded in one instruction
+#            (ld a0, -16(s0)), its address computed in one (addi a0, s0,
+#            -16), or a value stored into it.
+#   K_ADDR   a place whose address the emitted code puts in a0: *p, a[i]
+#   K_CONST_ADDR   the same, but read only: an element of a []const
+#
+# to_value turns any of them into a value. An ARRAY's value is its address:
+# arrays are never copied around whole, so the address is all the code
+# needs. A SLICE's value takes two registers: a0 = the pointer, a1 = the
+# length.
+# -----------------------------------------------------------------------------
+
+# compile_unary: like compile_unary_any, then the value
+compile_unary:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    compile_unary_any
+    call    to_value
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# compile_unary_any: -a, !a, ~a, *p, &x, or a postfix expression
 #
 #   -a    sub   a0, zero, a0      (0 - a), then cut
 #   !a    xori  a0, a0, 1         (a bool is 0 or 1: flip it)
 #   ~a    xori  a0, a0, -1        (every bit flipped), then cut
-#   *p    the null check, then a load: ld a0, 0(a0) (or lb, lw...)
-#   &x    the variable's address: addi a0, s0, offset (a local)
+#   *p    the null check: a place, at the address p
+#   &x    the address of a place: x, a[i], *p
 # -----------------------------------------------------------------------------
-compile_unary:
+compile_unary_any:
     addi    sp, sp, -64
     sd      ra, 56(sp)
     sd      s0, 48(sp)
@@ -1168,8 +1195,8 @@ compile_unary:
     beq     s0, t0, .Lderef
     li      t0, T_AMP
     beq     s0, t0, .Laddress
-    call    compile_primary
-    j       9f
+    call    compile_postfix
+    j       99f
 
 1:  call    lex_next
     call    compile_unary       # -(-x): the operand can be unary too.
@@ -1222,9 +1249,10 @@ compile_unary:
 8:  mv      a0, s1
     mv      a1, s2
     mv      a2, s3
-    j       9f
+    li      a3, K_VALUE
+    j       99f
 
-.Lderef:                        # *p
+.Lderef:                        # *p: a place, at the address p.
     call    lex_next
     call    compile_unary
     mv      s1, a0
@@ -1235,50 +1263,37 @@ compile_unary:
     mv      a0, s2
     mv      a1, s3
     call    materialize
-    li      a0, A0              # Not null...
+    li      a0, A0              # Not null.
     mv      a1, s9
     la      a2, rt_null_offset
     call    emit_check
-    mv      a0, s1              # ...then load what it points to.
+    mv      a0, s1
     call    pointee
-    mv      s1, a0
-    li      a1, A0
-    li      a2, A0
-    li      a3, 0
-    call    emit_load
-    mv      a0, s1
     li      a1, 0
     li      a2, 0
-    j       9f
+    li      a3, K_ADDR
+    j       99f
 
-.Laddress:                      # &x
+.Laddress:                      # &place
     call    lex_next
-    la      t0, tok_kind
-    ld      t0, 0(t0)
-    li      t1, T_NAME
-    bne     t0, t1, .Lnot_variable
-    la      t0, tok_start
-    ld      a0, 0(t0)
-    la      t0, tok_len
-    ld      a1, 0(t0)
-    call    find_name
-    li      t0, SYM_LOCAL
-    beq     a1, t0, 1f
-    li      t0, SYM_GLOBAL
-    bne     a1, t0, .Lnot_variable
-1:  mv      a2, a0              # var_access(kind, entry, MODE_ADDRESS)
-    mv      a0, a1
-    mv      a1, a2
-    li      a2, MODE_ADDRESS
-    call    var_access          # -> a0 = the variable's type
+    la      t0, tok_line        # (s9, s10 = the place's position)
+    ld      s9, 0(t0)
+    la      t0, tok_col
+    ld      s10, 0(t0)
+    call    compile_unary_any
+    li      t0, K_VALUE
+    beq     a3, t0, .Lnot_place
+    li      t0, K_CONST_ADDR
+    beq     a3, t0, .Lconst_address
+    mv      s1, a0
+    call    to_address
+    mv      a0, s1
     call    pointer_to
-    mv      s1, a0
-    call    lex_next
-    mv      a0, s1
     li      a1, 0
     li      a2, 0
+    li      a3, K_VALUE
 
-9:  ld      ra, 56(sp)
+99: ld      ra, 56(sp)
     ld      s0, 48(sp)
     ld      s1, 40(sp)
     ld      s2, 32(sp)
@@ -1295,13 +1310,814 @@ compile_unary:
     mv      a4, s9
     mv      a5, s10
     call    type_error
-.Lnot_variable:
+.Lnot_place:
     la      a0, err_address
-    call    tok_error
+    j       1f
+.Lconst_address:
+    la      a0, err_const_address
+1:  mv      a1, s9
+    mv      a2, s10
+    call    report_error
 
 # -----------------------------------------------------------------------------
-# compile_primary: a number, a character, true, false, null,
-# ( expression ), or a name
+# to_value: a0...a5 = an expression, as compile_unary_any returns it.
+# Emit what turns it into a value -> a0, a1, a2 (type, constant?, value).
+#
+#   K_VAR    load the variable (an array: its address; a slice: 2 loads)
+#   K_ADDR   load from the address in a0:
+#              a scalar   ld a0, 0(a0)   (or lb, lhu...)
+#              a slice    ld a1, 8(a0); ld a0, 0(a0)    (a0 last!)
+#              an array   nothing: the address is the value
+# -----------------------------------------------------------------------------
+to_value:
+    li      t0, K_VAR
+    beq     a3, t0, 1f
+    bnez    a3, 2f              # K_ADDR, K_CONST_ADDR: from the address.
+    ret                         # K_VALUE: it's a value already.
+1:  addi    sp, sp, -16
+    sd      ra, 8(sp)
+    mv      a0, a4
+    mv      a1, a5
+    li      a2, MODE_LOAD
+    call    var_access          # -> a0 = the type
+    j       9f
+2:  addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      a0, 0(sp)
+    li      a1, A0
+    li      a2, A0
+    call    emit_load_at        # (type, rd, base)
+    ld      a0, 0(sp)
+9:  li      a1, 0
+    li      a2, 0
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# to_address: a0...a5 = a place (K_VAR or K_ADDR). Emit what puts its
+# address in a0.
+to_address:
+    li      t0, K_VAR
+    beq     a3, t0, 1f
+    ret                         # K_ADDR: the address is in a0 already.
+1:  addi    sp, sp, -16
+    sd      ra, 8(sp)
+    mv      a0, a4
+    mv      a1, a5
+    li      a2, MODE_ADDRESS
+    call    var_access
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# emit_load_at:  a0 = a type, a1 = rd, a2 = base: rd = the value at 0(base)
+# emit_store_at: a0 = a type, a1 = rs, a2 = base: the value at 0(base) = rs
+# Any type: a scalar (by its size), a slice (two words: rs and the next
+# register), an array (load: the address itself; store: never asked).
+# -----------------------------------------------------------------------------
+emit_load_at:
+    li      a3, 0
+    li      a4, MODE_LOAD
+    j       access_at
+emit_store_at:
+    li      a3, 0
+    li      a4, MODE_STORE
+
+# access_at: a0 = type, a1 = register, a2 = base, a3 = offset (it and
+# offset + 8 fit in 12 bits), a4 = MODE_LOAD, MODE_STORE or MODE_ADDRESS
+access_at:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    sd      s4, 0(sp)
+    mv      s0, a0
+    mv      s1, a1
+    mv      s2, a2
+    mv      s3, a3
+    mv      s4, a4
+    li      t0, MODE_ADDRESS
+    beq     s4, t0, 5f
+    call    type_kind
+    li      t0, TK_ARRAY
+    beq     a0, t0, 4f
+    li      t0, TK_SLICE
+    beq     a0, t0, 2f
+    li      t0, TK_CONST_SLICE
+    beq     a0, t0, 2f
+    mv      a0, s0              # A scalar: one load or store, by its size.
+    mv      a1, s1
+    mv      a2, s2
+    mv      a3, s3
+    li      t0, MODE_LOAD
+    bne     s4, t0, 1f
+    call    emit_load
+    j       9f
+1:  call    emit_store
+    j       9f
+2:  li      t0, MODE_LOAD       # A slice: two words. Loading, the length
+    bne     s4, t0, 3f          # first: rd may be the base.
+    li      a0, LD
+    addi    a1, s1, 1
+    mv      a2, s2
+    addi    a3, s3, 8
+    call    emit_i
+    li      a0, LD
+    mv      a1, s1
+    mv      a2, s2
+    mv      a3, s3
+    call    emit_i
+    j       9f
+3:  li      a0, SD
+    mv      a1, s1
+    mv      a2, s2
+    mv      a3, s3
+    call    emit_s
+    li      a0, SD
+    addi    a1, s1, 1
+    mv      a2, s2
+    addi    a3, s3, 8
+    call    emit_s
+    j       9f
+4:  li      t0, MODE_LOAD       # An array's value: its address.
+    bne     s4, t0, 9f
+5:  li      a0, ADDI            # addi rd, base, offset
+    mv      a1, s1
+    mv      a2, s2
+    mv      a3, s3
+    call    emit_i
+9:  ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    ld      s4, 0(sp)
+    addi    sp, sp, 48
+    ret
+
+# -----------------------------------------------------------------------------
+# compile_postfix: a primary, then any number of
+#   a[i]      an element: a place
+#   a[i..j]   a slice of a (a[i..], a[..j], a[..] too)
+#   s.len     a slice's or an array's length
+#   s.ptr     the pointer to its first element
+# -----------------------------------------------------------------------------
+compile_postfix:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    compile_primary
+1:  la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_LBRACKET
+    beq     t0, t1, 2f
+    li      t1, T_DOT
+    beq     t0, t1, 3f
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+2:  call    compile_index
+    j       1b
+3:  call    compile_field
+    j       1b
+
+# -----------------------------------------------------------------------------
+# compile_index: a[i] or a[i..j]. a0...a5 = a (any kind); the current token
+# is the [.
+#
+# a[i], with a an array of N elements or a slice, is the element at
+# a's address + i * the element's size, if i is in bounds:
+#
+#   <a>; push                   the array's address (a slice: ptr, len)
+#   <i>                         a0 = i
+#   li t1, N                    (a slice: ld t1, 0(sp): its length)
+#   bltu a0, t1, ok             i < N, compared UNSIGNED: a negative i is
+#   mv a1, a0; mv a2, t1        a huge unsigned number, so one comparison
+#   li a0, <line>               catches both ends
+#   jal ra, rt_index            "panic: index 12 out of bounds (length 10)"
+# ok:
+#   pop t0                      the address
+#   slli a0, a0, 3              i * 8 (for i64s; a mul if not a power of 2)
+#   add a0, t0, a0              the element's address: a K_ADDR place
+#
+# With a constant i, the push is taken back: an array's bound is checked
+# now (an error while compiling), and the address is a0 + i * size.
+# -----------------------------------------------------------------------------
+compile_index:
+    addi    sp, sp, -112
+    sd      ra, 104(sp)
+    sd      s0, 96(sp)
+    sd      s1, 88(sp)
+    sd      s2, 80(sp)
+    sd      s3, 72(sp)
+    sd      s4, 64(sp)
+    sd      s5, 56(sp)
+    sd      s6, 48(sp)
+    sd      s7, 40(sp)
+    sd      s8, 32(sp)
+    sd      s9, 24(sp)
+    sd      s10, 16(sp)
+    sd      s11, 8(sp)
+    mv      s0, a0              # s0 = a's type
+    la      t0, tok_line        # s9, s10 = the ['s position
+    ld      s9, 0(t0)
+    la      t0, tok_col
+    ld      s10, 0(t0)
+    addi    t0, a3, -K_CONST_ADDR   # 0(sp) = 1 if a is read only
+    seqz    t0, t0
+    sd      t0, 0(sp)
+    call    to_value            # a's value
+    mv      a0, s0
+    call    type_kind
+    mv      s1, a0              # s1 = a's kind: array, slice or pointer
+    li      t0, TK_POINTER
+    beq     s1, t0, 1f
+    li      t0, TK_ARRAY
+    beq     s1, t0, 1f
+    li      t0, TK_SLICE
+    beq     s1, t0, 1f
+    li      t0, TK_CONST_SLICE
+    bne     s1, t0, .Lcant_index
+1:  li      t0, TK_CONST_SLICE  # Read only: the elements of a []const,
+    bne     s1, t0, 11f         # and of an array that's read only itself.
+    li      t0, 1
+    sd      t0, 0(sp)
+11: li      t0, TK_ARRAY
+    beq     s1, t0, 12f
+    li      t0, TK_CONST_SLICE
+    beq     s1, t0, 12f
+    sd      zero, 0(sp)
+12: mv      a0, s0
+    call    elem_type
+    mv      s2, a0              # s2 = the element's type
+    call    type_size
+    mv      s3, a0              # s3 = its size
+    li      s4, 0               # s4 = N, for an array
+    li      t0, TK_ARRAY
+    bne     s1, t0, 2f
+    mv      a0, s0
+    call    array_len
+    mv      s4, a0
+2:  la      t0, code_pos        # s5 = where a's push is
+    ld      s5, 0(t0)
+    mv      a0, s0
+    call    emit_push_value
+    li      s11, 8              # s11 = the bytes pushed
+    mv      a0, s1
+    call    kind_is_slice
+    beqz    a0, 3f
+    li      s11, 16
+3:  call    lex_next            # ([)
+    li      s6, 1               # s6, s7 = i: constant? value (a[..j]: 0)
+    li      s7, 0
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_DOTDOT
+    beq     t0, t1, .Lslice
+    call    compile_index_value
+    mv      s6, a1
+    mv      s7, a2
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_DOTDOT
+    beq     t0, t1, .Lslice
+    li      a0, T_RBRACKET
+    la      a1, err_rbracket
+    call    expect
+    li      t0, TK_POINTER
+    beq     s1, t0, .Lindex_pointer
+
+    beqz    s6, 6f              # --- a[i] ---
+    la      t0, code_pos        # A constant i: no push after all.
+    sd      s5, 0(t0)
+    li      t0, TK_ARRAY
+    bne     s1, t0, 4f
+    bgeu    s7, s4, .Lout_of_bounds # An array: checked now.
+    j       5f
+4:  li      a0, T0              # A slice: li t0, i; checked at run time.
+    mv      a1, s7
+    call    emit_li
+    li      a0, T0
+    li      a1, A1
+    li      a2, A1
+    li      a3, T0
+    call    emit_index_check    # (index, length, a register for length)
+5:  mul     a1, s7, s3          # a0 += i * size
+    li      a0, A0
+    call    emit_add_imm
+    j       8f
+6:  li      t0, TK_ARRAY        # A variable i: the length in t1...
+    bne     s1, t0, 7f
+    li      a0, T1
+    mv      a1, s4
+    call    emit_li
+    j       71f
+7:  li      a0, LD
+    li      a1, T1
+    li      a2, SP
+    li      a3, 0
+    call    emit_i
+71: li      a0, A0              # ...checked...
+    li      a1, T1
+    li      a2, T1
+    call    emit_index_check
+    li      a0, LD              # ...the address back...
+    li      a1, T0
+    li      a2, SP
+    addi    a3, s11, -8
+    call    emit_i
+    li      a0, ADDI
+    li      a1, SP
+    li      a2, SP
+    mv      a3, s11
+    call    emit_i
+    li      a0, A0              # ...plus i * size.
+    mv      a1, s3
+    li      a2, T1
+    call    emit_scale
+    li      a0, ADD
+    li      a1, A0
+    li      a2, T0
+    li      a3, A0
+    call    emit_r
+8:  mv      a0, s2              # The element: a place.
+    li      a1, 0
+    li      a2, 0
+    li      a3, K_ADDR
+    ld      t0, 0(sp)
+    beqz    t0, .Lindex_done
+    li      a3, K_CONST_ADDR
+    j       .Lindex_done
+
+# --- a[i..j] ---
+#   <a>; push; <i>; push; <j>       a0 = j
+#   ld t0, 0(sp)                    t0 = i
+#   (t2 = the length: li t2, N, or ld t2, 8(sp) for a slice)
+#   bltu t2, a0, bad                j > length?
+#   bgeu a0, t0, ok                 i <= j?
+# bad: jal ra, rt_slice             "panic: slice 3..12 out of bounds..."
+# ok:
+#   sub a1, a0, t0                  the new length: j - i
+#   ld t1, <the pointer>(sp)
+#   slli t0, t0, 3                  the new pointer: pointer + i * size
+#   add a0, t1, t0
+# From a pointer, nothing can be checked: it has no length.
+.Lslice:
+    mv      a0, s6              # i, pushed.
+    mv      a1, s7
+    call    materialize
+    call    emit_push
+    addi    s11, s11, 8
+    call    lex_next            # (..)
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_RBRACKET
+    bne     t0, t1, 3f
+    li      t0, TK_POINTER      # a[i..]: j is the length.
+    beq     s1, t0, .Lpointer_end
+    li      t0, TK_ARRAY
+    bne     s1, t0, 2f
+    li      a0, A0
+    mv      a1, s4
+    call    emit_li
+    j       4f
+2:  li      a0, LD
+    li      a1, A0
+    li      a2, SP
+    li      a3, 8
+    call    emit_i
+    j       4f
+3:  call    compile_index_value # a[i..j]
+    mv      a0, a1
+    mv      a1, a2
+    call    materialize
+4:  li      a0, T_RBRACKET
+    la      a1, err_rbracket
+    call    expect
+    li      a0, LD              # ld t0, 0(sp): i
+    li      a1, T0
+    li      a2, SP
+    li      a3, 0
+    call    emit_i
+    li      t0, TK_POINTER
+    beq     s1, t0, 7f
+    li      t0, TK_ARRAY        # t2 = the length
+    bne     s1, t0, 5f
+    li      a0, T2
+    mv      a1, s4
+    call    emit_li
+    j       6f
+5:  li      a0, LD
+    li      a1, T2
+    li      a2, SP
+    li      a3, 8
+    call    emit_i
+6:  la      t0, code_pos        # bltu t2, a0, bad
+    ld      s6, 0(t0)
+    li      a0, BLTU
+    li      a1, T2
+    li      a2, A0
+    li      a3, 0
+    call    emit_b
+    la      t0, code_pos        # bgeu a0, t0, ok
+    ld      s7, 0(t0)
+    li      a0, BGEU
+    li      a1, A0
+    li      a2, T0
+    li      a3, 0
+    call    emit_b
+    mv      a0, s6              # bad:
+    la      t0, code_pos
+    ld      a1, 0(t0)
+    call    patch_b
+    li      s8, 0               # mv a1, t0; mv a2, a0; mv a3, t2
+61: li      a0, ADDI
+    addi    a1, s8, A1
+    la      t0, slice_panic_regs
+    add     t0, t0, s8
+    lbu     a2, 0(t0)
+    li      a3, 0
+    call    emit_i
+    addi    s8, s8, 1
+    li      t0, 3
+    blt     s8, t0, 61b
+    mv      a0, s9
+    la      a1, rt_slice_offset
+    call    emit_panic_call
+    mv      a0, s7              # ok:
+    la      t0, code_pos
+    ld      a1, 0(t0)
+    call    patch_b
+7:  li      a0, SUB             # sub a1, a0, t0
+    li      a1, A1
+    li      a2, A0
+    li      a3, T0
+    call    emit_r
+    li      a0, LD              # ld t1, <pointer>(sp)
+    li      a1, T1
+    li      a2, SP
+    addi    a3, s11, -8
+    call    emit_i
+    li      a0, ADDI
+    li      a1, SP
+    li      a2, SP
+    mv      a3, s11
+    call    emit_i
+    li      a0, T0              # t0 * size
+    mv      a1, s3
+    li      a2, T2
+    call    emit_scale
+    li      a0, ADD
+    li      a1, A0
+    li      a2, T1
+    li      a3, T0
+    call    emit_r
+    li      a0, TK_SLICE        # The type: []T, or []const T from
+    ld      t0, 0(sp)           # something read only.
+    beqz    t0, 8f
+    li      a0, TK_CONST_SLICE
+8:  mv      a1, s2
+    li      a2, 0
+    call    make_type
+    li      a1, 0
+    li      a2, 0
+    li      a3, K_VALUE
+
+.Lindex_done:
+    ld      ra, 104(sp)
+    ld      s0, 96(sp)
+    ld      s1, 88(sp)
+    ld      s2, 80(sp)
+    ld      s3, 72(sp)
+    ld      s4, 64(sp)
+    ld      s5, 56(sp)
+    ld      s6, 48(sp)
+    ld      s7, 40(sp)
+    ld      s8, 32(sp)
+    ld      s9, 24(sp)
+    ld      s10, 16(sp)
+    ld      s11, 8(sp)
+    addi    sp, sp, 112
+    ret
+.Lcant_index:                   # "[] works on arrays, slices and pointers..."
+    la      a0, err_cant_index
+    mv      a1, s0
+    li      a2, 0
+    li      a3, 0
+    mv      a4, s9
+    mv      a5, s10
+    call    type_error
+.Lindex_pointer:
+    la      a0, err_index_pointer
+    mv      a1, s9
+    mv      a2, s10
+    call    report_error
+.Lpointer_end:
+    la      a0, err_pointer_end
+    call    tok_error
+.Lout_of_bounds:
+    la      a0, err_out_of_bounds
+    mv      a1, s9
+    mv      a2, s10
+    call    report_error
+
+# compile_index_value: an index: an expression of an integer type.
+#   returns a0, a1, a2 like compile_expr
+compile_index_value:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s9, 32(sp)
+    sd      s10, 24(sp)
+    la      t0, tok_line
+    ld      s9, 0(t0)
+    la      t0, tok_col
+    ld      s10, 0(t0)
+    call    compile_expr
+    sd      a0, 16(sp)
+    sd      a1, 8(sp)
+    sd      a2, 0(sp)
+    li      t0, TY_NUMBER
+    beq     a0, t0, 1f
+    call    is_int
+    bnez    a0, 1f
+    la      a0, err_index_type
+    ld      a1, 16(sp)
+    li      a2, 0
+    li      a3, 0
+    mv      a4, s9
+    mv      a5, s10
+    call    type_error
+1:  ld      a0, 16(sp)
+    ld      a1, 8(sp)
+    ld      a2, 0(sp)
+    ld      ra, 40(sp)
+    ld      s9, 32(sp)
+    ld      s10, 24(sp)
+    addi    sp, sp, 48
+    ret
+
+# kind_is_slice: a0 = a TK_ kind -> a0 = 1 for TK_SLICE and TK_CONST_SLICE
+kind_is_slice:
+    addi    a0, a0, -TK_SLICE
+    sltiu   a0, a0, 2
+    ret
+
+# emit_index_check: a0 = the register with the index, a1 = the one with
+# the length, a2 = a register the length can be moved through (a1 itself,
+# or t1). s9 = the line, for the panic. Emit:
+#   bltu index, length, ok
+#   mv a2, length; mv a1, index; li a0, line; jal ra, rt_index
+# ok:
+emit_index_check:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    la      t0, code_pos
+    ld      s3, 0(t0)
+    li      a0, BLTU
+    mv      a1, s0
+    mv      a2, s1
+    li      a3, 0
+    call    emit_b
+    li      a0, ADDI            # mv a2, length (first: it may be a1)
+    li      a1, A2
+    mv      a2, s1
+    li      a3, 0
+    call    emit_i
+    li      a0, ADDI            # mv a1, index
+    li      a1, A1
+    mv      a2, s0
+    li      a3, 0
+    call    emit_i
+    mv      a0, s9
+    la      a1, rt_index_offset
+    call    emit_panic_call
+    mv      a0, s3
+    la      t0, code_pos
+    ld      a1, 0(t0)
+    call    patch_b
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
+    ret
+
+# emit_panic_call: a0 = a line, a1 = the address of a runtime routine's
+# offset. Emit: li a0, line; jal ra, routine
+emit_panic_call:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      a1, 0(sp)
+    mv      a1, a0
+    li      a0, A0
+    call    emit_li
+    ld      t0, 0(sp)
+    ld      t0, 0(t0)           # The runtime is at the start of the code:
+    la      t1, code_pos        # a routine's offset in it is its position.
+    ld      t1, 0(t1)
+    li      a0, JAL
+    li      a1, RA
+    sub     a2, t0, t1
+    call    emit_j
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# emit_scale: a0 = a register, a1 = a size, a2 = a register it can use.
+# Emit: register *= size (a shift for 1, 2, 4, 8...; a mul otherwise).
+emit_scale:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    mv      s0, a0
+    mv      s1, a1
+    mv      s2, a2
+    li      t0, 1
+    beq     s1, t0, 9f          # times 1: nothing.
+    addi    t0, s1, -1          # A power of 2? (size & (size - 1)) == 0
+    and     t0, t0, s1
+    bnez    t0, 2f
+    li      a3, 0               # a3 = log2(size)
+1:  srl     t0, s1, a3
+    li      t1, 1
+    beq     t0, t1, 3f
+    addi    a3, a3, 1
+    j       1b
+3:  li      a0, SLLI
+    mv      a1, s0
+    mv      a2, s0
+    call    emit_i
+    j       9f
+2:  mv      a0, s2              # li tmp, size; mul reg, reg, tmp
+    mv      a1, s1
+    call    emit_li
+    li      a0, MUL
+    mv      a1, s0
+    mv      a2, s0
+    mv      a3, s2
+    call    emit_r
+9:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
+# emit_add_imm: a0 = a register, a1 = a number. Emit: register += number
+# (addi if it fits in 12 bits, else li t1 and add).
+emit_add_imm:
+    beqz    a1, 9f
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      a0, 0(sp)
+    li      t0, 2048
+    add     t0, a1, t0
+    li      t1, 4096
+    bgeu    t0, t1, 1f
+    mv      a3, a1
+    mv      a1, a0
+    mv      a2, a0
+    li      a0, ADDI
+    call    emit_i
+    j       2f
+1:  li      a0, T1
+    call    emit_li
+    li      a0, ADD
+    ld      a1, 0(sp)
+    mv      a2, a1
+    li      a3, T1
+    call    emit_r
+2:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+9:  ret
+
+# -----------------------------------------------------------------------------
+# compile_field: s.len, s.ptr (the current token is the .), a0...a5 = s
+#
+#   a slice     .len is in a1 (mv a0, a1); .ptr is in a0
+#   an array    .len is N, a constant; .ptr is its address
+# Structures, with their own fields, come in step 15.
+# -----------------------------------------------------------------------------
+compile_field:
+    addi    sp, sp, -80
+    sd      ra, 72(sp)
+    sd      s0, 64(sp)
+    sd      s1, 56(sp)
+    sd      s2, 48(sp)
+    sd      s3, 40(sp)
+    mv      s0, a0              # s0 = the type
+    mv      s3, a3              # s3, 32(sp), 24(sp) = its kind of place
+    sd      a4, 32(sp)
+    sd      a5, 24(sp)
+    call    lex_next            # (.)
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_NAME
+    bne     t0, t1, .Lbad_field
+    la      t0, tok_start       # s1 = 1 for len, 0 for ptr
+    ld      a0, 0(t0)
+    la      t0, tok_len
+    ld      a1, 0(t0)
+    la      a2, name_len
+    li      a3, 3
+    call    same_name
+    mv      s1, a0
+    bnez    s1, 1f
+    la      t0, tok_start
+    ld      a0, 0(t0)
+    la      t0, tok_len
+    ld      a1, 0(t0)
+    la      a2, name_ptr
+    li      a3, 3
+    call    same_name
+    beqz    a0, .Lbad_field
+1:  mv      a0, s0
+    call    type_kind
+    mv      s2, a0
+    call    kind_is_slice
+    bnez    a0, 3f
+    li      t0, TK_ARRAY
+    bne     s2, t0, .Lbad_field
+    beqz    s1, 4f              # An array's .len: N...
+    mv      a0, s0
+    call    array_len
+    mv      a2, a0
+    li      a0, TY_I64
+    li      a1, 1
+    li      t0, K_VAR           # ...a constant, if nothing was emitted
+    beq     s3, t0, 8f          # for the array. Else: li a0, N.
+    mv      a1, a2
+    li      a0, A0
+    call    emit_li
+    li      a0, TY_I64
+    li      a1, 0
+    li      a2, 0
+    j       8f
+3:  call    field_base_value    # A slice: its value...
+    beqz    s1, 5f
+    li      a0, ADDI            # ...len: mv a0, a1.
+    li      a1, A0
+    li      a2, A1
+    li      a3, 0
+    call    emit_i
+    li      a0, TY_I64
+    li      a1, 0
+    li      a2, 0
+    j       8f
+4:  call    field_base_value    # An array's .ptr: its address.
+5:  mv      a0, s0              # .ptr: a pointer to the first element.
+    call    elem_type
+    call    pointer_to
+    li      a1, 0
+    li      a2, 0
+8:  sd      a0, 16(sp)
+    sd      a1, 8(sp)
+    sd      a2, 0(sp)
+    call    lex_next            # (len, ptr)
+    ld      a0, 16(sp)
+    ld      a1, 8(sp)
+    ld      a2, 0(sp)
+    li      a3, K_VALUE
+    ld      ra, 72(sp)
+    ld      s0, 64(sp)
+    ld      s1, 56(sp)
+    ld      s2, 48(sp)
+    ld      s3, 40(sp)
+    addi    sp, sp, 80
+    ret
+.Lbad_field:
+    la      a0, err_field
+    call    tok_error
+
+# field_base_value: (in compile_field) emit the base's value
+field_base_value:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    mv      a0, s0
+    li      a1, 0
+    li      a2, 0
+    mv      a3, s3
+    ld      a4, 16+32(sp)       # (compile_field's 32(sp) and 24(sp))
+    ld      a5, 16+24(sp)
+    call    to_value
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# compile_primary: a number, a character, true, false, null, a string,
+# ( expression ), or a name. Returns a0...a5 like compile_unary_any.
 # -----------------------------------------------------------------------------
 compile_primary:
     addi    sp, sp, -32
@@ -1314,6 +2130,8 @@ compile_primary:
     beq     t0, t1, 1f
     li      t1, T_CHAR
     beq     t0, t1, 1f
+    li      t1, T_STRING
+    beq     t0, t1, 5f
     li      a0, TY_BOOL
     li      t1, T_TRUE
     li      a2, 1
@@ -1338,7 +2156,7 @@ compile_primary:
     ld      a0, 16(sp)
     li      a1, 1
     ld      a2, 8(sp)
-    j       9f
+    j       8f
 
 3:  call    lex_next            # ( expression )
     call    compile_expr
@@ -1351,9 +2169,25 @@ compile_primary:
     ld      a0, 16(sp)
     ld      a1, 8(sp)
     ld      a2, 0(sp)
-    j       9f
+    j       8f
+
+5:  la      t0, tok_value       # "text": a []const u8, its bytes in the
+    ld      a0, 0(t0)           # pool of strings.
+    la      t0, tok_value_len
+    ld      a1, 0(t0)
+    call    emit_string
+    call    lex_next
+    li      a0, TK_CONST_SLICE
+    li      a1, TY_U8
+    li      a2, 0
+    call    make_type
+    li      a1, 0
+    li      a2, 0
+    j       8f
 
 4:  call    compile_name
+    j       9f
+8:  li      a3, K_VALUE
 9:  ld      ra, 24(sp)
     addi    sp, sp, 32
     ret
@@ -1361,8 +2195,7 @@ compile_primary:
 # -----------------------------------------------------------------------------
 # compile_name: a name in an expression
 #
-#   a local variable     ld   a0, offset(s0)    (lb, lw...: by its type)
-#   a global variable    auipc t1, ...; ld a0, ...(t1)   (see var_access)
+#   a variable           a place: K_VAR (nothing emitted yet)
 #   a constant           nothing emitted: it's a constant
 #   size_of(T)           a constant too: the type's size
 #   a function           a call, which must give exactly one value
@@ -1372,12 +2205,14 @@ compile_name:
     sd      ra, 24(sp)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
+    sd      s2, 0(sp)
     la      t0, tok_start
     ld      a0, 0(t0)
     la      t0, tok_len
     ld      a1, 0(t0)
     call    find_name           # -> a0 = entry, a1 = what it is
     mv      s0, a0
+    mv      s2, a1
     li      t0, SYM_NONE
     beq     a1, t0, .Lunknown
     li      t0, SYM_CONST
@@ -1386,21 +2221,22 @@ compile_name:
     beq     a1, t0, 3f
     li      t0, SYM_BUILTIN
     beq     a1, t0, 3f
-    mv      a0, a1              # A variable.
-    mv      a1, s0
-    li      a2, MODE_LOAD
-    call    var_access
-    mv      s1, a0
-    call    lex_next
-    mv      a0, s1
-    li      a1, 0
+    call    lex_next            # A variable: a place.
+    ld      a0, G_TYPE(s0)
+    li      t0, SYM_LOCAL
+    bne     s2, t0, 1f
+    ld      a0, L_TYPE(s0)
+1:  li      a1, 0
     li      a2, 0
+    li      a3, K_VAR
+    mv      a4, s2
+    mv      a5, s0
     j       9f
 2:  call    lex_next            # A constant.
     ld      a0, G_TYPE(s0)
     li      a1, 1
     ld      a2, G_VALUE(s0)
-    j       9f
+    j       8f
 3:  ld      t0, G_VALUE(s0)     # size_of(T)
     li      t1, BUILTIN_SIZE_OF
     bne     t0, t1, 4f
@@ -1417,7 +2253,7 @@ compile_name:
     li      a0, TY_NUMBER
     li      a1, 1
     mv      a2, s1
-    j       9f
+    j       8f
 4:  ld      t0, G_RESULTS(s0)   # A call, in an expression: it must give one
     li      t1, 1               # value.
     beq     t0, t1, 6f
@@ -1432,9 +2268,11 @@ compile_name:
     ld      a0, G_RTYPES(s0)
     li      a1, 0
     li      a2, 0
+8:  li      a3, K_VALUE
 9:  ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
+    ld      s2, 0(sp)
     addi    sp, sp, 32
     ret
 .Lunknown:
@@ -1444,7 +2282,7 @@ compile_name:
 # -----------------------------------------------------------------------------
 # compile_call: a0 = the function's entry. The current token is the ( after
 # its name.
-#   returns a0 = how many results it gives (in a0, a1...)
+#   returns a0 = how many results it gives
 #
 # The arguments are computed one by one and pushed, then loaded into
 # a0, a1... just before the call. (They can't go straight into a0, a1...:
@@ -1457,26 +2295,31 @@ compile_name:
 #   addi sp, sp, 16
 #   jal  ra, f
 #
+# A slice takes two registers: its pointer, then its length. So
+# f(s: []u8, n: i64) gets s in a0 and a1, n in a2. Eight registers at most.
+#
 # Each argument must have its parameter's type.
 #
 # f's position may not be known yet (it can be further down the file, still
 # not compiled): the jal is written with offset 0 and remembered, and
 # resolve_calls fills them all in at the end.
 #
-# syscall(n, a, b, c) isn't a call: it's the ecall instruction itself, with
-# a7 = n and a0..a2 = a, b, c.
+# syscall(n, a, b, c, d) isn't a call: it's the ecall instruction itself,
+# with a7 = n and a0..a3 = a, b, c, d.
 # -----------------------------------------------------------------------------
 compile_call:
-    addi    sp, sp, -32
-    sd      ra, 24(sp)
-    sd      s0, 16(sp)
-    sd      s1, 8(sp)
-    sd      s2, 0(sp)
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
     mv      s0, a0              # s0 = the entry
     li      a0, T_LPAREN
     la      a1, err_call_lparen
     call    expect
     li      s1, 0               # s1 = number of arguments
+    li      s3, 0               # s3 = the registers they take
     la      t0, tok_kind
     ld      t0, 0(t0)
     li      t1, T_RPAREN
@@ -1485,9 +2328,14 @@ compile_call:
     bge     s1, t0, .Lwrong_args
     slli    t0, s1, 3           # The argument, of its parameter's type.
     add     t0, t0, s0
-    ld      a0, G_PTYPES(t0)
+    ld      s2, G_PTYPES(t0)
+    mv      a0, s2
     call    compile_expr_to
-    call    emit_push
+    mv      a0, s2
+    call    emit_push_value
+    mv      a0, s2
+    call    type_words
+    add     s3, s3, a0
     addi    s1, s1, 1
     la      t0, tok_kind
     ld      t0, 0(t0)
@@ -1501,22 +2349,22 @@ compile_call:
     la      a1, err_call_rparen
     call    expect
 
-    li      s2, 0               # ld a<i>, (n-1-i)*8(sp)
-3:  bge     s2, s1, 4f
+    li      s2, 0               # ld a<i>, (words-1-i)*8(sp)
+3:  bge     s2, s3, 4f
     li      a0, LD
     addi    a1, s2, A0
     li      a2, SP
-    sub     a3, s1, s2
+    sub     a3, s3, s2
     addi    a3, a3, -1
     slli    a3, a3, 3
     call    emit_i
     addi    s2, s2, 1
     j       3b
-4:  beqz    s1, 5f              # addi sp, sp, 8*n
+4:  beqz    s3, 5f              # addi sp, sp, 8*words
     li      a0, ADDI
     li      a1, SP
     li      a2, SP
-    slli    a3, s1, 3
+    slli    a3, s3, 3
     call    emit_i
 
 5:  ld      t0, G_KIND(s0)
@@ -1542,7 +2390,7 @@ compile_call:
     j       9f
 
 7:  li      s2, 0               # syscall: a7 = a0, a0 = a1, a1 = a2,
-6:  li      a0, ADDI            # a2 = a3 (addi rd, rs, 0 is "mv").
+6:  li      a0, ADDI            # a2 = a3, a3 = a4 (addi rd, rs, 0 is "mv").
     li      a1, A7
     beqz    s2, 8f
     addi    a1, s2, A0 - 1
@@ -1550,17 +2398,18 @@ compile_call:
     li      a3, 0
     call    emit_i
     addi    s2, s2, 1
-    li      t0, 4
+    li      t0, 5
     blt     s2, t0, 6b
     li      a0, ECALL
     call    emit_word
 
 9:  ld      a0, G_RESULTS(s0)
-    ld      ra, 24(sp)
-    ld      s0, 16(sp)
-    ld      s1, 8(sp)
-    ld      s2, 0(sp)
-    addi    sp, sp, 32
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
     ret
 .Lwrong_args:
     la      a0, err_wrong_args
@@ -1595,27 +2444,37 @@ resolve_calls:
 # -----------------------------------------------------------------------------
 # Variables
 #   emit_load_var:  a0 = SYM_LOCAL or SYM_GLOBAL, a1 = the entry
-#                   emit: a0 = the variable
+#                   emit: a0 = the variable (a slice: a0 and a1; an array:
+#                   its address)
 #   emit_store_var: a0, a1 = the same, a2 = a register
-#                   emit: the variable = that register
+#                   emit: the variable = that register (a slice: that
+#                   register and the next)
 #   var_access:     a0, a1 = the same, a2 = MODE_LOAD, MODE_STORE (a3 = the
 #                   register) or MODE_ADDRESS (a0 = the variable's address)
 #   All return a0 = the variable's type.
 #
-# A local is at a fixed offset from s0:   ld a0, -16(s0)
+# There are three kinds of variables, each found from a register:
 #
-# A global is somewhere in the program, at a known distance from the
-# instruction that uses it. auipc ("add upper immediate to pc") gives
-# t1 = this instruction's address + (hi << 12), and the ld adds lo:
+#   a local          s0 + its offset:       ld a0, -16(s0)
+#   a global in      gp + its offset:       ld a0, 24(gp)
+#   the bss          (gp is set by the runtime, at the start)
+#   a global with    in the program itself, at a known distance from the
+#   a value          instruction that uses it. auipc ("add upper immediate
+#                    to pc") gives t1 = this instruction's address +
+#                    (hi << 12), and the ld adds lo:
 #
-#   auipc t1, hi
-#   ld    a0, lo(t1)          address = pc + (hi << 12) + lo
+#                      auipc t1, hi
+#                      ld    a0, lo(t1)     address = pc + (hi << 12) + lo
 #
-# lo is signed (-2048..2047), so hi is rounded: hi = (distance + 0x800) >> 12.
-# Like everything else, it works wherever the program is loaded.
+#                    lo is signed (-2048..2047), so hi is rounded:
+#                    hi = (distance + 0x800) >> 12.
+#
+# An offset must fit in 12 bits (and offset + 8 too, for a slice's second
+# word). A big frame or a big bss can go further: then the address is
+# computed first, in t1:  li t1, offset; add t1, s0, t1.
 #
 # The load or store fits the type: lb for an i8, lbu for a u8, sw for a
-# u32... (emit_load, emit_store).
+# u32... (access_at).
 # -----------------------------------------------------------------------------
 emit_load_var:
     li      a2, MODE_LOAD
@@ -1634,13 +2493,18 @@ var_access:
     mv      s0, a2              # s0 = the mode
     mv      s1, a3              # s1 = the register (to store)
     li      t0, SYM_LOCAL
-    bne     a0, t0, 2f
+    bne     a0, t0, 1f
     ld      s4, L_TYPE(a1)      # A local: base s0. (s4 = the type)
     ld      s3, L_OFFSET(a1)    # (s3 = the offset)
     li      s2, S0              # (s2 = the base register)
     j       3f
-2:  ld      s4, G_TYPE(a1)      # A global: base t1, after an auipc.
-    ld      t0, G_VALUE(a1)
+1:  ld      s4, G_TYPE(a1)
+    ld      t0, G_BSS(a1)
+    beqz    t0, 2f
+    ld      s3, G_VALUE(a1)     # In the bss: base gp.
+    li      s2, GP
+    j       3f
+2:  ld      t0, G_VALUE(a1)     # In the data: base t1, after an auipc.
     la      t1, code_pos
     ld      t1, 0(t1)
     sub     s3, t0, t1          # s3 = the distance
@@ -1653,28 +2517,39 @@ var_access:
     li      a1, T1
     call    emit_u
     li      s2, T1
-3:  li      t0, MODE_LOAD
-    bne     s0, t0, 4f
-    mv      a0, s4              # lb/lh/lw/ld a0, offset(base)
-    li      a1, A0
-    mv      a2, s2
-    mv      a3, s3
-    call    emit_load
-    j       9f
-4:  li      t0, MODE_STORE
-    bne     s0, t0, 5f
-    mv      a0, s4              # sb/sh/sw/sd reg, offset(base)
-    mv      a1, s1
-    mv      a2, s2
-    mv      a3, s3
-    call    emit_store
-    j       9f
-5:  li      a0, ADDI            # addi a0, base, offset
-    li      a1, A0
-    mv      a2, s2
+    li      t0, 2039            # lo + 8 must fit too: if it doesn't,
+    ble     s3, t0, 4f          # addi t1, t1, lo first.
+    li      a0, ADDI
+    li      a1, T1
+    li      a2, T1
     mv      a3, s3
     call    emit_i
-9:  mv      a0, s4
+    li      s3, 0
+    j       4f
+3:  li      t0, -2048           # An offset too big for 12 bits:
+    blt     s3, t0, 31f         # li t1, offset; add t1, base, t1.
+    li      t0, 2039
+    ble     s3, t0, 4f
+31: li      a0, T1
+    mv      a1, s3
+    call    emit_li
+    li      a0, ADD
+    li      a1, T1
+    mv      a2, s2
+    li      a3, T1
+    call    emit_r
+    li      s2, T1
+    li      s3, 0
+4:  mv      a0, s4              # The load, store or address itself.
+    mv      a1, s1
+    li      t0, MODE_STORE
+    beq     s0, t0, 5f
+    li      a1, A0
+5:  mv      a2, s2
+    mv      a3, s3
+    mv      a4, s0
+    call    access_at
+    mv      a0, s4
     ld      ra, 40(sp)
     ld      s0, 32(sp)
     ld      s1, 24(sp)
@@ -1685,10 +2560,39 @@ var_access:
     ret
 
 # -----------------------------------------------------------------------------
-# emit_push:    emit "addi sp, sp, -8; sd a0, 0(sp)"
-# emit_pop:     emit "ld t0, 0(sp); addi sp, sp, 8"
-# emit_pop_to:  the same, into register a0
+# emit_push:        emit "addi sp, sp, -8; sd a0, 0(sp)"
+# emit_push_value:  a0 = a type. A slice: "addi sp, sp, -16; sd a0, 8(sp);
+#                   sd a1, 0(sp)" (its pointer, then its length, like two
+#                   values pushed one after the other). Else emit_push.
+# emit_pop:         emit "ld t0, 0(sp); addi sp, sp, 8"
+# emit_pop_to:      the same, into register a0
 # -----------------------------------------------------------------------------
+emit_push_value:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    is_slice
+    bnez    a0, 1f
+    call    emit_push
+    j       9f
+1:  li      a0, ADDI
+    li      a1, SP
+    li      a2, SP
+    li      a3, -16
+    call    emit_i
+    li      a0, SD
+    li      a1, A0
+    li      a2, SP
+    li      a3, 8
+    call    emit_s
+    li      a0, SD
+    li      a1, A1
+    li      a2, SP
+    li      a3, 0
+    call    emit_s
+9:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
 emit_push:
     addi    sp, sp, -16
     sd      ra, 8(sp)
@@ -1799,7 +2703,18 @@ err_need_integer:       .asciz "expected an integer, found "
 err_convert:            .asciz "can't convert "
 msg_to:                 .asciz " to "
 err_not_pointer:        .asciz "* needs a pointer, found "
-err_address:            .asciz "& needs a variable's name"
+err_address:            .asciz "& needs a place: a variable, a[i] or *p"
+err_const_address:      .asciz "this is in a []const: it can't be changed, so it has no pointer"
+err_rbracket:           .asciz "expected ] after the index"
+err_cant_index:         .asciz "[ ] works on arrays, slices and pointers, not on "
+err_index_pointer:      .asciz "a pointer has no length to check: slice it first (p[0..n]), then index the slice"
+err_pointer_end:        .asciz "a pointer has no length: give the slice's end (p[i..j])"
+err_out_of_bounds:      .asciz "this index is out of the array's bounds"
+err_index_type:         .asciz "an index must be an integer, found "
+err_field:              .asciz "expected len or ptr after the . (structures come in step 15)"
+name_len:               .ascii "len"
+name_ptr:               .ascii "ptr"
+slice_panic_regs:       .byte T0, A0, T2
 
 .section .bss
 .balign 8

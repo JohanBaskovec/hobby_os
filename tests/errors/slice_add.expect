@@ -1,0 +1,2 @@
+slice_add.hob:3:14: error: mismatched types: []const u8 and a number
+[exited with code 1]

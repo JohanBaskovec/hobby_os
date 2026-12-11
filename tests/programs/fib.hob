@@ -1,3 +1,4 @@
+import "std";
 // Recursion, loops, globals, constants.
 const LIMIT: i64 = 15;
 calls: i64 = 0;

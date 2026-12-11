@@ -1,0 +1,2 @@
+import "nowhere";
+fn main() -> i64 { return 0; }

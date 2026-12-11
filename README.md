@@ -28,7 +28,7 @@ the `disk/` folder and the programs from `user/`. Type a program's name to
 run it (`ls` lists them); `edit <file>` opens the text editor, and
 `tokens wc.hob` shows how the Hob compiler's lexer reads a source file,
 and `hobc primes.hob` compiles a Hob program (then run it: `primes`; try
-`guess.hob` too). `make disasm PROG=primes` shows the machine code it
+`guess.hob` and `wc.hob` too: `wc hello.txt`). `make disasm PROG=primes` shows the machine code it
 produced.
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
@@ -57,6 +57,7 @@ Each step has a lesson in `docs/`:
 | 11 | Expressions: precedence, and the first machine code | [docs/11-expressions.md](docs/11-expressions.md) |
 | 12 | Statements and functions: two passes, stack frames, calls | [docs/12-statements.md](docs/12-statements.md) |
 | 13 | Types: integer sizes, type checking, constants, pointers | [docs/13-types.md](docs/13-types.md) |
+| 14 | Arrays, slices and strings; `import`, and a library in Hob | [docs/14-slices.md](docs/14-slices.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -139,7 +140,7 @@ until 2003; it's simple and plenty fast with one core.
   - [x] 11. Expressions: precedence, and the first machine code
   - [x] 12. Statements and functions
   - [x] 13. Types: integer sizes, type checking, pointers
-  - [ ] 14. Arrays, slices and strings; a small library written in Hob
+  - [x] 14. Arrays, slices and strings; a small library written in Hob
   - [ ] 15. Structures
 - [ ] 16. Rewrite parts of the OS in Hob, compiled inside the OS
 - [ ] 17. Rewrite the compiler in Hob: the compiler compiles itself,

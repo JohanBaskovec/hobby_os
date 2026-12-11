@@ -1,3 +1,4 @@
+import "std";
 fn swap(a: *i64, b: *i64) {
     t: i64 = *a;
     *a = *b;

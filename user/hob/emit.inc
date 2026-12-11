@@ -27,11 +27,15 @@
 .equ ZERO,  0
 .equ RA,    1
 .equ SP,    2
+.equ GP,    3                   # (the "global pointer": the bss, data.s)
 .equ T0,    5
 .equ T1,    6
+.equ T2,    7
 .equ S0,    8                   # (also called fp: the frame pointer)
 .equ A0,    10                  # a0-a7 are 10-17
 .equ A1,    11
+.equ A2,    12
+.equ A3,    13
 .equ A7,    17
 
 # --- R format: opcode 0x33 (0x3b for the 32-bit "w" versions) ---
@@ -79,6 +83,8 @@
 # --- B format ---
 .equ BEQ,   0x00000063
 .equ BNE,   0x00001063
+.equ BLTU,  0x00006063          # (Branch if less than, unsigned...
+.equ BGEU,  0x00007063          # ...or greater or equal.)
 
 # --- U and J formats ---
 .equ LUI,   0x00000037

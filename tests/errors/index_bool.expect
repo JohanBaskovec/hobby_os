@@ -1,0 +1,2 @@
+index_bool.hob:3:14: error: an index must be an integer, found bool
+[exited with code 1]

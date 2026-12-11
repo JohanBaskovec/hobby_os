@@ -152,7 +152,9 @@ fn add(a: i64, b: i64) -> i64 {  // a function
   so tables cost nothing when the program starts. Missing elements are zero:
   `{ 1, 2 }` for a `[5]i64` gives `1, 2, 0, 0, 0`. Too many is an error.
 - **Names** are global across all files for now. Namespaces (`io.print`)
-  come later.
+  come later. A local (a parameter, a variable) can hide a global of
+  *another* file: a library's `fn f(name: ...)` keeps working in a program
+  with a global called `name`.
 - Comments start with `//` and go to the end of the line. There are no
   `/* */` comments.
 - Statements end with `;`.
@@ -234,9 +236,11 @@ buf: [512]u8;        // no value: all zeros
   Reading garbage from an uninitialized variable is impossible.
 - Variables are visible in the block where they're declared.
 - **No shadowing:** a block can't declare a name that's already visible
-  from an outer block (or a parameter, or a global). In C, an inner `x`
-  silently hiding an outer one is a classic source of bugs: here it's a
-  compile error, and you pick another name.
+  from an outer block (or a parameter, or a global of the same file). In
+  C, an inner `x` silently hiding an outer one is a classic source of
+  bugs: here it's a compile error, and you pick another name.
+- A local array can't be given a value: `a: [3]i64;` starts with zeros,
+  then set its elements.
 
 ### Slices and arrays
 
@@ -259,6 +263,11 @@ p: *u8 = s.ptr;                // the pointer
   instruction: compared as unsigned numbers, a negative `i` looks huge, so
   `bgeu i, len, fail` catches both cases.
 - A string literal like `"hi\n"` is a `[]const u8` (see below).
+- **An array is never copied**: it can't be assigned whole, passed or
+  returned. Pass a slice of it, `a[..]`. An array's length `N` is a number
+  or an integer constant's name: `buf: [SIZE]u8;`. `a.len` is a constant.
+- **A pointer has no length**, so `p[i]` is an error: make a slice first,
+  `p[0..n]`, and index it (`p[i..]` is an error too: give the end).
 
 #### Read-only slices
 
@@ -463,16 +472,13 @@ shorter, too.
 | Function | Does |
 |----------|------|
 | `size_of(T)` | the size of type T in bytes |
-| `syscall(n, a, b, c)` | a system call: `ecall` with `a7 = n` (returns an `i64`) |
-
-Until the library arrives (step 14), the compiler also has two temporary
-built-ins: `print_int(n: i64)` and `print_char(c: u8)`.
+| `syscall(n, a, b, c, d)` | a system call: `ecall` with `a7 = n` and `a0`-`a3` = `a`-`d` (returns an `i64`) |
 
 ### Running a program
 
 The compiler adds a small start-up routine. It turns the arguments string
 the kernel gives into a `[]u8`, calls `main(args)`, and exits with what
-`main` returns. Runtime errors (an index or a slice out of bounds, a
+`main` returns. (`fn main() -> i64`, without arguments, works too.) Runtime errors (an index or a slice out of bounds, a
 division by zero, a null pointer) print the error and the line number, and
 exit with code 255:
 
@@ -485,24 +491,26 @@ panic: index 12 out of bounds (length 10), line 27
 `std` is written in the language, on top of `syscall`:
 
 ```
-fn print(s: []const u8) {
-    syscall(1, s.ptr as i64, s.len, 0);
+fn print(text: []const u8) {
+    _ = syscall(SYS_WRITE, text.ptr as i64, text.len, 0, 0);
 }
 ```
 
-In the core:
+It's [`disk/std.hob`](../disk/std.hob):
 
 | Function | Does |
 |----------|------|
 | `print(s: []const u8)` | write text |
 | `print_int(n: i64)` | write a number |
-| `getc() -> i64` | read a key |
+| `print_char(c: u8)` | write a character |
+| `getc() -> i64` | read a key (-1: Ctrl-C) |
 | `read_file(name: []const u8) -> ([]u8, i64)` | read a whole file: contents, error |
 | `write_file(name: []const u8, data: []const u8) -> i64` | write a file: error |
-| `alloc(n: i64) -> *u8` | n bytes of memory (zeroed, never freed) |
+| `alloc(n: i64) -> []u8` | n bytes of memory (zeroed, never freed) |
 | `equal(a: []const u8, b: []const u8) -> bool` | compare two slices |
-| `copy(dest: []u8, src: []const u8) -> i64` | copy bytes: as many as fit, returns how many |
+| `copy(to: []u8, from: []const u8)` | copy bytes (`to` must be long enough: it's checked) |
 | `exit(code: i64)` | stop the program |
+| `uptime() -> i64`, `sleep(ms: i64)` | the time since boot, a pause (milliseconds) |
 
 `alloc` only ever grows the heap (with `sbrk`), and memory is never given
 back. That sounds crude, but it's how many compilers manage memory: they run

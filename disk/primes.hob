@@ -3,6 +3,8 @@
 //   hobc primes.hob
 //   primes
 
+import "std";
+
 const LIMIT: i64 = 200;
 
 found: i64 = 0;             // how many, so far (a global variable)

@@ -2,11 +2,9 @@
 //
 //   hobc guess.hob
 //   guess
-//
-// No strings until step 14: messages are printed one character at a time.
 
-const SYS_GETC: i64 = 2;
-const SYS_UPTIME: i64 = 5;
+import "std";
+
 const ENTER: i64 = '\r';
 const CTRL_C: i64 = -1;
 
@@ -15,12 +13,12 @@ const CTRL_C: i64 = -1;
 fn read_number() -> (i64, bool) {
     n: i64 = 0;
     while true {
-        c: i64 = syscall(SYS_GETC, 0, 0, 0);
+        c: i64 = getc();
         if c == CTRL_C {
             return 0, false;
         }
         if c == ENTER || c == '\n' {
-            print_char('\n');
+            print("\n");
             return n, true;
         }
         if c >= '0' && c <= '9' {
@@ -31,36 +29,26 @@ fn read_number() -> (i64, bool) {
     return 0, false;
 }
 
-fn say_higher() {
-    print_char('h'); print_char('i'); print_char('g'); print_char('h');
-    print_char('e'); print_char('r'); print_char('\n');
-}
-
-fn say_lower() {
-    print_char('l'); print_char('o'); print_char('w'); print_char('e');
-    print_char('r'); print_char('\n');
-}
-
 fn main() -> i64 {
     // The time since boot, in milliseconds, is random enough.
-    secret: i64 = syscall(SYS_UPTIME, 0, 0, 0) % 100 + 1;
+    secret: i64 = uptime() % 100 + 1;
     tries: i64 = 0;
+    print("I'm thinking of a number from 1 to 100.\n");
     while true {
-        print_char('?'); print_char(' ');
+        print("? ");
         guess: i64, ok: bool = read_number();
         if !ok {
             return -1;
         }
         tries += 1;
         if guess < secret {
-            say_higher();
+            print("higher\n");
         } else if guess > secret {
-            say_lower();
+            print("lower\n");
         } else {
-            print_char('y'); print_char('e'); print_char('s'); print_char('!');
-            print_char(' ');
+            print("yes! ");
             print_int(tries);
-            print_char('\n');
+            print(" tries\n");
             return tries;
         }
     }

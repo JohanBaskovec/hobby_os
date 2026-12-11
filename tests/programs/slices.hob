@@ -1,0 +1,60 @@
+import "std";
+
+fn first_word(s: []const u8) -> []const u8 {
+    for i: i64 in 0..s.len {
+        if s[i] == ' ' {
+            return s[0..i];
+        }
+    }
+    return s;
+}
+
+fn split(s: []const u8, at: i64) -> ([]const u8, []const u8) {
+    return s[..at], s[at..];
+}
+
+fn fill(s: []u8, c: u8) {
+    for i: i64 in 0..s.len {
+        s[i] = c;
+    }
+}
+
+fn main() -> i64 {
+    text: []const u8 = "hello brave world";
+    print(first_word(text));
+    print("|\n");
+    a: []const u8, b: []const u8 = split(text, 6);
+    print(b);
+    print("|");
+    print(a);
+    print("|\n");
+    print_int(text.len);
+    print_char('\n');
+    buf: [8]u8;
+    fill(buf[2..6], 'x');
+    buf[0] = '[';
+    buf[7] = ']';
+    fill(buf[1..2], '.');
+    fill(buf[6..7], '.');
+    print(buf[..]);
+    print_char('\n');
+    s: []u8 = buf[1..7];
+    t: []u8 = s[1..3];
+    t[0] = 'A';
+    print(buf[..]);
+    print_char('\n');
+    empty: []u8;
+    print_int(empty.len);
+    print_char('\n');
+    mem: []u8 = alloc(4);
+    copy(mem, "abcd");
+    print(mem);
+    print_char('\n');
+    p: *u8 = mem.ptr;
+    print((p as *u8)[1..3]);
+    print_char('\n');
+    if equal(mem[0..2], "ab") && !equal(mem, "abce") {
+        print("equal works\n");
+    }
+    return 0;
+}

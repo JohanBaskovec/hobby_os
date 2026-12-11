@@ -1,2 +1,2 @@
-too_many_params.hob:1:71: error: too many parameters: 8 at most (use a structure)
+too_many_params.hob:1:71: error: too many parameters: 8 registers' worth at most (a slice takes 2; use a structure)
 [exited with code 1]

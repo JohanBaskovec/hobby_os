@@ -1,0 +1,2 @@
+bad_field.hob:3:14: error: expected len or ptr after the . (structures come in step 15)
+[exited with code 1]

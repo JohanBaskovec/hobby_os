@@ -1,0 +1,2 @@
+slice_pointer_end.hob:4:20: error: a pointer has no length: give the slice's end (p[i..j])
+[exited with code 1]

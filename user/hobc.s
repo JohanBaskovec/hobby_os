@@ -4,15 +4,17 @@
 #
 # Step 12: functions, variables, constants, globals and statements
 # (docs/12-statements.md). Step 13: types, checked: i8 ... u64, bool and
-# pointers (docs/13-types.md).
+# pointers (docs/13-types.md). Step 14: arrays, slices, strings, import
+# (docs/14-slices.md).
 #
-# It reads the source twice:
-#   1. decl_pass: every declaration (functions, constants, globals)
+# It reads the source, and the files it imports, twice:
+#   1. decl_first, decl_pass: every declaration (imports and constants,
+#      then functions and globals)
 #   2. compile_program: every function's body, into machine code
 #
 # The program it writes:
 #
-#   [ runtime ][ globals: 8 bytes each ][ the functions' code ]
+#   [ runtime ][ data: the globals' values ][ the functions' code ][ strings ]
 #   ^ the start: the runtime calls main, then exits with its result
 #
 # The parts (user/hob/):
@@ -23,6 +25,7 @@
 #   symbols.s  the tables of names
 #   types.s    types: sizes, cutting values to size, type errors
 #   emit.s     the machine code being written
+#   data.s     the program's data: globals and strings
 #   runtime.s  the code copied at the start of every program
 
 .include "tokens.inc"
@@ -109,11 +112,13 @@ compile_file:
 
     mv      a0, s0
     mv      a1, s1
-    call    lex_load
+    call    lex_add_file        # The main file: number 0.
     li      t0, -2
     beq     a0, t0, .Lno_memory
     bltz    a0, .Lno_file
     call    emit_init
+    bnez    a0, .Lno_memory
+    call    data_init
     bnez    a0, .Lno_memory
 
     la      a0, rt_start        # The runtime first: it's where the program
@@ -123,39 +128,41 @@ compile_file:
 
     call    types_init          # No types made yet.
     call    sym_init            # The built-in names.
-    call    decl_pass           # Pass 1: the declarations.
+    call    decl_first          # Pass 1: imports and constants...
+    call    decl_pass           # ...functions and globals.
 
     la      t0, data_start      # The runtime ends on a multiple of 4: pad
-    ld      s2, 0(t0)           # it to the globals' start (a multiple of 8).
+    ld      s2, 0(t0)           # it to the data's start (a multiple of 8).
 1:  la      t0, code_pos
     ld      t0, 0(t0)
     bgeu    t0, s2, 2f
     li      a0, 0
     call    emit_word
     j       1b
-2:  la      s2, globals         # The globals' initial values, in the order
-    la      t0, globals_count   # they were declared (the order of their
-    ld      s3, 0(t0)           # positions).
-3:  beqz    s3, 5f
-    ld      t0, G_KIND(s2)
-    li      t1, SYM_GLOBAL
-    bne     t0, t1, 4f
-    lw      a0, G_INIT(s2)      # Low half, then high half: little-endian.
-    call    emit_word
-    lw      a0, G_INIT+4(s2)
-    call    emit_word
-4:  addi    s2, s2, G_SIZE
-    addi    s3, s3, -1
-    j       3b
+2:  la      t0, data_buf        # The globals' values, as pass 1 wrote them.
+    ld      a0, 0(t0)
+    la      t0, data_size
+    ld      a1, 0(t0)
+    call    emit_bytes
+    la      t0, rt_bss_size_offset  # The runtime must know the bss's size.
+    ld      t0, 0(t0)
+    la      t1, code_buf
+    ld      t1, 0(t1)
+    add     t0, t0, t1
+    la      t1, bss_size
+    ld      t1, 0(t1)
+    sd      t1, 0(t0)
 
-5:  call    compile_program     # Pass 2: the code.
+    call    compile_program     # Pass 2: the code.
     call    resolve_calls       # Every function's position is known now.
-    la      a0, word_main       # The runtime's first instruction becomes
+    la      a0, word_main       # The runtime's call of main becomes
     li      a1, 4               # "jal ra, main".
     call    find_global
     ld      a1, G_VALUE(a0)
-    li      a0, 0
+    la      t0, rt_call_main_offset
+    ld      a0, 0(t0)
     call    patch_j
+    call    data_finish         # The strings, after the code.
 
     mv      a0, s0              # Write the program: the same name without
     addi    a1, s1, -4          # ".hob".

@@ -1,3 +1,3 @@
 6 8 1 8 2 42 1 4 255 1027 42 NP 1 24 2 
-panic: null pointer, line 58
+panic: null pointer, line 59
 [exited with code 255]

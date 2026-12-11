@@ -1,0 +1,10 @@
+import "std";
+
+fn main() -> i64 {
+    a: [3]i64;
+    i: i64 = 3;
+    print("before\n");
+    a[i] = 1;
+    print("after\n");
+    return 0;
+}

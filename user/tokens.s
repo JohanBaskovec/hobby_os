@@ -41,10 +41,11 @@ main:
     j       2b
 3:  mv      a0, s0
     sub     a1, t0, s0
-    call    lex_load
+    call    lex_add_file
     li      t0, -2
     beq     a0, t0, .Lno_memory
     bltz    a0, .Lno_file
+    call    lex_select          # (a0 = the file's number)
 
     li      s1, 0               # s1 = number of tokens
 .Lloop:

@@ -1,0 +1,19 @@
+import "std";
+
+greeting: []const u8 = "hi there";
+name: [8]u8 = "hob";
+
+fn main() -> i64 {
+    print(greeting);
+    print_char('\n');
+    print(name[0..3]);
+    print_int(name[3] as i64);
+    print_char('\n');
+    s: []const u8 = "tab:\t quote:\" nl:\\n\n";
+    print(s);
+    print_int("abc"[1] as i64);
+    print_char('\n');
+    print_int("".len);
+    print_char('\n');
+    return 0;
+}

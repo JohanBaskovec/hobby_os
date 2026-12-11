@@ -10,9 +10,14 @@
 #   10    "a number": a literal (42, 'a') that hasn't met a type yet
 #   11    null, before it meets a pointer type
 #
-# Types built from others (*i64, **u8...) get numbers from 16 up, as
-# they're met: each is an entry in the type table (types.s), made once, so
-# two types are the same exactly when their numbers are equal.
+# Types built from others get numbers from 16 up, as they're met: each is
+# an entry in the type table (types.s), made once, so two types are the
+# same exactly when their numbers are equal.
+#
+#   *T          a pointer                        8 bytes
+#   [N]T        an array: N T's, one after the other     N * size of T
+#   []T         a slice: a pointer and a length          16 bytes
+#   []const T   a read-only slice                        16 bytes
 # =============================================================================
 
 .equ TY_I8,         1
@@ -30,8 +35,13 @@
 
 # Kinds of made types
 .equ TK_POINTER,    1
+.equ TK_ARRAY,      2
+.equ TK_SLICE,      3
+.equ TK_CONST_SLICE, 4
 
 # An entry of the type table
 .equ TE_KIND,       0
-.equ TE_ELEM,       8           # a pointer: the type it points to
-.equ TE_SIZE,       16
+.equ TE_ELEM,       8           # the type it's made of: *T, [N]T, []T
+.equ TE_COUNT,      16          # an array: N
+.equ TE_SIZE,       32
+.equ TE_SHIFT,      5

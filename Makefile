@@ -90,7 +90,8 @@ HOB_INC  := user/hob/tokens.inc user/hob/emit.inc user/hob/symbols.inc \
 HOB_OBJS := $(BUILD)/user/hob/lexer.o $(BUILD)/user/hob/emit.o \
             $(BUILD)/user/hob/expr.o $(BUILD)/user/hob/runtime.o \
             $(BUILD)/user/hob/symbols.o $(BUILD)/user/hob/decl.o \
-            $(BUILD)/user/hob/stmt.o $(BUILD)/user/hob/types.o
+            $(BUILD)/user/hob/stmt.o $(BUILD)/user/hob/types.o \
+            $(BUILD)/user/hob/data.o
 
 $(BUILD)/user/hob/%.o: user/hob/%.s $(HOB_INC) | $(BUILD)/user/hob
 	$(AS) $(ASFLAGS) -I user/hob $< -o $@

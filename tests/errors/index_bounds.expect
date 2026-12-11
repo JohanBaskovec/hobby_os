@@ -1,0 +1,2 @@
+index_bounds.hob:3:6: error: this index is out of the array's bounds
+[exited with code 1]

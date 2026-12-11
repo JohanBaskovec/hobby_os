@@ -5,10 +5,16 @@
 #
 #   types_init()                  an empty type table
 #   parse_type()                  read a type in the source -> its number
+#   make_type(kind, elem, count)  the type *T, [N]T, []T or []const T
 #   pointer_to(t)                 the type *t
-#   is_pointer(t), pointee(t)     is t a pointer? the type it points to
+#   type_kind(t)                  0 for a basic type, else TK_POINTER...
+#   is_pointer(t), is_array(t), is_slice(t) (either kind of slice)
+#   pointee(t), elem_type(t)      the type a made type is made of
+#   array_len(t)                  an array's N
 #   is_int(t), is_signed(t)       an integer type? signed?
 #   type_size(t)                  its size in bytes
+#   type_words(t)                 how many registers its value takes: a
+#                                 slice 2 (pointer, length), others 1
 #
 #   cut_value(v, t)               v cut to t's size, while compiling
 #   emit_cut(t, reg)              the instructions that cut reg to t's size
@@ -34,12 +40,16 @@
 .include "types.inc"
 .include "emit.inc"
 .include "tokens.inc"
+.include "symbols.inc"
 
 .equ MAX_TYPES, 256
+.equ ARRAY_MAX, 1 << 30         # the biggest array, in bytes
 
 .section .text
-.global types_init, parse_type, pointer_to, is_pointer, pointee
-.global is_int, is_signed, type_size, cut_value, emit_cut
+.global types_init, parse_type, make_type, pointer_to, type_kind
+.global is_pointer, is_array, is_slice, pointee, elem_type, array_len
+.global is_int, is_signed, type_size, type_words, cut_value, emit_cut
+.global append_text, append_type, append_number, msg_buf
 .global emit_load, emit_store, check_implicit, type_error
 
 types_init:
@@ -48,7 +58,11 @@ types_init:
     ret
 
 # -----------------------------------------------------------------------------
-# parse_type: read a type: i8 ... u64, bool, or *T
+# parse_type: read a type:
+#   i8 ... u64, bool     a basic type
+#   *T                   a pointer
+#   [N]T                 an array: N is a number or a constant's name
+#   []T, []const T       a slice
 #   returns a0 = its number
 # -----------------------------------------------------------------------------
 parse_type:
@@ -65,7 +79,9 @@ parse_type:
     call    parse_type
     call    pointer_to
     j       9f
-1:  li      t1, T_NAME
+1:  li      t1, T_LBRACKET
+    beq     t0, t1, .Lbracket
+    li      t1, T_NAME
     bne     t0, t1, .Lbad_type
     li      s0, TY_I8           # Compare with each basic type's name.
 2:  li      t0, TY_BOOL
@@ -91,6 +107,44 @@ parse_type:
     j       2b
 5:  call    lex_next
     mv      a0, s0
+    j       9f
+
+.Lbracket:                      # [ : a slice or an array
+    call    lex_next
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_RBRACKET
+    bne     t0, t1, 7f
+    call    lex_next            # []: a slice. []const?
+    li      s0, TK_SLICE
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_CONST
+    bne     t0, t1, 6f
+    li      s0, TK_CONST_SLICE
+    call    lex_next
+6:  call    parse_type
+    mv      a1, a0
+    mv      a0, s0
+    li      a2, 0
+    call    make_type
+    j       9f
+7:  call    array_count         # [N]T -> s0 = N
+    mv      s0, a0
+    li      a0, T_RBRACKET
+    la      a1, err_rbracket_type
+    call    expect
+    call    parse_type
+    mv      s1, a0              # s1 = T
+    call    type_size           # N * size, not too big? (Divided rather
+    beqz    a0, 8f              # than multiplied: no overflow.)
+    li      t0, ARRAY_MAX
+    divu    t0, t0, a0
+    bgtu    s0, t0, .Ltoo_big
+8:  li      a0, TK_ARRAY
+    mv      a1, s1
+    mv      a2, s0
+    call    make_type
 9:  ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
@@ -99,23 +153,74 @@ parse_type:
 .Lbad_type:
     la      a0, err_type
     call    tok_error
+.Ltoo_big:
+    la      a0, err_array_too_big
+    call    tok_error
+
+# array_count: an array's N: a number, or the name of an integer constant
+# (declared anywhere: constants are read before everything else).
+#   returns a0 = N (1 at least)
+array_count:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    la      t0, tok_kind
+    ld      t0, 0(t0)
+    li      t1, T_NUMBER
+    bne     t0, t1, 1f
+    la      t0, tok_value
+    ld      s0, 0(t0)
+    j       2f
+1:  li      t1, T_NAME
+    bne     t0, t1, .Lbad_count
+    la      t0, tok_start
+    ld      a0, 0(t0)
+    la      t0, tok_len
+    ld      a1, 0(t0)
+    call    find_global
+    beqz    a0, .Lbad_count
+    ld      t0, G_KIND(a0)
+    li      t1, SYM_CONST
+    bne     t0, t1, .Lbad_count
+    ld      s0, G_VALUE(a0)
+    ld      a0, G_TYPE(a0)
+    call    is_int
+    beqz    a0, .Lbad_count
+2:  blez    s0, .Lbad_count     # (At least 1.)
+    call    lex_next
+    mv      a0, s0
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+.Lbad_count:
+    la      a0, err_array_count
+    call    tok_error
 
 # -----------------------------------------------------------------------------
+# make_type: a0 = a kind (TK_POINTER...), a1 = the type it's made of,
+# a2 = an array's N (0 for the others) -> a0 = the type's number
 # pointer_to: a0 = a type -> a0 = the type "pointer to it"
+#
 # The type table is searched first: *i64 is made once, and always has the
 # same number.
 # -----------------------------------------------------------------------------
 pointer_to:
+    mv      a1, a0
+    li      a0, TK_POINTER
+    li      a2, 0
+make_type:
     la      t0, types
     la      t1, types_count
     ld      t1, 0(t1)
     li      t2, 0               # t2 = index
 1:  beq     t2, t1, 2f
     ld      t3, TE_KIND(t0)
-    li      t4, TK_POINTER
-    bne     t3, t4, 3f
+    bne     t3, a0, 3f
     ld      t3, TE_ELEM(t0)
-    beq     t3, a0, 4f          # Found.
+    bne     t3, a1, 3f
+    ld      t3, TE_COUNT(t0)
+    beq     t3, a2, 4f          # Found.
 3:  addi    t0, t0, TE_SIZE
     addi    t2, t2, 1
     j       1b
@@ -124,43 +229,81 @@ pointer_to:
     addi    t3, t1, 1
     la      t4, types_count
     sd      t3, 0(t4)
-    li      t3, TK_POINTER
-    sd      t3, TE_KIND(t0)
-    sd      a0, TE_ELEM(t0)
+    sd      a0, TE_KIND(t0)
+    sd      a1, TE_ELEM(t0)
+    sd      a2, TE_COUNT(t0)
 4:  addi    a0, t2, TY_FIRST_MADE
     ret
 .Ltoo_many_types:
     la      a0, err_too_many_types
     j       tok_error
 
-# type_entry: a0 = a made type -> t0 = its entry
+# type_entry: a0 = a made type -> t0 = its entry (changes only t0, t1)
 type_entry:
     addi    t0, a0, -TY_FIRST_MADE
-    slli    t0, t0, 4           # * TE_SIZE
+    slli    t0, t0, TE_SHIFT
     la      t1, types
     add     t0, t0, t1
     ret
 
-# is_pointer: a0 = a type -> a0 = 1 if it's a pointer, else 0
-is_pointer:
+# type_kind: a0 = a type -> a0 = 0 for a basic type, else its TK_ kind
+type_kind:
     li      t0, TY_FIRST_MADE
     blt     a0, t0, 1f
     mv      t2, ra
     call    type_entry
     mv      ra, t2
-    ld      t0, TE_KIND(t0)
-    addi    a0, t0, -TK_POINTER
-    seqz    a0, a0
+    ld      a0, TE_KIND(t0)
     ret
 1:  li      a0, 0
     ret
 
-# pointee: a0 = a pointer type -> a0 = the type it points to
+# is_pointer, is_array: a0 = a type -> a0 = 1 or 0
+is_pointer:
+    li      t3, TK_POINTER
+    j       1f
+is_array:
+    li      t3, TK_ARRAY
+1:  mv      t4, ra
+    call    type_kind
+    mv      ra, t4
+    sub     a0, a0, t3
+    seqz    a0, a0
+    ret
+
+# is_slice: a0 = a type -> a0 = 1 for []T and []const T, else 0
+is_slice:
+    mv      t4, ra
+    call    type_kind
+    mv      ra, t4
+    addi    a0, a0, -TK_SLICE
+    sltiu   a0, a0, 2
+    ret
+
+# pointee, elem_type: a0 = a made type -> a0 = the type it's made of (what
+# a pointer points to, an array's or a slice's elements)
 pointee:
+elem_type:
     mv      t2, ra
     call    type_entry
     mv      ra, t2
     ld      a0, TE_ELEM(t0)
+    ret
+
+# array_len: a0 = an array type -> a0 = its N
+array_len:
+    mv      t2, ra
+    call    type_entry
+    mv      ra, t2
+    ld      a0, TE_COUNT(t0)
+    ret
+
+# type_words: a0 = a type -> a0 = 2 for a slice, else 1
+type_words:
+    mv      t5, ra
+    call    is_slice
+    mv      ra, t5
+    addi    a0, a0, 1
     ret
 
 # is_int: a0 = a type -> a0 = 1 if it's i8 ... u64
@@ -183,7 +326,24 @@ type_size:
     add     t0, t0, a0
     lbu     a0, 0(t0)
     ret
-1:  li      a0, 8               # (A pointer: 8 bytes.)
+1:  addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    call    type_entry
+    ld      t1, TE_KIND(t0)
+    li      a0, 8               # A pointer: 8 bytes.
+    li      t2, TK_POINTER
+    beq     t1, t2, 9f
+    li      a0, 16              # A slice: 16 (pointer, length).
+    li      t2, TK_ARRAY
+    bne     t1, t2, 9f
+    ld      s0, TE_COUNT(t0)    # An array: N * the element's size.
+    ld      a0, TE_ELEM(t0)
+    call    type_size
+    mul     a0, a0, s0
+9:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
     ret
 
 # -----------------------------------------------------------------------------
@@ -376,6 +536,7 @@ emit_store:
 #     300 no. For the 64-bit types, any 64-bit number fits:
 #     0xffff_ffff_ffff_ffff is -1 in an i64, the largest u64 in a u64.
 #   - null to any pointer type
+#   - []T to []const T: it only loses the right to change the elements
 # Everything else needs an "as". Returns only if it's fine.
 # -----------------------------------------------------------------------------
 check_implicit:
@@ -403,10 +564,25 @@ check_implicit:
     bne     a0, s1, .Lnot_fit
     j       8f
 2:  li      t0, TY_NULL         # null, to a pointer type?
-    bne     s0, t0, .Lmismatch
+    bne     s0, t0, 3f
     mv      a0, s2
     call    is_pointer
     beqz    a0, .Lmismatch
+    j       8f
+3:  mv      a0, s0              # []T to []const T?
+    call    type_kind
+    li      t0, TK_SLICE
+    bne     a0, t0, .Lmismatch
+    mv      a0, s2
+    call    type_kind
+    li      t0, TK_CONST_SLICE
+    bne     a0, t0, .Lmismatch
+    mv      a0, s0
+    call    elem_type
+    mv      s1, a0
+    mv      a0, s2
+    call    elem_type
+    bne     a0, s1, .Lmismatch
 8:  ld      ra, 40(sp)
     ld      s0, 32(sp)
     ld      s1, 24(sp)
@@ -473,22 +649,39 @@ append_text:
 2:  ret
 
 # append_type: a0 = a type (or 0), a1 = where -> a1 = after its name
-# A pointer is "*" and the name of what it points to.
+# Made types are written as in the source: *T, [N]T, []T, []const T. Each
+# one starts with its own part, then comes the type it's made of.
 append_type:
     beqz    a0, 9f
     addi    sp, sp, -16
     sd      ra, 8(sp)
     sd      s0, 0(sp)
     mv      s0, a0
-1:  li      t0, TY_FIRST_MADE   # As many * as there are pointers...
-    blt     s0, t0, 2f
-    la      a0, msg_star
+1:  li      t0, TY_FIRST_MADE
+    blt     s0, t0, 5f
+    mv      a0, s0
+    call    type_kind
+    li      t0, TK_ARRAY
+    beq     a0, t0, 2f
+    addi    a0, a0, -1          # *, [], []const : from a table
+    slli    a0, a0, 3
+    la      t0, made_prefixes
+    add     t0, t0, a0
+    ld      a0, 0(t0)
+    call    append_text
+    j       3f
+2:  la      a0, msg_lbracket    # [N]
     call    append_text
     mv      a0, s0
-    call    pointee
+    call    array_len
+    call    append_number
+    la      a0, msg_rbracket
+    call    append_text
+3:  mv      a0, s0
+    call    elem_type
     mv      s0, a0
     j       1b
-2:  slli    t0, s0, 3           # ...then the basic type's name.
+5:  slli    t0, s0, 3           # The basic type's name.
     la      t1, type_names
     add     t1, t1, t0
     ld      a0, 0(t1)
@@ -498,12 +691,36 @@ append_type:
     addi    sp, sp, 16
 9:  ret
 
+# append_number: a0 = a number (unsigned), a1 = where -> a1 = after it
+append_number:
+    addi    sp, sp, -32
+    addi    t0, sp, 24          # The digits, backwards, on the stack.
+    li      t1, 10
+1:  remu    t2, a0, t1
+    addi    t2, t2, '0'
+    addi    t0, t0, -1
+    sb      t2, 0(t0)
+    divu    a0, a0, t1
+    bnez    a0, 1b
+    addi    t3, sp, 24
+2:  bgeu    t0, t3, 3f          # Then forwards, into the text.
+    la      t1, msg_buf_end
+    bgeu    a1, t1, 3f
+    lbu     t2, 0(t0)
+    sb      t2, 0(a1)
+    addi    t0, t0, 1
+    addi    a1, a1, 1
+    j       2b
+3:  addi    sp, sp, 32
+    ret
+
 .section .rodata
 .balign 8
 type_names:
     .dword  0, name_i8, name_i16, name_i32, name_i64
     .dword  name_u8, name_u16, name_u32, name_u64, name_bool
     .dword  name_number, name_null
+made_prefixes:  .dword msg_star, 0, msg_slice, msg_const_slice
 loads_signed:   .dword LB, LH, LW, LD
 loads_unsigned: .dword LBU, LHU, LWU, LD
 stores:         .dword SB, SH, SW, SD
@@ -522,10 +739,17 @@ name_bool:      .asciz "bool"
 name_number:    .asciz "a number"
 name_null:      .asciz "null"
 msg_star:       .asciz "*"
+msg_slice:      .asciz "[]"
+msg_const_slice: .asciz "[]const "
+msg_lbracket:   .asciz "["
+msg_rbracket:   .asciz "]"
 msg_expected:   .asciz "expected "
 msg_found:      .asciz ", found "
 msg_not_fit:    .asciz "this number doesn't fit in "
-err_type:       .asciz "expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, or *type"
+err_type:       .asciz "expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T or []T"
+err_rbracket_type: .asciz "expected ] after the array's length"
+err_array_count: .asciz "an array's length must be a number or an integer constant, 1 at least"
+err_array_too_big: .asciz "this array is too big (1 GiB at most)"
 err_too_many_types: .asciz "too many different types (256 at most)"
 
 .section .bss

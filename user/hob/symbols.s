@@ -12,10 +12,11 @@
 #   sym_add_global(kind, name, len)   a new global name -> its entry
 #   find_global(name, len)            -> its entry, or 0
 #   find_name(name, len)              -> a0 = entry, a1 = what it is
+#   name_taken(name, len)             -> a0 = 1 if a new local can't have it
 #
 #   locals_reset()                    a new function: no locals yet
 #   local_add(name, len, type)        a new local -> its entry
-#   slot_alloc()                      8 bytes in the frame, nameless
+#   slot_alloc(size)                  room in the frame, nameless
 #   scope_enter() / scope_leave(..)   a block starts / ends
 #
 # Every search is a simple loop over the table, comparing names. With a few
@@ -25,26 +26,27 @@
 
 .include "symbols.inc"
 .include "types.inc"
+.include "tokens.inc"
 
 .equ MAX_GLOBALS,   256
 .equ MAX_LOCALS,    128
-.equ MAX_FRAME,     2040        # Locals at s0-8 ... s0-2040: the offset of
-                                # ld/sd is 12 bits, -2048 at most.
+.equ MAX_FRAME,     12288       # A program's stack is 16 KiB: a function's
+                                # variables can take 12 KiB of it, at most.
 
 .section .text
 .global sym_init, sym_add_global, find_global, find_name, same_name
+.global name_taken
 .global locals_reset, local_add, slot_alloc, scope_enter, scope_leave
 .global frame_max, globals, globals_count
 
 # -----------------------------------------------------------------------------
 # sym_init: empty the tables, and add the built-in functions:
-#   print_int(n: i64), print_char(c: u8)
-#                                 routines of the runtime (for now: once
-#                                 Hob has strings, it can write them itself)
-#   syscall(n: i64, a: i64, b: i64, c: i64) -> i64
+#   syscall(n: i64, a: i64, b: i64, c: i64, d: i64) -> i64
 #                                 not a call at all: an ecall, inline
 #   size_of(type)                 not a call either: a number, while
 #                                 compiling
+# (print_int and print_char were built in until step 13: now they're
+# written in Hob, in the library, std.hob.)
 # -----------------------------------------------------------------------------
 sym_init:
     addi    sp, sp, -16
@@ -52,37 +54,13 @@ sym_init:
     la      t0, globals_count
     sd      zero, 0(t0)
 
-    li      a0, SYM_FUNC
-    la      a1, name_print_int
-    li      a2, 9
-    call    sym_add_global
-    la      t0, rt_print_int_offset
-    ld      t0, 0(t0)
-    sd      t0, G_VALUE(a0)
-    li      t0, 1
-    sd      t0, G_PARAMS(a0)
-    li      t0, TY_I64
-    sd      t0, G_PTYPES(a0)
-
-    li      a0, SYM_FUNC
-    la      a1, name_print_char
-    li      a2, 10
-    call    sym_add_global
-    la      t0, rt_print_char_offset
-    ld      t0, 0(t0)
-    sd      t0, G_VALUE(a0)
-    li      t0, 1
-    sd      t0, G_PARAMS(a0)
-    li      t0, TY_U8
-    sd      t0, G_PTYPES(a0)
-
     li      a0, SYM_BUILTIN
     la      a1, name_syscall
     li      a2, 7
     call    sym_add_global
     li      t0, BUILTIN_SYSCALL
     sd      t0, G_VALUE(a0)
-    li      t0, 4
+    li      t0, 5
     sd      t0, G_PARAMS(a0)
     li      t0, 1
     sd      t0, G_RESULTS(a0)
@@ -91,6 +69,7 @@ sym_init:
     sd      t0, G_PTYPES+8(a0)
     sd      t0, G_PTYPES+16(a0)
     sd      t0, G_PTYPES+24(a0)
+    sd      t0, G_PTYPES+32(a0)
     sd      t0, G_RTYPES(a0)
 
     li      a0, SYM_BUILTIN
@@ -145,14 +124,33 @@ sym_add_global:
     sd      s0, G_KIND(a0)      # ...and fill it in.
     sd      s1, G_NAME(a0)
     sd      s2, G_LEN(a0)
+    la      t0, lex_file
+    ld      t0, 0(t0)
+    sd      t0, G_FILE(a0)
     ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     ld      s2, 0(sp)
     addi    sp, sp, 32
     ret
-.Lglobal_twice:
-    la      a0, err_twice
+.Lglobal_twice:                 # Declared twice: in this file, or another?
+    ld      t0, G_FILE(a0)
+    la      t1, lex_file
+    ld      t1, 0(t1)
+    beq     t0, t1, 1f
+    bltz    t0, 1f
+    mv      a0, t0              # "...already declared in std.hob"
+    call    lex_file_name
+    mv      s0, a0
+    la      a0, err_twice_in
+    la      a1, msg_buf
+    call    append_text
+    mv      a0, s0
+    call    append_text
+    sb      zero, 0(a1)
+    la      a0, msg_buf
+    call    tok_error
+1:  la      a0, err_twice
     call    tok_error
 .Lglobal_full:
     la      a0, err_globals_full
@@ -216,6 +214,34 @@ find_name:
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
+# name_taken: a0 = name, a1 = length -> a0 = 1 if a new local can't have
+# this name: a local has it, or a global of the same file (or a built-in).
+#
+# A global of ANOTHER file can be hidden: std.hob's read_file(name: ...)
+# must work even if your program has a global called name. Inside
+# read_file, name is its parameter; everywhere else, your global.
+# -----------------------------------------------------------------------------
+name_taken:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    find_name
+    beqz    a1, 2f              # Nothing has it.
+    li      t0, SYM_LOCAL
+    beq     a1, t0, 1f
+    ld      t0, G_FILE(a0)
+    li      t1, -1
+    beq     t0, t1, 1f          # A built-in.
+    la      t1, lex_file
+    ld      t1, 0(t1)
+    bne     t0, t1, 2f          # A global of another file: free.
+1:  li      a0, 1
+    j       9f
+2:  li      a0, 0
+9:  ld      ra, 8(sp)
+    addi    sp, sp, 16
     ret
 
 # find_local: a0 = name, a1 = length -> a0 = the entry, or 0
@@ -299,8 +325,9 @@ locals_reset:
     sd      zero, 0(t0)
     ret
 
-# local_add: a0 = name, a1 = length, a2 = type -> a0 = its new entry
-# No shadowing: the name can't already mean anything (local or global).
+# local_add: a0 = name, a1 = length, a2 = type -> a0 = its new entry, with
+# room in the frame for its type. No shadowing: the name can't already mean
+# anything (local or global).
 local_add:
     addi    sp, sp, -32
     sd      ra, 24(sp)
@@ -310,12 +337,12 @@ local_add:
     mv      s0, a0
     mv      s1, a1
     mv      s2, a2
-    call    find_name
+    call    name_taken
     bnez    a0, .Lshadow
     la      t0, locals_count
     ld      t1, 0(t0)
     li      t2, MAX_LOCALS
-    bgeu    t1, t2, .Lframe_full
+    bgeu    t1, t2, .Ltoo_many_locals
     addi    t2, t1, 1
     sd      t2, 0(t0)
     slli    t1, t1, 5           # * L_SIZE (32)
@@ -325,6 +352,8 @@ local_add:
     sd      s1, L_LEN(t0)
     sd      s2, L_TYPE(t0)
     mv      s0, t0
+    mv      a0, s2
+    call    type_size
     call    slot_alloc
     sd      a0, L_OFFSET(s0)
     mv      a0, s0
@@ -338,11 +367,15 @@ local_add:
     la      a0, err_shadow
     call    tok_error
 
-# slot_alloc: -> a0 = the offset of 8 new bytes in the frame (negative)
+# slot_alloc: a0 = a size in bytes -> a0 = the offset of that many new
+# bytes in the frame (negative: below s0). Every slot starts on a multiple
+# of 8, so ld and sd always find their 8 bytes aligned.
 slot_alloc:
+    addi    a0, a0, 7
+    andi    a0, a0, -8
     la      t0, frame_used
     ld      t1, 0(t0)
-    addi    t1, t1, 8
+    add     t1, t1, a0
     li      t2, MAX_FRAME
     bgtu    t1, t2, .Lframe_full
     sd      t1, 0(t0)
@@ -354,6 +387,9 @@ slot_alloc:
     ret
 .Lframe_full:
     la      a0, err_frame_full
+    call    tok_error
+.Ltoo_many_locals:
+    la      a0, err_too_many_locals
     call    tok_error
 
 # scope_enter: -> a0, a1 = what scope_leave needs to forget this block's
@@ -374,14 +410,14 @@ scope_leave:
     ret
 
 .section .rodata
-name_print_int:     .ascii "print_int"
-name_print_char:    .ascii "print_char"
 name_syscall:       .ascii "syscall"
 name_size_of:       .ascii "size_of"
 err_twice:          .asciz "this name is already declared"
+err_twice_in:       .asciz "this name is already declared in "
 err_globals_full:   .asciz "too many functions, constants and globals (256 at most)"
 err_shadow:         .asciz "this name is already used (Hob doesn't let a name hide another)"
-err_frame_full:     .asciz "too many local variables in this function (255 at most, for now)"
+err_too_many_locals: .asciz "too many variables in this function (128 at most)"
+err_frame_full:     .asciz "this function's variables take more than 12 KiB (the stack has 16): use a global, or alloc"
 
 .section .bss
 .balign 8
