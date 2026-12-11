@@ -1,0 +1,35 @@
+// primes.hob - the prime numbers below 200, found by trial division.
+//
+//   hobc primes.hob
+//   primes
+
+const LIMIT: i64 = 200;
+
+found: i64 = 0;             // how many, so far (a global variable)
+
+// Is n prime? Try every divisor d with d * d <= n.
+fn is_prime(n: i64) -> bool {
+    if n < 2 {
+        return false;
+    }
+    d: i64 = 2;
+    while d * d <= n {
+        if n % d == 0 {
+            return false;
+        }
+        d += 1;
+    }
+    return true;
+}
+
+fn main() -> i64 {
+    for n: i64 in 0..LIMIT {
+        if is_prime(n) {
+            print_int(n);
+            print_char(' ');
+            found += 1;
+        }
+    }
+    print_char('\n');
+    return found;           // the shell shows it: [exited with code 46]
+}

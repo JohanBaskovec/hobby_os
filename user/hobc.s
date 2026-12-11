@@ -2,24 +2,30 @@
 #
 #   hobc <name>.hob        compiles it into the program <name>
 #
-# Step 11: it compiles one function, main, made of one statement:
+# Step 12: functions, variables, constants, globals and statements, with
+# two types, i64 and bool (unchecked for now). See docs/12-statements.md.
 #
-#     fn main() -> i64 {
-#         return <expression>;
-#     }
+# It reads the source twice:
+#   1. decl_pass: every declaration (functions, constants, globals)
+#   2. compile_program: every function's body, into machine code
 #
-# The expression's value becomes the program's exit code, which the shell
-# shows: "[exited with code 7]". Statements, variables and other functions
-# come in step 12; types, slices and main's arguments in step 13.
+# The program it writes:
+#
+#   [ runtime ][ globals: 8 bytes each ][ the functions' code ]
+#   ^ the start: the runtime calls main, then exits with its result
 #
 # The parts (user/hob/):
 #   lexer.s    the source, cut into tokens
-#   expr.s     expressions: parsing them and emitting their code
+#   decl.s     pass 1: the declarations
+#   stmt.s     pass 2: functions and statements
+#   expr.s     expressions, names and calls
+#   symbols.s  the tables of names
 #   emit.s     the machine code being written
 #   runtime.s  the code copied at the start of every program
 
 .include "tokens.inc"
 .include "emit.inc"
+.include "symbols.inc"
 
 .section .text
 .global main
@@ -29,6 +35,7 @@ main:
     sd      s0, 32(sp)
     sd      s1, 24(sp)
     sd      s2, 16(sp)
+    sd      s3, 8(sp)
     mv      s0, a0              # s0 = the source file's name
 
     mv      t0, s0              # It ends at a space or at the end.
@@ -70,10 +77,39 @@ main:
     ld      a1, 0(t0)
     call    emit_bytes
 
-    call    lex_next            # The first token.
-    call    compile_main        # -> a0 = main's position
-    mv      a1, a0              # The runtime's first instruction becomes
-    li      a0, 0               # "jal ra, main".
+    call    sym_init            # The built-in names.
+    call    decl_pass           # Pass 1: the declarations.
+
+    la      t0, data_start      # The runtime ends on a multiple of 4: pad
+    ld      s2, 0(t0)           # it to the globals' start (a multiple of 8).
+1:  la      t0, code_pos
+    ld      t0, 0(t0)
+    bgeu    t0, s2, 2f
+    li      a0, 0
+    call    emit_word
+    j       1b
+2:  la      s2, globals         # The globals' initial values, in the order
+    la      t0, globals_count   # they were declared (the order of their
+    ld      s3, 0(t0)           # positions).
+3:  beqz    s3, 5f
+    ld      t0, G_KIND(s2)
+    li      t1, SYM_GLOBAL
+    bne     t0, t1, 4f
+    lw      a0, G_INIT(s2)      # Low half, then high half: little-endian.
+    call    emit_word
+    lw      a0, G_INIT+4(s2)
+    call    emit_word
+4:  addi    s2, s2, G_SIZE
+    addi    s3, s3, -1
+    j       3b
+
+5:  call    compile_program     # Pass 2: the code.
+    call    resolve_calls       # Every function's position is known now.
+    la      a0, word_main       # The runtime's first instruction becomes
+    li      a1, 4               # "jal ra, main".
+    call    find_global
+    ld      a1, G_VALUE(a0)
+    li      a0, 0
     call    patch_j
 
     mv      a0, s0              # Write the program: the same name without
@@ -123,98 +159,12 @@ main:
     ld      s0, 32(sp)
     ld      s1, 24(sp)
     ld      s2, 16(sp)
+    ld      s3, 8(sp)
     addi    sp, sp, 48
     ret
 
-# -----------------------------------------------------------------------------
-# compile_main: fn main() -> i64 { return <expression>; }
-#   returns a0 = the position of main's code
-#
-# main's code is the expression's, then "ret": the runtime called it with
-# jal ra, and the result is in a0, where the runtime expects it.
-# -----------------------------------------------------------------------------
-compile_main:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    sd      s0, 0(sp)
-    li      a0, T_FN
-    la      a1, err_shape
-    call    expect
-    la      a0, word_main
-    li      a1, 4
-    call    expect_name
-    li      a0, T_LPAREN
-    la      a1, err_shape
-    call    expect
-    li      a0, T_RPAREN
-    la      a1, err_no_params
-    call    expect
-    li      a0, T_ARROW
-    la      a1, err_shape
-    call    expect
-    la      a0, word_i64
-    li      a1, 3
-    call    expect_name
-    li      a0, T_LBRACE
-    la      a1, err_shape
-    call    expect
-    li      a0, T_RETURN
-    la      a1, err_only_return
-    call    expect
-
-    la      t0, code_pos        # main starts here.
-    ld      s0, 0(t0)
-    call    compile_expr
-    li      a0, T_SEMICOLON
-    la      a1, err_semicolon
-    call    expect
-    li      a0, JALR            # ret = jalr zero, 0(ra)
-    li      a1, ZERO
-    li      a2, RA
-    li      a3, 0
-    call    emit_i
-    li      a0, T_RBRACE
-    la      a1, err_only_return
-    call    expect
-    la      t0, tok_kind        # And nothing after it.
-    ld      t0, 0(t0)
-    beqz    t0, 1f
-    la      a0, err_one_function
-    call    tok_error
-1:  mv      a0, s0
-    ld      ra, 8(sp)
-    ld      s0, 0(sp)
-    addi    sp, sp, 16
-    ret
-
-# expect_name: a0 = a word, a1 = its length. The current token must be
-# that name (main, i64...): skip it. Otherwise, it's an error.
-expect_name:
-    la      t0, tok_kind
-    ld      t0, 0(t0)
-    li      t1, T_NAME
-    bne     t0, t1, 3f
-    la      t0, tok_len
-    ld      t0, 0(t0)
-    bne     t0, a1, 3f
-    la      t0, tok_start
-    ld      t0, 0(t0)
-    li      t1, 0
-1:  beq     t1, a1, 2f
-    add     t2, t0, t1
-    lbu     t2, 0(t2)
-    add     t3, a0, t1
-    lbu     t3, 0(t3)
-    bne     t2, t3, 3f
-    addi    t1, t1, 1
-    j       1b
-2:  j       lex_next
-3:  la      a0, err_shape
-    j       tok_error
-
 .section .rodata
 word_main:          .ascii "main"
-word_i64:           .ascii "i64"
 msg_usage:          .asciz "Usage: hobc <name>.hob   (writes the program <name>)\n"
 msg_no_file:        .asciz "hobc: can't read that file\n"
 msg_no_memory:      .asciz "hobc: not enough memory\n"
@@ -222,8 +172,3 @@ msg_write_failed:   .asciz "hobc: can't write the program (disk full?)\n"
 msg_wrote:          .asciz "hobc: wrote "
 msg_open:           .asciz " ("
 msg_bytes:          .asciz " bytes)\n"
-err_shape:          .asciz "for now, a program is: fn main() -> i64 { return <expression>; }"
-err_no_params:      .asciz "for now, main has no parameters: fn main() -> i64"
-err_only_return:    .asciz "for now, main contains one statement: return <expression>;"
-err_semicolon:      .asciz "expected ; after the expression"
-err_one_function:   .asciz "for now, a program is just main: nothing can come after it"

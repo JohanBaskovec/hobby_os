@@ -29,7 +29,8 @@
 .equ SP,    2
 .equ T0,    5
 .equ T1,    6
-.equ A0,    10
+.equ S0,    8                   # (also called fp: the frame pointer)
+.equ A0,    10                  # a0-a7 are 10-17
 .equ A1,    11
 .equ A7,    17
 
@@ -67,4 +68,5 @@
 
 # --- U and J formats ---
 .equ LUI,   0x00000037
+.equ AUIPC, 0x00000017
 .equ JAL,   0x0000006f

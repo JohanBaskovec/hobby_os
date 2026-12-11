@@ -15,6 +15,10 @@
 #
 #     lex_load(name, name_length)   read the file; 0, or < 0 if impossible
 #     lex_next()                    read the next token into the tok_ variables
+#     lex_peek()                    the kind of the token AFTER the current
+#                                   one, without moving (lookahead)
+#     lex_rewind()                  go back to the start of the file, to read
+#                                   it again (the compiler reads it twice)
 #
 #     tok_kind       what it is: T_NAME, T_NUMBER, T_FN, T_LBRACE... (see
 #                    tokens.inc); T_EOF at the end of the file
@@ -39,7 +43,7 @@
 .equ BACKSLASH,     92          # \
 
 .section .text
-.global lex_load, lex_next, lex_error, tok_error
+.global lex_load, lex_next, lex_peek, lex_rewind, lex_error, tok_error
 .global tok_kind, tok_start, tok_len, tok_value, tok_value_len
 .global tok_line, tok_col
 
@@ -99,15 +103,11 @@ lex_load:
     la      t1, lex_end
     sd      t0, 0(t1)
     addi    t0, t0, 1           # The strings' area starts after it.
-    la      t1, lex_strings
+    la      t1, lex_strings_start
     sd      t0, 0(t1)
-    la      t1, lex_pos         # Start at the beginning of line 1.
+    la      t1, lex_src
     sd      s3, 0(t1)
-    la      t1, lex_line_start
-    sd      s3, 0(t1)
-    li      t0, 1
-    la      t1, lex_line
-    sd      t0, 0(t1)
+    call    lex_rewind          # Start at the beginning of line 1.
     li      a0, 0
     j       1f
 .Lload_unreadable:
@@ -124,7 +124,89 @@ lex_load:
     ret
 
 # -----------------------------------------------------------------------------
-# lex_next: read the next token into the tok_ variables.
+# lex_rewind: go back to the start of the source.
+# The decoded strings are decoded again, into the same area.
+# -----------------------------------------------------------------------------
+lex_rewind:
+    la      t0, lex_src
+    ld      t0, 0(t0)
+    la      t1, lex_pos
+    sd      t0, 0(t1)
+    la      t1, lex_line_start
+    sd      t0, 0(t1)
+    li      t0, 1
+    la      t1, lex_line
+    sd      t0, 0(t1)
+    la      t0, lex_strings_start
+    ld      t0, 0(t0)
+    la      t1, lex_strings
+    sd      t0, 0(t1)
+    la      t1, peek_valid
+    sd      zero, 0(t1)
+    ret
+
+# -----------------------------------------------------------------------------
+# lex_peek: -> a0 = the kind of the next token, without moving.
+#
+# At the start of a statement, the compiler sees a name, x, and must know
+# what follows to decide: x: (a declaration), x = (an assignment), x( (a
+# call)... So the lexer reads one token ahead, and keeps it: the next
+# lex_next hands it over instead of reading a new one. Each token is still
+# read once, so each string is decoded once.
+#
+# The tok_ variables (7 of them) are in a row in memory, and so are the
+# peek_ ones: copy7 copies one group to the other.
+# -----------------------------------------------------------------------------
+lex_peek:
+    la      t0, peek_valid
+    ld      t0, 0(t0)
+    bnez    t0, 1f
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    la      a0, tok_kind        # Keep the current token aside...
+    la      a1, saved_tok
+    call    copy7
+    call    read_token          # ...read the next one...
+    la      a0, tok_kind        # ...move it to peek_...
+    la      a1, peek_kind
+    call    copy7
+    la      a0, saved_tok       # ...and put the current one back.
+    la      a1, tok_kind
+    call    copy7
+    li      t0, 1
+    la      t1, peek_valid
+    sd      t0, 0(t1)
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+1:  la      t0, peek_kind
+    ld      a0, 0(t0)
+    ret
+
+# copy7: a0 = from, a1 = to: copy 7 double words
+copy7:
+    li      t0, 7
+1:  ld      t1, 0(a0)
+    sd      t1, 0(a1)
+    addi    a0, a0, 8
+    addi    a1, a1, 8
+    addi    t0, t0, -1
+    bnez    t0, 1b
+    ret
+
+# -----------------------------------------------------------------------------
+# lex_next: move to the next token: the one peeked at, if any, else read it.
+# -----------------------------------------------------------------------------
+lex_next:
+    la      t0, peek_valid
+    ld      t1, 0(t0)
+    beqz    t1, read_token
+    sd      zero, 0(t0)
+    la      a0, peek_kind
+    la      a1, tok_kind
+    j       copy7
+
+# -----------------------------------------------------------------------------
+# read_token: read the next token from the source into the tok_ variables.
 #
 # The first character decides what the token is:
 #   a letter or _   a name, or a keyword if it's in the keyword table
@@ -136,7 +218,7 @@ lex_load:
 # s0 = the position in the source, s1 = where the token started,
 # s2 = where the next decoded string byte goes.
 # -----------------------------------------------------------------------------
-lex_next:
+read_token:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
@@ -683,6 +765,9 @@ lex_end:        .dword 0        # the 0 after the source
 lex_line:       .dword 0        # the current line, from 1
 lex_line_start: .dword 0        # where it starts in the source
 lex_strings:    .dword 0        # where the next decoded string goes
+lex_src:        .dword 0        # the start of the source
+lex_strings_start: .dword 0     # the start of the strings' area
+peek_valid:     .dword 0        # 1 if peek_ holds the next token
 
 tok_kind:       .dword 0
 tok_start:      .dword 0
@@ -691,3 +776,6 @@ tok_value:      .dword 0
 tok_value_len:  .dword 0
 tok_line:       .dword 0
 tok_col:        .dword 0
+
+peek_kind:      .space 7 * 8    # the token after (same layout as tok_)
+saved_tok:      .space 7 * 8

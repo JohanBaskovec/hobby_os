@@ -11,6 +11,7 @@
 # It does what the language promises around the program's own code:
 #   - start: call main, then exit with what main returned
 #   - panics: print "panic: <what>, line N" and exit with code 255
+#   - print_int and print_char, until Hob can write them itself (step 13)
 #
 # Because it's copied somewhere else, it must work at any address: only
 # jumps and addresses RELATIVE to the current instruction (jal, branches,
@@ -30,14 +31,46 @@
 
 .section .rodata                # (Data for the compiler: bytes to copy.)
 .balign 4
-.global rt_start, rt_size, rt_div_zero_offset
+.global rt_start, rt_size, rt_div_zero_offset, rt_no_return_offset
+.global rt_print_int_offset, rt_print_char_offset
 
 rt_start:
     jal     ra, rt_start        # Patched by the compiler: "call main".
     li      a7, SYS_EXIT        # exit(main's result, still in a0)
     ecall
 
+# --- print_int(n): print a signed number ---
+rt_print_int:
+    bgez    a0, rt_print_dec    # Not negative: as unsigned.
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      a0, 0(sp)
+    li      a0, '-'
+    jal     ra, rt_print_char
+    ld      a0, 0(sp)
+    neg     a0, a0
+    jal     ra, rt_print_dec
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- print_char(c): print one character ---
+rt_print_char:
+    addi    sp, sp, -16
+    sb      a0, 0(sp)           # write needs it in memory.
+    mv      a0, sp
+    li      a1, 1
+    li      a7, SYS_WRITE
+    ecall
+    addi    sp, sp, 16
+    ret
+
 # --- Panics: a0 = the line number in the source ---
+rt_no_return:
+    mv      a1, a0
+    lla     a0, rt_msg_no_return
+    j       rt_panic
+
 rt_div_zero:
     mv      a1, a0
     lla     a0, rt_msg_div_zero
@@ -93,6 +126,7 @@ rt_print_dec:
 
 rt_msg_panic:       .asciz "panic: "
 rt_msg_div_zero:    .asciz "division by zero"
+rt_msg_no_return:   .asciz "the function ended without a return"
 rt_msg_line:        .asciz ", line "
 rt_msg_newline:     .asciz "\n"
 .balign 4
@@ -102,3 +136,6 @@ rt_end:
 .balign 8
 rt_size:            .dword rt_end - rt_start
 rt_div_zero_offset: .dword rt_div_zero - rt_start
+rt_no_return_offset: .dword rt_no_return - rt_start
+rt_print_int_offset: .dword rt_print_int - rt_start
+rt_print_char_offset: .dword rt_print_char - rt_start

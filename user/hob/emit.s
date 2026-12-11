@@ -23,6 +23,7 @@
 #   emit_li(rd, value)                load any 64-bit constant into rd
 #   patch_b(position, target)         fix a branch's target, once known
 #   patch_j(position, target)         fix a jal's target
+#   patch_imm_i(position, imm)        fix the immediate of an I instruction
 # =============================================================================
 
 .include "emit.inc"
@@ -32,7 +33,7 @@
 .section .text
 .global emit_init, emit_word, emit_bytes
 .global emit_r, emit_i, emit_s, emit_b, emit_u, emit_j, emit_li
-.global patch_b, patch_j
+.global patch_b, patch_j, patch_imm_i
 .global code_buf, code_pos
 
 # emit_init: -> a0 = 0, or -1 if there's not enough memory
@@ -262,6 +263,21 @@ patch_j:
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     addi    sp, sp, 32
+    ret
+
+# patch_imm_i: a0 = the position of an I-format instruction, a1 = its new
+# immediate (-2048..2047)
+patch_imm_i:
+    la      t0, code_buf
+    ld      t0, 0(t0)
+    add     t0, t0, a0
+    lwu     t1, 0(t0)
+    li      t2, 0x000fffff      # Keep everything but bits 20-31...
+    and     t1, t1, t2
+    slli    a1, a1, 52          # ...and put the immediate there.
+    srli    a1, a1, 32
+    or      t1, t1, a1
+    sw      t1, 0(t0)
     ret
 
 # -----------------------------------------------------------------------------
