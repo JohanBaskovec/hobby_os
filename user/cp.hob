@@ -1,0 +1,29 @@
+// cp - copy a file.
+//
+//   cp <from> <to>
+//
+// The arguments arrive as one piece of text, "from to": split_word cuts it.
+// The names are slices of the arguments: nothing is copied but the file.
+
+import "std";
+
+fn main(args: []u8) -> i64 {
+    from: []const u8, rest: []const u8 = split_word(args);
+    to: []const u8, extra: []const u8 = split_word(rest);
+    if to.len == 0 || extra.len != 0 {
+        print("Usage: cp <from> <to>\n");
+        return 1;
+    }
+    data: []u8, err: i64 = read_file(from);
+    if err != 0 {
+        print("cp: can't read the source file\n");
+        return 1;
+    }
+    if write_file(to, data) != 0 {
+        print("cp: can't write the copy (bad name, or disk full?)\n");
+        return 1;
+    }
+    print_int(data.len);
+    print(" bytes copied.\n");
+    return 0;
+}

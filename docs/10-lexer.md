@@ -8,7 +8,7 @@ numbers, keywords, symbols. A small program, `tokens`, shows what it finds.
 [`user/hob/lexer.s`](../user/hob/lexer.s) (the lexer),
 [`user/hob/tokens.inc`](../user/hob/tokens.inc) (the kinds of tokens),
 [`user/tokens.s`](../user/tokens.s) (the tool that prints them),
-[`disk/hello.hob`](../disk/hello.hob), [`disk/wc.hob`](../disk/wc.hob) and
+[`user/hello.hob`](../user/hello.hob), [`user/wc.hob`](../user/wc.hob) and
 [`disk/tour.hob`](../disk/tour.hob) (Hob source to try it on)
 
 ## What you'll see

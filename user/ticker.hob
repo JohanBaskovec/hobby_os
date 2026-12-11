@@ -1,0 +1,25 @@
+// ticker - print a word and a count, ten times, once a second.
+//
+//   ticker [word] &
+//
+// Between two lines it sleeps: the kernel runs other programs meanwhile
+// (step 8). Compare with spin, which never sleeps.
+
+import "std";
+
+fn main(args: []u8) -> i64 {
+    word: []const u8 = "tick";
+    if args.len > 0 {
+        word = args;
+    }
+    for i: i64 in 1..11 {
+        print(word);
+        print_char(' ');
+        print_int(i);
+        print_char('\n');
+        if i < 10 {
+            sleep(1000);
+        }
+    }
+    return 0;
+}

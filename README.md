@@ -1,7 +1,8 @@
 # hobby_os
 
 A small operating system for 64-bit RISC-V, written from scratch in assembly,
-one step at a time, with a lesson for every step.
+one step at a time, with a lesson for every step. Its programs are now
+written in its own language, Hob, and compiled inside the OS itself.
 
 ## Running it
 
@@ -24,7 +25,12 @@ Type `help` to see the commands. Quit with `shutdown`, or with
 **Ctrl-A, then X**.
 
 The first `make run` creates `disk.img`, the OS's disk, with the files from
-the `disk/` folder and the programs from `user/`. Type a program's name to
+the `disk/` folder and the programs from `user/`. Most of those are written
+in Hob, the OS's own language, and `make` compiles them **inside hobby_os**:
+it boots it in QEMU to run the compiler there (see
+[docs/16-programs-in-hob.md](docs/16-programs-in-hob.md)). Their sources are
+on the disk too: `edit edit.hob`, then `hobc edit.hob`, rebuilds the editor
+from inside itself. Type a program's name to
 run it (`ls` lists them); `edit <file>` opens the text editor, and
 `tokens wc.hob` shows how the Hob compiler's lexer reads a source file,
 and `hobc primes.hob` compiles a Hob program (then run it: `primes`; try
@@ -59,6 +65,7 @@ Each step has a lesson in `docs/`:
 | 13 | Types: integer sizes, type checking, constants, pointers | [docs/13-types.md](docs/13-types.md) |
 | 14 | Arrays, slices and strings; `import`, and a library in Hob | [docs/14-slices.md](docs/14-slices.md) |
 | 15 | Structures: fields, layout and alignment, a linked list | [docs/15-structs.md](docs/15-structs.md) |
+| 16 | The OS's programs in Hob (the editor too), compiled inside hobby_os | [docs/16-programs-in-hob.md](docs/16-programs-in-hob.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -145,7 +152,8 @@ until 2003; it's simple and plenty fast with one core.
   - [x] 13. Types: integer sizes, type checking, pointers
   - [x] 14. Arrays, slices and strings; a small library written in Hob
   - [x] 15. Structures
-- [ ] 16. Rewrite parts of the OS in Hob, compiled inside the OS
+- [x] 16. Rewrite parts of the OS in Hob, compiled inside the OS: its
+  programs, the text editor included
 - [ ] 17. Rewrite the compiler in Hob: the compiler compiles itself,
   and the language can grow, in itself
 

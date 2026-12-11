@@ -15,6 +15,12 @@ the shell carries on.
 [`user/`](../user) (the programs and their library),
 [`tools/mkfs.py`](../tools/mkfs.py) (now updates an existing disk)
 
+> **Since step 16**, `hello`, `upper`, `wc` and `cp` are written in Hob
+> ([`user/*.hob`](../user)), and built by hobc inside hobby_os: see
+> [lesson 16](16-programs-in-hob.md). This lesson describes the assembly
+> versions: they're in the commit of this step (see the README), and until
+> step 15: `git show c8abca3:user/wc.s`.
+
 ## What you'll see
 
 ```
@@ -280,8 +286,8 @@ the saved `sepc`. (In step 2 we did the same for `ebreak`.)
 
 `read_file` returns the file's **full** size, even if the buffer was
 smaller. So a program can ask "how big is it?" with a size of 0, get that
-much memory with `sbrk`, then read it ([`wc`](../user/wc.s) and
-[`cp`](../user/cp.s) do exactly that). C's `snprintf` works the same way.
+much memory with `sbrk`, then read it ([`wc`](../user/wc.hob) and
+[`cp`](../user/cp.hob) do exactly that, through `read_file` in `std.hob`). C's `snprintf` works the same way.
 
 > **Changed after step 9.** In step 7, file names ended with a zero byte,
 > the C way, and `read_file` took `name, buffer, size`. Our language, Hob,
@@ -461,9 +467,11 @@ make run
 ### Write your own program
 
 1. Create `user/name.s` with a `main` function (start from
-   [`user/hello.s`](../user/hello.s)). `a0` holds the arguments, return the
+   [`user/evil.s`](../user/evil.s)). `a0` holds the arguments, return the
    exit code in `a0`.
-2. Add `name` to `USER_PROGS` in the [`Makefile`](../Makefile).
+2. Add `name` to `ASM_PROGS` in the [`Makefile`](../Makefile). (Since step
+   16, programs are usually written in Hob: `user/name.hob`, in
+   `HOB_PROGS`.)
 3. `make run`, then type `name`.
 
 Ideas:

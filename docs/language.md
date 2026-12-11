@@ -339,8 +339,8 @@ keep pointers to the code that needs them.
 **There's no `void *`.** In C, a `void *` turns into any other pointer type
 without a word, so a mistake compiles silently. Hob uses `*u8`, "a pointer to
 raw bytes", for memory whose type isn't known yet (the `.ptr` of what
-`alloc` returns, what a copy function takes), and turning it into another pointer type always takes
-an `as` that you can see:
+`alloc` returns, what a copy function takes), and turning it into another
+pointer type always takes an `as` that you can see:
 
 ```
 p: *Point = alloc(size_of(Point)).ptr as *Point;
@@ -513,11 +513,15 @@ It's [`disk/std.hob`](../disk/std.hob):
 |----------|------|
 | `print(s: []const u8)` | write text |
 | `print_int(n: i64)` | write a number |
+| `format_int(to: []u8, n: i64) -> i64` | write a number's digits into `to`: how many |
 | `print_char(c: u8)` | write a character |
 | `getc() -> i64` | read a key (-1: Ctrl-C) |
+| `getc_timeout(ms: i64) -> i64` | the same, waiting `ms` at most (-2: no key) |
 | `read_file(name: []const u8) -> ([]u8, i64)` | read a whole file: contents, error |
 | `write_file(name: []const u8, data: []const u8) -> i64` | write a file: error |
 | `alloc(n: i64) -> []u8` | n bytes of memory (zeroed, never freed) |
+| `try_alloc(n: i64) -> []u8` | the same, but no bytes when out of memory, instead of stopping |
+| `split_word(s: []const u8) -> ([]const u8, []const u8)` | the first word of `s`, and the rest |
 | `equal(a: []const u8, b: []const u8) -> bool` | compare two slices |
 | `copy(to: []u8, from: []const u8)` | copy bytes (`to` must be long enough: it's checked) |
 | `exit(code: i64)` | stop the program |

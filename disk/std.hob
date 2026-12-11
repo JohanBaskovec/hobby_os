@@ -4,7 +4,7 @@
 //
 // It's ordinary Hob, compiled with the program: every function here could
 // be in your own file. Underneath, they all come down to syscall(n, ...),
-// the one door into the kernel (see docs/09-syscalls.md for the numbers).
+// the one door into the kernel (see docs/07-user-mode.md for the numbers).
 
 const SYS_EXIT: i64 = 0;
 const SYS_WRITE: i64 = 1;
@@ -14,6 +14,7 @@ const SYS_WRITE_FILE: i64 = 4;
 const SYS_UPTIME: i64 = 5;
 const SYS_SBRK: i64 = 6;
 const SYS_SLEEP: i64 = 7;
+const SYS_GETC_TIMEOUT: i64 = 8;
 
 // --- The program -------------------------------------------------------------
 
@@ -38,6 +39,13 @@ fn print_char(c: u8) {
 // -9223372036854775808, has no positive twin (the largest is ...807).
 fn print_int(n: i64) {
     buf: [20]u8;
+    print(buf[..format_int(buf[..], n)]);
+}
+
+// format_int: write n in decimal at the start of to (20 bytes are always
+// enough) -> how many bytes that took.
+fn format_int(to: []u8, n: i64) -> i64 {
+    buf: [20]u8;
     i: i64 = buf.len;
     m: i64 = n;
     if m > 0 {
@@ -55,7 +63,8 @@ fn print_int(n: i64) {
         i -= 1;
         buf[i] = '-';
     }
-    print(buf[i..]);
+    copy(to, buf[i..]);
+    return buf.len - i;
 }
 
 // --- Reading the keyboard ----------------------------------------------------
@@ -65,15 +74,33 @@ fn getc() -> i64 {
     return syscall(SYS_GETC, 0, 0, 0, 0);
 }
 
+// getc_timeout: wait for a key, at most ms milliseconds -> its character,
+// -1 as getc (or at once if the program runs in the background, where
+// there's no keyboard), or -2 if none came in time.
+fn getc_timeout(ms: i64) -> i64 {
+    return syscall(SYS_GETC_TIMEOUT, ms, 0, 0, 0);
+}
+
 // --- Memory ------------------------------------------------------------------
 
 // alloc: size new bytes, all 0. The program's heap grows (sbrk); nothing
 // is ever given back. Out of memory, the program stops.
 fn alloc(size: i64) -> []u8 {
-    start: i64 = syscall(SYS_SBRK, (size + 7) & ~7, 0, 0, 0);
-    if start == -1 {
+    bytes: []u8 = try_alloc(size);
+    if bytes.len != size {
         print("out of memory\n");
         exit(99);
+    }
+    return bytes;
+}
+
+// try_alloc: the same, but out of memory, it returns no bytes (a slice of
+// length 0): for a program that can carry on without them.
+fn try_alloc(size: i64) -> []u8 {
+    none: []u8;
+    start: i64 = syscall(SYS_SBRK, (size + 7) & ~7, 0, 0, 0);
+    if start == -1 {
+        return none;
     }
     return (start as *u8)[0..size];
 }
@@ -96,6 +123,25 @@ fn equal(a: []const u8, b: []const u8) -> bool {
         }
     }
     return true;
+}
+
+// split_word: the first word of text, and what comes after it, with the
+// spaces around them skipped. For a program's arguments:
+//   split_word("  from.txt  to.txt") -> "from.txt", "to.txt"
+fn split_word(text: []const u8) -> ([]const u8, []const u8) {
+    start: i64 = 0;
+    while start < text.len && text[start] == ' ' {
+        start += 1;
+    }
+    end: i64 = start;
+    while end < text.len && text[end] != ' ' {
+        end += 1;
+    }
+    rest: i64 = end;
+    while rest < text.len && text[rest] == ' ' {
+        rest += 1;
+    }
+    return text[start..end], text[rest..];
 }
 
 // --- Files -------------------------------------------------------------------

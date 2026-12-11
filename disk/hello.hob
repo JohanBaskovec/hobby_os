@@ -1,6 +1,0 @@
-import "std";
-
-fn main(args: []u8) -> i64 {
-    print("Hello from Hob!\n");
-    return 0;
-}

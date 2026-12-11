@@ -1,0 +1,31 @@
+// upper - read the keyboard, write it back in capitals.
+//
+// It reads keys one by one with getc, as they're typed. An empty line, or
+// Ctrl-C, stops it.
+
+import "std";
+
+fn main(args: []u8) -> i64 {
+    print("Type something and I'll shout it back. An empty line quits.\n");
+    count: i64 = 0;                 // characters on the current line
+    while true {
+        c: i64 = getc();
+        if c < 0 {
+            return 1;               // Ctrl-C: interrupted
+        }
+        if c == '\r' || c == '\n' { // Enter sends \r (13)
+            print_char('\n');
+            if count == 0 {
+                return 0;
+            }
+            count = 0;
+        } else {
+            if c >= 'a' && c <= 'z' {
+                c -= 'a' - 'A';     // 'a' is 97 and 'A' is 65
+            }
+            print_char(c as u8);
+            count += 1;
+        }
+    }
+    return 0;
+}

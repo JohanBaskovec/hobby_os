@@ -11,8 +11,13 @@ wakeup),
 [`src/console.s`](../src/console.s) (waiting for a key by sleeping),
 [`src/timer.s`](../src/timer.s) (100 ticks per second),
 [`src/shell.s`](../src/shell.s) (`&`, `ps`, `kill`),
-[`user/ticker.s`](../user/ticker.s) (a program that sleeps),
-[`user/spin.s`](../user/spin.s) (a program that never stops computing)
+[`user/ticker.hob`](../user/ticker.hob) (a program that sleeps),
+[`user/spin.hob`](../user/spin.hob) (a program that never stops computing)
+
+> **Since step 16**, `ticker` and `spin` are written in Hob, and built by
+> hobc inside hobby_os: see [lesson 16](16-programs-in-hob.md). This lesson
+> describes the assembly versions: they're in the commit of this step (see
+> the README), and until step 15: `git show c8abca3:user/spin.s`.
 
 ## What you'll see
 

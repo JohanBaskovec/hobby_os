@@ -29,10 +29,20 @@ SRCS   := kernel trap dtb page vm timer plic uart console disk fs \
 OBJS   := $(SRCS:%=$(BUILD)/%.o)
 INCS   := $(wildcard src/*.inc)
 
-# The programs (user/*.s), each linked with user/lib.s. They end up as files
-# on the disk, named like the source: user/hello.s -> hello.
-USER_PROGS := hello upper wc cp spin ticker edit evil tokens hobc
-USER_BINS  := $(USER_PROGS:%=$(BUILD)/user/%)
+# The programs. They end up as files on the disk, named like their source:
+# user/edit.hob -> edit.
+#  - Written in Hob (user/*.hob): compiled by hobc, INSIDE hobby_os (see
+#    tools/hobbuild.py). Their sources go on the disk too, to be changed and
+#    compiled again from inside hobby_os.
+#  - Written in assembly (user/*.s), each linked with user/lib.s: the
+#    compiler itself, its lexer, and evil (which does what Hob won't let a
+#    program do).
+HOB_PROGS  := hello upper wc cp spin ticker edit
+HOB_SRCS   := $(HOB_PROGS:%=user/%.hob)
+HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
+ASM_PROGS  := evil tokens hobc
+ASM_BINS   := $(ASM_PROGS:%=$(BUILD)/user/%)
+USER_BINS  := $(HOB_BINS) $(ASM_BINS)
 
 # The disk image. It lives outside build/ so that "make clean" doesn't erase
 # your files. When a program or a file of disk/ changes, only that file is
@@ -112,13 +122,19 @@ $(BUILD)/user/tokens.elf: $(BUILD)/user/lib.o $(BUILD)/user/tokens.o $(BUILD)/us
 $(BUILD)/user/hobc.elf: $(BUILD)/user/lib.o $(BUILD)/user/hobc.o $(HOB_OBJS) user/user.ld
 	$(LD) --no-warn-rwx-segments -T user/user.ld $(filter %.o,$^) -o $@
 
-$(USER_BINS): $(BUILD)/user/%: $(BUILD)/user/%.elf
+$(ASM_BINS): $(BUILD)/user/%: $(BUILD)/user/%.elf
 	$(OBJCOPY) -O binary $< $@
+
+# A program in Hob: boot hobby_os in QEMU, compile it there with hobc, and
+# copy the result out of its disk. (| $(KERNEL): the kernel must exist, but
+# changing it doesn't mean compiling the programs again.)
+$(HOB_BINS): $(BUILD)/user/%: user/%.hob $(BUILD)/user/hobc disk/std.hob | $(KERNEL)
+	python3 tools/hobbuild.py $< $@
 
 .PRECIOUS: $(BUILD)/user/%.o $(BUILD)/user/%.elf $(BUILD)/user/hob/%.o
 
 # $? = the prerequisites that changed (all of them if disk.img is missing).
-$(DISK): $(USER_BINS) $(DISK_FILES)
+$(DISK): $(USER_BINS) $(HOB_SRCS) $(DISK_FILES)
 	python3 tools/mkfs.py $(DISK) $?
 
 run: $(KERNEL) $(DISK)

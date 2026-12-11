@@ -5,10 +5,15 @@ to create and change files without leaving the OS. It's the tool we'll use
 to write Hob code for the compiler, later.
 
 **Code:**
-[`user/edit.s`](../user/edit.s) (the editor),
+[`user/edit.hob`](../user/edit.hob) (the editor),
 [`src/console.s`](../src/console.s) and [`src/proc.s`](../src/proc.s)
 (waiting for a key with a time limit),
 [`src/syscall.s`](../src/syscall.s) (the `getc_timeout` system call)
+
+> **Since step 16**, the editor is written in Hob, and built by hobc
+> inside hobby_os: see [lesson 16](16-programs-in-hob.md). This
+> lesson describes the assembly version: it's in the commit of this step
+> (see the README), and until step 15: `git show c8abca3:user/edit.s`.
 
 ## What you'll see
 
@@ -69,7 +74,7 @@ them. The shell's `clear` command (step 3) already used one.
 
 ### Redraw everything
 
-After each key, [`refresh`](../user/edit.s) rebuilds the **whole** screen in
+After each key, [`refresh`](../user/edit.hob) rebuilds the **whole** screen in
 a buffer (`outbuf`): hide the cursor, go to the top left, every row of text,
 the status bar, the message line, put the cursor where it belongs, show it.
 Then it sends everything with **one** `write` system call. That's up to
@@ -127,7 +132,7 @@ too.
 | Delete | `ESC [ 3 ~` |
 | Page Up, Page Down | `ESC [ 5 ~`, `ESC [ 6 ~` |
 
-[`read_key`](../user/edit.s) turns them into numbers from 1000 up
+[`read_key`](../user/edit.hob) turns them into numbers from 1000 up
 (`KEY_UP`...), so the rest of the editor deals with single values.
 
 But the Esc key alone sends a lone ESC. How do you tell "Esc" from "the
@@ -177,14 +182,16 @@ The cursor **is** the gap: there's no separate cursor variable. Up, down,
 Home, End and Page Up/Down are all made of single steps left or right.
 Emacs has stored text like this since the 1980s.
 
-**When the gap is full**, [`grow_gap`](../user/edit.s) asks the kernel for 4
+**When the gap is full**, `grow_gap` asks the kernel for 4
 KiB more with `sbrk`. The buffer is the last thing the editor allocated, so
 the new memory comes right after it. The text after the gap is moved to the
 new end, and the gap is 4 KiB bigger. (That's why the editor allocates its
-output buffer first: so nothing ever sits after the text.)
+output buffer first: so nothing ever sits after the text.) The Hob version,
+[`grow`](../user/edit.hob), moves the text to a new buffer twice as big
+instead: see [lesson 16](16-programs-in-hob.md).
 
 **Saving** needs the text in one piece, without the gap in the middle. So
-[`save_file`](../user/edit.s) moves the cursor to the end (the gap is then
+[`save_file`](../user/edit.hob) moves the cursor to the end (the gap is then
 after all the text), writes `buf[0 .. length)` with `write_file`, and moves
 the cursor back.
 

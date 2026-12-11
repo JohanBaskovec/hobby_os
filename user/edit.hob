@@ -1,0 +1,611 @@
+// edit - a full-screen text editor.
+//
+//   edit <file>
+//
+// Keys: arrows, Home, End, Page Up, Page Down, Backspace, Delete, Enter, Tab
+// (4 spaces), Ctrl-S to save, Ctrl-Q to quit. ASCII text only.
+//
+// HOW IT DRAWS. The terminal (your terminal, at the other end of the serial
+// line) understands ESCAPE SEQUENCES: ESC [ ... commands mixed with the text.
+//   ESC [ row ; col H   move the cursor        ESC [ K    clear to end of line
+//   ESC [ 7 m           reverse video on       ESC [ m    back to normal
+//   ESC [ ? 25 l / h    hide / show the cursor
+// After each key, the whole screen is rebuilt in memory (screen), and sent
+// with a single write.
+//
+// HOW IT STORES THE TEXT: a GAP BUFFER. One block of memory holds the text,
+// with a hole (the gap) at the cursor:
+//
+//   buf:  H e l l o _ _ _ _ _ _ w o r l d
+//                   ^gap_start  ^gap_end        cursor = gap_start
+//
+//   - typing a character writes it at gap_start, and gap_start moves right;
+//   - Backspace just moves gap_start left (the character is now in the gap);
+//   - moving the cursor moves ONE character across the gap.
+// Every operation at the cursor is instant, however big the file. Editors
+// like Emacs use this. When the gap is full, the text moves to a buffer
+// twice as big.
+//
+// (This is step 9's editor, written in assembly then, rewritten in Hob in
+// step 16: docs/16-programs-in-hob.md.)
+
+import "std";
+
+const KEY_BS: i64 = 8;
+const KEY_TAB: i64 = 9;
+const KEY_LF: i64 = 10;
+const KEY_CR: i64 = 13;
+const KEY_CTRL_Q: i64 = 17;
+const KEY_CTRL_S: i64 = 19;
+const KEY_ESC: i64 = 27;
+const KEY_BACKSPACE: i64 = 127;
+// Special keys arrive as escape sequences; read_key turns them into these
+// numbers, above any character.
+const KEY_LEFT: i64 = 1000;
+const KEY_RIGHT: i64 = 1001;
+const KEY_UP: i64 = 1002;
+const KEY_DOWN: i64 = 1003;
+const KEY_HOME: i64 = 1004;
+const KEY_END: i64 = 1005;
+const KEY_DELETE: i64 = 1006;
+const KEY_PAGE_UP: i64 = 1007;
+const KEY_PAGE_DOWN: i64 = 1008;
+
+const GROW: i64 = 4096;         // the smallest gap a new buffer gets
+const TAB_SPACES: i64 = 4;
+const MAX_ROWS: i64 = 100;      // limits for the screen size
+const MAX_COLS: i64 = 250;
+
+// Text being built, to be written at once: the screen, the status bar, a
+// message. Adding past the end of its bytes cuts what's added.
+struct Out {
+    bytes: []u8,
+    len: i64,
+}
+
+filename: []const u8;
+screen_rows: i64;
+screen_cols: i64;
+text_rows: i64;                 // screen_rows - 2
+buf: []u8;                      // the gap buffer...
+gap_start: i64;                 // ...with its gap: buf[gap_start..gap_end]
+gap_end: i64;
+top_line: i64;                  // the first line on the screen
+left_col: i64;                  // the first column on the screen
+modified: bool;                 // true if there are unsaved changes
+quit_confirm: bool;             // true right after a first Ctrl-Q
+message: []const u8;            // the message line's text
+screen: Out;                    // the screen being built
+saved: Out;                     // for "Saved 123 bytes."
+saved_bytes: [48]u8;
+
+help: []const u8 = "Ctrl-S: save   Ctrl-Q: quit";
+
+fn main(args: []u8) -> i64 {
+    name: []const u8, rest: []const u8 = split_word(args);
+    if name.len == 0 {
+        print("Usage: edit <file>\n");
+        return 1;
+    }
+    filename = name;
+    // In the background, there's no keyboard (getc_timeout says -1 at
+    // once), and drawing a screen over the shell's would be a mess.
+    if getc_timeout(0) == -1 {
+        print("edit: can't run in the background\n");
+        return 1;
+    }
+    get_window_size();
+    screen.bytes = alloc((screen_rows + 2) * (screen_cols + 16) + 256);
+    saved.bytes = saved_bytes[..];
+    load_file();
+    while true {
+        refresh();
+        key: i64 = read_key();
+        if key < 0 || handle_key(key) {     // -1: killed, or in the background
+            break;
+        }
+    }
+    print("\x1b[2J\x1b[H");     // leave a clean screen for the shell
+    return 0;
+}
+
+// get_window_size: ask the terminal how big it is.
+//
+// We move the cursor as far as it goes (row 999, column 999: the terminal
+// stops it at its last row and column), then send ESC [ 6 n: "where is the
+// cursor?". The terminal answers by "typing" ESC [ rows ; cols R. If it
+// doesn't answer within a second, we assume 24 x 80.
+fn get_window_size() {
+    screen_rows = 24;
+    screen_cols = 80;
+    print("\x1b[999;999H\x1b[6n");
+    if getc_timeout(1000) == KEY_ESC && getc_timeout(100) == '[' {
+        rows: i64, after_rows: i64 = read_number();
+        cols: i64, after_cols: i64 = read_number();
+        if after_rows == ';' && after_cols == 'R' {
+            screen_rows = within(rows, 4, MAX_ROWS);
+            screen_cols = within(cols, 20, MAX_COLS);
+        }
+    }
+    text_rows = screen_rows - 2;    // the last 2: status bar and message
+}
+
+// read_number: read decimal digits from the keyboard -> the number, and the
+// first character that isn't a digit (-2 if none came in time).
+fn read_number() -> (i64, i64) {
+    n: i64 = 0;
+    while true {
+        c: i64 = getc_timeout(100);
+        if c < '0' || c > '9' {
+            return n, c;
+        }
+        n = n * 10 + c - '0';
+    }
+    return n, -2;
+}
+
+fn within(n: i64, low: i64, high: i64) -> i64 {
+    if n < low {
+        return low;
+    }
+    if n > high {
+        return high;
+    }
+    return n;
+}
+
+// load_file: read the file into a new gap buffer, the cursor at the start.
+// With the cursor at the start, the gap comes first and the text after it:
+//   buf:  _ _ _ _ _ _ _ _ H e l l o
+fn load_file() {
+    text: []u8, err: i64 = read_file(filename);
+    message = help;
+    if err != 0 {           // no such file: start with an empty one
+        message = "New file. Ctrl-S: save   Ctrl-Q: quit";
+    }
+    buf = alloc(text.len + GROW);
+    gap_start = 0;
+    gap_end = buf.len - text.len;
+    copy(buf[gap_end..], text);
+}
+
+// --- The gap buffer ----------------------------------------------------------
+
+// text_len: the number of characters in the text.
+fn text_len() -> i64 {
+    return buf.len - (gap_end - gap_start);
+}
+
+// char_at: the character at a position in the text. (Positions after the
+// cursor are stored after the gap: skip over it.)
+fn char_at(pos: i64) -> u8 {
+    if pos < gap_start {
+        return buf[pos];
+    }
+    return buf[pos + gap_end - gap_start];
+}
+
+// move_left: move the cursor one character left -> false if it was at the
+// start.
+//   buf: H e l l o _ _ _ w o r l d  ->  H e l l _ _ _ o w o r l d
+fn move_left() -> bool {
+    if gap_start == 0 {
+        return false;
+    }
+    gap_start -= 1;
+    gap_end -= 1;
+    buf[gap_end] = buf[gap_start];
+    return true;
+}
+
+// move_right: move the cursor one character right -> false if it was at
+// the end.
+fn move_right() -> bool {
+    if gap_end == buf.len {
+        return false;
+    }
+    buf[gap_start] = buf[gap_end];
+    gap_start += 1;
+    gap_end += 1;
+    return true;
+}
+
+// char_before, char_after: the character just before or after the cursor,
+// or -1 at the start or the end of the text.
+fn char_before() -> i64 {
+    if gap_start == 0 {
+        return -1;
+    }
+    return buf[gap_start - 1] as i64;
+}
+
+fn char_after() -> i64 {
+    if gap_end == buf.len {
+        return -1;
+    }
+    return buf[gap_end] as i64;
+}
+
+fn insert_char(c: u8) {
+    if gap_start == gap_end && !grow() {
+        return;                     // no memory: don't insert
+    }
+    buf[gap_start] = c;             // write it at the start of the gap...
+    gap_start += 1;                 // ...which shrinks by one
+    modified = true;
+}
+
+// grow: move the text to a buffer twice as big, with a bigger gap.
+//   H e l l o w o r l d  ->  H e l l o _ _ _ _ _ _ _ _ _ _ w o r l d
+// The old buffer isn't given back (alloc never does): the buffers add up to
+// twice the last one, at most.
+fn grow() -> bool {
+    bigger: []u8 = try_alloc(buf.len * 2 + GROW);
+    if bigger.len == 0 {
+        message = "Out of memory: can't add more text.";
+        return false;
+    }
+    after: i64 = buf.len - gap_end;     // the text after the gap
+    copy(bigger, buf[..gap_start]);
+    copy(bigger[bigger.len - after..], buf[gap_end..]);
+    gap_end = bigger.len - after;
+    buf = bigger;
+    return true;
+}
+
+// cursor_position: the cursor's line, and its column (from 0). Everything
+// before the cursor is before the gap, in buf[..gap_start].
+fn cursor_position() -> (i64, i64) {
+    line: i64 = 0;
+    line_begin: i64 = 0;
+    for i: i64 in 0..gap_start {
+        if buf[i] == '\n' {
+            line += 1;
+            line_begin = i + 1;
+        }
+    }
+    return line, gap_start - line_begin;
+}
+
+// count_lines: the number of lines (newlines + 1).
+fn count_lines() -> i64 {
+    lines: i64 = 1;
+    for i: i64 in 0..text_len() {
+        if char_at(i) == '\n' {
+            lines += 1;
+        }
+    }
+    return lines;
+}
+
+// line_start: the position where a line starts.
+fn line_start(line: i64) -> i64 {
+    left: i64 = line;               // newlines still to pass
+    pos: i64 = 0;
+    length: i64 = text_len();
+    while left > 0 && pos < length {
+        if char_at(pos) == '\n' {
+            left -= 1;
+        }
+        pos += 1;
+    }
+    return pos;
+}
+
+// --- Keys --------------------------------------------------------------------
+
+// read_key: wait for a key -> a character, one of the KEY_ numbers, or -1
+// (killed, or running in the background, where there's no keyboard).
+//
+// Arrow keys and others send escape sequences, like ESC [ A for "up". But
+// the Esc key alone sends just ESC. To tell them apart, we wait a little
+// after an ESC: the rest of a sequence arrives at once, a human doesn't type
+// that fast.
+fn read_key() -> i64 {
+    c: i64 = getc();
+    if c != KEY_ESC {
+        return c;
+    }
+    c = getc_timeout(50);
+    if c == '[' {
+        c = getc_timeout(50);
+        if c == 'A' {
+            return KEY_UP;
+        } else if c == 'B' {
+            return KEY_DOWN;
+        } else if c == 'C' {
+            return KEY_RIGHT;
+        } else if c == 'D' {
+            return KEY_LEFT;
+        } else if c == 'H' {
+            return KEY_HOME;
+        } else if c == 'F' {
+            return KEY_END;
+        } else if c >= '0' && c <= '9' && getc_timeout(50) == '~' {
+            if c == '1' || c == '7' {       // ESC [ digit ~
+                return KEY_HOME;
+            } else if c == '4' || c == '8' {
+                return KEY_END;
+            } else if c == '3' {
+                return KEY_DELETE;
+            } else if c == '5' {
+                return KEY_PAGE_UP;
+            } else if c == '6' {
+                return KEY_PAGE_DOWN;
+            }
+        }
+    } else if c == 'O' {                    // ESC O H / ESC O F (some terminals)
+        c = getc_timeout(50);
+        if c == 'H' {
+            return KEY_HOME;
+        } else if c == 'F' {
+            return KEY_END;
+        }
+    }
+    return KEY_ESC;                         // anything else: a lone Esc
+}
+
+// handle_key: do what a key says -> true to quit.
+fn handle_key(key: i64) -> bool {
+    message = help;                 // unless something below has more to say
+    confirming: bool = quit_confirm;
+    quit_confirm = false;
+
+    if key == KEY_CTRL_Q {
+        if !modified || confirming {
+            return true;            // nothing to lose, or a second Ctrl-Q
+        }
+        quit_confirm = true;
+        message = "Unsaved changes! Ctrl-S to save, or Ctrl-Q again to quit without saving.";
+    } else if key == KEY_CTRL_S {
+        save_file();
+    } else if key == KEY_CR || key == KEY_LF {
+        insert_char('\n');
+    } else if key == KEY_TAB {
+        for i: i64 in 0..TAB_SPACES {
+            insert_char(' ');
+        }
+    } else if key == KEY_BACKSPACE || key == KEY_BS {
+        if gap_start > 0 {          // the character before the cursor
+            gap_start -= 1;         // just joins the gap
+            modified = true;
+        }
+    } else if key == KEY_DELETE {
+        if gap_end < buf.len {      // the one after it, too
+            gap_end += 1;
+            modified = true;
+        }
+    } else if key == KEY_LEFT {
+        _ = move_left();
+    } else if key == KEY_RIGHT {
+        _ = move_right();
+    } else if key == KEY_UP {
+        cursor_up();
+    } else if key == KEY_DOWN {
+        cursor_down();
+    } else if key == KEY_HOME {
+        line_home();
+    } else if key == KEY_END {
+        line_end();
+    } else if key == KEY_PAGE_UP {
+        for i: i64 in 0..text_rows {
+            cursor_up();
+        }
+    } else if key == KEY_PAGE_DOWN {
+        for i: i64 in 0..text_rows {
+            cursor_down();
+        }
+    } else if key >= ' ' && key < 256 {
+        insert_char(key as u8);     // an ordinary character
+    }
+    return false;                   // (other control keys: ignored)
+}
+
+// line_home: move the cursor to the start of its line.
+fn line_home() {
+    while char_before() != '\n' && move_left() {
+    }
+}
+
+// line_end: move the cursor to the end of its line.
+fn line_end() {
+    while char_after() != '\n' && move_right() {
+    }
+}
+
+// move_to_column: move right along the line, up to column characters
+// (stopping at its end).
+fn move_to_column(column: i64) {
+    for i: i64 in 0..column {
+        if char_after() == '\n' || !move_right() {
+            return;
+        }
+    }
+}
+
+// cursor_up: to the same column on the previous line (or as close as it
+// gets, if that line is shorter).
+fn cursor_up() {
+    line: i64, column: i64 = cursor_position();
+    if line == 0 {
+        return;                     // the first line: nowhere to go
+    }
+    line_home();
+    _ = move_left();                // onto the end of the previous line...
+    line_home();                    // ...to its start...
+    move_to_column(column);         // ...and along to the column
+}
+
+// cursor_down: to the same column on the next line.
+fn cursor_down() {
+    line: i64, column: i64 = cursor_position();
+    line_end();
+    if move_right() {               // past the newline: the next line
+        move_to_column(column);
+    }
+}
+
+// save_file: write the text to the file.
+//
+// The file needs the text in one piece, but the gap splits it. So we move
+// the cursor to the end (the gap is then after all the text), write
+// buf[..gap_start], and move the cursor back where it was.
+fn save_file() {
+    cursor: i64 = gap_start;
+    while move_right() {
+    }
+    if write_file(filename, buf[..gap_start]) != 0 {
+        message = "Can't save! (Name too long, or disk full?)";
+    } else {
+        modified = false;
+        saved.len = 0;
+        put(&saved, "Saved ");
+        put_int(&saved, gap_start);
+        put(&saved, " bytes.");
+        message = saved.bytes[..saved.len];
+    }
+    while gap_start > cursor {
+        _ = move_left();
+    }
+}
+
+// --- Drawing -----------------------------------------------------------------
+
+fn put(o: *Out, text: []const u8) {
+    n: i64 = text.len;
+    if n > o.bytes.len - o.len {
+        n = o.bytes.len - o.len;
+    }
+    copy(o.bytes[o.len..], text[..n]);
+    o.len += n;
+}
+
+fn put_char(o: *Out, c: u8) {
+    if o.len < o.bytes.len {
+        o.bytes[o.len] = c;
+        o.len += 1;
+    }
+}
+
+fn put_int(o: *Out, n: i64) {
+    digits: [20]u8;
+    put(o, digits[..format_int(digits[..], n)]);
+}
+
+// visible: a character of the text, made safe to display: a tab shows as a
+// space, other control characters and non-ASCII as '?' (sending them raw
+// could confuse the terminal).
+fn visible(c: u8) -> u8 {
+    if c == '\t' {
+        return ' ';
+    }
+    if c < ' ' || c >= 127 {
+        return '?';
+    }
+    return c;
+}
+
+// refresh: redraw the whole screen.
+//
+//   rows 1 .. text_rows    the text, from line top_line, column left_col
+//   row text_rows + 1      the status bar, in reverse video
+//   last row               the message (help, "Saved", warnings)
+fn refresh() {
+    line: i64, column: i64 = cursor_position();
+
+    // Scroll, so that the cursor is on the screen: up or down to it, and
+    // the same sideways, for long lines.
+    if line < top_line {
+        top_line = line;
+    }
+    if line >= top_line + text_rows {
+        top_line = line - text_rows + 1;
+    }
+    if column < left_col {
+        left_col = column;
+    }
+    if column >= left_col + screen_cols {
+        left_col = column - screen_cols + 1;
+    }
+
+    screen.len = 0;
+    put(&screen, "\x1b[?25l\x1b[H");    // hide the cursor while drawing (no
+                                        // flicker), and start at the top left
+    // The text.
+    lines: i64 = count_lines();
+    length: i64 = text_len();
+    pos: i64 = line_start(top_line);
+    for row: i64 in 0..text_rows {
+        put(&screen, "\x1b[K");         // clear the row first (clearing after
+                                        // the text could erase a full row's
+                                        // last character)
+        if top_line + row >= lines {
+            put_char(&screen, '~');     // past the end of the text
+        } else {
+            // Skip the columns scrolled off on the left.
+            skip: i64 = left_col;
+            while skip > 0 && pos < length && char_at(pos) != '\n' {
+                pos += 1;
+                skip -= 1;
+            }
+            drawn: i64 = 0;
+            while pos < length {
+                c: u8 = char_at(pos);
+                pos += 1;
+                if c == '\n' {
+                    break;
+                }
+                if drawn < screen_cols {    // past the right edge: skip, but
+                    put_char(&screen, visible(c));  // go on to the line's end
+                    drawn += 1;
+                }
+            }
+        }
+        put(&screen, "\r\n");
+    }
+
+    // The status bar: " name [modified]       line 3/40, column 7 ". The
+    // right part is made first, to know how many spaces go in the middle.
+    right_bytes: [64]u8;
+    right: Out;
+    right.bytes = right_bytes[..];
+    put(&right, "line ");
+    put_int(&right, line + 1);          // lines and columns count from 1
+    put_char(&right, '/');              // for humans
+    put_int(&right, lines);
+    put(&right, ", column ");
+    put_int(&right, column + 1);
+    put_char(&right, ' ');
+
+    bar_bytes: [MAX_COLS]u8;
+    bar: Out;
+    bar.bytes = bar_bytes[..screen_cols];   // cut at the screen's width
+    put_char(&bar, ' ');
+    put(&bar, filename);
+    if modified {
+        put(&bar, " [modified]");
+    }
+    while bar.len < screen_cols - right.len {
+        put_char(&bar, ' ');
+    }
+    put(&bar, right.bytes[..right.len]);
+    put(&screen, "\x1b[7m");
+    put(&screen, bar.bytes[..bar.len]);
+    put(&screen, "\x1b[m\r\n");
+
+    // The message line, at most a screen's width.
+    put(&screen, "\x1b[K");
+    if message.len > screen_cols {
+        put(&screen, message[..screen_cols]);
+    } else {
+        put(&screen, message);
+    }
+
+    // Put the cursor where it belongs, show it, and send it all.
+    put(&screen, "\x1b[");
+    put_int(&screen, line - top_line + 1);
+    put_char(&screen, ';');
+    put_int(&screen, column - left_col + 1);
+    put(&screen, "H\x1b[?25h");
+    print(screen.bytes[..screen.len]);
+}

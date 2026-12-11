@@ -376,14 +376,14 @@ rounds:
    every constant, from every file.
 
 The second pass compiles every file's functions. Each error says which file
-it's in: `std.hob:27:4: error: ...`.
+it's in: `std.hob:28:4: error: ...`.
 
 **Names are shared by all the files**: your program calls `print`, not
 `std.print` (namespaces come later). So declaring your own `print` is an
 error, which says where the first one is:
 
 ```
-std.hob:27:4: error: this name is already declared in mine.hob
+std.hob:28:4: error: this name is already declared in mine.hob
 ```
 
 There's one exception. Hob doesn't let a name hide another, but a
