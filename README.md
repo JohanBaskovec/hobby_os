@@ -103,6 +103,7 @@ that step's commit (`git checkout main` to come back):
 | 19 | `git checkout 2edd8a4` |
 | 20 | `git checkout 072b781` |
 | 21 | `git checkout c76d140` |
+| 22 | `git checkout d1d8aec` |
 
 ## Design decisions (and why)
 
