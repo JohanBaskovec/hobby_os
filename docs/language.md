@@ -162,9 +162,13 @@ fn add(a: i64, b: i64) -> i64 {  // a function
 | `[]T` | slice: pointer + length, 16 bytes |
 | `struct Name` | a structure, written just `Name` |
 
-There are **no floating-point numbers**. The kernel doesn't save the
-floating-point registers when it switches programs, and the compiler will be
-smaller without them.
+**No floating point in the core.** Nothing we'll write first (the compiler,
+the editor, the file system) needs fractions, and floats would roughly
+double the work in the compiler. The kernel isn't ready for them either: it
+doesn't save the floating-point registers when it switches programs. They
+can come later (see [Later](#later)). Until then, fractions can be integers
+scaled by a fixed factor: `12.5` stored as `12500` thousandths, the way
+DOS-era 3D games did it.
 
 ### Integers
 
@@ -418,6 +422,24 @@ Once the compiler compiles itself, in roughly this order:
 - **Non-null pointers**: `*T` can't be null, and `?*T` can, with a check
   required before use.
 - **Namespaces**: `import "io";` then `io.print(...)`.
+- **Floating point**: `f32` and `f64`, literals like `3.14`, and `as` to
+  convert to and from integers (never implicitly). What it takes:
+  - **The kernel** turns the floating-point unit on (the `FS` field of
+    `sstatus`) and saves `f0`-`f31` and `fcsr` for each process (264 bytes).
+    `FS` says whether a program changed those registers since they were last
+    saved ("dirty"), so only programs that really use floats cost anything.
+    Programs get assembled for the F and D extensions.
+  - **The compiler** gets a second set of registers to manage, their own
+    instructions (`fld`, `fadd.d`, `fcvt`...), and arguments in
+    `fa0`-`fa7`.
+  - **Reading and printing** floats exactly is famously hard: most decimals
+    have no exact binary form, and printing `0.1` as `0.1` takes algorithms
+    like Ryū (2018). A simple, slightly inexact version will do at first.
+  - **A choice to make:** dividing an integer by zero stops the program,
+    but IEEE 754, the standard the processor follows, says `1.0 / 0.0` is
+    infinity and `0.0 / 0.0` is NaN ("not a number", not even equal to
+    itself). Following the standard, as the processor does, is the likely
+    answer.
 - For the kernel: a way to read and write control registers, and to write
   trap entry code.
 
