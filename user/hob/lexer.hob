@@ -27,8 +27,8 @@
 // can't do anything sensible with code it can't read. The rest of the
 // compiler reports its errors the same way, with tok_error.
 //
-// This is user/hob/lexer.s, rewritten in Hob (step 17): the same lexer,
-// function for function.
+// This is the assembly compiler's lexer.s, rewritten in Hob (step 17): the
+// same lexer, function for function.
 
 import "std";
 

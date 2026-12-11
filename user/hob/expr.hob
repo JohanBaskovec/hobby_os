@@ -42,7 +42,7 @@
 // type it meets: in  b: u8 = 300; , 300 doesn't fit. A literal like 300 has
 // the type "a number" until then.
 //
-// (user/hob/expr.s, translated to Hob in step 18.)
+// (Translated from the assembly compiler's expr.s in step 18.)
 
 import "std";
 import "lexer";

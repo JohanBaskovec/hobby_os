@@ -24,7 +24,7 @@
 //                                 the error there.
 //   type_error(...)               "expected u8, found i64" and the like
 //
-// (user/hob/types.s, translated to Hob in step 18.)
+// (Translated from the assembly compiler's types.s in step 18.)
 //
 // A TYPE is a number. The basic types have fixed numbers, below 16. Every
 // other type is MADE of another one (*T is made of T): it gets the next

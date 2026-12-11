@@ -20,6 +20,13 @@ frames, compiling several files),
 the new panics),
 [`user/hob/lexer.s`](../user/hob/lexer.s) (several files)
 
+> **Since step 19**, the compiler is written only in Hob. The assembly
+> compiler this lesson describes was translated into Hob, function for
+> function and with the same names, in steps 17 and 18
+> ([`user/hob/`](../user/hob)), then removed. Its files are in this step's
+> commit (see the README), and until step 18: for example
+> `git show 1e6140a:user/hob/expr.s`.
+
 ## What you'll see
 
 `wc` counts the lines, words and bytes of a file. It was written in step 10

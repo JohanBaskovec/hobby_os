@@ -20,7 +20,7 @@
 // hundred names at most, that's fast enough. (Big compilers use hash
 // tables.)
 //
-// (user/hob/symbols.s, translated to Hob in step 18.)
+// (Translated from the assembly compiler's symbols.s in step 18.)
 
 import "std";
 import "lexer";

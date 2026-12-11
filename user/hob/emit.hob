@@ -23,7 +23,7 @@
 //   patch_j(position, target)         fix a jal's target
 //   patch_imm_i(position, imm)        fix the immediate of an I instruction
 //
-// (user/hob/emit.s, translated to Hob in step 18.)
+// (Translated from the assembly compiler's emit.s in step 18.)
 //
 // Every RISC-V instruction is 32 bits. Its fields depend on its FORMAT:
 //

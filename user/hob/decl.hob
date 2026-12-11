@@ -25,7 +25,7 @@
 // function defined further down, or in another file, is no problem: its
 // entry is already in the table.
 //
-// (user/hob/decl.s, translated to Hob in step 18.)
+// (Translated from the assembly compiler's decl.s in step 18.)
 
 import "std";
 import "lexer";

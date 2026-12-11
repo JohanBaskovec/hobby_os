@@ -12,6 +12,13 @@ in assembly until step 17: `git show c8abca3:user/tokens.s`),
 [`user/hello.hob`](../user/hello.hob), [`user/wc.hob`](../user/wc.hob) and
 [`disk/tour.hob`](../disk/tour.hob) (Hob source to try it on)
 
+> **Since step 19**, the compiler is written only in Hob. The assembly
+> compiler this lesson describes was translated into Hob, function for
+> function and with the same names, in steps 17 and 18
+> ([`user/hob/`](../user/hob)), then removed. Its files are in this step's
+> commit (see the README), and until step 18: for example
+> `git show 1e6140a:user/hob/expr.s`.
+
 ## What you'll see
 
 ```

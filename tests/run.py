@@ -4,12 +4,11 @@
     python3 tests/run.py                  run every test   (or: make test)
     python3 tests/run.py ptrs e05         run only the tests with these names
     python3 tests/run.py -v               show every test's output
-    python3 tests/run.py --hobc build/user/hobc1
-                                          test another compiler: that file
+    python3 tests/run.py --hobc seed/hobc test another compiler: that file
                                           goes on the disks as hobc
     python3 tests/run.py --save DIR       keep every program compiled, in DIR
-                                          (make test compares hobc's and
-                                          hobc1's, byte for byte)
+                                          (to compare two compilers'
+                                          programs with diff -r)
 
 This runs on your computer. For each group of tests it makes a small disk
 with hobc, tokens, std.hob and the tests' .hob files on it, boots hobby_os

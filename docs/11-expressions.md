@@ -14,6 +14,13 @@ hobby_os runs.
 every program),
 [`disk/calc.hob`](../disk/calc.hob) (a first program)
 
+> **Since step 19**, the compiler is written only in Hob. The assembly
+> compiler this lesson describes was translated into Hob, function for
+> function and with the same names, in steps 17 and 18
+> ([`user/hob/`](../user/hob)), then removed. Its files are in this step's
+> commit (see the README), and until step 18: for example
+> `git show 1e6140a:user/hob/expr.s`.
+
 ## What you'll see
 
 ```

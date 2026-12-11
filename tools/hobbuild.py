@@ -3,7 +3,7 @@
 
     python3 tools/hobbuild.py user/edit.hob build/user/edit
     python3 tools/hobbuild.py user/tokens.hob build/user/tokens user/hob/lexer.hob
-    python3 tools/hobbuild.py --hobc build/user/hobc1 user/edit.hob /tmp/edit
+    python3 tools/hobbuild.py --hobc seed/hobc user/hobc.hob build/stage1/hobc user/hob/*.hob
                         (with another compiler: it goes on the disk as hobc)
 
 This runs on your computer, but the compiling happens in hobby_os: the only

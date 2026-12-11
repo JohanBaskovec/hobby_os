@@ -17,6 +17,9 @@ the [`Makefile`](../Makefile) and [`tests/run.py`](../tests/run.py) (the
 tests run with both compilers), [`tools/hobbuild.py`](../tools/hobbuild.py),
 [`src/proc.s`](../src/proc.s) (a bigger stack)
 
+> **Since step 19**, `hobc1` is called `hobc`, and the assembly compiler is
+> gone: hobc compiles itself ([lesson 19](19-self-hosting.md)).
+
 ## What you'll see
 
 A second compiler on the disk, written in Hob, and its sources next to it:

@@ -1,0 +1,53 @@
+// cmp - are two files the same?
+//
+//   cmp <file> <file>
+//
+// Prints "the same" and returns 0 if they are, byte for byte. If not, prints
+// where they first differ and returns 1. (Step 19: "cp hobc hobc.old",
+// "hobc hobc.hob", then "cmp hobc hobc.old": did the compiler compile
+// itself into itself?)
+
+import "std";
+
+fn main(args: []u8) -> i64 {
+    first: []const u8, rest: []const u8 = split_word(args);
+    second: []const u8, extra: []const u8 = split_word(rest);
+    if second.len == 0 || extra.len != 0 {
+        print("Usage: cmp <file> <file>\n");
+        return 2;
+    }
+    a: []u8, err: i64 = read_file(first);
+    if err != 0 {
+        print("cmp: can't read the first file\n");
+        return 2;
+    }
+    b: []u8, err2: i64 = read_file(second);
+    if err2 != 0 {
+        print("cmp: can't read the second file\n");
+        return 2;
+    }
+    n: i64 = a.len;                         // The bytes both files have.
+    if b.len < n {
+        n = b.len;
+    }
+    for i: i64 in 0..n {
+        if a[i] != b[i] {
+            print("they differ at byte ");
+            print_int(i);
+            print("\n");
+            return 1;
+        }
+    }
+    if a.len != b.len {                     // One is the other, cut short.
+        print("they differ: one is ");
+        print_int(a.len);
+        print(" bytes long, the other ");
+        print_int(b.len);
+        print("\n");
+        return 1;
+    }
+    print("the same (");
+    print_int(a.len);
+    print(" bytes)\n");
+    return 0;
+}

@@ -1,12 +1,13 @@
-// hobc1 - the Hob compiler, written in Hob.
+// hobc - the Hob compiler, written in Hob.
 //
-//   hobc1 <name>.hob       compiles it into the program <name>
+//   hobc <name>.hob        compiles it into the program <name>
 //
-// It does exactly what hobc (user/hobc.s, in assembly) does, and writes the
-// very same bytes: it's the same compiler, function for function, translated
-// into Hob (docs/18-compiler-in-hob.md). Its name says how it's made: the
-// assembly hobc compiles this file, its "stage 1".
-//
+// Since step 19, it compiles itself: the hobc on the disk was written by
+// another hobc, from this file. The first one was written in assembly
+// (until step 18); the build starts from seed/hobc, a hobc kept in the
+// repository, and checks that the result compiles itself into the same
+// bytes (see the Makefile, and docs/19-self-hosting.md).
+
 // It reads the source, and the files it imports, twice:
 //   1. decl_first, decl_layout, decl_pass: every declaration (imports,
 //      constants and structures' names, then the structures' fields, then

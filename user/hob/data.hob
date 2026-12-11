@@ -36,7 +36,7 @@
 //   data_string(offset, bytes)    a []const u8 in the data at offset
 //   data_finish()                 append the pool, do the fix-ups
 //
-// (user/hob/data.s, translated to Hob in step 18.)
+// (Translated from the assembly compiler's data.s in step 18.)
 
 import "std";
 import "lexer";

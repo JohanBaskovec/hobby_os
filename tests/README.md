@@ -11,21 +11,19 @@ was expected. It runs several QEMUs at once and takes a few seconds.
 ```
 Running 280 tests...
 280/280 passed
-Running 280 tests...
-280/280 passed
-diff -r build/tests/hobc build/tests/hobc1
-hobc and hobc1 wrote the same programs.
 ```
 
-Since step 18, there are two compilers: `hobc`, in assembly, and `hobc1`,
-the same compiler written in Hob. `make test` runs every test with each,
-then checks that both wrote exactly the same programs, byte for byte. Two
-options of `run.py` do it:
+The tests use the compiler `make` built, `build/user/hobc`. Two options of
+`run.py` help to compare compilers:
 
 - `--hobc FILE` puts FILE on the test disks under the name `hobc`, so the
-  tests run with another compiler: `--hobc build/user/hobc1`.
+  tests run with another compiler: `--hobc seed/hobc`.
 - `--save DIR` copies every program the tests compiled out of the disks,
-  into DIR. `diff -r` then compares the two folders.
+  into DIR. `diff -r` compares two such folders.
+
+Until step 19, `make test` used them to run every test with both the
+assembly compiler and the one in Hob, and checked that they wrote the same
+programs, byte for byte.
 
 ## The four kinds of tests
 

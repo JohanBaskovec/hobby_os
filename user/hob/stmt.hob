@@ -32,7 +32,7 @@
 //   <the code>
 // after:
 //
-// (user/hob/stmt.s, translated to Hob in step 18.)
+// (Translated from the assembly compiler's stmt.s in step 18.)
 
 import "std";
 import "lexer";
