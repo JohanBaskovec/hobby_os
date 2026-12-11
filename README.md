@@ -95,6 +95,7 @@ Each step has a lesson in `docs/`:
 | 24 | An assembler in Hob: instruction formats, two passes, `li`, sections and layout, the same bytes as GNU | [docs/24-assembler.md](docs/24-assembler.md) |
 | 25 | The kernel assembled inside hobby_os: `.include`, linker scripts, flat binaries, response files | [docs/25-kernel.md](docs/25-kernel.md) |
 | 26 | hobby_os boots the kernel it built: a seed kernel, two stages, no GNU tools needed | [docs/26-seed-kernel.md](docs/26-seed-kernel.md) |
+| 27 | Compressed instructions: 2-byte forms, branches sized by their distance, measure passes, ties | [docs/27-compressed.md](docs/27-compressed.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -227,6 +228,11 @@ assembled.
   - [x] 25. The kernel assembled by `asm`: `.include`, its linker script
   - [x] 26. hobby_os boots the kernel it built, and builds without GNU's
     tools
+- [ ] 27-30. Beyond self-hosting:
+  - [x] 27. Compressed instructions in `asm`: the kernel's code 20% smaller
+  - [ ] 28. A boot loader: the kernel loaded from HobbyFS
+  - [ ] 29. Folders in HobbyFS
+  - [ ] 30. Parts of the kernel in Hob
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

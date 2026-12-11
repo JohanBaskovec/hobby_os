@@ -1,6 +1,7 @@
 // asm - the assembler: RISC-V assembly in, a hobby_os program out.
 //
-//   asm [-T <script.ld>] <program> <file.s>...    asm evil lib.s evil.s
+//   asm [-T <script.ld>] [-march=rv64imac] <program> <file.s>...
+//                                        asm evil lib.s evil.s
 //   asm @<file>          the arguments are in the file    asm @kernel.args
 //
 // It reads the files, turns each line into machine code or data, and puts
@@ -12,8 +13,8 @@
 // docs/24-assembler.md, docs/25-kernel.md and tests/asm.py).
 //
 // The language it reads is the one of GNU as, for the instructions of
-// RV64IM, the CSRs and the privileged ones, and the usual shorthands (li,
-// la, call, j, ret, mv, beqz, bgt...):
+// RV64IM (and C: see below), the CSRs and the privileged ones, and the
+// usual shorthands (li, la, call, j, ret, mv, beqz, bgt...):
 //
 //   # a comment                       .section .text / .rodata / .data...
 //   name:   a label                   .global name, other
@@ -23,19 +24,28 @@
 //   li  a0, NAME + 1                  .space 16    .balign 8   .align 3
 //   ld  t0, 8(sp)
 //
-// TWO PASSES. A branch to a label further down needs the label's address,
+// PASSES. A branch to a label further down needs the label's address,
 // which isn't known when the branch is read. So the assembler reads
-// everything twice:
+// everything more than once:
 //
-//   pass 1: the size of each line, so each label's place in its section;
-//   then:   the layout: where each file's part of each section goes;
-//   pass 2: the bytes, with every address known.
+//   pass 1:   the size of each line, so each label's place in its section;
+//   measure:  again, as long as a branch's size changes (see below);
+//   then:     the layout: where each file's part of each section goes;
+//   pass 2:   the bytes, with every address known.
 //
-// Every instruction here is 4 bytes, and li's length depends only on its
-// value (a constant, known in pass 1), so pass 1 can measure everything.
-// (GNU as can also use 2-byte "compressed" instructions, and its linker can
-// shorten calls once the addresses are known. Not this one: see the
-// lesson.)
+// COMPRESSED INSTRUCTIONS. With -march=rv64imac (the "c"), many
+// instructions have a 2-byte form, used when the operands fit it: addi a0,
+// a0, 1 is c.addi, ld a0, 8(sp) is c.ldsp (see compress). That's decided in
+// pass 1, from the operands: constants are known then.
+//
+// A branch's size depends on how far its label is: beqz s0, x is 2 bytes
+// (c.beqz) if x is less than 256 bytes away, 4 (beq) up to 4 KiB, and
+// further, a branch that jumps over a jump: bnez s0, 1f; j x; 1:. Each
+// measure pass sizes each branch from where the labels are, which moves
+// the labels after it, maybe out of reach of other branches (or into it),
+// and so on, until a pass changes nothing: GNU as does the same (see
+// emit_branch, insn_size). Without the "c", a branch is 4 bytes, or the
+// long form, 8.
 //
 // SCOPE. A label belongs to its file. .global makes it visible to the
 // other files, and so are the names the linker script defines. .equ
@@ -80,7 +90,7 @@ pieces: [MAX_PIECES]Piece;
 
 // --- Where we are ------------------------------------------------------------
 
-cur_pass: i64;                      // 1 or 2
+cur_pass: i64;                      // 1, MEASURE or 2
 cur_file: i64;
 cur_section: i64;
 offsets: [5]i64;                    // in each section of the current file
@@ -365,6 +375,8 @@ struct Symbol {
     kind: i64,
     section: i64,                   // a label's section
     value: i64,                     // a label's offset, a constant's value
+    frag_off: i64,                  // a label's offset in its fragment
+    seen: i64,                      // the pass that last went by it
 }
 
 symbols: [MAX_SYMBOLS]Symbol;
@@ -414,15 +426,22 @@ fn define(s: []const u8, kind: i64, sec: i64, value: i64) {
     symbol_slots[k] = symbols_count;
 }
 
-// define_label: name: (pass 1: record it; pass 2: check that it's at the
-// same place, or the two passes disagree, which would be the assembler's
-// own bug).
+// define_label: name: (pass 1: record it; a measure pass: move it; pass
+// 2: check that it's at the same place, or the passes disagree, which would
+// be the assembler's own bug).
 fn define_label(s: []const u8) {
     if cur_pass == 1 {
         define(s, SYM_LABEL, cur_section, offsets[cur_section]);
+        symbols[symbols_count - 1].frag_off = offsets[cur_section] - frag_starts[cur_section];
+        symbols[symbols_count - 1].seen = passes;
         return;
     }
     sym: *Symbol = &symbols[symbol_slots[local_slot(cur_file, s)] - 1];
+    if cur_pass == MEASURE {                // (It moves.)
+        sym.value = offsets[cur_section];
+        sym.seen = passes;
+        return;
+    }
     if sym.section != cur_section || sym.value != offsets[cur_section] {
         fail_name("asm's own bug: pass 2 doesn't put this label where pass 1 did: ", s);
     }
@@ -465,13 +484,16 @@ fn resolve_globals() {
 }
 
 // Numeric labels: "1:" can be defined many times. "1b" is the last one
-// before here, "1f" the next one after. Pass 1 lists them in order; pass 2
-// counts them again as it goes (num_cursor: the next one to come).
+// before here, "1f" the next one after. Pass 1 lists them in order; the
+// other passes count them again as they go (num_cursor: the next one to
+// come).
 struct NumLabel {
     file: i64,
     number: i64,
     section: i64,
     offset: i64,
+    frag_off: i64,                  // (as for a Symbol)
+    seen: i64,
 }
 
 const MAX_NUMS: i64 = 4096;
@@ -489,8 +511,14 @@ fn define_num(number: i64) {
         e.number = number;
         e.section = cur_section;
         e.offset = offsets[cur_section];
+        e.frag_off = offsets[cur_section] - frag_starts[cur_section];
+        e.seen = passes;
         nums_count += 1;
         return;
+    }
+    if cur_pass == MEASURE {
+        nums[num_cursor].offset = offsets[cur_section];
+        nums[num_cursor].seen = passes;
     }
     num_cursor += 1;
 }
@@ -510,9 +538,16 @@ fn num_address(number: i64, forward: bool, at: i64) -> i64 {
     while k >= 0 && k < nums_count && nums[k].file == cur_file {
         e: *NumLabel = &nums[k];
         if e.number == number {
-            return pieces[e.file * SECTIONS + e.section].base + e.offset;
+            if cur_pass == MEASURE {
+                expr_unknown = true;
+            }
+            return piece_base(e.file * SECTIONS + e.section) + seen_at(e.offset, e.frag_off, e.seen);
         }
         k += step;
+    }
+    if cur_pass == MEASURE {                // (The error, in pass 2.)
+        expr_unknown = true;
+        return FAR;
     }
     cursor = at;
     if forward {
@@ -522,17 +557,17 @@ fn num_address(number: i64, forward: bool, at: i64) -> i64 {
     return 0;
 }
 
-// symbol_value: a name's value: a constant's, or a label's address. In
-// pass 1, an address isn't known yet: expr_unknown.
+// symbol_value: a name's value: a constant's, or a label's address. Before
+// pass 2, an address isn't known yet: expr_unknown.
 fn symbol_value(s: []const u8, at: i64) -> i64 {
     n: i64 = symbol_slots[local_slot(cur_file, s)];
     if n == 0 {
         n = global_slots[global_slot(s)];
     }
     if n == 0 {
-        if cur_pass == 1 {                  // (Maybe defined further down,
-            expr_unknown = true;            // or in another file.)
-            return 0;
+        if cur_pass != 2 {                  // (Maybe defined further down,
+            expr_unknown = true;            // or in another file, or by the
+            return FAR;                     // linker script.)
         }
         cursor = at;
         fail_name("unknown name: ", s);
@@ -541,14 +576,37 @@ fn symbol_value(s: []const u8, at: i64) -> i64 {
     if sym.kind == SYM_CONST {
         return sym.value;
     }
-    if cur_pass == 1 {
+    if cur_pass != 2 {
         expr_unknown = true;
-        return 0;
     }
     if sym.kind == SYM_SCRIPT {
         return sym.value;
     }
-    return pieces[sym.file * SECTIONS + sym.section].base + sym.value;
+    return piece_base(sym.file * SECTIONS + sym.section) + seen_at(sym.value, sym.frag_off, sym.seen);
+}
+
+// Before the layout, a piece's address isn't known. Each gets a made-up
+// one, 2^40 apart: the distance from a branch to a label of its own piece
+// is then right, and to any other piece, far too big. Names that aren't
+// known yet are FAR too.
+const FAR: i64 = 0x4000000000000000;
+
+fn piece_base(piece: i64) -> i64 {
+    if cur_pass == 2 {
+        return pieces[piece].base;
+    }
+    return (piece + 1) << 40;
+}
+
+// seen_at: a label's offset in its piece, as a branch sees it. In the
+// first measure pass, a label this pass hasn't come to yet is where GNU as
+// puts it in its first guess (see insn_size): at its offset in its
+// fragment.
+fn seen_at(offset: i64, frag_off: i64, seen: i64) -> i64 {
+    if guessing && seen != passes {
+        return frag_off;
+    }
+    return offset;
 }
 
 // --- Reading a line ----------------------------------------------------------
@@ -983,8 +1041,8 @@ fn parse_csr() -> i64 {
     return parse_value(0, 4095);
 }
 
-// parse_target: a branch's or a jump's target -> its distance from here
-// (pass 2), which must fit in bits (signed, even).
+// parse_target: a jump's target -> its distance from here (pass 2), which
+// must fit (signed, even).
 fn parse_target(low: i64, high: i64) -> i64 {
     skip_spaces();
     at: i64 = cursor;
@@ -998,12 +1056,9 @@ fn parse_target(low: i64, high: i64) -> i64 {
 
 // --- Writing -----------------------------------------------------------------
 
-// here: the current address (pass 2; 0 in pass 1).
+// here: the current address (before pass 2, a made-up one: piece_base).
 fn here() -> i64 {
-    if cur_pass == 1 {
-        return 0;
-    }
-    return pieces[cur_file * SECTIONS + cur_section].base + offsets[cur_section];
+    return piece_base(cur_file * SECTIONS + cur_section) + offsets[cur_section];
 }
 
 // put: size bytes of value (little-endian), here.
@@ -1022,8 +1077,26 @@ fn put(value: i64, size: i64) {
     offsets[cur_section] += size;
 }
 
+// emit: an instruction: its 2-byte form if it has one and it's allowed
+// here, else the 4 bytes of word.
 fn emit(word: i64) {
-    put(word, 4);
+    size: i64 = 0;                          // (Decided in pass 1.)
+    if cur_pass == 1 {
+        size = 4;
+        if rvc && !no_compress && !expr_unknown && compress(word) != 0 {
+            size = 2;
+        }
+    }
+    size = insn_size(size);
+    if size == 2 {
+        c: i64 = compress(word);
+        if c == 0 {
+            fail("asm's own bug: pass 1 compressed this, pass 2 can't");
+        }
+        put(c, 2);
+    } else {
+        put(word, 4);
+    }
 }
 
 fn emit_r(bits: i64, rd: i64, rs1: i64, rs2: i64) {
@@ -1038,21 +1111,382 @@ fn emit_s(bits: i64, rs2: i64, rs1: i64, imm: i64) {
     emit(bits | (imm & 0x1f) << 7 | rs1 << 15 | rs2 << 20 | (imm >> 5 & 0x7f) << 25);
 }
 
-// emit_b: a branch, offset -4096..4094. Its bits are shuffled, as in
-// hobc's emit.hob: imm[12|10:5] in 31-25, imm[4:1|11] in 11-7.
-fn emit_b(bits: i64, rs1: i64, rs2: i64, off: i64) {
-    emit(bits | rs1 << 15 | rs2 << 20 | (off >> 12 & 1) << 31 | (off >> 5 & 0x3f) << 25
-        | (off >> 1 & 0xf) << 8 | (off >> 11 & 1) << 7);
-}
-
 fn emit_u(bits: i64, rd: i64, imm20: i64) {
     emit(bits | rd << 7 | (imm20 & 0xfffff) << 12);
 }
 
-// emit_j: a jal, offset -1 MiB..+1 MiB: imm[20|10:1|11|19:12] in 31-12.
-fn emit_j(rd: i64, off: i64) {
-    emit(JAL | rd << 7 | (off >> 20 & 1) << 31 | (off >> 1 & 0x3ff) << 21
-        | (off >> 11 & 1) << 20 | (off >> 12 & 0xff) << 12);
+// b_word: a branch, offset -4096..4094. Its bits are shuffled, as in
+// hobc's emit.hob: imm[12|10:5] in 31-25, imm[4:1|11] in 11-7.
+fn b_word(bits: i64, rs1: i64, rs2: i64, off: i64) -> i64 {
+    return bits | rs1 << 15 | rs2 << 20 | (off >> 12 & 1) << 31 | (off >> 5 & 0x3f) << 25
+        | (off >> 1 & 0xf) << 8 | (off >> 11 & 1) << 7;
+}
+
+// j_word: a jal, offset -1 MiB..+1 MiB: imm[20|10:1|11|19:12] in 31-12.
+fn j_word(rd: i64, off: i64) -> i64 {
+    return JAL | rd << 7 | (off >> 20 & 1) << 31 | (off >> 1 & 0x3ff) << 21
+        | (off >> 11 & 1) << 20 | (off >> 12 & 0xff) << 12;
+}
+
+// --- Compressed instructions -------------------------------------------------
+//
+// A compressed instruction is a short form of a 4-byte one, for the common
+// cases: the same register as source and destination, small constants,
+// often only the registers x8-x15 (s0, s1, a0-a5: 3 bits for each, not 5).
+// The CPU expands it back. The low 2 bits tell them apart: 11 for 4 bytes,
+// 00, 01 or 10 for 2.
+
+rvc_default: bool;                  // -march has a "c"
+rvc: bool;                          // and here (.option rvc, .option norvc)
+no_compress: bool;                  // this line's instructions stay 4 bytes
+
+// Each instruction's size, decided in pass 1 (from the operands) or, for a
+// branch, in the measure passes (from the distance). The later passes find
+// it here: instructions come in the same order in every pass.
+const MAX_INSNS: i64 = 65536;
+insn_sizes: [MAX_INSNS]u8;
+insns_count: i64;                   // in pass 1, how many so far
+insn_index: i64;                    // in the other passes, the next one
+changed: bool;                      // a measure pass changed a branch
+measures: i64;                      // how many measure passes so far
+passes: i64;                        // how many passes so far
+guessing: bool;                     // the first measure pass
+frag_starts: [5]i64;                // where each section's fragment began
+
+// insn_size: the size of the next instruction. Pass 1 says it (size), as
+// does a measure pass for a branch (else size is 0); pass 2 takes it.
+//
+// In a measure pass, a label further down is where the previous pass put
+// it: a branch to it may look shorter than it is, or longer, and get the
+// wrong size. But the next pass corrects it: when a whole pass changes
+// nothing, every distance was right. (A branch that grows could make
+// another one shrink, which makes the first one shrink... so after 20
+// passes, sizes may only grow: then it ends for sure.)
+//
+// Sometimes two answers are both right: a branch exactly 252 bytes before
+// its label is 254 bytes away as a c.beqz, which reaches it, and 256 bytes
+// away as a beq, which also fits. GNU as and asm agree because they start
+// from the same first guesses, in the first measure pass: GNU as cuts the
+// code into FRAGMENTS, which end after each branch, jump, alignment,
+// .space, auipc (of la) or call; and in its first guess, a label further
+// down is at its offset in its fragment, as if the fragment were at 0.
+// (GNU as also starts a fragment when its memory block is full. Not asm:
+// in such a tie at such a place, they can disagree.)
+fn insn_size(size: i64) -> i64 {
+    if cur_pass == 1 {
+        if insns_count >= MAX_INSNS {
+            fail("too many instructions (65536 at most)");
+        }
+        insn_sizes[insns_count] = size as u8;
+        insns_count += 1;
+        return size;
+    }
+    k: i64 = insn_index;
+    insn_index += 1;
+    old: i64 = insn_sizes[k] as i64;
+    if cur_pass == MEASURE && size != 0 && size != old && (size > old || measures < 20) {
+        insn_sizes[k] = size as u8;
+        changed = true;
+    }
+    return insn_sizes[k] as i64;
+}
+
+// is_c: x8-x15, the registers most compressed instructions can name.
+// new_frag: a new fragment starts here (see insn_size).
+fn new_frag() {
+    frag_starts[cur_section] = offsets[cur_section];
+}
+
+fn is_c(r: i64) -> bool {
+    return r >= 8 && r <= 15;
+}
+
+// ci: a register (rd: 5 bits, or rd' - 8: 3 bits) in bits 11-7 and a 6-bit
+// value in 12 and 6-2, as in c.addi, c.li, c.slli...
+fn ci(rd: i64, imm: i64) -> i64 {
+    return (imm >> 5 & 1) << 12 | rd << 7 | (imm & 31) << 2;
+}
+
+// cl: c.lw/c.sw (8 = false) or c.ld/c.sd: rs1' and rd' (or rs2'), and an
+// offset of 4s or 8s.
+fn cl(rs1: i64, r: i64, off: i64, eight: bool) -> i64 {
+    w: i64 = (off >> 3 & 7) << 10 | (rs1 - 8) << 7 | (r - 8) << 2;
+    if eight {
+        return w | (off >> 6 & 3) << 5;
+    }
+    return w | (off >> 2 & 1) << 6 | (off >> 6 & 1) << 5;
+}
+
+// compress: word's 2-byte form, or 0 if it has none. The choices are GNU
+// as's (it tries the short forms in this order, and so does this).
+fn compress(word: i64) -> i64 {
+    op: i64 = word & 0x7f;
+    rd: i64 = word >> 7 & 31;
+    f3: i64 = word >> 12 & 7;
+    rs1: i64 = word >> 15 & 31;
+    rs2: i64 = word >> 20 & 31;
+    f7: i64 = word >> 25;
+    imm: i64 = ((word >> 20) ^ 0x800) - 0x800;      // an I-type's, signed
+    small: bool = imm >= -32 && imm <= 31;
+    if op == 0x13 && f3 == 0 {                      // addi
+        if rd == 0 {
+            if rs1 == 0 && imm == 0 {
+                return 0x0001;                      // c.nop
+            }
+            return 0;
+        }
+        if rd == rs1 && imm != 0 && small {
+            return 0x0001 | ci(rd, imm);            // c.addi
+        }
+        if rd == 2 && rs1 == 2 && imm != 0 && imm & 15 == 0 && imm >= -512 && imm <= 496 {
+            return 0x6101 | (imm >> 9 & 1) << 12 | (imm >> 4 & 1) << 6      // c.addi16sp
+                | (imm >> 6 & 1) << 5 | (imm >> 7 & 3) << 3 | (imm >> 5 & 1) << 2;
+        }
+        if rs1 == 2 && is_c(rd) && imm & 3 == 0 && imm >= 4 && imm <= 1020 {
+            return (imm >> 4 & 3) << 11 | (imm >> 6 & 15) << 7     // c.addi4spn
+                | (imm >> 2 & 1) << 6 | (imm >> 3 & 1) << 5 | (rd - 8) << 2;
+        }
+        if rs1 == 0 && small {
+            return 0x4001 | ci(rd, imm);            // c.li
+        }
+        if imm == 0 {
+            return 0x8002 | rd << 7 | rs1 << 2;     // c.mv
+        }
+        return 0;
+    }
+    if op == 0x1b && f3 == 0 {                      // addiw
+        if rd != 0 && rd == rs1 && small {
+            return 0x2001 | ci(rd, imm);            // c.addiw
+        }
+        return 0;
+    }
+    if op == 0x37 {                                 // lui
+        u: i64 = word >> 12 & 0xfffff;
+        if rd != 0 && rd != 2 && (u >= 1 && u <= 31 || u >= 0xfffe0) {
+            return 0x6001 | ci(rd, u);              // c.lui
+        }
+        return 0;
+    }
+    if op == 0x13 && f3 == 1 && word >> 26 == 0 {   // slli
+        sh: i64 = word >> 20 & 63;
+        if rd != 0 && rd == rs1 && sh != 0 {
+            return 0x0002 | ci(rd, sh);             // c.slli
+        }
+        return 0;
+    }
+    if op == 0x13 && f3 == 5 {                      // srli, srai
+        sh2: i64 = word >> 20 & 63;
+        if is_c(rd) && rd == rs1 && sh2 != 0 {
+            if word >> 26 == 0 {
+                return 0x8001 | ci(rd - 8, sh2);    // c.srli
+            }
+            return 0x8401 | ci(rd - 8, sh2);        // c.srai
+        }
+        return 0;
+    }
+    if op == 0x13 && f3 == 7 {                      // andi
+        if is_c(rd) && rd == rs1 && small {
+            return 0x8801 | ci(rd - 8, imm);        // c.andi
+        }
+        return 0;
+    }
+    if op == 0x33 && f3 == 0 && f7 == 0 {           // add
+        if rd == 0 {
+            return 0;
+        }
+        if rs1 == 0 && rs2 != 0 {
+            return 0x8002 | rd << 7 | rs2 << 2;     // c.mv
+        }
+        if rd == rs1 && rs2 != 0 {
+            return 0x9002 | rd << 7 | rs2 << 2;     // c.add
+        }
+        if rd == rs2 && rs1 != 0 {
+            return 0x9002 | rd << 7 | rs1 << 2;     // c.add, the other way
+        }
+        return 0;
+    }
+    if op == 0x33 || op == 0x3b {                   // sub, xor, or, and, subw, addw
+        bits: i64 = 0;
+        both_ways: bool = true;                     // a + b = b + a; not -
+        if op == 0x33 && f7 == 0x20 && f3 == 0 {
+            bits = 0x8c01;
+            both_ways = false;
+        } else if op == 0x33 && f7 == 0 && f3 == 4 {
+            bits = 0x8c21;
+        } else if op == 0x33 && f7 == 0 && f3 == 6 {
+            bits = 0x8c41;
+        } else if op == 0x33 && f7 == 0 && f3 == 7 {
+            bits = 0x8c61;
+        } else if op == 0x3b && f7 == 0x20 && f3 == 0 {
+            bits = 0x9c01;
+            both_ways = false;
+        } else if op == 0x3b && f7 == 0 && f3 == 0 {
+            bits = 0x9c21;
+        }
+        if bits != 0 && is_c(rd) {
+            if rd == rs1 && is_c(rs2) {
+                return bits | (rd - 8) << 7 | (rs2 - 8) << 2;
+            }
+            if both_ways && rd == rs2 && is_c(rs1) {
+                return bits | (rd - 8) << 7 | (rs1 - 8) << 2;
+            }
+        }
+        return 0;
+    }
+    if op == 0x03 && (f3 == 2 || f3 == 3) {         // lw, ld
+        if rs1 == 2 && rd != 0 {
+            if f3 == 2 && imm & 3 == 0 && imm >= 0 && imm <= 252 {
+                return 0x4002 | (imm >> 5 & 1) << 12 | rd << 7     // c.lwsp
+                    | (imm >> 2 & 7) << 4 | (imm >> 6 & 3) << 2;
+            }
+            if f3 == 3 && imm & 7 == 0 && imm >= 0 && imm <= 504 {
+                return 0x6002 | (imm >> 5 & 1) << 12 | rd << 7     // c.ldsp
+                    | (imm >> 3 & 3) << 5 | (imm >> 6 & 7) << 2;
+            }
+        }
+        if is_c(rd) && is_c(rs1) {
+            if f3 == 2 && imm & 3 == 0 && imm >= 0 && imm <= 124 {
+                return 0x4000 | cl(rs1, rd, imm, false);            // c.lw
+            }
+            if f3 == 3 && imm & 7 == 0 && imm >= 0 && imm <= 248 {
+                return 0x6000 | cl(rs1, rd, imm, true);             // c.ld
+            }
+        }
+        return 0;
+    }
+    if op == 0x23 && (f3 == 2 || f3 == 3) {         // sw, sd
+        off: i64 = ((f7 << 5 | rd) ^ 0x800) - 0x800;
+        if rs1 == 2 {
+            if f3 == 2 && off & 3 == 0 && off >= 0 && off <= 252 {
+                return 0xc002 | (off >> 2 & 15) << 9 | (off >> 6 & 3) << 7 | rs2 << 2;  // c.swsp
+            }
+            if f3 == 3 && off & 7 == 0 && off >= 0 && off <= 504 {
+                return 0xe002 | (off >> 3 & 7) << 10 | (off >> 6 & 7) << 7 | rs2 << 2;  // c.sdsp
+            }
+        }
+        if is_c(rs2) && is_c(rs1) {
+            if f3 == 2 && off & 3 == 0 && off >= 0 && off <= 124 {
+                return 0xc000 | cl(rs1, rs2, off, false);           // c.sw
+            }
+            if f3 == 3 && off & 7 == 0 && off >= 0 && off <= 248 {
+                return 0xe000 | cl(rs1, rs2, off, true);            // c.sd
+            }
+        }
+        return 0;
+    }
+    if op == 0x67 && imm == 0 && rs1 != 0 {         // jalr
+        if rd == 0 {
+            return 0x8002 | rs1 << 7;               // c.jr
+        }
+        if rd == 1 {
+            return 0x9002 | rs1 << 7;               // c.jalr
+        }
+        return 0;
+    }
+    if word == 0x00100073 {                         // ebreak
+        return 0x9002;                              // c.ebreak
+    }
+    return 0;
+}
+
+// --- Branches and jumps ------------------------------------------------------
+//
+// A branch's size depends on how far it goes (see the top of the file). As
+// in GNU as: beq/bne rs', zero (beqz, bnez) can be 2 bytes, c.beqz/c.bnez,
+// to -256..254; any branch 4 bytes, to -4096..4094; further, or to a label
+// of another file or section, the opposite branch jumps over a jal zero,
+// which goes up to 1 MiB away:
+//
+//     beq a0, a1, far    ->    bne a0, a1, 8       (6 bytes if the first
+//                              jal zero, far        one can be compressed)
+//
+// j can be 2 bytes, c.j, to -2048..2046; else it's jal zero, 4 bytes.
+
+fn emit_branch(bits: i64, rs1: i64, rs2: i64) {
+    skip_spaces();
+    at: i64 = cursor;
+    off: i64 = parse_expr() - here();
+    short: bool = rvc && bits & 0x6000 == 0 && rs2 == 0 && is_c(rs1);   // beq, bne
+    size: i64 = 4;
+    if short {
+        size = 2;
+    }
+    if cur_pass == MEASURE {
+        size = 8;
+        near: bool = off > -0x1000000000 && off < 0x1000000000;    // its piece
+        if short && off >= -256 && off <= 255 {
+            size = 2;
+        } else if off >= -4096 && off <= 4095 {
+            size = 4;
+        } else if short && near {
+            size = 6;
+        }
+    }
+    size = insn_size(size);
+    if cur_pass == 2 && (size == 2 && (off < -256 || off > 254) || size == 4 && (off < -4096 || off > 4094)) {
+        cursor = at;
+        fail("asm's own bug: the measure passes made this branch too short");
+    }
+    if size == 2 {
+        put(c_branch(bits, rs1, off), 2);
+        return;
+    }
+    if size == 4 {
+        put(b_word(bits, rs1, rs2, off), 4);
+        return;
+    }
+    if size == 6 {                          // The opposite branch, over the
+        put(c_branch(bits ^ 0x1000, rs1, 6), 2);    // jal (beq <-> bne,
+    } else {                                        // blt <-> bge...)
+        put(b_word(bits ^ 0x1000, rs1, rs2, 8), 4);
+    }
+    off = off - (size - 4);                 // (From the jal.)
+    if cur_pass == 2 && (off < -0x100000 || off > 0xffffe) {
+        cursor = at;
+        fail("too far for this instruction");
+    }
+    put(j_word(0, off), 4);
+}
+
+// c_branch: c.beqz or c.bnez rs1', off: imm[8|4:3] in 12-10, imm[7:6|2:1|5]
+// in 6-2.
+fn c_branch(bits: i64, rs1: i64, off: i64) -> i64 {
+    w: i64 = 0xc001;
+    if bits & 0x1000 != 0 {
+        w = 0xe001;
+    }
+    return w | (off >> 8 & 1) << 12 | (off >> 3 & 3) << 10 | (rs1 - 8) << 7
+        | (off >> 6 & 3) << 5 | (off >> 1 & 3) << 3 | (off >> 5 & 1) << 2;
+}
+
+// emit_jump: j label.
+fn emit_jump() {
+    skip_spaces();
+    at: i64 = cursor;
+    off: i64 = parse_expr() - here();
+    size: i64 = 4;
+    if rvc {
+        size = 2;
+        if cur_pass == MEASURE && (off < -2048 || off > 2047) {
+            size = 4;
+        }
+    }
+    size = insn_size(size);
+    if cur_pass == 2 && size == 2 && (off < -2048 || off > 2046) {
+        cursor = at;
+        fail("asm's own bug: the measure passes made this jump too short");
+    }
+    if size == 2 {                          // c.j: imm[11|4|9:8|10|6|7|3:1|5]
+        put(0xa001 | (off >> 11 & 1) << 12 | (off >> 4 & 1) << 11 | (off >> 8 & 3) << 9
+            | (off >> 10 & 1) << 8 | (off >> 6 & 1) << 7 | (off >> 7 & 1) << 6
+            | (off >> 1 & 7) << 3 | (off >> 5 & 1) << 2, 2);
+        return;
+    }
+    if cur_pass == 2 && (off < -0x100000 || off > 0xffffe) {
+        cursor = at;
+        fail("too far for this instruction");
+    }
+    put(j_word(0, off), 4);
 }
 
 // emit_li: rd = value, as GNU as does it, instruction for instruction
@@ -1094,7 +1528,8 @@ fn load_const(rd: i64, value: i64) {
 
 // emit_pcrel: auipc rd, hi; then the second instruction (bits, with rd2,
 // rs1 = rd) adds lo: together, the address target. hi is rounded so that
-// lo, which is signed, fits in 12 bits.
+// lo, which is signed, fits in 12 bits. (Never compressed: in GNU's object
+// file, lo isn't known yet; its linker writes it.)
 fn emit_pcrel(rd: i64, bits: i64, rd2: i64) {
     skip_spaces();
     at: i64 = cursor;
@@ -1104,7 +1539,11 @@ fn emit_pcrel(rd: i64, bits: i64, rd2: i64) {
         fail("too far for auipc (2 GiB)");
     }
     hi: i64 = (off + 0x800) >> 12;
+    no_compress = true;
     emit_u(AUIPC, rd, hi);
+    if bits == ADDI {                       // (la: see insn_size)
+        new_frag();
+    }
     emit_i(bits, rd2, rd, off - (hi << 12));
 }
 
@@ -1118,6 +1557,8 @@ fn do_instruction(mnemonic: []const u8, at: i64) {
     }
     kind: i64 = op_kinds[k];
     bits: i64 = op_bits[k];
+    expr_unknown = false;                   // (See emit.)
+    no_compress = false;
     if kind == K_R {
         rd: i64 = parse_reg();
         expect_comma();
@@ -1155,42 +1596,42 @@ fn do_instruction(mnemonic: []const u8, at: i64) {
         expect_comma();
         rs2: i64 = parse_reg();
         expect_comma();
-        off: i64 = parse_target(-4096, 4094);
         if kind == K_BRANCH {
-            emit_b(bits, rs1, rs2, off);
+            emit_branch(bits, rs1, rs2);
         } else {
-            emit_b(bits, rs2, rs1, off);    // bgt a, b: blt b, a
+            emit_branch(bits, rs2, rs1);    // bgt a, b: blt b, a
         }
+        new_frag();
     } else if kind == P_BZ || kind == P_BZR {
         rs: i64 = parse_reg();
         expect_comma();
-        off: i64 = parse_target(-4096, 4094);
         if kind == P_BZ {
-            emit_b(bits, rs, 0, off);       // beqz rs: beq rs, zero
+            emit_branch(bits, rs, 0);       // beqz rs: beq rs, zero
         } else {
-            emit_b(bits, 0, rs, off);       // blez rs: bge zero, rs
+            emit_branch(bits, 0, rs);       // blez rs: bge zero, rs
         }
+        new_frag();
     } else if kind == K_U {
         rd: i64 = parse_reg();
         expect_comma();
         emit_u(bits, rd, parse_value(0, 0xfffff));
-    } else if kind == K_JAL || kind == P_J {
+    } else if kind == P_J {
+        emit_jump();
+        new_frag();
+    } else if kind == K_JAL {
         rd: i64 = 1;                        // jal label: rd = ra
-        if kind == P_J {
-            rd = 0;
+        skip_spaces();
+        at2: i64 = cursor;
+        r: i64 = find_reg(read_name());
+        skip_spaces();
+        if r >= 0 && peek() == ',' {        // jal rd, label
+            cursor += 1;
+            rd = r;
         } else {
-            skip_spaces();
-            at2: i64 = cursor;
-            r: i64 = find_reg(read_name());
-            skip_spaces();
-            if r >= 0 && peek() == ',' {    // jal rd, label
-                cursor += 1;
-                rd = r;
-            } else {
-                cursor = at2;
-            }
+            cursor = at2;
         }
-        emit_j(rd, parse_target(-0x100000, 0xffffe));
+        emit(j_word(rd, parse_target(-0x100000, 0xffffe)));     // (never c.j)
+        new_frag();
     } else if kind == K_JALR {
         do_jalr();
     } else if kind == P_JR {
@@ -1244,6 +1685,7 @@ fn do_instruction(mnemonic: []const u8, at: i64) {
     } else if kind == P_LI {
         rd: i64 = parse_reg();
         expect_comma();
+        no_compress = rd == 0;              // (li zero, 0 isn't c.nop)
         emit_li(rd, parse_constant());
     } else if kind == P_LA {
         rd: i64 = parse_reg();
@@ -1251,13 +1693,16 @@ fn do_instruction(mnemonic: []const u8, at: i64) {
         emit_pcrel(rd, ADDI, rd);           // auipc rd; addi rd, rd, lo
     } else if kind == P_CALL {
         emit_pcrel(1, JALR, 1);             // auipc ra; jalr ra, lo(ra)
+        new_frag();
     } else if kind == P_TAIL {
         emit_pcrel(6, JALR, 0);             // auipc t1; jalr zero, lo(t1)
+        new_frag();
     } else {                                // Two registers:
         rd: i64 = parse_reg();
         expect_comma();
         rs: i64 = parse_reg();
-        if kind == P_MV {
+        if kind == P_MV {                   // mv is c.mv or nothing, not
+            no_compress = bits == ADDI && (rd == 0 || rs == 0);     // c.li
             emit_i(bits, rd, rs, 0);        // addi rd, rs, 0
         } else if kind == P_NOT {
             emit_i(bits, rd, rs, -1);       // xori rd, rs, -1
@@ -1278,7 +1723,8 @@ fn do_jalr() {
         emit_i(JALR, 1, first, 0);          // jalr rs: rd = ra
         return;
     }
-    expect_comma();
+    expect_comma();                         // (GNU as compresses ret, jr rs
+    no_compress = true;                     // and jalr rs; not these.)
     skip_spaces();
     at: i64 = cursor;
     r: i64 = find_reg(read_name());
@@ -1427,6 +1873,9 @@ fn do_directive(directive: []const u8, at: i64) {
         for i: i64 in 0..n {
             put(fill, 1);
         }
+        if n > 0 {
+            new_frag();
+        }
     } else if d <= 26 {                     // .balign 8, .align 3, .p2align 3
         skip_spaces();
         at3: i64 = cursor;
@@ -1448,6 +1897,15 @@ fn do_directive(directive: []const u8, at: i64) {
         } else {
             align_to(n2, 0, false);
         }
+    } else if d == 31 {                     // .option rvc / norvc (others:
+        skip_spaces();                      // nothing to do here)
+        w: []const u8 = read_name();
+        if equal(w, "rvc") {
+            rvc = true;
+        } else if equal(w, "norvc") {
+            rvc = false;
+        }
+        cursor = line_stop;
     } else if d == 33 {                     // .include "file"
         do_include();
     } else {                                // .type, .size, .option...:
@@ -1480,19 +1938,39 @@ fn align_to(n: i64, fill: i64, given: bool) {
     if n > p.align {
         p.align = n;
     }
+    if n == 1 {
+        return;
+    }
     gap: i64 = (n - offsets[cur_section] % n) % n;
     if given || !is_code(cur_section) {
         for i: i64 in 0..gap {
             put(fill, 1);
         }
-        return;
+    } else if n > 4 || n > 2 && rvc {
+        pad_code(gap);
+    } else {                                // GNU as aligns code to 4 (2
+        return;                             // with "c") only at the end of
+    }                                       // the section: instructions
+    new_frag();                             // already are.
+}
+
+// pad_code: n bytes of nops, as GNU as fills a gap in code: a 0 if n is odd
+// (not an instruction, but nothing runs there), a 2-byte nop (c.nop) if
+// needed for a multiple of 4, then 4-byte nops. (The c.nop even without
+// compressed instructions: a CPU without them never comes here.)
+fn pad_code(n: i64) {
+    k: i64 = n;
+    if k % 2 == 1 {
+        put(0, 1);
+        k -= 1;
     }
-    while gap % 4 != 0 {                    // (Code that isn't at a multiple
-        put(0, 1);                          // of 4 yet: zeros to get there.)
-        gap -= 1;
+    if k % 4 == 2 {
+        put(1, 2);
+        k -= 2;
     }
-    for i: i64 in 0..gap / 4 {
-        emit(NOP);
+    while k > 0 {
+        put(NOP, 4);
+        k -= 4;
     }
 }
 
@@ -1567,22 +2045,22 @@ fn assemble_file(f: i64) {
     cur_name = files[f].name;
     text = files[f].text;
     cur_section = SEC_TEXT;                 // (as for GNU as)
+    rvc = rvc_default;
     for s: i64 in 0..SECTIONS {
         offsets[s] = 0;
+        frag_starts[s] = 0;
     }
     assemble_lines();
     for s: i64 in 0..SECTIONS {             // The end of each piece.
         p: *Piece = &pieces[f * SECTIONS + s];
-        if cur_pass == 1 {
+        if cur_pass != 2 {
             p.size = offsets[s];
             if is_code(s) {                 // GNU as pads code to its
                 p.size = align_up(p.size, p.align);     // section's alignment.
             }
         } else {
             cur_section = s;
-            while offsets[s] < p.size {
-                emit(NOP);
-            }
+            pad_code(p.size - offsets[s]);
         }
     }
 }
@@ -1591,16 +2069,24 @@ fn align_up(address: i64, n: i64) -> i64 {
     return (address + n - 1) / n * n;
 }
 
+const MEASURE: i64 = 3;                 // (a pass's number)
+
 fn run_pass(number: i64) {
     cur_pass = number;
     num_cursor = 0;
+    insn_index = 0;
+    passes += 1;
+    guessing = number == MEASURE && measures == 0;
     for f: i64 in 0..files_count {
         if number == 1 {
-            for s: i64 in 0..SECTIONS {     // GNU as: code aligned to 4,
-                p: *Piece = &pieces[f * SECTIONS + s];  // data to 1, until
-                p.align = 1;                            // .balign says more.
-                if s == SEC_TEXT {
+            for s: i64 in 0..SECTIONS {     // GNU as: .text aligned to 4 (2
+                p: *Piece = &pieces[f * SECTIONS + s];  // with compressed
+                p.align = 1;                // instructions), the others to
+                if s == SEC_TEXT {          // 1, until .balign says more.
                     p.align = 4;
+                    if rvc_default {
+                        p.align = 2;
+                    }
                 }
                 p.exists = s == SEC_TEXT || s == SEC_DATA || s == SEC_BSS;
             }
@@ -2115,6 +2601,20 @@ fn add_words(s: []const u8, depth: i64) {
     }
 }
 
+// has_c: does -march's value, like rv64imac or rv64imac_zicsr, have
+// compressed instructions: a "c" in its first part (after rv64)?
+fn has_c(s: []const u8) -> bool {
+    for i: i64 in 4..s.len {
+        if s[i] == '_' {
+            return false;
+        }
+        if s[i] == 'c' {
+            return true;
+        }
+    }
+    return false;
+}
+
 // read_or_stop: a whole file, or "asm: can't read" and stop.
 fn read_or_stop(name: []const u8) -> []u8 {
     data: []u8, err: i64 = read_file(name);
@@ -2137,6 +2637,8 @@ fn main(args: []u8) -> i64 {
         if equal(w, "-T") && i + 1 < words_count {
             script_name = words[i + 1];
             i += 1;
+        } else if w.len > 7 && equal(w[..7], "-march=") {
+            rvc_default = has_c(w[7..]);
         } else if output.len == 0 {
             output = w;
         } else {
@@ -2151,7 +2653,7 @@ fn main(args: []u8) -> i64 {
         i += 1;
     }
     if files_count == 0 {
-        print("Usage: asm [-T <script.ld>] <program> <file.s>...\n");
+        print("Usage: asm [-T <script.ld>] [-march=rv64imac] <program> <file.s>...\n");
         print("       asm @<file>   (the arguments are in the file)\n");
         return 1;
     }
@@ -2159,6 +2661,12 @@ fn main(args: []u8) -> i64 {
     tables_init();
     run_pass(1);
     resolve_globals();
+    changed = true;
+    while changed || measures < 2 {         // The measure passes (the first
+        changed = false;                    // one guesses: never the last).
+        run_pass(MEASURE);
+        measures += 1;
+    }
     link();
     prog = alloc(prog_end - prog_start);
     run_pass(2);

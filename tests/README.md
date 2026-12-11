@@ -143,7 +143,7 @@ python3 tests/fuzz.py --ref build/old_hobc
 
 | Where | What it checks |
 |-------|----------------|
-| `asm/NAME.s`, `user/evil.s` and `user/edit.s` (each with `user/lib.s`), the kernel (`asm @kernel.args`), and two random programs | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-march=rv64ima_zicsr_zifencei -mno-relax`: no compressed instructions, no relaxation) |
+| `asm/NAME.s`, `user/evil.s` and `user/edit.s` (each with `user/lib.s`), the kernel (`asm @kernel.args`), and random programs (two of each kind) | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-mno-relax`: no relaxation). Each one twice: without compressed instructions (`-march=rv64ima_zicsr_zifencei`), and with them, as `NAME_c` (`asm -march=rv64imac`; see [docs/27-compressed.md](../docs/27-compressed.md)). The kernel once, as `kernel.args` says |
 | `asm/errors/NAME.s` | A file with one mistake: asm's message must be `NAME.expect`, as for the compiler's error tests |
 
 A test made of several files names the others in its first lines, `# with:
@@ -165,7 +165,7 @@ tests run.
 To run only some tests, or more random programs:
 
 ```bash
-python3 tests/asm.py li data evil
+python3 tests/asm.py li li_c evil
 ```
 
 ```bash

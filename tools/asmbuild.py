@@ -14,7 +14,7 @@ on it, boots hobby_os in QEMU, types into its shell:
 and copies the program out of the disk, to build/user/evil.
 
 With @FILE, the arguments are in FILE, as for asm (src/kernel.args: "-T
-linker.ld kernel kernel.s trap.s..."). The disk then gets FILE, the
+linker.ld -march=rv64imac kernel kernel.s trap.s..."). The disk then gets FILE, the
 linker script and the .s files it names, and the .inc files next to them;
 the shell runs "asm @kernel.args".
 
@@ -43,7 +43,8 @@ def main():
         folder = os.path.dirname(args_file)
         words = re.sub(r"#.*", "", open(args_file).read()).split()
         script = words[words.index("-T") + 1] if "-T" in words else None
-        names = [w for i, w in enumerate(words) if w != "-T" and (i == 0 or words[i - 1] != "-T")]
+        names = [w for i, w in enumerate(words) if not w.startswith("-")
+                 and (i == 0 or words[i - 1] != "-T")]     # (not -T x.ld, -march=)
         name = names[0]
         files = [args_file] + [os.path.join(folder, w) for w in names[1:]]
         files += [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith(".inc")]

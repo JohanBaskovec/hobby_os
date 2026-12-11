@@ -1,7 +1,8 @@
 # kernel.args - the arguments for asm, to assemble the kernel inside
 # hobby_os: "asm @kernel.args". (They don't fit on a line of the shell.)
-# The Makefile reads the list of files from here too.
+# The Makefile reads the list of files from here too. -march=rv64imac: with
+# compressed instructions (docs/27-compressed.md).
 
--T linker.ld kernel
+-T linker.ld -march=rv64imac kernel
 kernel.s trap.s dtb.s page.s vm.s timer.s plic.s uart.s console.s disk.s
 fs.s proc.s syscall.s shell.s string.s print.s sbi.s

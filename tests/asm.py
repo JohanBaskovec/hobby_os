@@ -16,7 +16,9 @@ There are two kinds of tests:
       riscv64-unknown-elf-ld -T user/user.ld        (or the test's script)
       riscv64-unknown-elf-objcopy -O binary
 
-  (-mno-relax and no "c" in -march: see docs/24-assembler.md.)
+  Each one twice: as above, and as NAME_c with compressed instructions,
+  asm -march=rv64imac and as -march=rv64imac_zicsr_zifencei. (The kernel
+  once: kernel.args says which. -mno-relax: see docs/24-assembler.md.)
 
 - tests/asm/errors/NAME.s: a file with one mistake. asm's message must be
   NAME.expect. (A new test without one: the output is saved as NAME.expect,
@@ -50,7 +52,8 @@ from machine import Machine, KERNEL, MKFS      # tools/machine.py
 
 ASM = os.path.join(ROOT, "build", "user", "asm")
 CROSS = "riscv64-unknown-elf-"
-GNU_AS = [CROSS + "as", "-march=rv64ima_zicsr_zifencei", "-mabi=lp64", "-mno-relax"]
+GNU_AS = [CROSS + "as", "-mabi=lp64", "-mno-relax"]
+MARCH = {False: "rv64ima", True: "rv64imac"}       # without, with "c"
 USER_LD = os.path.join(ROOT, "user", "user.ld")
 SRC = os.path.join(ROOT, "src")
 KERNEL_ARGS = os.path.join(SRC, "kernel.args")
@@ -62,7 +65,11 @@ DISK_FILES = 120        # HobbyFS has 128 directory entries
 
 
 class Test:
-    def __init__(self, name, files, expect_path=None, script=USER_LD, more=(), args=None):
+    def __init__(self, name, files, expect_path=None, script=USER_LD, more=(), args=None,
+                 rvc=False):
+        self.rvc = rvc                  # compressed instructions
+        if rvc and not args:
+            name += "_c"
         self.name = name                # the program asm writes
         self.files = files              # the .s files, in order
         self.script = script            # the linker script
@@ -82,6 +89,8 @@ class Test:
         script = ""
         if self.script != USER_LD:
             script = "-T " + os.path.basename(self.script) + " "
+        if self.rvc:
+            script += "-march=rv64imac "
         return f"asm {script}{self.name} " + " ".join(os.path.basename(f) for f in self.files)
 
     def disk_files(self):
@@ -94,6 +103,11 @@ def header(path, key):
         if line.startswith(f"# {key}:"):
             return [os.path.join(os.path.dirname(path), f) for f in line[len(key) + 3:].split()]
     return []
+
+
+def both(tests):
+    """Each test, then the same with compressed instructions."""
+    return tests + [Test(t.name, t.files, None, t.script, t.more, None, True) for t in tests]
 
 
 def find_tests(directory, errors):
@@ -121,8 +135,9 @@ def kernel_test():
     words = re.sub(r"#.*", "", open(KERNEL_ARGS).read()).split()
     files = [os.path.join(SRC, w) for w in words if w.endswith(".s")]
     includes = [os.path.join(SRC, f) for f in sorted(os.listdir(SRC)) if f.endswith(".inc")]
+    rvc = any(w.startswith("-march=") and "c" in w[11:].split("_")[0] for w in words)
     return Test("kernel", files, None, os.path.join(SRC, words[words.index("-T") + 1]),
-                includes + [KERNEL_ARGS], "@kernel.args")
+                includes + [KERNEL_ARGS], "@kernel.args", rvc)
 
 
 def random_program(seed):
@@ -171,12 +186,126 @@ def random_program(seed):
     return "\n".join(lines) + "\n"
 
 
+def random_rvc_program(seed):
+    """A random program for compressed instructions: the registers, the
+    constants and the offsets they take, near their limits, and branches
+    and jumps of every length: to labels near and far (.space between
+    them), in another section, in another file (the second file)."""
+    r = random.Random(seed)
+    creg = "s0 s1 a0 a1 a2 a3 a4 a5".split()
+    other = "zero ra sp gp tp t0 t1 t2 a6 a7 s2 s3 s11 t3 t6".split()
+
+    def reg():
+        return r.choice(creg) if r.random() < 0.6 else r.choice(other + ["sp"])
+
+    def imm():
+        return r.choice([0, 1, -1, 31, -32, 32, -33, 16, -16, 496, -512, 512, 4, 8, 1020,
+                         1024, 2047, -2048, r.randrange(-40, 40), r.randrange(-2048, 2048),
+                         r.randrange(-32, 32) * 16, r.randrange(0, 260) * 4])
+
+    def offset(size):
+        return r.choice([0, size, 2 * size, 124, 128, 248, 252, 256, 504, 508, 512, -size,
+                         r.randrange(0, 64) * size, r.randrange(-2048, 2048)])
+
+    n = 400
+    labels = [f"L{i}" for i in range(n)]
+
+    def target():
+        k = r.randrange(10)
+        if k == 0:
+            return "E0"                             # another section
+        if k == 1:
+            return "far_away"                       # another file
+        return r.choice(labels)
+
+    def line():
+        a, b, c = reg(), reg(), reg()
+        k = r.randrange(24)
+        if k == 0:
+            return f"addi    {a}, {r.choice([a, b, 'sp', 'zero'])}, {imm()}"
+        if k == 1:
+            return f"addiw   {a}, {r.choice([a, b, 'zero'])}, {imm()}"
+        if k == 2:
+            v = r.choice([0, 1, 31, 32, 0xfffe0, 0xfffdf, 0xfffff, r.randrange(0, 1 << 20)])
+            return f"lui     {a}, {v}"
+        if k == 3:
+            op = r.choice(["slli", "srli", "srai"])
+            return f"{op:<8}{a}, {r.choice([a, b])}, {r.choice([0, 1, 31, 32, 63, r.randrange(64)])}"
+        if k == 4:
+            return f"andi    {a}, {r.choice([a, b])}, {imm()}"
+        if k == 5:
+            op = r.choice(["add", "sub", "and", "or", "xor", "addw", "subw", "mul"])
+            x, y = r.choice([(a, b), (b, a), (b, c)])
+            return f"{op:<8}{a}, {x}, {y}" if r.random() < 0.8 else f"{op:<8}{a}, {b}, {c}"
+        if k == 6:
+            op = r.choice(["lw", "ld", "lwu", "lh"])
+            base = r.choice([b, "sp"])
+            return f"{op:<8}{a}, {offset(8 if op == 'ld' else 4)}({base})"
+        if k == 7:
+            op = r.choice(["sw", "sd", "sb"])
+            base = r.choice([b, "sp"])
+            return f"{op:<8}{a}, {offset(8 if op == 'sd' else 4)}({base})"
+        if k == 8:
+            return r.choice([f"mv      {a}, {b}", f"sext.w  {a}, {r.choice([a, b])}",
+                             f"neg     {a}, {b}", f"not     {a}, {a}", "nop", "ret",
+                             f"jr      {a}", f"jalr    {a}", f"jalr    ra, {a}, 0",
+                             f"jalr    zero, 0({a})", "ebreak", "ecall",
+                             f"li      {a}, {imm()}", f"li      {a}, {r.randrange(-2**31, 2**31)}"])
+        if k in (9, 10, 11):
+            op = r.choice(["beqz", "bnez", "beqz", "bnez", "bltz", "bgez"])
+            return f"{op:<8}{r.choice([a, a, b])}, {target()}"
+        if k in (12, 13):
+            op = r.choice(["beq", "bne", "blt", "bgeu", "bgt"])
+            return f"{op:<8}{a}, {r.choice([b, 'zero'])}, {target()}"
+        if k in (14, 15):
+            return f"j       {target()}"
+        if k == 16:
+            return f"jal     {r.choice(['', 'zero, ', 't0, '])}{target()}"
+        if k == 17:
+            return f"call    {target()}"
+        if k == 18:
+            return f".space  {r.choice([2, 4, 100, 240, 1000, 2000, 3800, 4090])}"
+        if k == 19:
+            return r.choice([f".byte   1{', 2' * r.randrange(3)}\n    .balign {r.choice([8, 16])}",
+                             f".half   1\n    .balign {r.choice([2, 4, 8])}"])
+        if k == 20:
+            return f".option {r.choice(['rvc', 'norvc', 'rvc'])}"
+        if k == 21:
+            return f"la      {a if a != 'zero' else 't0'}, {target()}"
+        return f"add     {a}, {a}, {b}"
+
+    lines = [f"# random program {seed}, for compressed instructions",
+             "# with: far_away.s",
+             ".section .text.entry",
+             "E0: beqz a0, L1",
+             "    bnez s0, L2",
+             "    j    L3",
+             "    j    E0",
+             ".text"]
+    for i in range(n):
+        lines.append(f"L{i}: {line()}")
+    lines.append("    .option rvc")
+    lines.append("1:  beqz s1, 1b")
+    return "\n".join(lines) + "\n"
+
+
+FAR_AWAY = """# the second file of the random programs for compressed instructions
+.global far_away
+far_away:
+    beqz    s0, far_away
+    bnez    a5, 1f
+    nop
+1:  j       far_away
+"""
+
+
 def gnu(test, tmp):
     """Build test's program with GNU's tools: the reference."""
     objects = []
+    march = ["-march=" + MARCH[test.rvc] + "_zicsr_zifencei"]
     for i, f in enumerate(test.files):
         objects.append(os.path.join(tmp, f"{test.name}.{i}.o"))
-        subprocess.check_call(GNU_AS + ["-I", os.path.dirname(f), f, "-o", objects[-1]])
+        subprocess.check_call(GNU_AS + march + ["-I", os.path.dirname(f), f, "-o", objects[-1]])
     elf = os.path.join(tmp, test.name + ".elf")
     subprocess.check_call([CROSS + "ld", "--no-warn-rwx-segments", "-T", test.script]
                           + objects + ["-o", elf], stderr=subprocess.DEVNULL)
@@ -271,11 +400,16 @@ def main():
         same = find_tests(TESTS, False)
         same.append(Test("evil", [LIB, os.path.join(ROOT, "user", "evil.s")]))
         same.append(Test("edit", [LIB, os.path.join(ROOT, "user", "edit.s")]))
-        same.append(kernel_test())
+        far = os.path.join(tmp, "far_away.s")
+        open(far, "w").write(FAR_AWAY)
         for seed in range(1, count + 1):
             path = os.path.join(tmp, f"random{seed}.s")
             open(path, "w").write(random_program(seed))
             same.append(Test(f"random{seed}", [path]))
+            path = os.path.join(tmp, f"rvc{seed}.s")
+            open(path, "w").write(random_rvc_program(seed))
+            same.append(Test(f"rvc{seed}", [path, far]))
+        same = both(same) + [kernel_test()]
         if not gnu_here:
             print(f"{GNU_AS[0]} isn't installed: only the error tests run, not the"
                   " comparisons with GNU's tools.")
