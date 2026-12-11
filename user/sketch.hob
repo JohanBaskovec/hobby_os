@@ -1,0 +1,135 @@
+// sketch.hob - draw with the arrow keys (step 33)
+//
+//     hobby> sketch
+//
+// Hold the arrows to draw (two at once go diagonally), Space for the next
+// colour, C to clear the page, Esc to quit. A first program that draws on
+// the screen itself, with gfx.hob: it needs make screen.
+//
+// It runs in FRAMES, like a game: about 50 times a second it reads the
+// keys that went down or up since the last frame, moves the pen if an
+// arrow is held, draws, and shows only the part of the screen that
+// changed. Then it sleeps until the next frame.
+
+import "std";
+import "gfx";
+
+const PAPER: u32 = 0xf4f0e6;            // warm white
+const BAR: u32 = 0x1d3557;              // the title bar: a dark blue
+const BAR_H: i64 = 40;
+const PEN: i64 = 6;                     // the pen's size, in pixels
+const STEP: i64 = 3;                    // pixels per frame
+const FRAME_MS: i64 = 20;
+
+held: [KEY_COUNT]bool;                  // the keys down now
+colors: [5]u32 = { 0x1d3557, 0xe63946, 0x2a9d8f, 0xf4a261, 0x6a4c93 };
+color: i64;                             // an index in colors
+x: i64;                                 // the pen's top left corner
+y: i64;
+
+fn main() -> i64 {
+    if !gfx_open() {
+        print("sketch: no screen (make screen has one)\n");
+        return 1;
+    }
+    x = (screen_width - PEN) / 2;
+    y = (screen_height + BAR_H - PEN) / 2;
+    new_page();
+    next: i64 = uptime();
+    while true {
+        if !read_keys() {
+            break;
+        }
+        old_x: i64 = x;
+        old_y: i64 = y;
+        if held[KEY_LEFT] {
+            x -= STEP;
+        }
+        if held[KEY_RIGHT] {
+            x += STEP;
+        }
+        if held[KEY_UP] {
+            y -= STEP;
+        }
+        if held[KEY_DOWN] {
+            y += STEP;
+        }
+        x = clamp(x, 0, screen_width - PEN);
+        y = clamp(y, BAR_H, screen_height - PEN);
+        if x != old_x || y != old_y {
+            // A line from the old place to the new: the pen at each step.
+            // (STEP is less than PEN: the squares overlap, no gaps.)
+            gfx_rect(x, y, PEN, PEN, colors[color]);
+            left: i64 = min(x, old_x);
+            top: i64 = min(y, old_y);
+            gfx_flush_rect(left, top, max(x, old_x) - left + PEN, max(y, old_y) - top + PEN);
+        }
+        next += FRAME_MS;               // The next frame, on time: sleep
+        wait: i64 = next - uptime();    // what's left of this one.
+        if wait > 0 {
+            sleep(wait);
+        } else {
+            next = uptime();            // Late: don't try to catch up.
+        }
+    }
+    return 0;
+}
+
+// read_keys: the key events since the last frame. -> false for Esc.
+fn read_keys() -> bool {
+    while true {
+        key: i64 = gfx_key();
+        if key == 0 {
+            return true;
+        }
+        if key < 0 {                    // Up.
+            held[-key] = false;
+        } else {                        // Down.
+            held[key] = true;
+            if key == KEY_ESC {
+                return false;
+            } else if key == KEY_SPACE {
+                color = (color + 1) % colors.len;
+                draw_bar();
+            } else if key == KEY_C {
+                new_page();
+            }
+        }
+    }
+    return true;
+}
+
+fn new_page() {
+    gfx_clear(PAPER);
+    draw_bar();
+    gfx_rect(x, y, PEN, PEN, colors[color]);
+    gfx_flush();
+}
+
+// draw_bar: the title, the help, and the colour.
+fn draw_bar() {
+    gfx_rect(0, 0, screen_width, BAR_H, BAR);
+    gfx_text(12, 12, "sketch", PAPER, 2);
+    gfx_text(120, 16, "arrows: draw   space: colour   c: clear   esc: quit", PAPER, 1);
+    gfx_rect(screen_width - 40, 8, 24, 24, PAPER);
+    gfx_rect(screen_width - 37, 11, 18, 18, colors[color]);
+    gfx_flush_rect(0, 0, screen_width, BAR_H);
+}
+
+fn clamp(n: i64, low: i64, high: i64) -> i64 {
+    return max(low, min(n, high));
+}
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}

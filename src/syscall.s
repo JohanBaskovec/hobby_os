@@ -29,6 +29,14 @@
 #   7   sleep       a0 = milliseconds            0
 #   8   getc_timeout a0 = milliseconds           a character, -1 (as getc),
 #                                                or -2 if none came in time
+#   9   screen      a0 = info (3 numbers)        0, or < 0 (step 33: the
+#                                                screen, for this program)
+#   10  flush       a0, a1 = x, y,               0, or -1 (show what the
+#                   a2, a3 = width, height       program drew there)
+#   11  key_event   -                            +code (a key went down),
+#                                                -code (up), or 0 (none)
+#
+# 9 to 11 are in display.s.
 #
 # Errors are negative numbers: minus the file system's error codes (see
 # fs.s: -1 for "no such file", ...), and -6 for an address that isn't the
@@ -45,7 +53,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         9
+.equ SYS_COUNT,         12
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
@@ -284,7 +292,7 @@ copy_name:
 syscall_table:
     .dword sys_exit, sys_write, sys_getc, sys_read_file
     .dword sys_write_file, sys_uptime, sys_sbrk, sys_sleep
-    .dword sys_getc_timeout
+    .dword sys_getc_timeout, display_take, display_present, display_key
 
 .section .bss
 name_buf:   .space NAME_SIZE

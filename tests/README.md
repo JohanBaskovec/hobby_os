@@ -248,6 +248,13 @@ every symbol, Backspace, Caps Lock, Ctrl-C, and the editor (the arrows,
 Home and End, the whole screen for its size, Ctrl-S, Ctrl-Q), and a kernel
 without a keyboard.
 
+Then a program that draws, `sketch` (step 33,
+[docs/33-graphics.md](../docs/33-graphics.md)): it checks pixels, that a
+key held down keeps the pen moving, that Esc, Ctrl-C and `kill` give the
+shell its text back, and that only one program at a time has the screen.
+`tests/programs/no_screen.hob` checks the same system calls without a
+screen.
+
 ```bash
 python3 tests/screen.py
 ```

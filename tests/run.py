@@ -11,7 +11,7 @@
                                           programs with diff -r)
 
 This runs on your computer. For each group of tests it makes a small disk
-with hobc, tokens, std.hob and the tests' .hob files on it, boots hobby_os
+with hobc, tokens, std.hob, gfx.hob and the tests' .hob files on it, boots hobby_os
 in QEMU, and types into its shell, as you would:
 
     hobby> hobc ptrs.hob
@@ -54,10 +54,11 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, HOBC, MKFS, STD      # tools/machine.py
 
 TOKENS = os.path.join(ROOT, "build", "user", "tokens")
+GFX = os.path.join(ROOT, "disk", "gfx.hob")    # the graphics library (step 33)
 DIRS = ["tests/programs", "tests/errors", "tests/tokens"]
 
 # The disk has 128 directory entries. Each test takes two (NAME.hob, and the
-# program NAME), plus hobc, tokens, std.hob and the lib_*.hob files.
+# program NAME), plus hobc, tokens, std.hob, gfx.hob and the lib_*.hob files.
 PER_DISK = 29
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -128,7 +129,7 @@ def run_group(tests, tmp):
         files.append(os.path.join(d, t.name + ".hob"))
         open(files[-1], "w", newline="").write(t.source)
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, STD] + LIBS + files,
+    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, STD, GFX] + LIBS + files,
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
     compiled = []

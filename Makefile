@@ -76,7 +76,7 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 #    tools/asmbuild.py), laid out as user/user.ld says. Their sources go on
 #    the disk too, and so does user/edit.s, the editor of step 9, before it
 #    was written in Hob.
-HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm
+HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -156,10 +156,11 @@ $(LOADER): $(LOADER_SRCS) $(BUILD)/user/asm user/user.ld | $(SEED_KERNEL)
 # copy the result out of its disk. (| $(SEED_KERNEL): the kernel must exist,
 # but changing it doesn't mean compiling the programs again.)
 $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
-	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob,$^)
+	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob,$^)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
+$(BUILD)/user/sketch: disk/gfx.hob
 
 # A program in assembly: boot hobby_os, assemble it there with asm, which
 # writes the program, at 0x40000000, as user/user.ld describes it (GNU's

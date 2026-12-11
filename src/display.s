@@ -29,6 +29,12 @@
 .equ SCREEN_ROOM,   12288       # ... and screen.hob's Screen
 .equ LOG_SIZE,      4096        # Room for what's printed before the screen
 .equ FLUSH_TICKS,   2           # display_flush_soon: at most every 20 ms
+.equ PROGRAM_SCREEN, 0x60000000 # Where a program sees the framebuffer (step
+                                # 33): above its heap (HEAP_LIMIT, proc.s)
+.equ PTE_R,         1 << 1      # (Same values as in vm.s.)
+.equ PTE_W,         1 << 2
+.equ PTE_U,         1 << 4
+.equ PTE_SHARED,    1 << 8      # Not the program's: vm_free_user keeps it
 
 .section .text
 .global display_init
@@ -37,6 +43,10 @@
 .global display_flush_soon
 .global display_update
 .global memory_barrier
+.global display_take
+.global display_present
+.global display_key
+.global display_release
 
 # -----------------------------------------------------------------------------
 # display_init: look for a GPU. If there's one, show the framebuffer on it,
@@ -235,6 +245,164 @@ display_update:
     la      a0, gpu_state
     j       gpu_update          # (Its result: ignored.)
 
+# =============================================================================
+# Step 33: the screen for a program. One program at a time can take it:
+# the framebuffer appears in its memory, at PROGRAM_SCREEN, and it draws
+# there itself. The text console stops drawing (it keeps its text, for
+# later), and the keyboard's keys go to the program as events. When the
+# program ends, however it ends, proc_exit calls display_release: the
+# console draws its text again. (docs/33-graphics.md)
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# display_take: system call 9, screen(info).
+#   a0 = info: 3 numbers in the program's memory, which this fills in: the
+#        pixels' address, the width and the height
+#   returns a0 = 0, -1 (no screen), -2 (another program has it), or -6 (a
+#   bad address)
+# -----------------------------------------------------------------------------
+display_take:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0              # s0 = info
+    li      a0, -1
+    la      t0, screen_on
+    ld      t0, 0(t0)
+    beqz    t0, 9f
+    mv      a0, s0
+    li      a1, 24
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -6
+    beqz    t0, 9f
+    call    proc_pid
+    mv      s1, a0              # s1 = the program's PID
+    la      t0, graphics_pid
+    ld      t0, 0(t0)
+    beq     t0, s1, 2f          # It has the screen already.
+    li      a0, -2
+    bnez    t0, 9f              # Someone else has it.
+
+    call    proc_pagetable      # The framebuffer, in its memory. Marked
+    li      a1, PROGRAM_SCREEN  # SHARED: when the program ends, its pages
+    la      a2, framebuffer     # aren't freed as if they were its own.
+    li      a3, SCREEN_W * SCREEN_H * 4
+    li      a4, PTE_R | PTE_W | PTE_U | PTE_SHARED
+    call    vm_map
+    sfence.vma zero, zero
+
+    csrrci  t0, sstatus, SSTATUS_SIE    # (Interrupts off: the keyboard's
+    sd      t0, 0(sp)                   # might draw, or send an event.)
+    la      t0, graphics_pid
+    sd      s1, 0(t0)
+    la      a0, screen_state    # The console stops drawing...
+    li      a1, 1
+    call    screen_graphics
+    li      a0, 1               # ...and the keys go to the program.
+    call    keyboard_raw
+    ld      t0, 0(sp)
+    andi    t0, t0, SSTATUS_SIE
+    csrs    sstatus, t0
+
+2:  li      t0, PROGRAM_SCREEN
+    sd      t0, 0(s0)
+    li      t0, SCREEN_W
+    sd      t0, 8(s0)
+    li      t0, SCREEN_H
+    sd      t0, 16(s0)
+    li      a0, 0
+9:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
+# display_present: system call 10, flush(x, y, width, height): show a
+# rectangle of what the program drew.
+#   returns a0 = 0, or -1 if the program hasn't got the screen
+# -----------------------------------------------------------------------------
+display_present:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    mv      s2, a2
+    mv      s3, a3
+    call    proc_pid
+    la      t0, graphics_pid
+    ld      t0, 0(t0)
+    mv      t1, a0
+    li      a0, -1
+    bne     t0, t1, 1f
+    csrrci  t0, sstatus, SSTATUS_SIE    # The GPU's queue: one user at a time.
+    sd      t0, 0(sp)
+    la      a0, screen_state    # screen_present(screen, x, y, w, h): within
+    mv      a1, s0              # the screen, then to the GPU.
+    mv      a2, s1
+    mv      a3, s2
+    mv      a4, s3
+    call    screen_present
+    ld      t0, 0(sp)
+    andi    t0, t0, SSTATUS_SIE
+    csrs    sstatus, t0
+    li      a0, 0
+1:  ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
+    ret
+
+# -----------------------------------------------------------------------------
+# display_key: system call 11, key_event(): the next key event of the
+# program that has the screen.
+#   returns a0 = +code (a key went down), -code (up), 0 (none, or not the
+#   program that has the screen). The codes are Linux's: virtio.hob.
+# -----------------------------------------------------------------------------
+display_key:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    proc_pid
+    la      t0, graphics_pid
+    ld      t0, 0(t0)
+    mv      t1, a0
+    li      a0, 0
+    bne     t0, t1, 1f
+    call    keyboard_event
+1:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# display_release: a process ended (proc_exit, interrupts off). If it had
+# the screen, give it back to the console.
+#   a0 = its PID
+# -----------------------------------------------------------------------------
+display_release:
+    la      t0, graphics_pid
+    ld      t1, 0(t0)
+    bne     t1, a0, 1f
+    sd      zero, 0(t0)
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    li      a0, 0               # The keys, back to the console.
+    call    keyboard_raw
+    la      a0, screen_state    # The console's text, drawn again.
+    li      a1, 0
+    call    screen_graphics
+    call    display_flush
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+1:  ret
+
 # memory_barrier: fence rw, rw, for Hob, which has no such instruction.
 memory_barrier:
     fence   rw, rw
@@ -248,6 +416,7 @@ msg_no_screen:  .asciz "Screen: none (make screen adds one)\r\n"
 .balign 8
 screen_on:      .dword 0        # 1 once the screen works
 last_flush:     .dword 0        # ticks at the last flush
+graphics_pid:   .dword 0        # the program that has the screen, or 0
 log_length:     .dword 0
 early_log:      .space LOG_SIZE
 .balign 8

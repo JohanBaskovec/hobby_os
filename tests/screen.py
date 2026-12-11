@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""screen.py - test the screen (step 31) and the keyboard (step 32).
+"""screen.py - test the screen (step 31), the keyboard (step 32), and
+the screen and keys for programs (step 33).
 
     python3 tests/screen.py         (make test runs it too)
 
@@ -15,6 +16,9 @@ compares each cell with src/font.s's characters). It checks:
   move the cursor, clear a line, reverse video;
 - the keyboard: typing commands, with Shift for capitals and symbols,
   Backspace, Caps Lock, Ctrl-C, and the editor's arrows and Ctrl keys;
+- a program that draws (sketch, step 33): its pixels, the keys it gets
+  as they go down and up, Esc and Ctrl-C giving the shell its text back,
+  one program at a time;
 - a kernel without a GPU or a keyboard: "Screen: none", "Keyboard: none".
 """
 
@@ -24,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import shutil
+import re
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -33,6 +38,13 @@ from machine import Machine, MKFS, HOBC, STD, read_font     # tools/machine.py
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SPIN = os.path.join(ROOT, "build", "user", "spin")
 EDIT = os.path.join(ROOT, "build", "user", "edit")
+SKETCH = os.path.join(ROOT, "build", "user", "sketch")
+GFX = os.path.join(ROOT, "disk", "gfx.hob")
+
+# sketch's colours, and where things are (user/sketch.hob).
+BAR, PAPER, BLUE, RED = (0x1d, 0x35, 0x57), (0xf4, 0xf0, 0xe6), (0x1d, 0x35, 0x57), (0xe6, 0x39, 0x46)
+PEN_X, PEN_Y = (1024 - 6) // 2, (768 + 40 - 6) // 2     # where the pen starts
+SWATCH = (1024 - 28, 20)                                # the colour, top right
 
 # Escape sequences, as the editor sends them.
 ESCAPES_HOB = """import "std";
@@ -68,6 +80,21 @@ def mkfs(image, files):
                           stdout=subprocess.DEVNULL)
 
 
+def pixel(m, x, y):
+    width, _, rgb = m.screenshot()
+    i = (y * width + x) * 3
+    return tuple(rgb[i:i + 3])
+
+
+def wait_pixel(m, x, y, color):
+    """Wait (2 seconds at most) until the screen shows this colour there."""
+    for _ in range(40):
+        if pixel(m, x, y) == color:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hobby_screen_")
     try:
@@ -76,7 +103,7 @@ def main():
         open(escapes, "w").write(ESCAPES_HOB)
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
-        mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, escapes, numbers])
+        mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, GFX, escapes, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -187,6 +214,51 @@ def main():
         out = m.type_command("cat note.txt")
         check("the editor: Ctrl-S saves, Ctrl-Q quits",
               out == "first line!\n> second", out or "")
+        m.command("clear")
+
+        # A program that draws (step 33).
+        start = len(m.out)
+        m.type_text("sketch")
+        m.press("ret")
+        check("sketch: a program takes the screen",
+              wait_pixel(m, 5, 5, BAR) and pixel(m, PEN_X + 3, PEN_Y + 3) == BLUE
+              and pixel(m, 100, 300) == PAPER)
+        m.key("right")                  # Held down: the pen moves, 3
+        time.sleep(0.4)                 # pixels a frame, until it goes up.
+        m.key("right", down=False)
+        check("sketch: a key held down", wait_pixel(m, PEN_X + 30, PEN_Y + 3, BLUE))
+        m.press("spc")
+        check("sketch: Space, the next colour", wait_pixel(m, *SWATCH, RED))
+        m.press("c")
+        check("sketch: C clears the page", wait_pixel(m, PEN_X + 30, PEN_Y + 3, PAPER))
+        m.press("esc")
+        m.wait_prompt(start)
+        screen = m.screen_text()
+        check("sketch: Esc, and the shell's text is back",
+              screen[:2] == ["hobby> sketch", "hobby>"], "\n".join(screen))
+        out = m.type_command("echo keys")
+        check("sketch: and the keys are characters again", out == "keys\n", out or "")
+
+        start = len(m.out)
+        m.type_text("sketch")
+        m.press("ret")
+        wait_pixel(m, 5, 5, BAR)
+        m.press("ctrl", "c")
+        out = (m.wait_prompt(start) or b"").decode(errors="replace")
+        screen = m.screen_text()
+        check("sketch: Ctrl-C stops it, and the text is back",
+              "^C" in out and "^C" in screen and "[exited with code 255]" in screen,
+              "\n".join(screen))
+
+        out = m.command("sketch &")     # (On the serial port: the keys
+        pid = re.search(r"pid (\d+)", out or "")   # go to sketch now.)
+        wait_pixel(m, 5, 5, BAR)
+        out = m.command("sketch")
+        check("one program at a time has the screen",
+              out == "sketch: no screen (make screen has one)\n[exited with code 1]\n", out or "")
+        m.command("kill " + (pid.group(1) if pid else "?"))
+        check("kill: the text is back too",
+              wait_pixel(m, 5, 5, (0x10, 0x18, 0x20)), "\n".join(m.screen_text()))
         m.stop()
 
         m = Machine(image)

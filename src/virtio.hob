@@ -399,7 +399,9 @@ const KEY_END: i64 = 107;
 const KEY_DOWN: i64 = 108;
 const KEY_PAGEDOWN: i64 = 109;
 const KEY_DELETE: i64 = 111;
+const KEY_C: i64 = 46;
 const KEY_COUNT: i64 = 128;             // The codes we follow
+const EVENTS: i64 = 64;                 // Key events kept for a program
 
 struct InputEvent {
     type: u16,
@@ -413,13 +415,22 @@ struct Keyboard {
     down: [KEY_COUNT]bool,              // which keys are held down
     caps: bool,                         // Caps Lock is on
     name: [64]u8,                       // the device's name, ending with 0
+    raw: bool,                          // keys go to a program (step 33)
+    ring: [EVENTS]i16,                  // its events: +code down, -code up
+    head: i64,                          // written by kbd_event only
+    tail: i64,                          // written by kbd_next_event (and
+                                        // kbd_raw, interrupts off) only
 }
 
 fn console_input(c: u8);                // a typed character (console.s)
 
 // kbd_init: find the keyboard, and give it its buffers. -> its interrupt
-// number, or 0 if there's no keyboard (or it refused).
-fn kbd_init(k: *Keyboard) -> i64 {
+// number, or 0 if there's no keyboard (or it refused). room: the bytes
+// keyboard.s has for the Keyboard.
+fn kbd_init(k: *Keyboard, room: i64) -> i64 {
+    if size_of(Keyboard) > room {
+        return 0;
+    }
     base: i64 = 0;
     for slot: i64 in 0..VIRTIO_SLOTS {  // An input device with an A key:
         b: i64 = VIRTIO_FIRST + slot * VIRTIO_SLOT_SIZE;    // a keyboard,
@@ -493,6 +504,10 @@ fn kbd_event(k: *Keyboard, type: i64, code: i64, value: i64) {
         return;
     }
     k.down[code] = value != 0;
+    if k.raw {                          // A program has the keyboard:
+        kbd_raw_event(k, code, value);  // events for it, not characters.
+        return;
+    }
     if value == 0 {                     // Released: nothing to type.
         return;
     }
@@ -539,6 +554,46 @@ fn kbd_event(k: *Keyboard, type: i64, code: i64, value: i64) {
             console_input(c);
         }
     }
+}
+
+// kbd_raw_event: a key for the program that has the keyboard: into the
+// ring, as +code (down) or -code (up). Repeats are left out: the program
+// knows the key is still down. Ctrl-C stops the program, as always.
+fn kbd_raw_event(k: *Keyboard, code: i64, value: i64) {
+    if code == KEY_C && value == 1 && (k.down[KEY_LEFTCTRL] || k.down[KEY_RIGHTCTRL]) {
+        console_input(3);
+        return;
+    }
+    if value == 2 {
+        return;
+    }
+    next: i64 = (k.head + 1) % EVENTS;
+    if next == k.tail {                 // Full: the program isn't reading.
+        return;
+    }
+    if value == 0 {
+        k.ring[k.head] = -code as i16;
+    } else {
+        k.ring[k.head] = code as i16;
+    }
+    k.head = next;
+}
+
+// kbd_raw: the keys go to a program (on), or back to the console.
+fn kbd_raw(k: *Keyboard, on: bool) {
+    k.raw = on;
+    k.tail = k.head;                    // Nothing old.
+}
+
+// kbd_next_event: the program's next key event: +code for a key going
+// down, -code going up, 0 if there's none.
+fn kbd_next_event(k: *Keyboard) -> i64 {
+    if k.tail == k.head {
+        return 0;
+    }
+    e: i64 = k.ring[k.tail] as i64;
+    k.tail = (k.tail + 1) % EVENTS;
+    return e;
 }
 
 fn kbd_send(k: *Keyboard, text: []const u8) {

@@ -99,6 +99,8 @@
 .global proc_kill_foreground
 .global proc_set_foreground
 .global proc_is_foreground
+.global proc_pid
+.global proc_pagetable
 .global proc_killed
 .global proc_print_current
 .global proc_list
@@ -645,6 +647,8 @@ proc_exit:
     ld      a0, P_PAGETABLE(s1) # Free its memory and page table. Not its
     sd      zero, P_PAGETABLE(s1)   # kernel stack: we're running on it.
     call    vm_free_user
+    ld      a0, P_PID(s1)       # If it had the screen (step 33), the
+    call    display_release     # console gets it back.
     sd      s0, P_EXIT(s1)
     li      t0, ZOMBIE
     sd      t0, P_STATE(s1)
@@ -781,6 +785,20 @@ proc_is_foreground:
     beqz    t0, 1f
     li      a0, 1
 1:  ret
+
+# proc_pid: -> a0 = the running process's PID (for display.s, step 33)
+proc_pid:
+    la      t0, current_proc
+    ld      t0, 0(t0)
+    ld      a0, P_PID(t0)
+    ret
+
+# proc_pagetable: -> a0 = the running process's root page table
+proc_pagetable:
+    la      t0, current_proc
+    ld      t0, 0(t0)
+    ld      a0, P_PAGETABLE(t0)
+    ret
 
 # proc_killed: -> a0 = 1 if the running process has been killed
 proc_killed:

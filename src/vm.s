@@ -55,6 +55,9 @@
 .equ PTE_U,         1 << 4      # Accessible from user mode
 .equ PTE_A,         1 << 6      # Accessed
 .equ PTE_D,         1 << 7      # Dirty
+.equ PTE_SHARED,    1 << 8      # One of the 2 bits left for the OS: a page a
+                                # program uses but doesn't own (the screen's,
+                                # step 33). vm_free_user doesn't free it.
 
 .equ SATP_SV39,     8 << 60     # satp MODE field: 8 = Sv39
 
@@ -67,6 +70,7 @@
 .section .text
 .global vm_init
 .global vm_walk
+.global vm_map
 .global vm_map_page
 .global vm_free_user
 .global vm_translate
@@ -285,6 +289,8 @@ vm_free_user:
     beqz    t1, 1f
     andi    t1, t0, PTE_U       # Only the program's own pages.
     beqz    t1, 1f
+    andi    t1, t0, PTE_SHARED  # (Not the screen's.)
+    bnez    t1, 1f
     srli    t0, t0, 10
     slli    a0, t0, 12
     call    page_free

@@ -1,0 +1,20 @@
+// The screen's system calls (step 33), on a machine without a screen:
+// the tests run with make run's machine.
+import "std";
+import "gfx";
+
+fn main() -> i64 {
+    info: ScreenInfo;
+    print_int(syscall(SYS_SCREEN, &info as i64, 0, 0, 0));     // no screen
+    print("\n");
+    print_int(syscall(SYS_FLUSH, 0, 0, 10, 10));               // not ours
+    print("\n");
+    print_int(gfx_key());                                       // no keys
+    print("\n");
+    if !gfx_open() {
+        print("gfx_open: no screen\n");
+    }
+    print_int(gfx_text_width("Hello", 2));                      // (5 * 6 - 1) * 2
+    print("\n");
+    return 0;
+}

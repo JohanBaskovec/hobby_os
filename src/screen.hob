@@ -397,6 +397,21 @@ fn scr_fill(s: *Screen, x: i64, y: i64, w: i64, h: i64, color: u32) {
     }
 }
 
+// screen_present: a program drew in a rectangle (step 33): send it to the
+// GPU. The numbers come from the program: anything at all. So they're
+// brought within the screen first, in an order that can't overflow.
+fn screen_present(s: *Screen, x: i64, y: i64, w: i64, h: i64) {
+    x = scr_clamp(x, -s.width, s.width);
+    y = scr_clamp(y, -s.height, s.height);
+    right: i64 = scr_clamp(x + scr_clamp(w, 0, s.width), 0, s.width);
+    bottom: i64 = scr_clamp(y + scr_clamp(h, 0, s.height), 0, s.height);
+    x = scr_clamp(x, 0, s.width);
+    y = scr_clamp(y, 0, s.height);
+    if right > x && bottom > y {
+        display_update(x, y, right - x, bottom - y);
+    }
+}
+
 // screen_graphics: a program takes the screen (on), or gives it back. Then
 // everything is drawn again: the program drew over it.
 fn screen_graphics(s: *Screen, on: bool) {

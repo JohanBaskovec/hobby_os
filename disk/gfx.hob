@@ -1,0 +1,196 @@
+// gfx.hob - drawing on the screen, for programs (step 33)
+//
+//     import "std";
+//     import "gfx";
+//
+//     fn main() -> i64 {
+//         if !gfx_open() {
+//             print("No screen: try make screen.\n");
+//             return 1;
+//         }
+//         gfx_clear(0x101820);
+//         gfx_rect(100, 100, 200, 50, 0xe63946);     // a red rectangle
+//         gfx_text(100, 200, "Hello!", 0xf4f0e6, 4); // characters 4 times as big
+//         gfx_flush();                               // show it all
+//         while gfx_key() != KEY_ESC {               // until Esc goes down
+//             sleep(20);
+//         }
+//         return 0;
+//     }
+//
+// gfx_open asks the kernel for the screen (system call 9): its pixels
+// appear in the program's memory, and the keyboard's keys come to the
+// program as events instead of characters. The pixels are an array, row
+// after row: the one at (x, y) is screen[y * screen_width + x], a colour
+// written 0xRRGGBB, as on the web. Write there yourself if you like.
+//
+// Nothing shows until gfx_flush (the whole screen) or gfx_flush_rect (a
+// part of it, faster): the kernel sends it to the GPU then.
+//
+// gfx_key gives the keys as they go down (+code) and up (-code): a game
+// needs to know that a key is HELD, which characters don't say. The codes
+// are the keyboard's, not characters: KEY_A is the A key, with or without
+// Shift. When the program ends, however it ends, the shell's text comes
+// back. Ctrl-C still stops it. (docs/33-graphics.md)
+
+const SYS_SCREEN: i64 = 9;
+const SYS_FLUSH: i64 = 10;
+const SYS_KEY_EVENT: i64 = 11;
+
+// The keys' codes (Linux's), for gfx_key.
+const KEY_ESC: i64 = 1;
+const KEY_1: i64 = 2;           // ... KEY_9 is 10
+const KEY_0: i64 = 11;
+const KEY_BACKSPACE: i64 = 14;
+const KEY_TAB: i64 = 15;
+const KEY_Q: i64 = 16;
+const KEY_W: i64 = 17;
+const KEY_E: i64 = 18;
+const KEY_R: i64 = 19;
+const KEY_P: i64 = 25;
+const KEY_ENTER: i64 = 28;
+const KEY_A: i64 = 30;
+const KEY_S: i64 = 31;
+const KEY_D: i64 = 32;
+const KEY_K: i64 = 37;
+const KEY_L: i64 = 38;
+const KEY_Z: i64 = 44;
+const KEY_X: i64 = 45;
+const KEY_C: i64 = 46;
+const KEY_N: i64 = 49;
+const KEY_M: i64 = 50;
+const KEY_SPACE: i64 = 57;
+const KEY_UP: i64 = 103;
+const KEY_LEFT: i64 = 105;
+const KEY_RIGHT: i64 = 106;
+const KEY_DOWN: i64 = 108;
+const KEY_COUNT: i64 = 128;     // codes below this: enough for an array
+
+const CHAR_W: i64 = 6;          // a character's cell, at scale 1: 5 pixels
+const CHAR_H: i64 = 8;          // and a column of space
+
+struct ScreenInfo {             // what system call 9 fills in
+    pixels: i64,
+    width: i64,
+    height: i64,
+}
+
+screen: []u32;                  // the pixels
+screen_width: i64;
+screen_height: i64;
+gfx_font: [12][]const u8;       // 8 characters each
+
+// gfx_open: take the screen. -> false if there's none (make run has no
+// screen: make screen has one), or another program has it.
+fn gfx_open() -> bool {
+    info: ScreenInfo;
+    if syscall(SYS_SCREEN, &info as i64, 0, 0, 0) != 0 {
+        return false;
+    }
+    screen = (info.pixels as *u32)[0..info.width * info.height];
+    screen_width = info.width;
+    screen_height = info.height;
+    gfx_load_font();
+    return true;
+}
+
+// gfx_flush: show the whole screen. gfx_flush_rect: a part of it.
+fn gfx_flush() {
+    gfx_flush_rect(0, 0, screen_width, screen_height);
+}
+
+fn gfx_flush_rect(x: i64, y: i64, w: i64, h: i64) {
+    _ = syscall(SYS_FLUSH, x, y, w, h);
+}
+
+// gfx_key: the next key event: +code (a key went down), -code (it went
+// up), or 0 (nothing happened).
+fn gfx_key() -> i64 {
+    return syscall(SYS_KEY_EVENT, 0, 0, 0, 0);
+}
+
+fn gfx_clear(color: u32) {
+    gfx_rect(0, 0, screen_width, screen_height, color);
+}
+
+// gfx_rect: fill a rectangle. The parts outside the screen are left out.
+fn gfx_rect(x: i64, y: i64, w: i64, h: i64, color: u32) {
+    left: i64 = gfx_max(x, 0);
+    right: i64 = gfx_min(x + w, screen_width);
+    top: i64 = gfx_max(y, 0);
+    bottom: i64 = gfx_min(y + h, screen_height);
+    if left >= right || top >= bottom {
+        return;
+    }
+    for row: i64 in top..bottom {
+        line: []u32 = screen[row * screen_width + left..row * screen_width + right];
+        for i: i64 in 0..line.len {
+            line[i] = color;
+        }
+    }
+}
+
+// gfx_text: write text, each pixel of the font a square of scale x scale.
+fn gfx_text(x: i64, y: i64, text: []const u8, color: u32, scale: i64) {
+    for i: i64 in 0..text.len {
+        gfx_char(x + i * CHAR_W * scale, y, text[i], color, scale);
+    }
+}
+
+// gfx_text_width: how wide gfx_text would write it (without the space
+// after the last character). Its height is CHAR_H * scale.
+fn gfx_text_width(text: []const u8, scale: i64) -> i64 {
+    if text.len == 0 {
+        return 0;
+    }
+    return (text.len * CHAR_W - 1) * scale;
+}
+
+fn gfx_char(x: i64, y: i64, c: u8, color: u32, scale: i64) {
+    if c < 32 || c > 126 {
+        c = '?';
+    }
+    n: i64 = c as i64 - 32;
+    glyph: []const u8 = gfx_font[n / 8][n % 8 * CHAR_H..n % 8 * CHAR_H + CHAR_H];
+    for row: i64 in 0..CHAR_H {
+        bits: i64 = glyph[row] as i64 - '0';
+        for col: i64 in 0..5 {
+            if bits & (16 >> col) != 0 {
+                gfx_rect(x + col * scale, y + row * scale, scale, scale, color);
+            }
+        }
+    }
+}
+
+fn gfx_min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn gfx_max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+// gfx_load_font: the kernel's font (src/font.s), packed: each character is
+// 8 rows, each row a character, '0' + its 5 bits (the leftmost pixel is
+// 16). So '0' is an empty row, 'O' a full one, and '4' (4: 00100) a dot
+// in the middle.
+fn gfx_load_font() {
+    gfx_font[0] = "0000000044444040:::00000::O:O::04?D>5N40HI248C30<BD8EB=044800000";  //  !"#$%&'
+    gfx_font[1] = "248884208422248004E>E400044O440000000<48000O000000000<<001248@00";  // ()*+,-./
+    gfx_font[2] = ">ACEIA>04<4444>0>A1248O0O2421A>026:BO220O@N11A>068@NAA>0O1248880";  // 01234567
+    gfx_font[3] = ">AA>AA>0>AA?12<00<<0<<000<<0<480248@842000O0O00084212480>A124040";  // 89:;<=>?
+    gfx_font[4] = ">A1=EE>0>AAOAAA0NAANAAN0>A@@@A>0LBAAABL0O@@N@@O0O@@N@@@0>A@GAA?0";  // @ABCDEFG
+    gfx_font[5] = "AAAOAAA0>44444>072222B<0ABDHDBA0@@@@@@O0AKEEAAA0AAIECAA0>AAAAA>0";  // HIJKLMNO
+    gfx_font[6] = "NAAN@@@0>AAAEB=0NAANDBA0?@@>11N0O4444440AAAAAA>0AAAAA:40AAAEEE:0";  // PQRSTUVW
+    gfx_font[7] = "AA:4:AA0AA:44440O1248@O0>88888>00@842100>22222>04:A000000000000O";  // XYZ[\]^_
+    gfx_font[8] = "8420000000>1?A?0@@FIAAN000>@@A>011=CAA?000>AO@>0698L888000?AA?1>";  // `abcdefg
+    gfx_font[9] = "@@FIAAA040<444>0206222B<@@BDHDB0<44444>000JEEAA000FIAAA000>AAA>0";  // hijklmno
+    gfx_font[10] = "00NAAN@@00?AA?1100FI@@@000?@>1N088L8896000AAAC=000AAA:4000AAEE:0";  // pqrstuvw
+    gfx_font[11] = "00A:4:A000AAA?1>00O248O03448443044444440H44244H0008E2000";            // xyz{|}~
+}
