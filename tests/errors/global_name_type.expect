@@ -1,0 +1,2 @@
+global_name_type.hob:2:13: error: expected u8, found i64
+[exited with code 1]

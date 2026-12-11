@@ -1,0 +1,3 @@
+const A: i64 = 1;
+const B: i64 = A;
+fn main() -> i64 { return 0; }

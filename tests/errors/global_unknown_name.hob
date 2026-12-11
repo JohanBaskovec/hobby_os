@@ -1,0 +1,3 @@
+const SIZE: i64 = 8;
+sizes: [2]i64 = { SIZE, SIEZ };
+fn main() -> i64 { return 0; }

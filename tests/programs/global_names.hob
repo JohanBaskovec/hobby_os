@@ -1,0 +1,49 @@
+// Constants' names in globals' values (step 19).
+import "std";
+import "lib_math";                  // TEN, from another file
+
+const RED: u8 = 1;
+const GREEN: u8 = 2;
+const BLUE: u8 = 4;
+const DEBUG: bool = true;
+const NOTHING: *i64 = null;
+const BIG: i64 = 0x7fff_ffff_ffff_ffff;
+
+colors: [4]u8 = { RED, GREEN, BLUE };
+flags: [2]bool = { DEBUG, false };
+limits: [3]i64 = { TEN, -5, BIG };
+later: i64 = AFTER;                 // a constant declared further down
+p: *i64 = NOTHING;
+
+struct Duo {
+    a: i64,
+    b: u8,
+}
+pair: Duo = { TEN, GREEN };
+
+const AFTER: i64 = 99;
+
+fn main() -> i64 {
+    for i: i64 in 0..4 {
+        print_int(colors[i] as i64);
+        print_char(' ');
+    }
+    print_char('\n');
+    if flags[0] && !flags[1] {
+        print("flags ok\n");
+    }
+    print_int(limits[0]);
+    print_char(' ');
+    print_int(limits[1]);
+    print_char(' ');
+    print_int(limits[2]);
+    print_char('\n');
+    print_int(later);
+    print_char('\n');
+    if p == null {
+        print("null ok\n");
+    }
+    print_int(pair.a + pair.b as i64);
+    print_char('\n');
+    return 0;
+}

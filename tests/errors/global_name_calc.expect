@@ -1,0 +1,2 @@
+global_name_calc.hob:2:12: error: expected ; : the value must be one constant (a number, a character, true, false, null or a constant's name), not a calculation
+[exited with code 1]

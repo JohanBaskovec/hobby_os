@@ -1,0 +1,3 @@
+const BIG: i64 = 300;
+small: u8 = BIG;
+fn main() -> i64 { return 0; }

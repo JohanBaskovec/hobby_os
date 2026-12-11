@@ -1,0 +1,2 @@
+global_var_name.hob:2:22: error: count isn't a constant: a global's value is written into the program file, before it runs
+[exited with code 1]

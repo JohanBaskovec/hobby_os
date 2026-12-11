@@ -38,6 +38,7 @@ import "expr";
 const IMPORT_MAX: i64 = 27;         // a name, then ".hob": 31 characters at most
 
 err_global_const: []const u8 = "expected ; : the value must be one constant (a number, a character, true, false or null), not a calculation";
+err_global_value: []const u8 = "expected ; : the value must be one constant (a number, a character, true, false, null or a constant's name), not a calculation";
 err_expected_braces: []const u8 = "expected { and the elements' values (or \"text\" for a [N]u8)";
 err_rbrace_init: []const u8 = "expected , or } after a value";
 
@@ -459,7 +460,7 @@ fn decl_global() {
         offset: i64 = data_alloc(size);
         g.value = data_start + offset;
         parse_init(g.type, offset);
-        expect(T_SEMICOLON, err_global_const);
+        expect(T_SEMICOLON, err_global_value);
     } else {
         g.value = bss_alloc(size);          // Without: the bss.
         g.bss = true;
@@ -473,7 +474,8 @@ fn decl_global() {
 //                 "text"                   for an array of u8
 //   a structure:  { value, value, ... }    the fields' values, in order
 //   a slice:      "text"                   (a []const u8)
-//   the rest:     a constant: a number, a character, true, false, null
+//   the rest:     a constant: a number, a character, true, false, null,
+//                 or a constant's name (step 19)
 fn parse_init(type: i64, offset: i64) {
     check_stack();                          // ({{{{...}}}}: each { is a call.)
     line: i64 = tok.line;                   // (Where the value starts.)
@@ -536,7 +538,7 @@ fn parse_init(type: i64, offset: i64) {
     } else {
         value_type: i64 = 0;                // A constant.
         value: i64 = 0;
-        value_type, value = parse_const_value();
+        value_type, value = parse_const_value(true);
         check_implicit(value_type, value, type, line, col);
         data_write(offset, value, type_size(type));
     }
@@ -566,14 +568,22 @@ fn const_value_for(g: *Global) -> i64 {
     col: i64 = tok.col;
     type: i64 = 0;
     value: i64 = 0;
-    type, value = parse_const_value();
+    type, value = parse_const_value(false);
     check_implicit(type, value, g.type, line, col);
     return value;
 }
 
-// parse_const_value: a constant: 42, -42, 'x', true, false, null
-// -> its type (a number, bool or null), its value
-fn parse_const_value() -> (i64, i64) {
+// parse_const_value: a constant: 42, -42, 'x', true, false, null; and if
+// names is true, a constant's name: SIZE.
+// -> its type (a number, bool or null; a named constant's own type), its
+//    value
+//
+// Names are for globals' values (step 19): they're read after every
+// constant, so any constant can be used, from any file. Not for a
+// constant's own value: decl_first reads constants file by file, in order,
+// so one declared further down, or in a file imported later, would be
+// unknown yet.
+fn parse_const_value(names: bool) -> (i64, i64) {
     negative: bool = false;
     if tok.kind == T_MINUS {
         negative = true;
@@ -599,6 +609,20 @@ fn parse_const_value() -> (i64, i64) {
             }
             return TY_NULL, 0;
         }
+    }
+    if names && tok.kind == T_NAME && !negative {
+        g: *Global = find_global(tok.text);
+        if g == null {
+            tok_error("unknown name");
+        }
+        if g.kind != SYM_CONST {
+            type_error(tok.text, 0, " isn't a constant: a global's value is written into the program file, before it runs", 0, tok.line, tok.col);
+        }
+        lex_next();
+        return g.type, g.value;
+    }
+    if names {
+        tok_error("expected a constant: a number, a character, true, false, null or a constant's name");
     }
     tok_error("expected a constant: a number, a character, true, false or null");
     return 0, 0;

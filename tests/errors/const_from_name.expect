@@ -1,0 +1,2 @@
+const_from_name.hob:2:16: error: expected a constant: a number, a character, true, false or null
+[exited with code 1]
