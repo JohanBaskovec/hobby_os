@@ -8,13 +8,14 @@
 .section .text
 .global main
 main:
-    addi    sp, sp, -48
-    sd      ra, 40(sp)
-    sd      s0, 32(sp)
-    sd      s1, 24(sp)
-    sd      s2, 16(sp)
-    sd      s3, 8(sp)
-    sd      s4, 0(sp)
+    addi    sp, sp, -64
+    sd      ra, 56(sp)
+    sd      s0, 48(sp)
+    sd      s1, 40(sp)
+    sd      s2, 32(sp)
+    sd      s3, 24(sp)
+    sd      s4, 16(sp)
+    sd      s5, 8(sp)
     mv      s0, a0              # s0 = file name
 
     lbu     t0, 0(s0)
@@ -24,9 +25,13 @@ main:
     li      a0, 1
     j       .Ldone
 
-1:  mv      a0, s0              # How big is it? (Buffer size 0: just ask.)
-    li      a1, 0
+1:  mv      a0, s0              # The kernel wants the name's length.
+    call    strlen
+    mv      s5, a0              # s5 = length of the name
+    mv      a0, s0              # How big is it? (Buffer size 0: just ask.)
+    mv      a1, s5
     li      a2, 0
+    li      a3, 0
     call    read_file
     bltz    a0, .Lno_file
     mv      s1, a0              # s1 = size
@@ -35,8 +40,9 @@ main:
     beq     a0, t0, .Lno_memory
     mv      s2, a0              # s2 = buffer
     mv      a0, s0
-    mv      a1, s2
-    mv      a2, s1
+    mv      a1, s5
+    mv      a2, s2
+    mv      a3, s1
     call    read_file
     bltz    a0, .Lno_file
 
@@ -90,13 +96,14 @@ main:
     call    print
     li      a0, 3
 .Ldone:
-    ld      ra, 40(sp)
-    ld      s0, 32(sp)
-    ld      s1, 24(sp)
-    ld      s2, 16(sp)
-    ld      s3, 8(sp)
-    ld      s4, 0(sp)
-    addi    sp, sp, 48
+    ld      ra, 56(sp)
+    ld      s0, 48(sp)
+    ld      s1, 40(sp)
+    ld      s2, 32(sp)
+    ld      s3, 24(sp)
+    ld      s4, 16(sp)
+    ld      s5, 8(sp)
+    addi    sp, sp, 64
     ret
 
 .section .rodata

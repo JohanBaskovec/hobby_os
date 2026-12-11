@@ -22,5 +22,6 @@
 .equ F_A0,          10 * 8      # x10
 .equ F_A1,          11 * 8
 .equ F_A2,          12 * 8
+.equ F_A3,          13 * 8
 .equ F_A7,          17 * 8      # x17
 .equ F_SSTATUS,     32 * 8

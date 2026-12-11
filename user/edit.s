@@ -78,8 +78,11 @@ main:
     beq     t1, t2, 4f
     addi    t0, t0, 1
     j       2b
-4:  sb      zero, 0(t0)
-3:  la      t0, filename
+4:  sb      zero, 0(t0)         # (The zero is for printing the name.)
+3:  sub     t1, t0, s0          # The kernel takes the name's length.
+    la      t2, filename_len
+    sd      t1, 0(t2)
+    la      t0, filename
     sd      s0, 0(t0)
 
     li      a0, 0               # In the background, there's no keyboard
@@ -234,8 +237,10 @@ load_file:
     sd      s1, 8(sp)
     la      t0, filename
     ld      a0, 0(t0)
-    li      a1, 0               # Size only.
-    li      a2, 0
+    la      t0, filename_len
+    ld      a1, 0(t0)
+    li      a2, 0               # Size only.
+    li      a3, 0
     call    read_file
     mv      s0, a0              # s0 = size
     la      a0, msg_help
@@ -261,10 +266,12 @@ load_file:
     la      t0, gap_end
     sd      t1, 0(t0)
     beqz    s0, 3f
-    add     a1, a0, t1          # Read the text after the gap.
+    add     a2, a0, t1          # Read the text after the gap.
     la      t0, filename
     ld      a0, 0(t0)
-    mv      a2, s0
+    la      t0, filename_len
+    ld      a1, 0(t0)
+    mv      a3, s0
     call    read_file
 3:  li      a0, 0
     j       4f
@@ -891,11 +898,13 @@ save_file:
     bnez    a0, 1b
     la      t0, filename
     ld      a0, 0(t0)
-    la      t0, buf
+    la      t0, filename_len
     ld      a1, 0(t0)
+    la      t0, buf
+    ld      a2, 0(t0)
     la      t0, gap_start
-    ld      a2, 0(t0)           # = the length, now
-    mv      s1, a2
+    ld      a3, 0(t0)           # = the length, now
+    mv      s1, a3
     call    write_file
     mv      t0, a0
     la      t1, message
@@ -1287,6 +1296,7 @@ msg_column:     .asciz ", column "
 .section .bss
 .balign 8
 filename:       .dword 0        # The file's name (in the arguments)
+filename_len:   .dword 0        # ...and its length
 screen_rows:    .dword 0
 screen_cols:    .dword 0
 text_rows:      .dword 0        # screen_rows - 2

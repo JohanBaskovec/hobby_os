@@ -51,13 +51,14 @@ getc:
     ecall
     ret
 
-# read_file(name, buffer, size) -> the file's size, or < 0
+# read_file(name, name_length, buffer, size) -> the file's size, or < 0
+# (The name is an address and a length: no zero needed at its end.)
 read_file:
     li      a7, SYS_READ_FILE
     ecall
     ret
 
-# write_file(name, data, length) -> 0, or < 0
+# write_file(name, name_length, data, length) -> 0, or < 0
 write_file:
     li      a7, SYS_WRITE_FILE
     ecall

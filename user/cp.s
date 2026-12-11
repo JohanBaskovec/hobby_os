@@ -3,7 +3,9 @@
 #   cp <from> <to>
 #
 # Shows read_file, sbrk and write_file. The arguments arrive as ONE string,
-# "from to": we cut it in two at the space, the way the shell does.
+# "from to": we find the space between the two names. The kernel takes a
+# name as an address and a length, so we don't even need to cut the string:
+# "from" is just the first 4 bytes of it.
 
 .section .text
 .global main
@@ -14,6 +16,7 @@ main:
     sd      s1, 24(sp)
     sd      s2, 16(sp)
     sd      s3, 8(sp)
+    sd      s4, 0(sp)
     mv      s0, a0              # s0 = source name
 
     mv      t0, s0              # Find the space...
@@ -23,16 +26,17 @@ main:
     beq     t1, t2, 2f
     addi    t0, t0, 1
     j       1b
-2:  sb      zero, 0(t0)         # ...end the first name there...
-3:  addi    t0, t0, 1           # ...and skip spaces to the second.
+2:  sub     s4, t0, s0          # s4 = the source name's length
+3:  addi    t0, t0, 1           # Skip spaces to the second name.
     lbu     t1, 0(t0)
     beq     t1, t2, 3b
     beqz    t1, .Lusage
     mv      s1, t0              # s1 = destination name
 
     mv      a0, s0              # Size of the source?
-    li      a1, 0
+    mv      a1, s4
     li      a2, 0
+    li      a3, 0
     call    read_file
     bltz    a0, .Lno_file
     mv      s2, a0              # s2 = size
@@ -41,13 +45,17 @@ main:
     beq     a0, t0, .Lno_memory
     mv      s3, a0              # s3 = buffer
     mv      a0, s0
-    mv      a1, s3
-    mv      a2, s2
+    mv      a1, s4
+    mv      a2, s3
+    mv      a3, s2
     call    read_file
     bltz    a0, .Lno_file
+    mv      a0, s1              # The destination name runs to the end of
+    call    strlen              # the arguments.
+    mv      a1, a0
     mv      a0, s1
-    mv      a1, s3
-    mv      a2, s2
+    mv      a2, s3
+    mv      a3, s2
     call    write_file
     bltz    a0, .Lwrite_failed
     mv      a0, s2
@@ -77,6 +85,7 @@ main:
     ld      s1, 24(sp)
     ld      s2, 16(sp)
     ld      s3, 8(sp)
+    ld      s4, 0(sp)
     addi    sp, sp, 48
     ret
 

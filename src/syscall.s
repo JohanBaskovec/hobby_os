@@ -5,7 +5,7 @@
 # A program asks for a service like this:
 #
 #     li    a7, 1           # which service: 1 = write
-#     la    a0, message     # its arguments in a0, a1, a2
+#     la    a0, message     # its arguments in a0, a1, a2, a3
 #     li    a1, 6
 #     ecall                 # trap into the kernel
 #     # the result is now in a0
@@ -20,10 +20,10 @@
 #   1   write       a0 = text, a1 = length       length, or < 0
 #   2   getc        -                            a character, or -1 (Ctrl-C,
 #                                                or not in the foreground)
-#   3   read_file   a0 = name, a1 = buffer,      the file's size, or < 0
-#                   a2 = buffer size
-#   4   write_file  a0 = name, a1 = data,        0, or < 0
-#                   a2 = length
+#   3   read_file   a0 = name, a1 = its length,  the file's size, or < 0
+#                   a2 = buffer, a3 = its size
+#   4   write_file  a0 = name, a1 = its length,  0, or < 0
+#                   a2 = data, a3 = its length
 #   5   uptime      -                            milliseconds since boot
 #   6   sbrk        a0 = bytes                   start of the new memory, or -1
 #   7   sleep       a0 = milliseconds            0
@@ -33,6 +33,10 @@
 # Errors are negative numbers: minus the file system's error codes (see
 # fs.s), and -6 for an address that isn't the program's.
 #
+# File names are passed as an address AND a length, with no zero at the end:
+# that's how Hob, our language, stores text. (Until step 9 they ended with a
+# zero byte, the C way.) Text for write is passed the same way.
+#
 # RULE: never trust what a program passes. Every address is checked with
 # check_user_range before the kernel touches it.
 # =============================================================================
@@ -40,7 +44,8 @@
 .include "trap.inc"
 
 .equ SYS_COUNT,         9
-.equ FS_BAD_ADDRESS,    6       # (Same value as in fs.s.)
+.equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
+.equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         32      # Longer than any valid name (23 characters)
 
 .section .text
@@ -67,6 +72,7 @@ syscall_handle:
     ld      a0, F_A0(s0)        # The arguments, as the program left them.
     ld      a1, F_A1(s0)
     ld      a2, F_A2(s0)
+    ld      a3, F_A3(s0)
     jalr    t1
 1:  sd      a0, F_A0(s0)        # The result goes into the program's a0.
     ld      ra, 8(sp)
@@ -126,62 +132,54 @@ sys_getc:
     addi    sp, sp, 16
     ret
 
-# --- 3: read_file(name, buffer, size) ----------------------------------------
+# --- 3: read_file(name, name_length, buffer, size) ---------------------------
 sys_read_file:
     addi    sp, sp, -32
     sd      ra, 24(sp)
-    sd      s0, 16(sp)
     sd      s1, 8(sp)
     sd      s2, 0(sp)
-    mv      s1, a1              # s1 = buffer
-    mv      s2, a2              # s2 = size
-    call    copy_name
-    mv      s0, a0              # s0 = name, now in kernel memory
-    li      a0, -FS_BAD_ADDRESS
-    beqz    s0, 1f
+    mv      s1, a2              # s1 = buffer
+    mv      s2, a3              # s2 = size
+    call    copy_name           # The name goes into name_buf.
+    bnez    a0, 1f              # (An error: return it.)
     mv      a0, s1
     mv      a1, s2
     call    check_user_range
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f
-    mv      a0, s0
+    la      a0, name_buf
     mv      a1, s1
     mv      a2, s2
     call    fs_read
 1:  ld      ra, 24(sp)
-    ld      s0, 16(sp)
     ld      s1, 8(sp)
     ld      s2, 0(sp)
     addi    sp, sp, 32
     ret
 
-# --- 4: write_file(name, data, length) ---------------------------------------
+# --- 4: write_file(name, name_length, data, length) --------------------------
 sys_write_file:
     addi    sp, sp, -32
     sd      ra, 24(sp)
-    sd      s0, 16(sp)
     sd      s1, 8(sp)
     sd      s2, 0(sp)
-    mv      s1, a1              # s1 = data
-    mv      s2, a2              # s2 = length
+    mv      s1, a2              # s1 = data
+    mv      s2, a3              # s2 = length
     call    copy_name
-    mv      s0, a0
-    li      a0, -FS_BAD_ADDRESS
-    beqz    s0, 1f
+    bnez    a0, 1f
     mv      a0, s1
     mv      a1, s2
     call    check_user_range
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f
-    mv      a0, s0
+    la      a0, name_buf
     mv      a1, s1
     mv      a2, s2
     call    fs_write            # Returns an error code, 0 = OK...
     neg     a0, a0              # ...that we make negative.
 1:  ld      ra, 24(sp)
-    ld      s0, 16(sp)
     ld      s1, 8(sp)
     ld      s2, 0(sp)
     addi    sp, sp, 32
@@ -223,15 +221,19 @@ sys_getc_timeout:
     ret
 
 # -----------------------------------------------------------------------------
-# copy_name: copy a file name from the program's memory into name_buf,
-# checking every byte's address.
-#   a0 = the name's address, in the program's memory
-#   returns a0 = name_buf, or 0 if the name isn't in the program's memory
+# copy_name: copy a file name from the program's memory into name_buf, and
+# put a zero after it for the file system's functions.
+#   a0 = the name's address, in the program's memory, a1 = its length
+#   returns a0 = 0, or -FS_BAD_NAME (too long, or contains a zero byte),
+#           or -FS_BAD_ADDRESS (not all in the program's memory)
 #
 # Why copy it, rather than use it where it is? Because then nothing can
 # change it while the kernel is using it, and the file system functions only
-# ever see kernel memory. A name too long to be valid is cut at 31
-# characters: the file system will reject it anyway (or not find it).
+# ever see kernel memory.
+#
+# The length is checked FIRST: a huge length could wrap around in the range
+# check's addition, and a name can't be longer than name_buf anyway. A zero
+# byte inside the name is refused too: "a\0b" would quietly open "a".
 # -----------------------------------------------------------------------------
 copy_name:
     addi    sp, sp, -32
@@ -239,28 +241,31 @@ copy_name:
     sd      s0, 16(sp)
     sd      s1, 8(sp)
     mv      s0, a0              # s0 = source
-    li      s1, 0               # s1 = index
-1:  li      t0, NAME_SIZE - 1
-    beq     s1, t0, 3f          # Long enough: cut it here.
-    add     a0, s0, s1
-    li      a1, 1
-    call    check_user_range
-    beqz    a0, 4f
-    add     t0, s0, s1
-    lbu     t1, 0(t0)
+    mv      s1, a1              # s1 = length
+    li      t0, NAME_SIZE       # Unsigned: a "negative" length is huge,
+    bgeu    s1, t0, .Lname_bad  # so this refuses it too.
+    call    check_user_range    # a0, a1 are still the address and length.
+    beqz    a0, .Lname_bad_address
     la      t2, name_buf
-    add     t2, t2, s1
-    sb      t1, 0(t2)
-    beqz    t1, 2f              # Copied the terminating 0: done.
-    addi    s1, s1, 1
+    li      t3, 0               # t3 = index
+1:  beq     t3, s1, 2f
+    add     t0, s0, t3
+    lbu     t1, 0(t0)
+    beqz    t1, .Lname_bad
+    add     t0, t2, t3
+    sb      t1, 0(t0)
+    addi    t3, t3, 1
     j       1b
-3:  la      t2, name_buf
-    add     t2, t2, s1
-    sb      zero, 0(t2)
-2:  la      a0, name_buf
-    j       5f
-4:  li      a0, 0
-5:  ld      ra, 24(sp)
+2:  add     t0, t2, s1          # The zero after it.
+    sb      zero, 0(t0)
+    li      a0, 0
+    j       3f
+.Lname_bad:
+    li      a0, -FS_BAD_NAME
+    j       3f
+.Lname_bad_address:
+    li      a0, -FS_BAD_ADDRESS
+3:  ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     addi    sp, sp, 32

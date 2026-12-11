@@ -273,8 +273,8 @@ the saved `sepc`. (In step 2 we did the same for `ebreak`.)
 | 0 | exit | code | doesn't return |
 | 1 | write | text, length | length, or < 0 |
 | 2 | getc | | a key, or -1 if Ctrl-C was pressed |
-| 3 | read_file | name, buffer, size | the file's full size, or < 0 |
-| 4 | write_file | name, data, length | 0, or < 0 |
+| 3 | read_file | name, name length, buffer, size | the file's full size, or < 0 |
+| 4 | write_file | name, name length, data, length | 0, or < 0 |
 | 5 | uptime | | milliseconds since boot |
 | 6 | sbrk | bytes | address of the new memory, or -1 |
 
@@ -282,6 +282,13 @@ the saved `sepc`. (In step 2 we did the same for `ebreak`.)
 smaller. So a program can ask "how big is it?" with a size of 0, get that
 much memory with `sbrk`, then read it ([`wc`](../user/wc.s) and
 [`cp`](../user/cp.s) do exactly that). C's `snprintf` works the same way.
+
+> **Changed after step 9.** In step 7, file names ended with a zero byte,
+> the C way, and `read_file` took `name, buffer, size`. Our language, Hob,
+> stores text as an address and a length, so the kernel now takes names the
+> same way: an address and a length, with no zero needed. The kernel copies
+> the name into its own memory and refuses a name that's too long or
+> contains a zero byte (`"a\0b"` would otherwise quietly open `a`).
 
 Real systems have many more (Linux has around 450). They are the complete
 list of what a program can ask the kernel for: the kernel's "API".
@@ -293,7 +300,7 @@ an address to a system call, it's the **kernel** that reads or writes there,
 and the kernel can access any page. Without a check:
 
 - `write(0x80200000, 100)` would print the kernel's memory,
-- `read_file("x", 0x80200000, 1000)` would overwrite the kernel's code with
+- `read_file("x", 1, 0x80200000, 1000)` would overwrite the kernel's code with
   a file the program wrote. Game over.
 
 So every address from a program goes through

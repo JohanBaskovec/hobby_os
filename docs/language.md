@@ -413,13 +413,12 @@ Once the compiler compiles itself, in roughly this order:
 - For the kernel: a way to read and write control registers, and to write
   trap entry code.
 
-## Open questions
+## Decided
 
 - **File names and the kernel.** The kernel's `read_file` and `write_file`
-  take zero-terminated names, like C. The library can copy a `[]u8` name into
-  a buffer and add the zero. Or we change the kernel to take a pointer and a
-  length, and update our assembly programs. The second is cleaner, and more
-  in the spirit of the language.
+  take a name as an address and a length, like a `[]u8`, so the library
+  passes `name.ptr` and `name.len` straight through. (They used to take
+  zero-terminated names, the C way; the assembly programs were updated.)
 
 ## How the compiler will work
 
