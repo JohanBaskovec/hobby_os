@@ -98,10 +98,10 @@ redesigned. Here is what we keep from it, and how.
 | C's problem | Our answer | When |
 |-------------|------------|------|
 | Arrays turn into bare pointers and lose their length | Slices `[]T`, with a length; indexing is bounds-checked | core |
-| Strings end with a zero byte (slow `strlen`, `strcpy` overflows) | Strings are slices of bytes, `[]u8` | core |
+| Strings end with a zero byte (slow `strlen`, `strcpy` overflows) | Strings are slices of bytes, `[]u8`; read-only ones are `[]const u8` | core |
 | `x & MASK == 0` means `x & (MASK == 0)` | Bitwise operators bind tighter than comparisons | core |
 | Declarations like `void (*signal(int, void (*)(int)))(int)` | `name: type`, always written; functions start with `fn` | core |
-| Undefined behavior (signed overflow...) | Everything is defined; there's no optimizer to exploit it anyway | core |
+| Undefined behavior (signed overflow...) | Everything is defined, except what raw pointers do (see [Pointers](#pointers)) | core |
 | Integer types of unclear size, implicit conversions, `017` is octal | `i8`...`u64`, no implicit conversions, no octal | core |
 | `#include` pastes text, macros leak everywhere | `import` compiles another file; no preprocessor | core (simple) |
 | `switch` falls through, `if (x = 0)` | Assignment is a statement; `switch` without fall-through | core / later |
@@ -135,15 +135,22 @@ struct Point {                   // a structure
 }
 
 counter: i64 = 0;                // a global variable
+primes: [5]i64 = { 2, 3, 5, 7, 11 };            // a table
+words: [3][]const u8 = { "fn", "struct", "if" };
 
 fn add(a: i64, b: i64) -> i64 {  // a function
     return a + b;
 }
 ```
 
-- **Order:** types and constants must be declared before they're used.
-  Functions can be called before they're defined (the compiler patches the
-  calls once it knows the address).
+- **Order doesn't matter.** A function can call one defined further down,
+  a structure can use one declared later. The compiler reads all the
+  declarations first (see [How the compiler will work](#how-the-compiler-will-work)).
+- **A global's initial value is a constant**: a number, a character, a
+  string, `true`, `false`, `null`, or for an array, a list of them in
+  braces. The compiler writes these values straight into the program file,
+  so tables cost nothing when the program starts. Missing elements are zero:
+  `{ 1, 2 }` for a `[5]i64` gives `1, 2, 0, 0, 0`. Too many is an error.
 - **Names** are global across all files for now. Namespaces (`io.print`)
   come later.
 - Comments start with `//` and go to the end of the line. There are no
@@ -160,6 +167,7 @@ fn add(a: i64, b: i64) -> i64 {  // a function
 | `*T` | pointer to a `T` (can be `null`) |
 | `[N]T` | array of N elements of type T (N is a constant) |
 | `[]T` | slice: pointer + length, 16 bytes |
+| `[]const T` | read-only slice: its elements can be read, not changed |
 | `struct Name` | a structure, written just `Name` |
 
 **No floating point in the core.** Nothing we'll write first (the compiler,
@@ -172,9 +180,16 @@ DOS-era 3D games did it.
 
 ### Integers
 
-- **Computation is done on 64 bits**, then cut to the type's size: a `u8`
-  that goes past 255 wraps around to 0. Signed overflow wraps too. Nothing is
-  undefined.
+- **Overflow wraps around**, for every type: a `u8` that goes past 255
+  starts again at 0, an `i64` past the largest value becomes the most
+  negative. Nothing about integers is undefined.
+- **The result of every operation has the operation's type.** With
+  `a: u8 = 200` and `b: u8 = 100`, `a + b` is a `u8`: 44 (300 - 256), and
+  `(a + b) / 2` is 22, not 150. The processor computes on 64 bits, so the
+  compiler adds an instruction or two after each operation on a smaller
+  type to cut the result back to size. Unsigned types use the unsigned
+  instructions (`divu`, `remu`, `sltu`, `srl`): for a `u64`, `-1` is the
+  largest number, not a negative one.
 - **No implicit conversions.** Both sides of `+` or `==` must have the same
   type. To convert, write `x as u8` (cut to 8 bits) or `c as i64` (extend).
 - **Number literals take the type they're used as**: in `b: u8 = 65;`,
@@ -187,6 +202,9 @@ DOS-era 3D games did it.
 - **Shifts** use the low 6 bits of the amount, as the processor does.
   `>>` on a signed type copies the sign bit; on an unsigned one it brings in
   zeros.
+- **Division rounds toward zero**: `-17 / 5` is -3, and `-17 % 5` is -2 (the
+  remainder has the sign of the number divided). The most negative number
+  divided by -1 wraps around to itself.
 - **Division by zero stops the program** with a message. The processor
   wouldn't (it returns -1), but a silent wrong answer is worse.
 
@@ -205,6 +223,10 @@ buf: [512]u8;        // no value: all zeros
 - **Every variable starts initialized**: with its value, or with zeros.
   Reading garbage from an uninitialized variable is impossible.
 - Variables are visible in the block where they're declared.
+- **No shadowing:** a block can't declare a name that's already visible
+  from an outer block (or a parameter, or a global). In C, an inner `x`
+  silently hiding an outer one is a classic source of bugs: here it's a
+  compile error, and you pick another name.
 
 ### Slices and arrays
 
@@ -219,12 +241,47 @@ p: *u8 = s.ptr;                // the pointer
 ```
 
 - `a[i..j]` makes a slice of elements `i` to `j - 1`, from an array, a
-  slice, or a pointer. Either bound can be left out.
+  slice, or a pointer. Either bound can be left out. From an array or a
+  slice, it's checked: `0 <= i <= j <= a.len`, or the program stops. (From a
+  pointer, nothing can be checked: a pointer doesn't know any length.)
 - **Every index is checked.** `s[i]` with `i` outside `0 .. s.len - 1` stops
   the program with a message giving the line number. The check costs one
   instruction: compared as unsigned numbers, a negative `i` looks huge, so
   `bgeu i, len, fail` catches both cases.
-- A string literal like `"hi\n"` is a `[]u8`.
+- A string literal like `"hi\n"` is a `[]const u8` (see below).
+
+#### Read-only slices
+
+A string literal is one piece of data in the program, used again each time
+its line runs. If it could be changed, the change would stay:
+
+```
+fn greet() {
+    s: []u8 = "hello";      // error: a literal is a []const u8
+    print(s);
+    s[0] = 'j';             // otherwise, the next greet() would print "jello"
+}
+```
+
+So there are two kinds of slices:
+
+- `[]u8`: the elements can be read and changed.
+- `[]const u8`: they can only be read. `s[0] = 'j'` is a compile error.
+
+A `[]u8` can be given wherever a `[]const u8` is expected: it only loses a
+permission, so it's safe, and it's the one conversion Hob makes on its own.
+The other way is refused. That's why the library's functions that only read
+text take `[]const u8`: `print` accepts a literal and a buffer alike.
+
+To have a string you can change, copy it into an array:
+
+```
+buf: [5]u8;
+copy(buf[..], "hello");     // buf is yours: buf[0] = 'j' is fine
+```
+
+(As always, `s.ptr` gives a raw pointer, which can write anywhere. The
+protection covers code that uses slices.)
 
 ### Pointers
 
@@ -240,6 +297,25 @@ Pointers are the **raw, unchecked** tool: arithmetic, conversion to and from
 integers (`p as u64`), conversion between pointer types (`p as *u8`). Slices
 are the safe tool, and the one to use for buffers. The kernel's code needs
 pointers (device registers are at fixed addresses); most programs shouldn't.
+
+**What Hob checks:** using a null pointer (`*p`, `p.x`) stops the program
+with `panic: null pointer, line N`. That costs one instruction per use.
+
+**What it can't check**, as in C (or in Rust's `unsafe` code): a pointer
+moved past its object by arithmetic, a pointer made from an integer, or a
+pointer to a variable that no longer exists:
+
+```
+fn bad() -> *i64 {
+    x: i64 = 5;
+    return &x;      // x's place on the stack is reused once bad() returns
+}
+```
+
+Writing through such a pointer corrupts memory, with the same hard-to-find
+consequences as in C. This is the one place where Hob doesn't protect you:
+pointers are what make a language able to write an OS. Prefer slices, and
+keep pointers to the code that needs them.
 
 **There's no `void *`.** In C, a `void *` turns into any other pointer type
 without a word, so a mistake compiles silently. Hob uses `*u8`, "a pointer to
@@ -315,7 +391,14 @@ _: i64, rem: i64 = divmod(9, 4);    // _ throws a value away
 - Arguments go in registers `a0`...`a7`, results come back in `a0`, `a1`...
   (A slice takes two registers.) It's the RISC-V convention, extended to
   several results.
+- **At most 8 registers' worth** of parameters, and of results: 8 numbers, or
+  4 slices, or a mix. Beyond that, it's a compile error: put the values in a
+  structure and pass a pointer. (Passing the extra ones on the stack is a
+  second mechanism the core compiler doesn't need; it can come later.)
 - A function without `->` returns nothing.
+- **Results can't be dropped silently.** `read_file(name);` alone would
+  throw away the error code without anyone noticing: it's a compile error.
+  To drop the results on purpose, say so: `_ = read_file(name);`.
 
 ### Statements
 
@@ -326,7 +409,8 @@ if x > 3 { ... } else if x == 3 { ... } else { ... }
 while x < 10 { ... }
 for i: i64 in 0..n { ... }   // i = 0, 1, ..., n - 1
 break;  continue;  return x;
-f(x);                   // a call, ignoring its result
+f(x);                   // a call to a function that returns nothing
+_ = g(x);               // a call, dropping its results on purpose
 ```
 
 - **Braces are mandatory.** No `if (c) one_statement;`, so no dangling
@@ -357,7 +441,9 @@ This is Go's table. The bitwise operators bind like arithmetic (`&` like
 `*`, `|` like `+`), so `x & MASK == 0` means `(x & MASK) == 0`, as it looks.
 Comparisons can't be chained: `a < b < c` is an error. `&&` and `||` only
 work on `bool`, and stop early (the right side isn't computed if the left
-decides).
+decides). `==` and `!=` compare numbers, booleans and pointers; slices and
+structures can't be compared with them (`equal(a, b)` compares the contents
+of two slices).
 
 Only five levels of binary operators, where C has ten: the parser gets
 shorter, too.
@@ -373,8 +459,9 @@ shorter, too.
 
 The compiler adds a small start-up routine. It turns the arguments string
 the kernel gives into a `[]u8`, calls `main(args)`, and exits with what
-`main` returns. Runtime errors (an index out of bounds, a division by zero)
-print the error and the line number, and exit with code 255:
+`main` returns. Runtime errors (an index or a slice out of bounds, a
+division by zero, a null pointer) print the error and the line number, and
+exit with code 255:
 
 ```
 panic: index 12 out of bounds (length 10), line 27
@@ -385,7 +472,7 @@ panic: index 12 out of bounds (length 10), line 27
 `std` is written in the language, on top of `syscall`:
 
 ```
-fn print(s: []u8) {
+fn print(s: []const u8) {
     syscall(1, s.ptr as i64, s.len, 0);
 }
 ```
@@ -394,13 +481,14 @@ In the core:
 
 | Function | Does |
 |----------|------|
-| `print(s: []u8)` | write text |
+| `print(s: []const u8)` | write text |
 | `print_int(n: i64)` | write a number |
 | `getc() -> i64` | read a key |
-| `read_file(name: []u8) -> ([]u8, i64)` | read a whole file: contents, error |
-| `write_file(name: []u8, data: []u8) -> i64` | write a file: error |
+| `read_file(name: []const u8) -> ([]u8, i64)` | read a whole file: contents, error |
+| `write_file(name: []const u8, data: []const u8) -> i64` | write a file: error |
 | `alloc(n: i64) -> *u8` | n bytes of memory (zeroed, never freed) |
-| `equal(a: []u8, b: []u8) -> bool` | compare two slices |
+| `equal(a: []const u8, b: []const u8) -> bool` | compare two slices |
+| `copy(dest: []u8, src: []const u8) -> i64` | copy bytes: as many as fit, returns how many |
 | `exit(code: i64)` | stop the program |
 
 `alloc` only ever grows the heap (with `sbrk`), and memory is never given
@@ -440,8 +528,14 @@ Once the compiler compiles itself, in roughly this order:
     infinity and `0.0 / 0.0` is NaN ("not a number", not even equal to
     itself). Following the standard, as the processor does, is the likely
     answer.
+- **More than 8 registers' worth** of parameters or results, the extra ones
+  passed on the stack.
 - For the kernel: a way to read and write control registers, and to write
   trap entry code.
+- In the OS rather than the language: **bigger stacks**. A program's stack
+  is 16 KiB, so one `buf: [8192]u8;` uses half of it, and deep recursion
+  runs out. Running out is a page fault, with no clear message. The kernel
+  should give more, or grow the stack when it's touched.
 
 ## Decided
 
@@ -464,8 +558,22 @@ next:
    `return`.
 4. **Types**: structures, slices, pointers, checking that types match.
 
-To stay small, the compiler works in **one pass**: it generates machine code
-while it reads, without first building a full tree of the program in memory.
-Small-C (a C compiler from 1980) and Turbo Pascal worked like this, on
-machines with less memory than one hobby_os program gets. The price is that it can't optimize
+To stay small, the compiler generates machine code **while it reads**,
+without first building a full tree of the program in memory. Small-C (a C
+compiler from 1980) and Turbo Pascal worked like this, on machines with less
+memory than one hobby_os program gets. The price is that it can't optimize
 much, which doesn't matter for us.
+
+It does read the source **twice**, though:
+
+1. **The declarations.** A quick first pass records every function's
+   parameters and results, every structure, constant and global, and skips
+   the bodies of the functions (counting `{` and `}`).
+2. **The code.** The real pass compiles everything, already knowing every
+   declaration.
+
+Without the first pass, `x: i64 = f(3);` couldn't be compiled when `f` comes
+later in the file: does `f` return an `i64` or a slice? Should `3` be a `u8`?
+C solves this with prototypes, declarations you write by hand before any
+call. Hob's compiler finds them itself: the lexer is fast, and reading the
+source again costs a fraction of a second.
