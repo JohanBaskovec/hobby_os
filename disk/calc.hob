@@ -1,0 +1,10 @@
+// The first Hob program: compile it with "hobc calc.hob", run it with
+// "calc". Its result is its exit code, which the shell shows.
+//
+// * / % << >> & are done before + - | ^, then the comparisons, then &&
+// and ||. So this is (3 * 4) + (10 / 3), then compared with 15: true, 1.
+// Change it, compile again, run again!
+
+fn main() -> i64 {
+    return 3 * 4 + 10 / 3 == 15;
+}

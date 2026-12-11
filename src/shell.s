@@ -256,7 +256,7 @@ execute_line:
     la      a0, msg_exit_code   # Anything else: show the exit code.
     call    uart_puts
     mv      a0, s2
-    call    print_dec
+    call    print_signed        # (An exit code can be negative.)
     la      a0, msg_exit_end
     call    uart_puts
     j       .Lexec_done

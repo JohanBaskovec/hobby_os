@@ -29,6 +29,7 @@
 # An error (a character that can't start any token, a string without its
 # closing quote...) prints "file:line:column: error: message" and stops the
 # program. A compiler can't do anything sensible with code it can't read.
+# The rest of the compiler reports its errors the same way, with tok_error.
 # =============================================================================
 
 .include "tokens.inc"
@@ -38,7 +39,7 @@
 .equ BACKSLASH,     92          # \
 
 .section .text
-.global lex_load, lex_next, lex_error
+.global lex_load, lex_next, lex_error, tok_error
 .global tok_kind, tok_start, tok_len, tok_value, tok_value_len
 .global tok_line, tok_col
 
@@ -533,13 +534,34 @@ read_escape:
     call    lex_error
 
 # -----------------------------------------------------------------------------
-# lex_error: print "file:line:column: error: message" and stop the program.
+# lex_error: report an error at a position in the source, and stop.
 #   a0 = the message (zero-terminated), a1 = the position it's about
-# It never returns, so it doesn't bother saving registers.
+# tok_error: report an error about the current token, and stop.
+#   a0 = the message
+#
+# Both print "file:line:column: error: message" and exit with code 1. They
+# never return, so they don't bother saving registers.
 # -----------------------------------------------------------------------------
 lex_error:
+    la      t0, lex_line_start  # The position is on the current line.
+    ld      t0, 0(t0)
+    sub     a2, a1, t0
+    addi    a2, a2, 1
+    la      t0, lex_line
+    ld      a1, 0(t0)
+    j       report_error
+
+tok_error:
+    la      t0, tok_line
+    ld      a1, 0(t0)
+    la      t0, tok_col
+    ld      a2, 0(t0)
+
+# report_error: a0 = message, a1 = line, a2 = column
+report_error:
     mv      s0, a0
     mv      s1, a1
+    mv      s2, a2
     la      t0, lex_name
     ld      a0, 0(t0)
     la      t0, lex_name_len
@@ -547,15 +569,11 @@ lex_error:
     call    write
     li      a0, ':'
     call    putc
-    la      t0, lex_line
-    ld      a0, 0(t0)
+    mv      a0, s1
     call    print_dec
     li      a0, ':'
     call    putc
-    la      t0, lex_line_start
-    ld      t0, 0(t0)
-    sub     a0, s1, t0
-    addi    a0, a0, 1
+    mv      a0, s2
     call    print_dec
     la      a0, msg_error
     call    print

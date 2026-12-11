@@ -609,8 +609,9 @@ proc_sleep_ms:
 proc_exit:
     li      t0, SSTATUS_SIE
     csrc    sstatus, t0
-    andi    s0, a0, 255         # s0 = exit code (no need to save s
-    la      t0, current_proc    # registers: we never return)
+    mv      s0, a0              # s0 = exit code, all 64 bits (Unix keeps
+                                # only 8: 0-255). No need to save s
+    la      t0, current_proc    # registers: we never return.
     ld      s1, 0(t0)           # s1 = the process
 
     la      t0, kernel_pagetable    # Back to the kernel's page table, so we
@@ -640,7 +641,7 @@ proc_exit:
     la      a0, msg_bg_code
     call    uart_puts
     mv      a0, s0
-    call    print_dec
+    call    print_signed
     la      a0, msg_bg_end
     call    uart_puts
 2:  call    schedule            # Never returns.

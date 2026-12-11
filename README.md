@@ -26,7 +26,9 @@ Type `help` to see the commands. Quit with `shutdown`, or with
 The first `make run` creates `disk.img`, the OS's disk, with the files from
 the `disk/` folder and the programs from `user/`. Type a program's name to
 run it (`ls` lists them); `edit <file>` opens the text editor, and
-`tokens wc.hob` shows how the Hob compiler's lexer reads a source file.
+`tokens wc.hob` shows how the Hob compiler's lexer reads a source file,
+and `hobc calc.hob` compiles a Hob program (then run it: `calc`).
+`make disasm PROG=calc` shows the machine code it produced.
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
@@ -48,6 +50,7 @@ Each step has a lesson in `docs/`:
 | 8 | Multitasking: processes, a scheduler, background programs | [docs/08-multitasking.md](docs/08-multitasking.md) |
 | 9 | A full-screen text editor (escape sequences, a gap buffer) | [docs/09-editor.md](docs/09-editor.md) |
 | 10 | The Hob lexer: cutting source code into tokens | [docs/10-lexer.md](docs/10-lexer.md) |
+| 11 | Expressions: precedence, and the first machine code | [docs/11-expressions.md](docs/11-expressions.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -124,7 +127,7 @@ until 2003; it's simple and plenty fast with one core.
   no undefined behavior... (design: [docs/language.md](docs/language.md)).
   Built in stages:
   - [x] 10. The lexer: cutting source code into tokens
-  - [ ] 11. Expressions: precedence, and the first machine code
+  - [x] 11. Expressions: precedence, and the first machine code
   - [ ] 12. Statements and functions
   - [ ] 13. Types: structures, slices, pointers
 - [ ] 14. Rewrite parts of the OS in Hob, compiled inside the OS

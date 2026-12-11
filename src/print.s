@@ -6,6 +6,7 @@
 .global print_hex
 .global print_hex_byte
 .global print_dec
+.global print_signed
 
 # -----------------------------------------------------------------------------
 # print_hex_byte: print the low 8 bits of a0 as two hex digits, like 3f.
@@ -93,6 +94,24 @@ print_dec:
 
     ld      ra, 40(sp)
     addi    sp, sp, 48
+    ret
+
+# -----------------------------------------------------------------------------
+# print_signed: print a signed 64-bit value in decimal ("-5", "42").
+#   a0 = the value
+# -----------------------------------------------------------------------------
+print_signed:
+    bgez    a0, print_dec       # Not negative: same as unsigned.
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      a0, 0(sp)
+    li      a0, '-'
+    call    uart_putc
+    ld      a0, 0(sp)
+    neg     a0, a0              # (-(-2^63) is -2^63 again, but as an
+    call    print_dec           # unsigned number that's 2^63: correct.)
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
     ret
 
 .section .rodata

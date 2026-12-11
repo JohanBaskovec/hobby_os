@@ -4,6 +4,9 @@
 #   make run      boot it in QEMU; the serial console is your terminal.
 #                 Quit with the shell command "shutdown", or Ctrl-A then X.
 #   make dump     show the machine code next to each instruction
+#   make disasm PROG=calc
+#                 show the machine code of a program from the disk, for
+#                 example one that hobc compiled inside hobby_os
 #   make newdisk  recreate disk.img from the files in disk/ and the programs
 #                 (this ERASES whatever you wrote on the disk from hobby_os)
 #   make clean    delete build outputs (disk.img is kept)
@@ -28,7 +31,7 @@ INCS   := $(wildcard src/*.inc)
 
 # The programs (user/*.s), each linked with user/lib.s. They end up as files
 # on the disk, named like the source: user/hello.s -> hello.
-USER_PROGS := hello upper wc cp spin ticker edit evil tokens
+USER_PROGS := hello upper wc cp spin ticker edit evil tokens hobc
 USER_BINS  := $(USER_PROGS:%=$(BUILD)/user/%)
 
 # The disk image. It lives outside build/ so that "make clean" doesn't erase
@@ -53,7 +56,7 @@ QEMU_FLAGS := -machine virt -bios default -nographic -m $(MEM) -kernel $(KERNEL)
               -drive file=$(DISK),if=none,format=raw,id=disk0 \
               -device virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0
 
-.PHONY: all run dump newdisk clean
+.PHONY: all run dump disasm newdisk clean
 
 all: $(KERNEL) $(USER_BINS)
 
@@ -81,14 +84,15 @@ $(BUILD)/user/%.o: user/%.s | $(BUILD)/user
 	$(AS) $(ASFLAGS) -I user/hob $< -o $@
 
 # The parts of the Hob compiler (user/hob/), shared by the programs that
-# use them: tokens (step 10) and, later, the compiler itself.
-HOB_INC  := user/hob/tokens.inc
-HOB_OBJS := $(BUILD)/user/hob/lexer.o
+# use them: tokens (step 10, just the lexer) and hobc, the compiler.
+HOB_INC  := user/hob/tokens.inc user/hob/emit.inc
+HOB_OBJS := $(BUILD)/user/hob/lexer.o $(BUILD)/user/hob/emit.o \
+            $(BUILD)/user/hob/expr.o $(BUILD)/user/hob/runtime.o
 
 $(BUILD)/user/hob/%.o: user/hob/%.s $(HOB_INC) | $(BUILD)/user/hob
 	$(AS) $(ASFLAGS) -I user/hob $< -o $@
 
-$(BUILD)/user/tokens.o: $(HOB_INC)
+$(BUILD)/user/tokens.o $(BUILD)/user/hobc.o: $(HOB_INC)
 
 # (--no-warn-rwx-segments: yes, a program is one block that's readable,
 # writable and executable; the kernel maps its pages R W X. Separating code
@@ -96,8 +100,12 @@ $(BUILD)/user/tokens.o: $(HOB_INC)
 $(BUILD)/user/%.elf: $(BUILD)/user/lib.o $(BUILD)/user/%.o user/user.ld
 	$(LD) --no-warn-rwx-segments -T user/user.ld $(BUILD)/user/lib.o $(BUILD)/user/$*.o -o $@
 
-# tokens is made of two parts: its own file and the lexer.
-$(BUILD)/user/tokens.elf: $(BUILD)/user/lib.o $(BUILD)/user/tokens.o $(HOB_OBJS) user/user.ld
+# tokens and hobc are made of several parts: their own file, and parts of
+# the compiler.
+$(BUILD)/user/tokens.elf: $(BUILD)/user/lib.o $(BUILD)/user/tokens.o $(BUILD)/user/hob/lexer.o user/user.ld
+	$(LD) --no-warn-rwx-segments -T user/user.ld $(filter %.o,$^) -o $@
+
+$(BUILD)/user/hobc.elf: $(BUILD)/user/lib.o $(BUILD)/user/hobc.o $(HOB_OBJS) user/user.ld
 	$(LD) --no-warn-rwx-segments -T user/user.ld $(filter %.o,$^) -o $@
 
 $(USER_BINS): $(BUILD)/user/%: $(BUILD)/user/%.elf
@@ -114,6 +122,14 @@ run: $(KERNEL) $(DISK)
 
 dump: $(KERNEL)
 	$(OBJDUMP) -d $(KERNEL)
+
+# A program file has no labels or sections: just bytes, loaded at 0x40000000.
+# -b binary -m riscv:rv64 tells objdump to read it as raw RISC-V code.
+disasm:
+	@test -n "$(PROG)" || (echo "Usage: make disasm PROG=<a program on the disk>"; exit 1)
+	@mkdir -p $(BUILD)
+	python3 tools/mkfs.py --get $(DISK) $(PROG) $(BUILD)/disasm.bin
+	$(OBJDUMP) -D -b binary -m riscv:rv64 --adjust-vma=0x40000000 $(BUILD)/disasm.bin
 
 newdisk: $(USER_BINS)
 	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS)

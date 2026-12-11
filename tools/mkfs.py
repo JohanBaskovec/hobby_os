@@ -6,6 +6,7 @@ OS's disk in the first place.
 
     python3 tools/mkfs.py disk.img [files...]        add or replace files
     python3 tools/mkfs.py --new disk.img [files...]  start from an empty disk
+    python3 tools/mkfs.py --get disk.img name dest   copy a file OUT of it
 
 Without --new, an existing image is updated: each file given replaces the
 file of the same name (if any), and every other file is kept. If the image
@@ -104,8 +105,27 @@ def add(image, fat, entries, path):
     return name.decode()
 
 
+def get(image_path, name, dest):
+    """Copy the file called name out of the image, into dest: for example a
+    program compiled inside hobby_os, to disassemble it on your computer."""
+    image, fat, entries = load_image(image_path)
+    for entry in entries:
+        if entry and entry[0] == name.encode():
+            _, block, size = entry
+            data = bytearray()
+            while len(data) < size:           # Follow the chain.
+                data += image[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE]
+                block = fat[block]
+            with open(dest, "wb") as f:
+                f.write(data[:size])
+            return
+    sys.exit(f"{image_path}: no file called {name}")
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--get"] and len(args) == 4:
+        return get(*args[1:])
     new = "--new" in args
     args = [a for a in args if a != "--new"]
     if not args:

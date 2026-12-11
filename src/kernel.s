@@ -147,7 +147,7 @@ _start:
 
 # --- Messages ----------------------------------------------------------------
 .section .rodata
-msg_banner:     .asciz "\r\nhobby_os 0.10 - booted on hart "
+msg_banner:     .asciz "\r\nhobby_os 0.11 - booted on hart "
 msg_no_memory:  .asciz "no memory found in the device tree"
 msg_ram:        .asciz "RAM: "
 msg_mib_at:     .asciz " MiB at "
