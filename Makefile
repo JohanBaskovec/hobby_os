@@ -76,7 +76,7 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 #    tools/asmbuild.py), laid out as user/user.ld says. Their sources go on
 #    the disk too, and so does user/edit.s, the editor of step 9, before it
 #    was written in Hob.
-HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch
+HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -160,7 +160,7 @@ $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
-$(BUILD)/user/sketch: disk/gfx.hob
+$(BUILD)/user/sketch $(BUILD)/user/rally: disk/gfx.hob
 
 # A program in assembly: boot hobby_os, assemble it there with asm, which
 # writes the program, at 0x40000000, as user/user.ld describes it (GNU's

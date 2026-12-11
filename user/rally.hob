@@ -1,0 +1,440 @@
+// rally.hob - a game: two paddles and a ball (step 34)
+//
+//     hobby> rally            first to 7 points
+//     hobby> rally 3          first to 3
+//
+// On the title screen, 1 for one player (you're on the left, the computer
+// on the right), 2 for two players. The left paddle goes up and down with
+// W and S, the right one with the arrows (with one player, the arrows
+// move yours too). P pauses, Esc quits.
+//
+// The ball bounces off the walls and the paddles. Where it hits a paddle
+// decides where it goes: near the middle, almost straight; near an end,
+// steeply. Each hit makes it a little faster. Miss it, and the other side
+// scores, then the ball is served towards you.
+//
+// It's built in frames, like sketch (step 33), 50 a second: read the keys,
+// move everything, draw everything, show it, sleep. Drawing the whole
+// screen takes a few milliseconds: there's no need to draw only what
+// changed. (docs/34-rally.md)
+
+import "std";
+import "gfx";
+
+// The look.
+const COURT: u32 = 0x13293d;            // deep sea blue
+const BAND: u32 = 0x0b1826;             // the scores' band, darker
+const LINES: u32 = 0x3e5c76;            // the walls, the middle line
+const CREAM: u32 = 0xf7f3e3;            // text
+const MUTED: u32 = 0x8fa9bf;            // quieter text
+const LEFT_COLOR: u32 = 0xff6b6b;       // coral
+const RIGHT_COLOR: u32 = 0x4ecdc4;      // turquoise
+const BALL_COLOR: u32 = 0xffe66d;       // sun yellow
+
+// The court, in pixels; speeds in pixels a frame.
+const BAND_H: i64 = 88;                 // the band above the court
+const WALL: i64 = 4;                    // the lines at the top and bottom
+const PADDLE_W: i64 = 16;
+const PADDLE_H: i64 = 96;
+const PADDLE_GAP: i64 = 40;             // between a paddle and its edge
+const PADDLE_SPEED: i64 = 9;
+const CPU_SPEED: i64 = 5;               // the computer is a little slower
+const BALL: i64 = 14;
+const SERVE_SPEED: i64 = 6;
+const MAX_SPEED: i64 = 15;              // less than PADDLE_W + BALL: the
+                                        // ball can't jump over a paddle
+const SERVE_FRAMES: i64 = 45;           // a pause before each serve
+const TRAIL: i64 = 4;                   // where the ball was: a trail
+const FRAME_MS: i64 = 20;
+
+const TITLE: i64 = 0;                   // The states of the game.
+const PLAY: i64 = 1;
+const OVER: i64 = 2;
+
+held: [KEY_COUNT]bool;                  // the keys down now
+state: i64;
+players: i64;                           // 1: against the computer, or 2
+paused: bool;
+to_win: i64;                            // the points to win
+seed: i64;                              // for random
+
+top: i64;                               // the court: from top to bottom
+bottom: i64;
+left_x: i64;                            // the paddles' left side
+right_x: i64;
+left_y: i64;                            // ... and their top
+right_y: i64;
+left_score: i64;
+right_score: i64;
+ball_x: i64;                            // the ball's top left corner
+ball_y: i64;
+ball_dx: i64;                           // its speed
+ball_dy: i64;
+wait: i64;                              // frames before the serve
+trail_x: [TRAIL]i64;                    // its last places, the oldest first
+trail_y: [TRAIL]i64;
+text: [80]u8;                           // for join
+
+fn main(args: []u8) -> i64 {
+    word: []const u8, rest: []const u8 = split_word(args);
+    to_win = 7;
+    if word.len > 0 {
+        to_win = parse_number(word);
+        if to_win < 1 || to_win > 99 || rest.len > 0 {
+            print("Usage: rally [points to win, 1 to 99]\n");
+            return 1;
+        }
+    }
+    if !gfx_open() {
+        print("rally: no screen (make screen has one)\n");
+        return 1;
+    }
+    seed = uptime();
+    top = BAND_H + WALL;
+    bottom = screen_height - WALL;
+    left_x = PADDLE_GAP;
+    right_x = screen_width - PADDLE_GAP - PADDLE_W;
+    left_y = (top + bottom - PADDLE_H) / 2;
+    right_y = left_y;
+    state = TITLE;
+    next: i64 = uptime();
+    while read_keys() {
+        if state == PLAY && !paused {
+            update();
+        }
+        draw();
+        gfx_flush();
+        next += FRAME_MS;               // The next frame, on time.
+        pause: i64 = next - uptime();
+        if pause > 0 {
+            sleep(pause);
+        } else {
+            next = uptime();
+        }
+    }
+    return 0;
+}
+
+// read_keys: the key events since the last frame. -> false for Esc.
+fn read_keys() -> bool {
+    while true {
+        key: i64 = gfx_key();
+        if key == 0 {
+            return true;
+        }
+        if key < 0 {
+            held[-key] = false;
+            continue;
+        }
+        held[key] = true;
+        if key == KEY_ESC {
+            return false;
+        }
+        if state == TITLE {
+            if key == KEY_1 {
+                start(1);
+            } else if key == KEY_2 {
+                start(2);
+            }
+        } else if state == PLAY {
+            if key == KEY_P {
+                paused = !paused;
+            }
+        } else if key == KEY_SPACE || key == KEY_ENTER {
+            state = TITLE;
+        }
+    }
+    return true;
+}
+
+fn start(how_many: i64) {
+    players = how_many;
+    left_score = 0;
+    right_score = 0;
+    paused = false;
+    state = PLAY;
+    left_y = (top + bottom - PADDLE_H) / 2;
+    right_y = left_y;
+    serve(1);                           // The first ball: to the right.
+}
+
+// serve: the ball in the middle, to go left (-1) or right (1).
+fn serve(direction: i64) {
+    ball_x = (screen_width - BALL) / 2;
+    ball_y = (top + bottom - BALL) / 2;
+    ball_dx = direction * SERVE_SPEED;
+    ball_dy = 2 + random(4);            // 2 to 5, up or down
+    if random(2) == 0 {
+        ball_dy = -ball_dy;
+    }
+    wait = SERVE_FRAMES;
+    for i: i64 in 0..TRAIL {
+        trail_x[i] = ball_x;
+        trail_y[i] = ball_y;
+    }
+}
+
+// update: one frame of the game.
+fn update() {
+    up: bool = held[KEY_W];             // The left paddle.
+    down: bool = held[KEY_S];
+    if players == 1 {
+        up = up || held[KEY_UP];
+        down = down || held[KEY_DOWN];
+    }
+    left_y = move_paddle(left_y, up, down, PADDLE_SPEED);
+    if players == 2 {                   // The right one.
+        right_y = move_paddle(right_y, held[KEY_UP], held[KEY_DOWN], PADDLE_SPEED);
+    } else {
+        target: i64 = computer_target();
+        middle: i64 = right_y + PADDLE_H / 2;
+        right_y = move_paddle(right_y, target < middle - 8, target > middle + 8, CPU_SPEED);
+    }
+
+    if wait > 0 {                       // Before the serve.
+        wait -= 1;
+        return;
+    }
+    for i: i64 in 0..TRAIL - 1 {
+        trail_x[i] = trail_x[i + 1];
+        trail_y[i] = trail_y[i + 1];
+    }
+    trail_x[TRAIL - 1] = ball_x;
+    trail_y[TRAIL - 1] = ball_y;
+
+    old_x: i64 = ball_x;
+    ball_x += ball_dx;
+    ball_y += ball_dy;
+    if ball_y < top {                   // The walls: it bounces back as
+        ball_y = 2 * top - ball_y;      // far as it went past.
+        ball_dy = -ball_dy;
+    } else if ball_y + BALL > bottom {
+        ball_y = 2 * (bottom - BALL) - ball_y;
+        ball_dy = -ball_dy;
+    }
+
+    // A paddle: the ball crossed its face in this frame, and they're at
+    // the same height.
+    if ball_dx < 0 && old_x >= left_x + PADDLE_W && ball_x < left_x + PADDLE_W
+        && ball_y + BALL > left_y && ball_y < left_y + PADDLE_H {
+        ball_x = left_x + PADDLE_W;
+        hit(left_y);
+    } else if ball_dx > 0 && old_x + BALL <= right_x && ball_x + BALL > right_x
+        && ball_y + BALL > right_y && ball_y < right_y + PADDLE_H {
+        ball_x = right_x - BALL;
+        hit(right_y);
+    }
+
+    if ball_x + BALL < 0 {              // Out, on the left: a point for
+        right_score += 1;               // the right.
+        point(-1);
+    } else if ball_x > screen_width {
+        left_score += 1;
+        point(1);
+    }
+}
+
+fn move_paddle(y: i64, up: bool, down: bool, speed: i64) -> i64 {
+    if up {
+        y -= speed;
+    }
+    if down {
+        y += speed;
+    }
+    return clamp(y, top, bottom - PADDLE_H);
+}
+
+// computer_target: where the computer wants its paddle's middle. It
+// follows the ball only once the ball is coming, in its half, and it
+// doesn't guess where the ball will be: that, and its speed, are why it
+// can be beaten.
+fn computer_target() -> i64 {
+    if ball_dx > 0 && wait == 0 && ball_x > screen_width / 2 {
+        return ball_y + BALL / 2;
+    }
+    return (top + bottom) / 2;
+}
+
+// hit: the ball hit a paddle. It goes back, a little faster, and the
+// further from the paddle's middle it hit, the steeper.
+fn hit(paddle_y: i64) {
+    speed: i64 = min(abs(ball_dx) + 1, MAX_SPEED);
+    if ball_dx > 0 {
+        ball_dx = -speed;
+    } else {
+        ball_dx = speed;
+    }
+    ball_dy = (ball_y + BALL / 2 - (paddle_y + PADDLE_H / 2)) / 6;
+}
+
+// point: someone scored. The ball is served towards the other side
+// (direction), unless the game is over.
+fn point(direction: i64) {
+    if left_score == to_win || right_score == to_win {
+        state = OVER;
+        print("rally: ");
+        print(join("", left_score, " - "));
+        print_int(right_score);
+        print(", ");
+        print(winner());
+        print("\n");
+        return;
+    }
+    serve(direction);
+}
+
+fn winner() -> []const u8 {
+    if players == 1 {
+        if left_score > right_score {
+            return "you win!";
+        }
+        return "the computer wins";
+    }
+    if left_score > right_score {
+        return "left wins!";
+    }
+    return "right wins!";
+}
+
+// --- Drawing -----------------------------------------------------------------
+
+fn draw() {
+    gfx_clear(COURT);
+    gfx_rect(0, 0, screen_width, BAND_H, BAND);
+    gfx_rect(0, BAND_H, screen_width, WALL, LINES);
+    gfx_rect(0, bottom, screen_width, WALL, LINES);
+    if state == TITLE {
+        draw_title();
+        return;
+    }
+    y: i64 = top + 8;                   // The middle line, dashed.
+    while y < bottom {
+        gfx_rect(screen_width / 2 - 2, y, 4, 16, LINES);
+        y += 32;
+    }
+    score: []const u8 = join("", left_score, "");     // The scores.
+    gfx_text(screen_width / 2 - 56 - gfx_text_width(score, 8), 12, score, LEFT_COLOR, 8);
+    gfx_text(screen_width / 2 + 56, 12, join("", right_score, ""), RIGHT_COLOR, 8);
+    left_name: []const u8 = "left";
+    right_name: []const u8 = "right";
+    if players == 1 {
+        left_name = "you";
+        right_name = "computer";
+    }
+    gfx_text(left_x, 36, left_name, LEFT_COLOR, 2);
+    gfx_text(right_x + PADDLE_W - gfx_text_width(right_name, 2), 36, right_name, RIGHT_COLOR, 2);
+
+    gfx_rect(left_x, left_y, PADDLE_W, PADDLE_H, LEFT_COLOR);
+    gfx_rect(right_x, right_y, PADDLE_W, PADDLE_H, RIGHT_COLOR);
+    if state == PLAY && (wait == 0 || wait / 8 % 2 == 0) {     // (It blinks
+        for i: i64 in 0..TRAIL {                               // before the
+            inset: i64 = TRAIL - i;                            // serve.)
+            gfx_rect(trail_x[i] + inset, trail_y[i] + inset, BALL - 2 * inset,
+                     BALL - 2 * inset, mix(BALL_COLOR, COURT, i + 1, TRAIL + 2));
+        }
+        gfx_rect(ball_x, ball_y, BALL, BALL, BALL_COLOR);
+    }
+    if paused {
+        banner("paused", "p: play on");
+    } else if state == OVER {
+        banner(winner(), "space: play again     esc: quit");
+    }
+}
+
+fn draw_title() {
+    width: i64 = gfx_text_width("rally", 16);
+    x: i64 = (screen_width - width) / 2 - 12;
+    gfx_text(x, 170, "rally", CREAM, 16);
+    gfx_rect(x + width + 12, 170 + 7 * 16, 16, 16, BALL_COLOR);    // its full stop
+    gfx_rect(left_x, left_y, PADDLE_W, PADDLE_H, LEFT_COLOR);
+    gfx_rect(right_x, right_y, PADDLE_W, PADDLE_H, RIGHT_COLOR);
+
+    gfx_text(250, 390, "1", BALL_COLOR, 3);
+    gfx_text(310, 390, "one player, against the computer", CREAM, 3);
+    gfx_text(250, 440, "2", BALL_COLOR, 3);
+    gfx_text(310, 440, "two players", CREAM, 3);
+    center("left paddle: w and s        right paddle: up and down", 560, MUTED, 2);
+    center(join("first to ", to_win, "        p: pause        esc: quit"), 600, MUTED, 2);
+}
+
+// banner: a box in the middle of the court, with two lines.
+fn banner(big: []const u8, small: []const u8) {
+    middle: i64 = (top + bottom) / 2;
+    gfx_rect(screen_width / 2 - 302, middle - 92, 604, 184, LINES);
+    gfx_rect(screen_width / 2 - 300, middle - 90, 600, 180, BAND);
+    center(big, middle - 50, CREAM, 5);
+    center(small, middle + 30, MUTED, 2);
+}
+
+fn center(line: []const u8, y: i64, color: u32, scale: i64) {
+    gfx_text((screen_width - gfx_text_width(line, scale)) / 2, y, line, color, scale);
+}
+
+// mix: part / whole of colour a, the rest of b, for each of red, green
+// and blue.
+fn mix(a: u32, b: u32, part: i64, whole: i64) -> u32 {
+    result: i64 = 0;
+    for i: i64 in 0..3 {
+        shift: i64 = i * 8;
+        from_a: i64 = (a as i64 >> shift) & 255;
+        from_b: i64 = (b as i64 >> shift) & 255;
+        result |= (from_a * part + from_b * (whole - part)) / whole << shift;
+    }
+    return result as u32;
+}
+
+// --- Small things ------------------------------------------------------------
+
+// join: before, the number, after, as one text (in text: until the next
+// join).
+fn join(before: []const u8, n: i64, after: []const u8) -> []const u8 {
+    copy(text[0..], before);
+    length: i64 = before.len;
+    length += format_int(text[length..], n);
+    copy(text[length..], after);
+    return text[0..length + after.len];
+}
+
+// random: a number from 0 to n - 1. A linear congruential generator: the
+// next seed is seed * a + c, wrapping around; its top bits are the most
+// random.
+fn random(n: i64) -> i64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407;
+    return ((seed >> 33) & 0x7fffffff) % n;
+}
+
+fn parse_number(word: []const u8) -> i64 {
+    n: i64 = 0;
+    for i: i64 in 0..word.len {
+        if word[i] < '0' || word[i] > '9' || n > 1000 {
+            return -1;
+        }
+        n = n * 10 + (word[i] - '0') as i64;
+    }
+    return n;
+}
+
+fn clamp(n: i64, low: i64, high: i64) -> i64 {
+    return max(low, min(n, high));
+}
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn abs(n: i64) -> i64 {
+    if n < 0 {
+        return -n;
+    }
+    return n;
+}

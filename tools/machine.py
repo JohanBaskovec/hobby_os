@@ -146,8 +146,11 @@ class Machine:
         self.qmp("screendump", filename=path)
         data = open(path, "rb").read()
         # A PPM file: "P6", width, height, 255, each in text, then the bytes.
-        header = data.split(maxsplit=4)
-        return int(header[1]), int(header[2]), header[4]
+        # (The bytes are what's left at the end: the first ones may look
+        # like spaces, 0x0b say, so splitting there could eat them.)
+        header = data.split(maxsplit=3)
+        width, height = int(header[1]), int(header[2])
+        return width, height, data[len(data) - width * height * 3:]
 
     def screen_cells(self):
         """What the screen shows, read back with the font: a list of rows,

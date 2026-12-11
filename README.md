@@ -45,7 +45,9 @@ does the same with a screen and a keyboard: QEMU opens a window, and
 hobby_os shows there what it shows in the terminal, and you can type in
 either (see [docs/31-screen.md](docs/31-screen.md) and
 [docs/32-keyboard.md](docs/32-keyboard.md)). There, `sketch` draws with
-the arrow keys ([docs/33-graphics.md](docs/33-graphics.md)).
+the arrow keys ([docs/33-graphics.md](docs/33-graphics.md)), and `rally`
+is a game: two paddles and a ball, against the computer or a friend
+([docs/34-rally.md](docs/34-rally.md)).
 
 The first `make run` creates `disk.img`, the OS's disk, with the files from
 the `disk/` folder and the programs from `user/`. Most of those are written
@@ -119,6 +121,7 @@ Each step has a lesson in `docs/`:
 | 31 | A screen: a virtio GPU driver in Hob, a framebuffer, a font, a text console that draws later, escape sequences | [docs/31-screen.md](docs/31-screen.md) |
 | 32 | A keyboard: a device that talks first, key codes to characters, Shift, Caps Lock and Ctrl, two terminals answering one question | [docs/32-keyboard.md](docs/32-keyboard.md) |
 | 33 | Graphics for programs: the framebuffer in a program's memory, a page it doesn't own, key events, a graphics library, frames | [docs/33-graphics.md](docs/33-graphics.md) |
+| 34 | A game, rally: a game loop, states, moving in pixels per frame, collisions without tunnelling, a beatable computer, random numbers | [docs/34-rally.md](docs/34-rally.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -266,11 +269,11 @@ assembled.
     per process
   - [x] 30. Parts of the kernel in Hob: `hobc -k`, and the device tree
     reader, `dtb.hob`, checked by Hob's bounds
-- [ ] 31-34. A screen, a keyboard, and a game:
+- [x] 31-34. A screen, a keyboard, and a game:
   - [x] 31. A screen: the virtio GPU, a font, the console on the screen
   - [x] 32. A keyboard: the virtio keyboard, typing in the window
   - [x] 33. Graphics for programs: the screen and the keys, as system calls
-  - [ ] 34. A game: two paddles and a ball
+  - [x] 34. A game: two paddles and a ball
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

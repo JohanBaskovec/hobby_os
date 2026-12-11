@@ -39,7 +39,8 @@ const SYS_KEY_EVENT: i64 = 11;
 
 // The keys' codes (Linux's), for gfx_key.
 const KEY_ESC: i64 = 1;
-const KEY_1: i64 = 2;           // ... KEY_9 is 10
+const KEY_1: i64 = 2;
+const KEY_2: i64 = 3;           // ... KEY_9 is 10
 const KEY_0: i64 = 11;
 const KEY_BACKSPACE: i64 = 14;
 const KEY_TAB: i64 = 15;

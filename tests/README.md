@@ -255,6 +255,12 @@ shell its text back, and that only one program at a time has the screen.
 `tests/programs/no_screen.hob` checks the same system calls without a
 screen.
 
+And the game, `rally` (step 34, [docs/34-rally.md](../docs/34-rally.md)):
+its title, the paddles (found by going down their column until their
+colour starts), a whole game between two players to one point, its result
+on the serial port, the computer moving its paddle, and the arrows with
+one player.
+
 ```bash
 python3 tests/screen.py
 ```

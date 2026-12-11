@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""screen.py - test the screen (step 31), the keyboard (step 32), and
-the screen and keys for programs (step 33).
+"""screen.py - test the screen (step 31), the keyboard (step 32), the
+screen and keys for programs (step 33), and a game (step 34).
 
     python3 tests/screen.py         (make test runs it too)
 
@@ -19,6 +19,8 @@ compares each cell with src/font.s's characters). It checks:
 - a program that draws (sketch, step 33): its pixels, the keys it gets
   as they go down and up, Esc and Ctrl-C giving the shell its text back,
   one program at a time;
+- the game, rally (step 34): its title, a game between two players, the
+  computer's paddle;
 - a kernel without a GPU or a keyboard: "Screen: none", "Keyboard: none".
 """
 
@@ -39,12 +41,20 @@ HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SPIN = os.path.join(ROOT, "build", "user", "spin")
 EDIT = os.path.join(ROOT, "build", "user", "edit")
 SKETCH = os.path.join(ROOT, "build", "user", "sketch")
+RALLY = os.path.join(ROOT, "build", "user", "rally")
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 
 # sketch's colours, and where things are (user/sketch.hob).
 BAR, PAPER, BLUE, RED = (0x1d, 0x35, 0x57), (0xf4, 0xf0, 0xe6), (0x1d, 0x35, 0x57), (0xe6, 0x39, 0x46)
 PEN_X, PEN_Y = (1024 - 6) // 2, (768 + 40 - 6) // 2     # where the pen starts
 SWATCH = (1024 - 28, 20)                                # the colour, top right
+
+# rally's colours, and where things are (user/rally.hob).
+R_BAND, R_LEFT, R_RIGHT, R_BALL = (0x0b, 0x18, 0x26), (0xff, 0x6b, 0x6b), (0x4e, 0xcd, 0xc4), \
+    (0xff, 0xe6, 0x6d)
+R_TITLE_STOP = (750, 288)       # the title's full stop: a ball
+R_LEFT_X, R_RIGHT_X = 48, 976   # the middle of each paddle
+R_TOP, R_MIDDLE = 92, 380       # the court's top, a paddle in the middle
 
 # Escape sequences, as the editor sends them.
 ESCAPES_HOB = """import "std";
@@ -95,6 +105,17 @@ def wait_pixel(m, x, y, color):
     return False
 
 
+def paddle_top(m, x, color):
+    """Where a paddle's top is: the first pixel of its colour, going down
+    its column from the court's top (or None)."""
+    width, height, rgb = m.screenshot()
+    for y in range(R_TOP, height):
+        i = (y * width + x) * 3
+        if tuple(rgb[i:i + 3]) == color:
+            return y
+    return None
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hobby_screen_")
     try:
@@ -103,7 +124,7 @@ def main():
         open(escapes, "w").write(ESCAPES_HOB)
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
-        mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, GFX, escapes, numbers])
+        mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, GFX, escapes, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -259,6 +280,55 @@ def main():
         m.command("kill " + (pid.group(1) if pid else "?"))
         check("kill: the text is back too",
               wait_pixel(m, 5, 5, (0x10, 0x18, 0x20)), "\n".join(m.screen_text()))
+
+        # The game (step 34).
+        out = m.command("rally 0")
+        check("rally: usage", "Usage: rally [points to win, 1 to 99]\n"
+              "[exited with code 1]\n" in (out or ""), out or "")
+        start = len(m.out)
+        m.type_text("rally 1")          # (First to 1 point.)
+        m.press("ret")
+        check("rally: the title", wait_pixel(m, *R_TITLE_STOP, R_BALL))
+        m.press("2")                    # Two players.
+        check("rally: two players, the paddles in the middle",
+              wait_pixel(m, 5, 5, R_BAND) and paddle_top(m, R_LEFT_X, R_LEFT) == R_MIDDLE
+              and paddle_top(m, R_RIGHT_X, R_RIGHT) == R_MIDDLE)
+        m.key("w")                      # Left: up, and stay there.
+        time.sleep(0.8)
+        check("rally: W moves the left paddle up",
+              paddle_top(m, R_LEFT_X, R_LEFT) == R_TOP
+              and paddle_top(m, R_RIGHT_X, R_RIGHT) == R_MIDDLE)
+        over = False                    # Someone scores: the game's over.
+        for _ in range(300):
+            if pixel(m, 400, 428) == R_BAND:    # (The banner.)
+                over = True
+                break
+            time.sleep(0.1)
+        m.key("w", down=False)
+        m.press("esc")
+        out = (m.wait_prompt(start) or b"").decode(errors="replace")
+        check("rally: a point, and the game is over",
+              over and re.search(r"rally: (1 - 0, left|0 - 1, right) wins!", out), out)
+
+        start = len(m.out)
+        m.type_text("rally")
+        m.press("ret")
+        wait_pixel(m, *R_TITLE_STOP, R_BALL)
+        m.press("1")                    # Against the computer: the ball
+        moved = False                   # goes its way first.
+        for _ in range(60):
+            top = paddle_top(m, R_RIGHT_X, R_RIGHT)
+            if top is not None and top != R_MIDDLE:
+                moved = True
+                break
+            time.sleep(0.1)
+        check("rally: the computer moves its paddle", moved)
+        m.key("up")                     # One player: the arrows work too.
+        time.sleep(0.8)
+        m.key("up", down=False)
+        check("rally: one player, with the arrows", paddle_top(m, R_LEFT_X, R_LEFT) == R_TOP)
+        m.press("esc")
+        m.wait_prompt(start)
         m.stop()
 
         m = Machine(image)
