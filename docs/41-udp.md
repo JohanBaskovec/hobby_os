@@ -19,6 +19,8 @@ example.com has address 172.66.147.243
 [`disk/std.hob`](../disk/std.hob) (`udp_connect`, `udp_listen`,
 `parse_ip`, `print_ip`), [`user/host.hob`](../user/host.hob),
 [`user/udp.hob`](../user/udp.hob), [`tests/net.py`](../tests/net.py)
+(Since step 42, `host`'s asking is in a library, [`disk/dns.hob`](../disk/dns.hob),
+which `get` uses too.)
 
 ## What you'll see
 

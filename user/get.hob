@@ -1,0 +1,169 @@
+// get: fetch a web page, with HTTP, over a TCP connection, and print it.
+//
+//     get example.com                         http://example.com/
+//     get http://10.0.2.2:8000/notes.txt      another port, a file
+//     get -h example.com                      the answer's headers too
+//     get example.com > page.html             into a file
+//
+// HTTP is text. We connect to the server (port 80), and send a REQUEST:
+//
+//     GET /notes.txt HTTP/1.0             what we want
+//     Host: example.com                   which site (a server has many)
+//                                         an empty line: the end
+//
+// The server answers with a status line, headers, an empty line, and the
+// page, then closes the connection: that's the end of the page.
+//
+//     HTTP/1.0 200 OK                     200: here it is (404: not found)
+//     Content-Type: text/html             what it is
+//
+//     <!doctype html>...
+//
+// (docs/42-tcp.md)
+import "std";
+import "dns";
+
+struct Url {
+    host: []const u8,
+    port: i64,
+    path: []const u8,
+}
+
+fn main(args: []u8) -> i64 {
+    word: []const u8 = "";
+    rest: []const u8 = "";
+    word, rest = split_word(args);
+    headers: bool = false;
+    if equal(word, "-h") {
+        headers = true;
+        word, rest = split_word(rest);
+    }
+    url: Url;
+    if word.len == 0 || rest.len > 0 || !parse_url(&url, word) {
+        print_error("Usage: get [-h] <url>, for example: get example.com\n");
+        return 2;
+    }
+    ip: i64, why: []const u8 = dns_resolve(url.host);
+    if why.len > 0 {
+        return fail(url.host, why);
+    }
+    fd: i64 = tcp_connect(ip, url.port);
+    if fd < 0 {
+        return fail(url.host, error_text(fd));
+    }
+    request: [800]u8;
+    n: i64 = add(request[..], 0, "GET ");
+    n = add(request[..], n, url.path);
+    n = add(request[..], n, " HTTP/1.0\r\nHost: ");
+    n = add(request[..], n, url.host);
+    n = add(request[..], n, "\r\nUser-Agent: hobby_os\r\n\r\n");
+    sent: i64 = write(fd, request[0..n]);
+    if sent < 0 {
+        return fail(url.host, error_text(sent));
+    }
+    // The answer: the headers until an empty line ("\r\n\r\n"), then the
+    // page. It comes in pieces, of any size: the empty line may be cut in
+    // two. So we watch for it a byte at a time.
+    head: [2048]u8;
+    head_size: i64 = 0;
+    matched: i64 = 0;                   // how much of "\r\n\r\n" we saw
+    buf: [4096]u8;
+    while true {
+        got: i64 = read(fd, buf[..]);
+        if got < 0 {
+            _ = close(fd);
+            return fail(url.host, error_text(got));
+        }
+        if got == 0 {
+            break;                      // The end: the server closed.
+        }
+        i: i64 = 0;
+        while matched < 4 && i < got {
+            c: u8 = buf[i];
+            if head_size < head.len {
+                head[head_size] = c;
+                head_size += 1;
+            }
+            if c == "\r\n\r\n"[matched] {
+                matched += 1;
+            } else if c == '\r' {
+                matched = 1;
+            } else {
+                matched = 0;
+            }
+            i += 1;
+            if matched == 4 && headers {
+                print(head[0..head_size]);
+            }
+        }
+        if matched == 4 {
+            print(buf[i..got]);         // The page.
+        }
+    }
+    _ = close(fd);
+    if matched < 4 {
+        return fail(url.host, "that's not an HTTP answer");
+    }
+    // The status line: "HTTP/1.0 200 OK". 2xx: it worked.
+    line: []const u8 = head[0..head_size];
+    for i: i64 in 0..line.len {
+        if line[i] == '\r' {
+            line = line[0..i];
+            break;
+        }
+    }
+    version: []const u8 = "";
+    code: []const u8 = "";
+    version, code = split_word(line);
+    if code.len == 0 || code[0] != '2' {
+        return fail(url.host, code);
+    }
+    return 0;
+}
+
+// parse_url: "http://example.com:8080/a/b.txt" -> host "example.com", port
+// 8080, path "/a/b.txt". "http://", the port (80) and the path ("/") may
+// be left out.
+fn parse_url(url: *Url, text: []const u8) -> bool {
+    if text.len >= 7 && equal(text[0..7], "http://") {
+        text = text[7..];
+    }
+    end: i64 = 0;
+    while end < text.len && text[end] != ':' && text[end] != '/' {
+        end += 1;
+    }
+    url.host = text[0..end];
+    url.port = 80;
+    url.path = "/";
+    if end < text.len && text[end] == ':' {
+        start: i64 = end + 1;
+        end = start;
+        while end < text.len && text[end] != '/' {
+            end += 1;
+        }
+        port: i64, ok: bool = parse_int(text[start..end]);
+        if !ok || port == 0 || port > 65535 {
+            return false;
+        }
+        url.port = port;
+    }
+    if end < text.len {
+        url.path = text[end..];
+    }
+    return url.host.len > 0 && url.path.len < 400;
+}
+
+// add: text into buf at `at` -> where it ends.
+fn add(buf: []u8, at: i64, text: []const u8) -> i64 {
+    copy(buf[at..], text);
+    return at + text.len;
+}
+
+fn fail(host: []const u8, why: []const u8) -> i64 {
+    print_error("get: ");
+    print_error(host);
+    print_error(": ");
+    print_error(why);
+    print_error("\n");
+    return 1;
+}

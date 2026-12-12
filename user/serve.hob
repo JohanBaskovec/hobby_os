@@ -1,0 +1,190 @@
+// serve: a web server. It serves the files of the current folder.
+//
+//     serve               on port 80, HTTP's
+//     serve 8080          on another
+//
+// To see it in your browser, ask QEMU to forward a port of your computer
+// to hobby_os's port 80:
+//
+//     make run NETDEV=user,id=net0,hostfwd=tcp:127.0.0.1:8080-:80
+//     hobby> serve
+//
+// then open http://localhost:8080/ (index.html) or
+// http://localhost:8080/hello.txt. Each request is printed:
+//
+//     GET /hello.txt 200
+//
+// One connection at a time: the request (see get.hob), the answer, and
+// the connection is closed: that's the end of the page. Ctrl-C stops it.
+// (docs/42-tcp.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    word: []const u8 = "";
+    rest: []const u8 = "";
+    word, rest = split_word(args);
+    port: i64 = 80;
+    ok: bool = true;
+    if word.len > 0 {
+        port, ok = parse_int(word);
+    }
+    if !ok || port == 0 || port > 65535 || rest.len > 0 {
+        print_error("Usage: serve [port]\n");
+        return 2;
+    }
+    server: i64 = tcp_listen(port);
+    if server < 0 {
+        print_error("serve: ");
+        print_error(error_text(server));
+        print_error("\n");
+        return 1;
+    }
+    print("Serving the files here on port ");
+    print_int(port);
+    print("\n");
+    while true {
+        fd: i64 = accept(server);       // Wait for a connection.
+        if fd >= 0 {
+            answer(fd);
+            _ = close(fd);
+        }
+    }
+    return 0;
+}
+
+// answer: read a request, send the file it asks for.
+fn answer(fd: i64) {
+    request: [2048]u8;                  // Up to the empty line.
+    size: i64 = 0;
+    matched: i64 = 0;
+    while matched < 4 {
+        if size == request.len {
+            break;                      // Too long: we'll use its start.
+        }
+        got: i64 = read(fd, request[size..]);
+        if got <= 0 {
+            return;                     // Gone.
+        }
+        for i: i64 in size..size + got {
+            if request[i] == "\r\n\r\n"[matched] {
+                matched += 1;
+            } else if request[i] == '\r' {
+                matched = 1;
+            } else {
+                matched = 0;
+            }
+            if matched == 4 {
+                break;
+            }
+        }
+        size += got;
+    }
+    line: []const u8 = request[0..size];       // "GET /hello.txt HTTP/1.0"
+    for i: i64 in 0..line.len {
+        if line[i] == '\r' || line[i] == '\n' {
+            line = line[0..i];
+            break;
+        }
+    }
+    method: []const u8 = "";
+    path: []const u8 = "";
+    rest: []const u8 = "";
+    method, rest = split_word(line);
+    path, rest = split_word(rest);
+    print(method);
+    print(" ");
+    print(path);
+    if !equal(method, "GET") {
+        status(fd, "405 Method Not Allowed", "text/plain", "Only GET, here.\n");
+        return;
+    }
+    name: []const u8 = path;
+    for i: i64 in 0..name.len {         // "/a.txt?x=1": the ? on aren't
+        if name[i] == '?' {             // the file's name.
+            name = name[0..i];
+            break;
+        }
+    }
+    if name.len == 0 || name[0] != '/' || has_dots(name) {
+        status(fd, "400 Bad Request", "text/plain", "That's not a file's name.\n");
+        return;
+    }
+    name = name[1..];
+    if name.len == 0 {
+        name = "index.html";
+    }
+    file: i64 = open(name, OPEN_READ);
+    if file < 0 {
+        status(fd, "404 Not Found", "text/html",
+               "<!doctype html><title>Not found</title><h1>Not found</h1>\n");
+        return;
+    }
+    head(fd, "200 OK", content_type(name));
+    buf: [4096]u8;
+    total: i64 = 0;
+    while true {
+        got: i64 = read(file, buf[..]);
+        if got <= 0 {
+            break;
+        }
+        if write(fd, buf[0..got]) < 0 {
+            break;                      // The browser went away.
+        }
+        total += got;
+    }
+    _ = close(file);
+    print(" 200 (");
+    print_int(total);
+    print(" bytes)\n");
+}
+
+// status: an answer that isn't a file: a status, and a short text.
+fn status(fd: i64, code: []const u8, type: []const u8, text: []const u8) {
+    head(fd, code, type);
+    _ = write(fd, text);
+    print(" ");
+    print(code);
+    print("\n");
+}
+
+// head: the status line and the headers. No Content-Length: the
+// connection's end is the page's end (HTTP/1.0).
+fn head(fd: i64, code: []const u8, type: []const u8) {
+    buf: [256]u8;
+    n: i64 = add(buf[..], 0, "HTTP/1.0 ");
+    n = add(buf[..], n, code);
+    n = add(buf[..], n, "\r\nContent-Type: ");
+    n = add(buf[..], n, type);
+    n = add(buf[..], n, "\r\nServer: hobby_os\r\n\r\n");
+    _ = write(fd, buf[0..n]);
+}
+
+fn content_type(name: []const u8) -> []const u8 {
+    if ends_with(name, ".html") {
+        return "text/html; charset=utf-8";
+    }
+    if ends_with(name, ".txt") || ends_with(name, ".hob") || ends_with(name, ".s")
+        || ends_with(name, ".md") {
+        return "text/plain; charset=utf-8";
+    }
+    return "application/octet-stream";
+}
+
+fn ends_with(text: []const u8, end: []const u8) -> bool {
+    return text.len >= end.len && equal(text[text.len - end.len..], end);
+}
+
+// has_dots: ".." in a path would go up, out of the folder we serve.
+fn has_dots(path: []const u8) -> bool {
+    for i: i64 in 1..path.len {
+        if path[i - 1] == '.' && path[i] == '.' {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn add(buf: []u8, at: i64, text: []const u8) -> i64 {
+    copy(buf[at..], text);
+    return at + text.len;
+}

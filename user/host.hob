@@ -3,33 +3,10 @@
 //     host example.com                     ask QEMU's DNS server, 10.0.2.3
 //     host example.com 10.0.2.2 5353       ask another one (port 53 if none)
 //
-// DNS is a question in one UDP datagram, and its answer in another. Both
-// have the same shape:
-//
-//     0  id: any number; the answer has the same one
-//     2  flags: 0x0100 in a question ("recursion desired": find it for me);
-//        in an answer, 0x8000 is set ("this is an answer"), and the last 4
-//        bits are the result: 0 found, 3 no such name
-//     4  4 counts: questions, answers, and two other kinds of records
-//     12 the question: the name, then its type (1: an IPv4 address) and
-//        its class (1: the Internet)
-//        the answers: a name, type, class, ttl (4 bytes: how long it may be
-//        kept), the length of the data, the data (for type 1: 4 bytes)
-//
-// A name is written as labels, each with its length first, and a 0 at the
-// end: "example.com" is 7 e x a m p l e 3 c o m 0. In an answer, a name can
-// also be (or end with) a POINTER: 2 bytes, 0xc0 + an offset into the
-// datagram, where the rest of the name is written. It saves room: the
-// answer's name is usually just "see the question".
-// (docs/41-udp.md)
+// The asking is in dns.hob (how DNS works is explained there); here, the
+// printing of every answer. (docs/41-udp.md)
 import "std";
-
-const DNS_PORT: i64 = 53;
-const DNS_SERVER: i64 = 0x0a000203;    // QEMU's: 10.0.2.3
-const TYPE_A: i64 = 1;                 // an IPv4 address
-const TYPE_CNAME: i64 = 5;             // another name for it
-const ID: i64 = 0x4842;
-const TRIES: i64 = 3;                  // a datagram can be lost
+import "dns";
 
 fn main(args: []u8) -> i64 {
     name: []const u8 = "";
@@ -49,107 +26,42 @@ fn main(args: []u8) -> i64 {
         }
     }
     question: [300]u8;
-    size: i64 = make_question(question[..], name);
-    if name.len == 0 || !ok || rest.len > 0 || size == 0 {
+    if name.len == 0 || !ok || rest.len > 0 || dns_question(question[..], name) == 0 {
         print_error("Usage: host <name> [server [port]], for example: host example.com\n");
         return 2;
     }
-    fd: i64 = udp_connect(server, port);
-    if fd < 0 {
-        return fail(name, error_text(fd));
-    }
     answer: [512]u8;
-    got: i64 = -15;
-    tries: i64 = 0;
-    while tries < TRIES && got == -15 {     // -15: no answer in 2 seconds.
-        tries += 1;
-        got = write(fd, question[0..size]);
-        if got >= 0 {
-            got = read(fd, answer[..]);
-            if got >= 12 && get16(answer[..], 0) != ID {
-                got = -15;                  // Not ours: an old answer?
-            }
-        }
+    size: i64, why: []const u8 = dns_ask(name, server, port, answer[..]);
+    if why.len > 0 {
+        return fail(name, why);
     }
-    _ = close(fd);
-    if got < 0 {
-        return fail(name, error_text(got));
-    }
-    return show_answer(name, answer[0..got]);
-}
-
-// make_question: the question for name's address, in q -> its size, or 0
-// if name can't be a DNS name (a label longer than 63, an empty one...).
-fn make_question(q: []u8, name: []const u8) -> i64 {
-    if name.len == 0 || name.len > 253 {
-        return 0;
-    }
-    for i: i64 in 0..12 {
-        q[i] = 0;
-    }
-    put16(q, 0, ID);
-    put16(q, 2, 0x0100);                    // Recursion desired.
-    put16(q, 4, 1);                         // One question.
-    n: i64 = 12;
-    start: i64 = 0;
-    for i: i64 in 0..name.len + 1 {
-        if i == name.len || name[i] == '.' {
-            length: i64 = i - start;
-            if length == 0 && i == name.len && i > 0 {
-                break;                      // "example.com.": the same.
-            }
-            if length == 0 || length > 63 {
-                return 0;
-            }
-            q[n] = length as u8;
-            copy(q[n + 1..], name[start..i]);
-            n += 1 + length;
-            start = i + 1;
-        }
-    }
-    q[n] = 0;                               // The root: the end.
-    put16(q, n + 1, TYPE_A);
-    put16(q, n + 3, 1);                     // Class: the Internet.
-    return n + 5;
+    return show_answer(name, answer[0..size]);
 }
 
 // show_answer: print what the answer says -> the exit code: 0 if it gave
 // an address, 1 if not.
 fn show_answer(name: []const u8, a: []const u8) -> i64 {
-    if a.len < 12 || get16(a, 2) & 0x8000 == 0 {
-        return fail(name, "that's not a DNS answer");
-    }
-    code: i64 = get16(a, 2) & 15;
-    if code == 3 {
-        return fail(name, "no such name");
-    }
-    if code != 0 {
-        return fail(name, "the server failed");
-    }
-    at: i64 = 12;
-    for i: i64 in 0..get16(a, 4) {          // Skip the questions.
-        at = skip_name(a, at) + 4;
-    }
+    at: i64 = dns_answers(a);
     found: i64 = 0;
-    for i: i64 in 0..get16(a, 6) {          // The answers.
+    for i: i64 in 0..dns_get16(a, 6) {
         start: i64 = at;
-        at = skip_name(a, at);
+        at = dns_skip_name(a, at);
         if at + 10 > a.len {
             break;
         }
-        type: i64 = get16(a, at);
-        length: i64 = get16(a, at + 8);
+        type: i64 = dns_get16(a, at);
+        length: i64 = dns_get16(a, at + 8);
         data: i64 = at + 10;
         if data + length > a.len {
             break;
         }
-        if type == TYPE_A && length == 4 {
+        if type == DNS_TYPE_A && length == 4 {
             print_name(a, start);
             print(" has address ");
-            print_ip(get16(a, data) << 16 | get16(a, data + 2));
+            print_ip(dns_get16(a, data) << 16 | dns_get16(a, data + 2));
             print("\n");
             found += 1;
-        } else if type == TYPE_CNAME {
+        } else if type == DNS_TYPE_CNAME {
             print_name(a, start);
             print(" is another name for ");
             print_name(a, data);
@@ -161,21 +73,6 @@ fn show_answer(name: []const u8, a: []const u8) -> i64 {
         return fail(name, "no address");
     }
     return 0;
-}
-
-// skip_name: where what follows the name at a[at] starts.
-fn skip_name(a: []const u8, at: i64) -> i64 {
-    while at < a.len {
-        length: i64 = a[at] as i64;
-        if length == 0 {
-            return at + 1;
-        }
-        if length >= 0xc0 {                 // A pointer ends the name.
-            return at + 2;
-        }
-        at += 1 + length;
-    }
-    return a.len;
 }
 
 // print_name: the name at a[at], following pointers. (At most 20 of them:
@@ -215,13 +112,4 @@ fn fail(name: []const u8, why: []const u8) -> i64 {
     print_error(why);
     print_error("\n");
     return 1;
-}
-
-fn get16(b: []const u8, at: i64) -> i64 {
-    return (b[at] as i64) << 8 | b[at + 1] as i64;
-}
-
-fn put16(b: []u8, at: i64, value: i64) {
-    b[at] = (value >> 8) as u8;
-    b[at + 1] = value as u8;
 }

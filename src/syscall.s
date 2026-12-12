@@ -47,8 +47,10 @@
 #   16  socket      a0 = protocol (17: UDP),     a file descriptor, or < 0
 #                   a1 = IP address (0: listen),
 #                   a2 = port, a3 = local port
+#   17  accept      a0 = fd (a listening TCP     a file descriptor, or < 0
+#                   socket)
 #
-# 9 to 11 are in display.s. 12 to 16 (step 35, 41) work on FILE
+# 9 to 11 are in display.s. 12 to 17 (step 35, 41, 42) work on FILE
 # DESCRIPTORS: file.hob does the work. Errors 11 and 12 are theirs: no
 # free descriptor, and a descriptor that isn't open (or not that way). A
 # socket's descriptor (step 41) is read and written like a file's: read
@@ -69,7 +71,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         17
+.equ SYS_COUNT,         18
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
@@ -322,6 +324,21 @@ sys_socket:
     addi    sp, sp, 48
     ret
 
+# --- 17: accept(fd) -----------------------------------------------------------
+# file_accept(table, fds, fd). (step 42)
+sys_accept:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      a0, 0(sp)
+    call    proc_files
+    mv      a1, a0
+    la      a0, file_table
+    ld      a2, 0(sp)
+    call    file_accept
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into name_buf, and
 # put a zero after it for the file system's functions.
@@ -380,7 +397,7 @@ syscall_table:
     .dword sys_write_file, sys_uptime, sys_sbrk, sys_sleep
     .dword sys_getc_timeout, display_take, display_present, display_key
     .dword sys_open, sys_close, sys_read, sys_write_fd
-    .dword sys_socket
+    .dword sys_socket, sys_accept
 
 .section .bss
 name_buf:   .space NAME_SIZE

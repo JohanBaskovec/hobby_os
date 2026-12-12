@@ -74,7 +74,12 @@ a boot loader, which loads the file `kernel` from the disk (see
 [docs/30-kernel-in-hob.md](docs/30-kernel-in-hob.md)).
 hobby_os is on QEMU's network: `ping 10.0.2.2`, and `host example.com`
 asks a DNS server for a name's address (see
-[docs/41-udp.md](docs/41-udp.md)).
+[docs/41-udp.md](docs/41-udp.md)). `get 10.0.2.2:8000/` fetches a page
+from a web server on your computer (`python3 -m http.server 8000`), and
+`serve` is a web server: start hobby_os with
+`make run NETDEV=user,id=net0,hostfwd=tcp:127.0.0.1:8080-:80`, type
+`serve`, and open <http://localhost:8080/> in your browser (see
+[docs/42-tcp.md](docs/42-tcp.md)).
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
@@ -132,6 +137,7 @@ Each step has a lesson in `docs/`:
 | 39 | A network card: virtio-net, Ethernet frames, ARP and its cache; QEMU's user-mode network | [docs/39-network-card.md](docs/39-network-card.md) |
 | 40 | IP and ping: packets, the Internet checksum, routing through the gateway; ICMP echo, both ways | [docs/40-ping.md](docs/40-ping.md) |
 | 41 | UDP and sockets: ports, datagrams through file descriptors; `host` asks a DNS server, `udp` talks and listens | [docs/41-udp.md](docs/41-udp.md) |
+| 42 | TCP: the handshake, sequence numbers, acknowledgments, windows, sending again; `accept`; HTTP: `get` fetches pages, `serve` is a web server | [docs/42-tcp.md](docs/42-tcp.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -299,11 +305,11 @@ assembled.
   - [x] 37. Pipes: `cat notes.txt | wc`, and process groups for Ctrl-C
   - [x] 38. Small tools that fit together: `cat`, `grep`, `head`, `sort`,
     `tee`
-- [ ] 39-42. Networking, from frames to the web:
+- [x] 39-42. Networking, from frames to the web:
   - [x] 39. A network card: Ethernet frames, and ARP
   - [x] 40. IP and ICMP: `ping`
   - [x] 41. UDP, through file descriptors; asking a DNS server
-  - [ ] 42. TCP: connections, and a web page
+  - [x] 42. TCP: connections, and a web page
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

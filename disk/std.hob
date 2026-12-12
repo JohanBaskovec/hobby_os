@@ -20,6 +20,7 @@ const SYS_CLOSE: i64 = 13;
 const SYS_READ: i64 = 14;
 const SYS_WRITE_FD: i64 = 15;
 const SYS_SOCKET: i64 = 16;
+const SYS_ACCEPT: i64 = 17;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -32,6 +33,7 @@ const OPEN_WRITE: i64 = 1;              // a new, empty file
 const OPEN_APPEND: i64 = 2;             // write at its end
 
 const UDP: i64 = 17;                    // socket's protocols (step 41)
+const TCP: i64 = 6;                     // (step 42)
 
 // --- The program -------------------------------------------------------------
 
@@ -257,6 +259,10 @@ fn error_text(err: i64) -> []const u8 {
         return "too big for a packet";
     } else if err == -18 {
         return "that port is taken";
+    } else if err == -19 {
+        return "connection refused";
+    } else if err == -20 {
+        return "connection reset";
     }
     return "error";
 }
@@ -371,6 +377,36 @@ fn udp_connect(ip: i64, port: i64) -> i64 {
 // waits for one, for ever; writing answers the last one read.
 fn udp_listen(port: i64) -> i64 {
     return syscall(SYS_SOCKET, UDP, 0, 0, port);
+}
+
+// With TCP (step 42), a socket is a CONNECTION: a stream of bytes, both
+// ways, as a pipe is, but to another computer. Nothing is lost: write
+// returns once the other end has it all. read returns what arrived (maybe
+// less than asked for), and 0 once the other end has closed.
+//
+//     fd: i64 = tcp_connect(0x0a000202, 80);  // -19: nobody listens there
+//     _ = write(fd, "GET / HTTP/1.0\r\n\r\n");
+//     n: i64 = read(fd, buf[..]);
+//
+// A server listens, then takes each connection with accept:
+//
+//     server: i64 = tcp_listen(80);
+//     fd: i64 = accept(server);               // waits for a connection
+
+// tcp_connect: a connection to (ip, port) -> its descriptor, or an error.
+fn tcp_connect(ip: i64, port: i64) -> i64 {
+    return syscall(SYS_SOCKET, TCP, ip, port, 0);
+}
+
+// tcp_listen: a socket for connections to our port -> its descriptor.
+fn tcp_listen(port: i64) -> i64 {
+    return syscall(SYS_SOCKET, TCP, 0, 0, port);
+}
+
+// accept: wait for the next connection to a tcp_listen socket -> a
+// descriptor for it, or an error.
+fn accept(fd: i64) -> i64 {
+    return syscall(SYS_ACCEPT, fd, 0, 0, 0);
 }
 
 // parse_ip: "10.0.2.3" -> 0x0a000203, and true; or 0 and false if text

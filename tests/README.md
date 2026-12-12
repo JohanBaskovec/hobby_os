@@ -315,22 +315,27 @@ python3 tests/shell.py
 
 ## The network
 
-[`net.py`](net.py) tests the network (steps 39 to 41,
+[`net.py`](net.py) tests the network (steps 39 to 42,
 [docs/39-network-card.md](../docs/39-network-card.md),
-[docs/40-ping.md](../docs/40-ping.md), [docs/41-udp.md](../docs/41-udp.md)),
+[docs/40-ping.md](../docs/40-ping.md), [docs/41-udp.md](../docs/41-udp.md),
+[docs/42-tcp.md](../docs/42-tcp.md)),
 on two networks. On QEMU's user-mode network, the one `make run` gives, it
 asks for the router's and the DNS server's MAC addresses, and pings them.
 Then the programs `host` and `udp`, with servers the test runs on this
 computer, which hobby_os reaches through QEMU's router, 10.0.2.2: a DNS
 server (two addresses, another name, an unknown name, a question it
 ignores the first time), an echo server; and `udp -l 7`, reached through a
-port QEMU forwards. Then on a network it makes
+port QEMU forwards. `get` fetches pages from a web server on this computer,
+and `serve`, through a forwarded port, serves its disk to Python's
+`urllib`. Then on a network it makes
 itself: QEMU's `-netdev dgram` sends each frame of the card to a UDP
 socket of the test's, and gives the card what the test sends there. A
 thread plays the other computers: it asks hobby_os who has 10.0.2.15,
 answers its questions and its pings (through a router too), pings it
 with good and damaged packets, sends good and damaged UDP datagrams to
-`udp -l`, answers `udp`'s, and checks every frame byte by byte.
+`udp -l`, answers `udp`'s, and checks every frame byte by byte. It plays
+TCP's other end for `get` and for `serve`, a segment at a time: a lost SYN,
+lost and out-of-order data, small windows, RST.
 
 ```bash
 python3 tests/net.py

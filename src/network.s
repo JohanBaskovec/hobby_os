@@ -13,7 +13,7 @@
 .include "riscv.inc"
 
 .equ CARD_ROOM,     40960       # Room for virtio.hob's NetCard
-.equ NET_ROOM,      8192        # Room for net.hob's Net
+.equ NET_ROOM,      49152       # Room for net.hob's Net (its sockets)
 
 .section .text
 .global net_init
@@ -30,6 +30,7 @@
 .global socket_read
 .global socket_write
 .global socket_close
+.global socket_accept
 .equ ERR_NO_NETWORK, 16
 
 # -----------------------------------------------------------------------------
@@ -134,6 +135,7 @@ cmd_ping:
 #   socket_read(id, buf, length), socket_write(id, data, length)
 #                                               -> bytes, or -error
 #   socket_close(id)
+#   socket_accept(id) -> a new socket's number, or -error  (step 42)
 # -----------------------------------------------------------------------------
 socket_open:
     la      t0, net_irq
@@ -156,6 +158,9 @@ socket_write:
     j       1f
 socket_close:
     la      t0, net_socket_close
+    j       1f
+socket_accept:
+    la      t0, net_socket_accept
 1:  mv      a3, a2
     mv      a2, a1
     mv      a1, a0

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""net.py - test the network (steps 39 to 41), in hobby_os.
+"""net.py - test the network (steps 39 to 42), in hobby_os.
 
     python3 tests/net.py            (make test runs it too)
 
@@ -10,7 +10,8 @@ Two networks:
   pings them. Then programs use UDP (step 41): host asks a DNS server made
   here, on this computer (which QEMU's router stands for, as 10.0.2.2);
   udp talks to an echo server made here, and is one, which we reach
-  through a port QEMU forwards.
+  through a port QEMU forwards. And TCP (step 42): get fetches pages from
+  a web server made here, and serve serves its disk to us.
 - a network made here: QEMU sends each frame the card sends to a UDP
   socket of ours, and gives the card each datagram we send it (-netdev
   dgram). So this script plays the other computers, and sees every frame:
@@ -18,8 +19,12 @@ Two networks:
   hobby_os's own questions about 10.0.2.8. It pings hobby_os, with good
   packets and damaged ones, and answers its pings, through a router too.
   It sends UDP datagrams to udp -l, damaged ones too, and answers udp's.
+  It plays TCP's other end, a segment at a time, for get and for serve:
+  it loses segments, sends them out of order, and keeps its window small.
 """
 
+import functools
+import http.server
 import os
 import re
 import shutil
@@ -30,13 +35,18 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
+from types import SimpleNamespace
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, MKFS                 # tools/machine.py
 
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
-PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("host", "udp")]
+INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
+PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("host", "udp", "get", "serve")]
+FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16       # TCP's flags
 OUR_MAC = bytes.fromhex("525400123456")         # QEMU's card, by default
 BROADCAST = b"\xff" * 6
 
@@ -101,8 +111,31 @@ def udp(sender, to, sport, dport, data, sum=None):
     return d[:6] + struct.pack(">H", sum) + d[8:]
 
 
-def udp_pseudo(sender, to, length):
-    return ip(sender) + ip(to) + struct.pack(">BBH", 0, 17, length)
+def udp_pseudo(sender, to, length, protocol=17):
+    return ip(sender) + ip(to) + struct.pack(">BBH", 0, protocol, length)
+
+
+def tcp(sender, to, sport, dport, seq, ack, flags, window=8192, data=b"", options=b"",
+        damage=False):
+    """A TCP segment, with its checksum (damaged, if damage)."""
+    size = 20 + len(options)
+    h = struct.pack(">HHIIBBHHH", sport, dport, seq, ack, size // 4 << 4, flags, window, 0, 0)
+    sum = checksum(udp_pseudo(sender, to, size + len(data), 6) + h + options + data) ^ damage
+    return h[:16] + struct.pack(">H", sum) + h[18:] + options + data
+
+
+def tcp_in(f):
+    """A frame's TCP segment, if it holds one, as fields."""
+    if f[12:14] != b"\x08\x00" or f[23] != 6:
+        return None
+    total = struct.unpack(">H", f[16:18])[0]
+    seg = f[34:14 + total]
+    sport, dport, seq, ack, size, flags, window = struct.unpack(">HHIIBBH", seg[:16])
+    size = (size >> 4) * 4
+    sender, to = socket.inet_ntoa(f[26:30]), socket.inet_ntoa(f[30:34])
+    return SimpleNamespace(sender=sender, to=to, sport=sport, dport=dport, seq=seq, ack=ack,
+                           flags=flags, window=window, options=seg[20:size], data=seg[size:],
+                           ok=checksum(udp_pseudo(sender, to, len(seg), 6) + seg) == 0)
 
 
 def udp_in(f):
@@ -113,8 +146,8 @@ def udp_in(f):
     return socket.inet_ntoa(f[26:30]), socket.inet_ntoa(f[30:34]), f[34:14 + total]
 
 
-def free_port():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def free_port(kind=socket.SOCK_DGRAM):
+    s = socket.socket(socket.AF_INET, kind)
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
     s.close()
@@ -224,19 +257,25 @@ class FakeNetwork:
         return frames
 
     def wait(self, test, seconds=2):
-        """Wait for a frame for which test(frame) is true -> it, or None."""
+        """Wait for a frame for which test(frame) is true -> it, or None.
+        The frames before it are dropped; the ones after it are kept."""
         end = time.time() + seconds
         while time.time() < end:
-            for f in self.take():
+            frames = self.take()
+            for i, f in enumerate(frames):
                 if test(f):
+                    with self.lock:
+                        self.frames = frames[i + 1:] + self.frames
                     return f
             time.sleep(0.02)
         return None
 
 
-def user_network(image):
-    forwarded = free_port()             # The host's port, for hobby_os's 7.
-    m = Machine(image, netdev=f"user,id=net0,hostfwd=udp:127.0.0.1:{forwarded}-:7")
+def user_network(image, www):
+    forwarded = free_port()             # The host's port, for hobby_os's 7,
+    web = free_port(socket.SOCK_STREAM)         # and its web server's 80.
+    m = Machine(image, netdev=f"user,id=net0,hostfwd=udp:127.0.0.1:{forwarded}-:7,"
+                              f"hostfwd=tcp:127.0.0.1:{web}-:80")
     try:
         check("the card, found at boot",
               "Network: virtio-net, 52:54:00:12:34:56, 10.0.2.15" in m.boot_text, m.boot_text)
@@ -275,6 +314,7 @@ def user_network(image):
         check("ping 10.0.2.99: nobody to send it to",
               out == "seq 1: can't send it (no answer to ARP)\n1 sent, 0 received\n", out)
         user_udp(m, forwarded)
+        user_tcp(m, web, www)
     finally:
         m.stop()
 
@@ -348,6 +388,94 @@ def user_udp(m, forwarded):
           out == "udp: that port is taken\n[exited with code 1]\n", out)
     if pid:
         m.command("kill " + pid.group(1))
+        m.expect(rb"exited with code 255\]\r\n")
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def fetch(url, data=None):
+    """GET (or POST data) -> (status, body)."""
+    try:
+        with urllib.request.urlopen(url, data=data, timeout=10) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+    except OSError as e:
+        return None, str(e)
+
+
+def raw_get(port, path):
+    """GET path as is (urllib would clean it up) -> (status, body)."""
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
+        c.sendall(b"GET " + path + b" HTTP/1.0\r\n\r\n")
+        answer = b""
+        while chunk := c.recv(4096):
+            answer += chunk
+    head, _, body = answer.partition(b"\r\n\r\n")
+    return int(head.split()[1]) if head else None, body
+
+
+def user_tcp(m, web, www):
+    """Step 42: get and serve, on QEMU's network."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                             functools.partial(Quiet, directory=www))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = f"10.0.2.2:{server.server_address[1]}"
+    small = open(os.path.join(www, "small.txt")).read()
+    big = open(os.path.join(www, "big.txt")).read()
+    out = m.command(f"get http://{at}/small.txt")
+    check("get http://10.0.2.2:<port>/small.txt: a page from this computer", out == small, out)
+    out = m.command(f"get {at}/big.txt")
+    check(f"get .../big.txt: {len(big)} bytes, in many segments", out == big,
+          (out or "")[-300:])
+    out = m.command(f"get -h {at}/nope.txt")
+    check("get -h .../nope.txt: the headers too, and the status, 404",
+          (out or "").startswith("HTTP/1.0 404 ") and "\r\nContent-Type: text/html" in out
+          and out.endswith("</html>\nget: 10.0.2.2: 404 File not found\n[exited with code 1]\n"),
+          out)
+    out = m.command(f"get 10.0.2.2:{free_port(socket.SOCK_STREAM)}/")
+    check("get, where nobody listens: connection refused",
+          out == "get: 10.0.2.2: connection refused\n[exited with code 1]\n", out)
+    for line in ["get", "get http://", "get 10.0.2.2:0/", "get 10.0.2.2:x/", "get a b"]:
+        out = m.command(line)
+        check(f"{line}: usage", out == "Usage: get [-h] <url>, for example: get example.com\n"
+              "[exited with code 2]\n", out)
+
+    m.send("serve\r")
+    out = m.expect(rb"Serving the files here on port 80\r\n")
+    url = f"http://127.0.0.1:{web}"
+    answers = [fetch(url + "/"), fetch(url + "/hello.txt"), fetch(url + "/big.txt"),
+               fetch(url + "/nope.txt"), raw_get(web, b"/../hello.txt"),
+               fetch(url + "/hello.txt", data=b"x=1")]
+    check("serve: index.html, hello.txt, big.txt, through a forwarded port",
+          out is not None and answers[:3] == [(200, open(INDEX_HTML, "rb").read()),
+                                              (200, open(HELLO_TXT, "rb").read()),
+                                              (200, big.encode())],
+          [(a, b[:60]) for a, b in answers[:3]])
+    check("...a file it doesn't have: 404", answers[3][0] == 404, answers[3])
+    check("...a path with ..: 400", answers[4][0] == 400, answers[4])
+    check("...a POST: 405", answers[5][0] == 405, answers[5])
+    log = m.expect(rb"POST /hello.txt 405 Method Not Allowed\r\n")
+    check("...what it printed, a line per request", log is not None and
+          f"GET / 200 ({os.path.getsize(INDEX_HTML)} bytes)\r\n"
+          f"GET /hello.txt 200 ({os.path.getsize(HELLO_TXT)} bytes)\r\n"
+          f"GET /big.txt 200 ({len(big)} bytes)\r\n"
+          "GET /nope.txt 404 Not Found\r\n" in log, log)
+    m.send("\x03")
+    m.wait_prompt(0)
+    out = m.command("serve > log.txt &")
+    pid = re.search(r"pid (\d+)", out or "")
+    out = m.command("serve")
+    check("two servers on port 80: no",
+          out == "serve: that port is taken\n[exited with code 1]\n", out)
+    out = m.command("net")
+    check("net: the sockets", "Sockets\n  TCP 10.0.2.15:80 LISTEN\n" in (out or ""), out)
+    if pid:
+        m.command("kill " + pid.group(1))
+        m.expect(rb"exited with code 255\]\r\n")
 
 
 def our_network(image):
@@ -446,6 +574,8 @@ def our_network(image):
         out = m.command("ping 10.0.2.9 1")
         check("ping 10.0.2.9: no reply", out == "seq 1: no reply\n1 sent, 0 received\n", out)
         our_udp(m, net, them)
+        our_tcp_client(m, net)
+        our_tcp_server(m, net, them)
     finally:
         m.stop()
 
@@ -495,16 +625,175 @@ def our_udp(m, net, them):
     check("...to 10.0.2.8 7778, no echo: no answer", out == "(no answer)\n(no answer)\n", out)
 
 
+def our_tcp_client(m, net):
+    """Step 42: get, against a server played here, a segment at a time."""
+    peer, mac = "10.0.2.8", bytes.fromhex("020000000008")
+    def from_us(test=lambda t: True, seconds=2):
+        f = net.wait(lambda f: tcp_in(f) is not None and test(tcp_in(f)), seconds)
+        return f and tcp_in(f)
+    def send(t_seq, t_ack, flags, data=b"", window=30, sport=80, dport=None, options=b""):
+        net.send(frame(OUR_MAC, mac, 0x0800, ip_packet(peer, "10.0.2.15", 6, tcp(
+            peer, "10.0.2.15", sport, dport or syn.sport, t_seq, t_ack, flags, window, data,
+            options))))
+    net.take()
+    m.send("get http://10.0.2.8/page\r")
+    syn = from_us()
+    check("get 10.0.2.8: SYN, to port 80, from 49152 or more, MSS 1460",
+          syn is not None and syn.ok and syn.flags == SYN and syn.dport == 80
+          and syn.sport >= 49152 and syn.options == b"\x02\x04\x05\xb4", syn)
+    if syn is None:
+        m.send("\x03")
+        m.wait_prompt(0)
+        return
+    start = time.time()
+    again = from_us(seconds=3)
+    check("...no answer: SYN again, after a second",
+          again is not None and again.flags == SYN and again.seq == syn.seq
+          and again.sport == syn.sport and 0.8 < time.time() - start < 2.5, again)
+    send(1000, syn.seq + 1, SYN | ACK)          # A window of 30 bytes, and
+    ours = syn.seq + 1                          # no MSS: 536.
+    ack = from_us()
+    check("...SYN ACK: it acknowledges", ack is not None and ack.flags == ACK
+          and (ack.seq, ack.ack) == (ours, 1001) and ack.data == b"", ack)
+    request = b""
+    segments = []
+    lost = False
+    while True:
+        seg = from_us(lambda t: len(t.data) > 0 or t.flags & FIN)
+        if seg is None or seg.flags & FIN:
+            break
+        segments.append(seg)
+        if not lost:                    # The first one is "lost": it must
+            lost = True                 # come again.
+            start = time.time()
+            continue
+        if seg.seq == ours + len(request):
+            request += seg.data
+        send(1001, ours + len(request), ACK)
+        if request.endswith(b"\r\n\r\n"):
+            break
+    expected = b"GET /page HTTP/1.0\r\nHost: 10.0.2.8\r\nUser-Agent: hobby_os\r\n\r\n"
+    check("...the request, in segments of the window's 30 bytes",
+          request == expected and all(len(t.data) <= 30 and t.ok and t.flags == ACK | PSH
+                                      for t in segments), (request, segments[:3]))
+    check("...the first one, unacknowledged, sent again",
+          len(segments) > 1 and segments[1].seq == segments[0].seq
+          and segments[1].data == segments[0].data, segments[:2])
+    ours += len(request)
+    one, two = b"HTTP/1.0 200 OK\r\n\r\nhello ", b"world\n"
+    net.take()
+    send(1001 + len(one), ours, ACK, two)      # Out of order: the second first.
+    got = from_us()
+    check("...data out of order: it acknowledges what it had", got is not None
+          and got.ack == 1001, got)
+    send(1001, ours, ACK, one)
+    got = from_us()
+    check("...the missing piece: acknowledged", got is not None
+          and got.ack == 1001 + len(one), got)
+    send(1001 + len(one), ours, ACK | FIN, two)
+    got = from_us(lambda t: t.ack == 1001 + len(one) + len(two) + 1)
+    check("...the rest, and FIN: acknowledged", got is not None, got)
+    fin = from_us(lambda t: t.flags & FIN)
+    check("...get closes too: FIN", fin is not None and fin.seq == ours, fin)
+    if fin:
+        send(1002 + len(one) + len(two), ours + 1, ACK)
+    out = m.wait_prompt(0)
+    check("...and prints the page", out is not None and out.endswith(b"hello world\r\n"),
+          out)
+    out = m.command("net")
+    check("...the socket is free", out is not None and "Sockets" not in out, out)
+
+    net.take()
+    m.send("get http://10.0.2.8:81/\r")
+    syn = from_us()
+    if syn:
+        send(0, syn.seq + 1, RST | ACK, sport=81)
+    out = m.wait_prompt(0)
+    check("get 10.0.2.8:81: RST, connection refused",
+          out is not None and b"get: 10.0.2.8: connection refused" in out, out)
+
+
+def our_tcp_server(m, net, them):
+    """Step 42: serve, for a client played here."""
+    client = "10.0.2.7"
+    def send(seq, ack, flags, data=b"", port=80, window=50, options=b"", damage=False):
+        net.send(frame(OUR_MAC, them, 0x0800, ip_packet(client, "10.0.2.15", 6, tcp(
+            client, "10.0.2.15", 4000, port, seq, ack, flags, window, data, options,
+            damage))))
+    def from_us(test=lambda t: True, seconds=2):
+        f = net.wait(lambda f: tcp_in(f) is not None and test(tcp_in(f)), seconds)
+        return f and tcp_in(f)
+    m.send("serve\r")
+    m.expect(rb"port 80\r\n")
+    net.take()
+    send(5000, 0, SYN, port=81)
+    got = from_us()
+    check("serve: a SYN for port 81: RST", got is not None and got.flags == RST | ACK
+          and got.ack == 5001 and got.sport == 81 and got.ok, got)
+    net.take()
+    send(5000, 0, SYN, options=b"\x02\x04\x03\xe8")    # MSS 1000
+    synack = from_us()
+    check("...for port 80: SYN ACK, MSS 1460, a 4096-byte window",
+          synack is not None and synack.flags == SYN | ACK and synack.ack == 5001
+          and synack.options == b"\x02\x04\x05\xb4" and synack.window == 4096
+          and synack.ok, synack)
+    if synack is None:
+        m.send("\x03")
+        m.wait_prompt(0)
+        return
+    send(5000, 0, SYN, options=b"\x02\x04\x03\xe8")
+    again = from_us()
+    check("...the SYN again: the same SYN ACK", again is not None
+          and (again.flags, again.seq) == (SYN | ACK, synack.seq), again)
+    ours = synack.seq + 1
+    request = b"GET /hello.txt HTTP/1.0\r\n\r\n"
+    send(5001, ours, ACK, request, damage=True)
+    check("...the request, damaged: nothing", from_us(seconds=0.5) is None)
+    send(5001, ours, ACK, request)
+    got = from_us(lambda t: t.ack == 5001 + len(request))
+    check("...the request: acknowledged", got is not None, got)
+    answer = b""
+    sizes = []
+    while True:
+        seg = from_us(lambda t: len(t.data) > 0 or t.flags & FIN)
+        if seg is None:
+            break
+        if seg.seq == ours + len(answer):
+            answer += seg.data
+            sizes.append(len(seg.data))
+        if seg.flags & FIN:
+            break
+        send(5001 + len(request), ours + len(answer), ACK)
+    expected = (b"HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                b"Server: hobby_os\r\n\r\n" + open(HELLO_TXT, "rb").read())
+    check("...the answer: the headers and hello.txt, in segments of 50 bytes at most",
+          answer == expected and max(sizes) <= 50, (answer, sizes))
+    check("...and FIN", seg is not None and seg.flags & FIN, seg)
+    if seg:
+        send(5001 + len(request), seg.seq + len(seg.data) + 1, ACK | FIN)
+        got = from_us(lambda t: t.ack == 5002 + len(request))
+        check("...our FIN: acknowledged", got is not None, got)
+    m.send("\x03")
+    m.wait_prompt(0)
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hobby_net_")
     try:
         image = os.path.join(tmp, "disk.img")
+        www = os.path.join(tmp, "www")         # This computer's web server's
+        os.mkdir(www)                           # pages.
+        with open(os.path.join(www, "small.txt"), "w") as f:
+            f.write("hello, over TCP\n")
+        with open(os.path.join(www, "big.txt"), "w") as f:
+            f.write("".join(f"line {i}: {'abcdefghij' * (i % 9)}\n" for i in range(2000)))
         lines = os.path.join(tmp, "lines.txt")
         with open(lines, "w") as f:
             f.write("hello\nudp\n")
-        subprocess.check_call([sys.executable, MKFS, "--new", image, HELLO_TXT, lines]
-                              + PROGRAMS, stdout=subprocess.DEVNULL)
-        user_network(image)
+        subprocess.check_call([sys.executable, MKFS, "--new", image, HELLO_TXT, lines, INDEX_HTML,
+                               os.path.join(www, "big.txt")] + PROGRAMS,
+                              stdout=subprocess.DEVNULL)
+        user_network(image, www)
         our_network(image)
     finally:
         shutil.rmtree(tmp)

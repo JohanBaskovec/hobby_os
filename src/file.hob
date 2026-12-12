@@ -43,14 +43,15 @@
 // writer is stopped (Unix sends it the signal SIGPIPE).
 //
 // A SOCKET (step 41) is a File too: one end of a conversation on the
-// network, which net.hob keeps (first: its number there). A datagram per
-// write; read takes the next one that arrived.
+// network, which net.hob keeps (first: its number there). UDP: a datagram
+// per write; read takes the next one that arrived. TCP (step 42): a
+// stream of bytes, as a pipe, but to another computer.
 //
 // The kernel never switches to another process in the middle of a system
 // call, except where it sleeps on purpose (waiting for a key, or a pipe):
 // so nothing else touches the table, or the disk, while one of these
 // functions runs. (docs/35-file-descriptors.md, docs/37-pipes.md,
-// docs/41-udp.md)
+// docs/41-udp.md, docs/42-tcp.md)
 
 const FILE_COUNT: i64 = 32;             // open files, for the whole kernel
 const FD_COUNT: i64 = 8;                // descriptors per process (proc.s)
@@ -132,6 +133,7 @@ fn socket_open(protocol: i64, ip: i64, port: i64, local_port: i64) -> i64;
 fn socket_read(id: i64, buf: i64, length: i64) -> i64;    // (network.s)
 fn socket_write(id: i64, data: i64, length: i64) -> i64;
 fn socket_close(id: i64);
+fn socket_accept(id: i64) -> i64;
 
 // files_setup: at boot. room: the bytes files.s has for the table.
 fn files_setup(t: *Files, room: i64) -> bool {
@@ -246,24 +248,54 @@ fn file_open_file(t: *Files, path: i64, mode: i64) -> (*File, i64) {
 // (step 41). ip 0: listen on local_port, for datagrams from anyone. Else
 // talk to (ip, port). -> a descriptor, or -error.
 fn file_socket(t: *Files, fds: i64, protocol: i64, ip: i64, port: i64, local: i64) -> i64 {
-    mine: []i64 = (fds as *i64)[0..FD_COUNT];
-    fd: i64 = 0;
-    while fd < FD_COUNT && mine[fd] != 0 {
-        fd += 1;
-    }
-    f: *File = file_free(t);
-    if fd == FD_COUNT || f == 0 as *File {
+    if file_free_fd(fds) < 0 || file_free(t) == 0 as *File {
         return -ERR_TOO_MANY;
     }
-    id: i64 = socket_open(protocol, ip, port, local);
+    return file_add_socket(t, fds, socket_open(protocol, ip, port, local));
+}
+
+// file_accept: system call 17, accept(fd) (step 42): wait for a
+// connection to a listening TCP socket. -> a descriptor for it, or -error.
+fn file_accept(t: *Files, fds: i64, fd: i64) -> i64 {
+    f: *File = file_get(fds, fd);
+    if f == 0 as *File || f.kind != KIND_SOCKET {
+        return -ERR_BAD_FD;
+    }
+    if file_free_fd(fds) < 0 || file_free(t) == 0 as *File {
+        return -ERR_TOO_MANY;
+    }
+    return file_add_socket(t, fds, socket_accept(f.first));
+}
+
+// file_add_socket: a descriptor for socket number id (or the error, if id
+// is one). (The kernel didn't run anything else meanwhile, except where it
+// slept: a free descriptor and File may have been taken since we looked.)
+fn file_add_socket(t: *Files, fds: i64, id: i64) -> i64 {
     if id < 0 {
         return id;
+    }
+    fd: i64 = file_free_fd(fds);
+    f: *File = file_free(t);
+    if fd < 0 || f == 0 as *File {
+        socket_close(id);
+        return -ERR_TOO_MANY;
     }
     f.kind = KIND_SOCKET;
     f.refs = 1;
     f.first = id;
-    mine[fd] = f as i64;
+    (fds as *i64)[0..FD_COUNT][fd] = f as i64;
     return fd;
+}
+
+// file_free_fd: the lowest free descriptor, or -1.
+fn file_free_fd(fds: i64) -> i64 {
+    mine: []i64 = (fds as *i64)[0..FD_COUNT];
+    for fd: i64 in 0..FD_COUNT {
+        if mine[fd] == 0 {
+            return fd;
+        }
+    }
+    return -1;
 }
 
 fn file_free(t: *Files) -> *File {

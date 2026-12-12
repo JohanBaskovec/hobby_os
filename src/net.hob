@@ -1,5 +1,5 @@
 // net.hob - the network, in Hob: Ethernet and ARP (step 39), IP and ICMP
-// (step 40), UDP and sockets (step 41)
+// (step 40), UDP and sockets (step 41), TCP (step 42)
 //
 // A part of the kernel (hobc -k). The network card (virtio.hob) sends and
 // receives FRAMES: a few bytes of addresses, then up to 1500 bytes of data.
@@ -32,12 +32,13 @@
 // another, which can cross networks, from router to router. Their first
 // use here: ICMP's echo, "ping". Then UDP (step 41): datagrams between
 // PORTS, for programs, through SOCKETS: a socket is what a program's
-// descriptor stands for when it talks to the network (file.hob).
+// descriptor stands for when it talks to the network (file.hob). And TCP
+// (step 42): connections, streams of bytes that arrive whole and in order.
 //
 // Received frames arrive in the card's interrupt (net_interrupt), which
 // answers ARP requests and pings at once. The kernel's other code sends with
 // interrupts off (net_send_frame), so the two never use the card at once.
-// (docs/39-network-card.md, docs/40-ping.md, docs/41-udp.md)
+// (docs/39-network-card.md, docs/40-ping.md, docs/41-udp.md, docs/42-tcp.md)
 
 const ETH_HEADER: i64 = 14;
 const ETH_MAX: i64 = 1514;              // header + 1500 bytes
@@ -54,6 +55,7 @@ const ARP_WAIT: i64 = 1000;             // ms to wait for an answer
 const IP_HEADER: i64 = 20;              // (without options)
 const IP_MAX_DATA: i64 = 1480;          // 1500, less the header
 const IP_ICMP: i64 = 1;                 // protocols, in IP's header
+const IP_TCP: i64 = 6;
 const IP_UDP: i64 = 17;
 const IP_TTL: i64 = 64;                 // routers a packet may cross
 const BROADCAST_IP: i64 = 0xffffffff;
@@ -67,19 +69,44 @@ const PING_ID: i64 = 0x4842;            // "HB": our pings' identifier
 const UDP_HEADER: i64 = 8;
 const UDP_MAX_DATA: i64 = 1472;         // IP_MAX_DATA, less UDP's header
 
+const TCP_HEADER: i64 = 20;             // (without options)
+const TCP_MSS: i64 = 1460;              // IP_MAX_DATA, less TCP's header
+const TCP_DEFAULT_MSS: i64 = 536;       // if the other end doesn't say
+const TCP_FIN: i64 = 1;                 // TCP's flags
+const TCP_SYN: i64 = 2;
+const TCP_RST: i64 = 4;
+const TCP_PSH: i64 = 8;
+const TCP_ACK: i64 = 16;
+const TCP_LISTEN: i64 = 1;              // A TCP socket's states (see TCP,
+const TCP_SYN_SENT: i64 = 2;            // below)
+const TCP_SYN_RECEIVED: i64 = 3;
+const TCP_ESTABLISHED: i64 = 4;
+const TCP_FIN_WAIT_1: i64 = 5;
+const TCP_FIN_WAIT_2: i64 = 6;
+const TCP_CLOSE_WAIT: i64 = 7;
+const TCP_CLOSING: i64 = 8;
+const TCP_LAST_ACK: i64 = 9;
+const TCP_CLOSED: i64 = 10;             // reset, its program not told yet
+const SYN_WAIT: i64 = 1000;             // ms for SYN's answer (then 2x)
+const SYN_TRIES: i64 = 3;
+const TCP_WAIT: i64 = 200;              // ms for data's ACK (then 2x)
+const TCP_TRIES: i64 = 6;
+
 const SOCKETS: i64 = 8;
-const SLOTS: i64 = 2;                   // datagrams a socket keeps
-const SLOT_SIZE: i64 = 2048;            // [length][from: IP][port][data]
-const SLOT_DATA: i64 = 24;
+const SOCKET_BUFFER: i64 = 4096;        // what arrived, not read yet
+const SLOTS: i64 = 2;                   // UDP: datagrams a socket keeps,
+const SLOT_SIZE: i64 = 2048;            // in its buffer: [length][from: IP]
+const SLOT_DATA: i64 = 24;              // [port][data]
 const FIRST_PORT: i64 = 49152;          // our side of a connection: 49152+
 const UDP_WAIT: i64 = 2000;             // ms to wait for an answer
 
 const ERR_BAD_FD: i64 = 12;             // Errors, as in file.hob and
 const ERR_TOO_MANY: i64 = 11;           // std.hob:
-const ERR_NO_MEMORY: i64 = 14;
 const ERR_TIMEOUT: i64 = 15;            // no answer in time
 const ERR_TOO_BIG: i64 = 17;            // more than a packet holds
 const ERR_PORT_TAKEN: i64 = 18;         // another socket has that port
+const ERR_REFUSED: i64 = 19;            // nobody listens there
+const ERR_RESET: i64 = 20;              // the connection broke
 
 const OUR_IP: i64 = 0x0a00020f;         // 10.0.2.15
 const GATEWAY: i64 = 0x0a000202;        // 10.0.2.2
@@ -92,17 +119,40 @@ struct ArpEntry {
 
 // A socket (step 41): one end of a conversation, ours. Connected, it
 // talks to one IP address and port; listening (remote_ip 0), it takes
-// datagrams from anyone, and answers the last one.
+// datagrams from anyone, and answers the last one. For TCP (step 42),
+// listening, it makes a new socket for each connection.
 struct Socket {
-    protocol: i64,                      // IP_UDP, or 0: a free socket
+    protocol: i64,                      // IP_UDP, IP_TCP, or 0: free
+    state: i64,                         // TCP: TCP_LISTEN...
     local_port: i64,
     remote_ip: i64,                     // 0: listening
     remote_port: i64,
-    reply_ip: i64,                      // listening: the last datagram's
-    reply_port: i64,                    // sender, whom write answers
-    page: i64,                          // SLOTS datagrams that arrived
-    count: i64,                         // how many are there
-    first: i64,                         // the oldest one's slot
+    reply_ip: i64,                      // UDP, listening: the last
+    reply_port: i64,                    // datagram's sender, for write
+    count: i64,                         // datagrams (UDP), bytes (TCP)
+    first: i64,                         // in buffer: the oldest one
+    snd_una: i64,                       // TCP: the first byte we sent that
+    snd_nxt: i64,                       // isn't acknowledged; the next one
+    snd_wnd: i64,                       // how many they can take
+    rcv_nxt: i64,                       // the next byte we expect
+    mss: i64,                           // the biggest segment they take
+    parent: i64,                        // the listener's number + 1, until
+                                        // accept takes it
+    buffer: [SOCKET_BUFFER]u8,          // what arrived
+    mac: [6]u8,                         // TCP: the card we send to
+    orphan: bool,                       // its program closed it
+    reset: bool,                        // TCP: the connection broke
+}
+
+// A TCP segment's header, as numbers.
+struct TcpHead {
+    ip: i64,                            // the other end
+    from_port: i64,
+    to_port: i64,
+    flags: i64,
+    seq: i64,
+    ack: i64,
+    window: i64,
 }
 
 struct Net {
@@ -125,6 +175,7 @@ struct Net {
     pong_from: i64,
     sockets: [SOCKETS]Socket,
     next_port: i64,                     // for the next connection
+    segment: [IP_MAX_DATA]u8,           // a UDP datagram or TCP segment
 }
 
 // The kernel's functions.
@@ -140,8 +191,6 @@ fn time_us() -> i64;                    // (network.s) microseconds
 fn sleep_until(channel: i64, deadline: i64);    // (proc.s)
 fn wakeup(channel: i64);
 fn proc_killed() -> i64;
-fn page_alloc() -> i64;
-fn page_free(page: i64);
 fn proc_sleep_ms(ms: i64) -> i64;
 fn console_write(text: i64, length: i64);
 fn print_dec(n: i64);
@@ -392,6 +441,8 @@ fn ip_receive(n: *Net, from: []const u8, p: []u8) {
         icmp_receive(n, from, sender, p[8] as i64, data);
     } else if p[9] as i64 == IP_UDP {
         udp_receive(n, sender, data);
+    } else if p[9] as i64 == IP_TCP && to == n.ip {
+        tcp_receive(n, from, sender, data);
     } else {
         n.ignored += 1;
     }
@@ -401,6 +452,17 @@ fn ip_receive(n: *Net, from: []const u8, p: []u8) {
 // protocol. Through the gateway if `to` isn't on our network. May sleep:
 // for ARP. -> false if it couldn't be sent.
 fn ip_send(n: *Net, to: i64, protocol: i64, data: []const u8) -> bool {
+    mac: [6]u8;
+    if !net_route(n, to, mac[..]) {
+        return false;
+    }
+    return ip_send_to(n, mac[..], to, protocol, data);
+}
+
+// net_route: the MAC address of the card a packet for `to` goes to, into
+// mac: to's own, or the router's. May sleep, for ARP. -> false if
+// there's no answer.
+fn net_route(n: *Net, to: i64, mac: []u8) -> bool {
     next: i64 = to;
     if to & n.netmask != n.ip & n.netmask {
         next = n.gateway;               // Another network: the router.
@@ -409,11 +471,10 @@ fn ip_send(n: *Net, to: i64, protocol: i64, data: []const u8) -> bool {
     if e == 0 as *ArpEntry {
         return false;
     }
-    mac: [6]u8;                         // (A copy: the entry may change.)
-    for i: i64 in 0..6 {
+    for i: i64 in 0..6 {                // (A copy: the entry may change.)
         mac[i] = e.mac[i];
     }
-    return ip_send_to(n, mac[..], to, protocol, data);
+    return true;
 }
 
 // ip_send_to: the same, to a card we know: from the interrupt handler,
@@ -510,7 +571,7 @@ fn udp_receive(n: *Net, sender: i64, d: []u8) {
         return;
     }
     d = d[0..net_get16(d, 4)];
-    if net_get16(d, 6) != 0 && net_checksum(d, udp_pseudo(sender, n.ip, d.len)) != 0 {
+    if net_get16(d, 6) != 0 && net_checksum(d, net_pseudo(sender, n.ip, IP_UDP, d.len)) != 0 {
         n.ignored += 1;                 // Damaged.
         return;
     }
@@ -540,94 +601,529 @@ fn udp_receive(n: *Net, sender: i64, d: []u8) {
     n.ignored += 1;                     // Nobody listens on that port.
 }
 
-// udp_pseudo: the sum UDP's checksum starts from: the two IPs, the
-// protocol, the length. (So a datagram delivered to the wrong address,
+// net_pseudo: the sum UDP's and TCP's checksums start from: the two IPs,
+// the protocol, the length. (So a datagram delivered to the wrong address,
 // with an intact header, is still caught.)
-fn udp_pseudo(from: i64, to: i64, length: i64) -> i64 {
-    return (from >> 16) + (from & 0xffff) + (to >> 16) + (to & 0xffff) + IP_UDP + length;
+fn net_pseudo(from: i64, to: i64, protocol: i64, length: i64) -> i64 {
+    return (from >> 16) + (from & 0xffff) + (to >> 16) + (to & 0xffff) + protocol + length;
 }
 
 // udp_send: a datagram from our port to (to, port). May sleep (ARP).
 fn udp_send(n: *Net, from_port: i64, to: i64, port: i64, data: []const u8) -> bool {
-    d: [IP_MAX_DATA]u8;                 // (UDP_HEADER + UDP_MAX_DATA)
-    datagram: []u8 = d[0..UDP_HEADER + data.len];
-    net_put16(datagram, 0, from_port);
-    net_put16(datagram, 2, port);
-    net_put16(datagram, 4, datagram.len);
-    net_put16(datagram, 6, 0);
-    for i: i64 in 0..data.len {
-        datagram[UDP_HEADER + i] = data[i];
+    mac: [6]u8;
+    if !net_route(n, to, mac[..]) {
+        return false;
     }
-    sum: i64 = net_checksum(datagram, udp_pseudo(n.ip, to, datagram.len));
+    old: i64 = interrupts_off();        // n.segment: ours alone.
+    d: []u8 = n.segment[0..UDP_HEADER + data.len];
+    net_put16(d, 0, from_port);
+    net_put16(d, 2, port);
+    net_put16(d, 4, d.len);
+    net_put16(d, 6, 0);
+    for i: i64 in 0..data.len {
+        d[UDP_HEADER + i] = data[i];
+    }
+    sum: i64 = net_checksum(d, net_pseudo(n.ip, to, IP_UDP, d.len));
     if sum == 0 {                       // 0 means "none": 0xffff is the
         sum = 0xffff;                   // same number, for the checksum.
     }
-    net_put16(datagram, 6, sum);
-    return ip_send(n, to, IP_UDP, datagram);
+    net_put16(d, 6, sum);
+    ok: bool = ip_send_to(n, mac[..], to, IP_UDP, d);
+    interrupts_restore(old);
+    return ok;
+}
+
+// --- TCP --------------------------------------------------------------------------------
+//
+// Transmission Control Protocol: a CONNECTION between two programs, which
+// carries a stream of bytes, both ways. Every byte arrives, once, in order,
+// or the connection says it broke. Over IP, which promises none of that:
+// TCP numbers the bytes, and the other end acknowledges what it got. What
+// isn't acknowledged in time is sent again.
+//
+//     0  from port   2  to port
+//     4  sequence number: the number of the first byte of data here
+//     8  acknowledgment: the number of the next byte we expect from you
+//     12 header length (in 4-byte words), 13 flags: FIN 1 (I'm done), SYN 2
+//        (let's start), RST 4 (no!), PSH 8, ACK 16 (the acknowledgment is
+//        there)
+//     14 window: how many more bytes I can take   16 checksum (as UDP's)
+//     18 urgent pointer: 0   20 options: in a SYN, the MSS (the biggest
+//        segment I take)
+//
+// Opening: three segments, the "three-way handshake":
+//
+//     us  --- SYN, seq x --------------------->  them
+//     us  <-- SYN ACK, seq y, ack x+1 ---------  them
+//     us  --- ACK, ack y+1 ------------------->  them
+//
+// SYN and FIN count as a byte each, so that they're acknowledged too.
+// Closing: each side sends FIN, when it has nothing more to send, and the
+// other acknowledges it. Each socket goes through STATES (RFC 793):
+//
+//     connect:  SYN_SENT -> ESTABLISHED       listen: LISTEN
+//     accepted: SYN_RECEIVED -> ESTABLISHED
+//     we close first: FIN_WAIT_1 -> FIN_WAIT_2 -> (free)
+//                        \-> CLOSING (both at once) -/
+//     they close first: CLOSE_WAIT -> we close: LAST_ACK -> (free)
+//
+// A real TCP keeps what it sent until it's acknowledged, and a timer sends
+// it again. Ours is simpler: write doesn't return until all is
+// acknowledged, so the data is still in the program's memory, and write
+// itself sends it again. Only the program's own kernel code waits, sleeps
+// and sends again: the interrupt only receives, and answers.
+
+// tcp_receive: a TCP segment, from the card `from`.
+fn tcp_receive(n: *Net, from: []const u8, sender: i64, seg: []u8) {
+    if seg.len < TCP_HEADER || net_checksum(seg, net_pseudo(sender, n.ip, IP_TCP, seg.len)) != 0 {
+        n.ignored += 1;
+        return;
+    }
+    size: i64 = (seg[12] >> 4) as i64 * 4;
+    if size < TCP_HEADER || size > seg.len {
+        n.ignored += 1;
+        return;
+    }
+    h: TcpHead;
+    h.ip = sender;
+    h.from_port = net_get16(seg, 0);
+    h.to_port = net_get16(seg, 2);
+    h.seq = net_get32(seg, 4);
+    h.ack = net_get32(seg, 8);
+    h.flags = seg[13] as i64;
+    h.window = net_get16(seg, 14);
+    mss: i64 = tcp_mss(seg[TCP_HEADER..size]);
+    s: *Socket = tcp_find(n, sender, h.from_port, h.to_port);
+    if s == 0 as *Socket {              // No such connection: "no!"
+        tcp_refuse(n, from, &h, seg.len - size);
+    } else if s.state == TCP_LISTEN {
+        tcp_new_connection(n, s, from, &h, mss);
+    } else {
+        tcp_segment(n, s, &h, mss, seg[size..]);
+    }
+}
+
+// tcp_find: the connection the segment is for, else a socket listening on
+// its port, else 0.
+fn tcp_find(n: *Net, ip: i64, port: i64, local_port: i64) -> *Socket {
+    listener: *Socket = 0 as *Socket;
+    for i: i64 in 0..SOCKETS {
+        s: *Socket = &n.sockets[i];
+        if s.protocol == IP_TCP && s.local_port == local_port {
+            if s.state == TCP_LISTEN {
+                listener = s;
+            } else if s.state != TCP_CLOSED && s.remote_ip == ip && s.remote_port == port {
+                return s;
+            }
+        }
+    }
+    return listener;
+}
+
+// tcp_new_connection: a SYN, for a listening socket: a new socket, in
+// SYN_RECEIVED, answers SYN ACK. accept (net_socket_accept) will give it
+// to the program, once it's ESTABLISHED.
+fn tcp_new_connection(n: *Net, l: *Socket, mac: []const u8, h: *TcpHead, mss: i64) {
+    if h.flags & (TCP_SYN | TCP_ACK | TCP_RST) != TCP_SYN {
+        tcp_refuse(n, mac, h, 0);
+        return;
+    }
+    id: i64 = socket_new(n);
+    if id < 0 {
+        return;                         // Full: it will send its SYN again.
+    }
+    s: *Socket = &n.sockets[id];
+    s.protocol = IP_TCP;
+    s.state = TCP_SYN_RECEIVED;
+    s.local_port = l.local_port;
+    s.remote_ip = h.ip;
+    s.remote_port = h.from_port;
+    for i: i64 in 0..6 {                // The answers go back the way the
+        s.mac[i] = mac[i];              // SYN came.
+    }
+    s.parent = socket_number(n, l) + 1;
+    s.rcv_nxt = seq_add(h.seq, 1);
+    s.snd_una = tcp_first_seq(n);
+    s.snd_nxt = seq_add(s.snd_una, 1);
+    s.snd_wnd = h.window;
+    s.mss = mss;
+    _ = tcp_output(n, s, TCP_SYN | TCP_ACK, s.snd_una, n.segment[0..0]);
+}
+
+// tcp_segment: a segment for a connection.
+fn tcp_segment(n: *Net, s: *Socket, h: *TcpHead, mss: i64, data: []u8) {
+    none: []u8 = n.segment[0..0];
+    if h.flags & TCP_RST != 0 {         // It's over. (In SYN_SENT, only if
+        if s.state != TCP_SYN_SENT      // it answers our SYN.)
+            || h.flags & TCP_ACK != 0 && h.ack == s.snd_nxt {
+            tcp_reset(s);
+        }
+        return;
+    }
+    if s.state == TCP_SYN_SENT {        // The answer to our SYN?
+        if h.flags & (TCP_SYN | TCP_ACK) == TCP_SYN | TCP_ACK && h.ack == s.snd_nxt {
+            s.rcv_nxt = seq_add(h.seq, 1);
+            s.snd_una = h.ack;
+            s.snd_wnd = h.window;
+            s.mss = mss;
+            s.state = TCP_ESTABLISHED;
+            _ = tcp_output(n, s, TCP_ACK, s.snd_nxt, none);
+            wakeup(s as i64);           // tcp_connect is waiting.
+        }
+        return;
+    }
+    if h.flags & TCP_SYN != 0 {         // Its SYN again: our answer was
+        if s.state == TCP_SYN_RECEIVED {        // lost. Once more.
+            _ = tcp_output(n, s, TCP_SYN | TCP_ACK, s.snd_una, none);
+        } else {
+            _ = tcp_output(n, s, TCP_ACK, s.snd_nxt, none);
+        }
+        return;
+    }
+    if h.flags & TCP_ACK == 0 {
+        return;
+    }
+    if s.state == TCP_SYN_RECEIVED {    // The handshake's last segment.
+        if h.ack != s.snd_nxt {
+            tcp_refuse(n, s.mac[..], h, data.len);
+            return;
+        }
+        s.state = TCP_ESTABLISHED;
+        wakeup(&n.sockets[s.parent - 1] as i64);    // accept may be waiting.
+    }
+    if seq_le(s.snd_una, h.ack) && seq_le(h.ack, s.snd_nxt) {
+        if h.ack != s.snd_una || h.window != s.snd_wnd {
+            wakeup(s as i64);           // write may be waiting for this.
+        }
+        s.snd_una = h.ack;              // All before it arrived.
+        s.snd_wnd = h.window;
+    }
+    if s.snd_una == s.snd_nxt {         // All we sent arrived, our FIN too:
+        if s.state == TCP_FIN_WAIT_1 {
+            s.state = TCP_FIN_WAIT_2;
+        } else if s.state == TCP_CLOSING || s.state == TCP_LAST_ACK {
+            s.protocol = 0;             // Over: the socket is free.
+            return;
+        }
+    }
+    if data.len == 0 && h.flags & TCP_FIN == 0 {
+        return;                         // Just an acknowledgment.
+    }
+    done: bool = false;
+    if h.seq == s.rcv_nxt && (s.state == TCP_ESTABLISHED || s.state == TCP_FIN_WAIT_1
+        || s.state == TCP_FIN_WAIT_2) {
+        taken: i64 = tcp_store(s, data);        // What there's room for.
+        s.rcv_nxt = seq_add(s.rcv_nxt, taken);
+        if h.flags & TCP_FIN != 0 && taken == data.len {
+            s.rcv_nxt = seq_add(s.rcv_nxt, 1);  // They're done.
+            if s.state == TCP_ESTABLISHED {
+                s.state = TCP_CLOSE_WAIT;
+            } else if s.state == TCP_FIN_WAIT_1 {
+                s.state = TCP_CLOSING;
+            } else {
+                done = true;            // FIN_WAIT_2: both are done.
+            }
+        }
+        wakeup(s as i64);               // read may be waiting.
+    }
+    // Acknowledge what we have. Out of order (a segment before this one
+    // was lost), that's the same as last time: they'll send it again.
+    _ = tcp_output(n, s, TCP_ACK, s.snd_nxt, none);
+    if done {
+        s.protocol = 0;                 // (We skip TIME_WAIT: docs/42.)
+    }
+}
+
+// tcp_store: data that arrived, into the socket's buffer: as much as
+// there's room for -> how much. A socket its program closed keeps nothing.
+fn tcp_store(s: *Socket, data: []const u8) -> i64 {
+    if s.orphan {
+        return data.len;
+    }
+    count: i64 = data.len;
+    if count > SOCKET_BUFFER - s.count {
+        count = SOCKET_BUFFER - s.count;
+    }
+    for i: i64 in 0..count {
+        s.buffer[(s.first + s.count + i) % SOCKET_BUFFER] = data[i];
+    }
+    s.count += count;
+    return count;
+}
+
+// tcp_reset: the connection broke (RST). The program finds out when it
+// reads or writes. If it's gone already, or never knew (not accepted
+// yet), the socket is free.
+fn tcp_reset(s: *Socket) {
+    s.reset = true;
+    s.state = TCP_CLOSED;
+    if s.orphan || s.parent != 0 {
+        s.protocol = 0;
+    }
+    wakeup(s as i64);
+}
+
+// tcp_refuse: answer a segment that's for no connection with RST. (Never
+// a RST: two machines would answer each other for ever.)
+fn tcp_refuse(n: *Net, mac: []const u8, h: *TcpHead, length: i64) {
+    if h.flags & TCP_RST != 0 {
+        return;
+    }
+    r: TcpHead;
+    r.ip = h.ip;
+    r.from_port = h.to_port;
+    r.to_port = h.from_port;
+    if h.flags & TCP_ACK != 0 {         // "What you call x: no."
+        r.flags = TCP_RST;
+        r.seq = h.ack;
+    } else {                            // A SYN, say: "no" to all of it.
+        r.flags = TCP_RST | TCP_ACK;
+        r.ack = seq_add(h.seq, length + (h.flags & TCP_SYN) / TCP_SYN + (h.flags & TCP_FIN));
+    }
+    _ = tcp_send(n, mac, &r, n.segment[0..0]);
+}
+
+// tcp_mss: the MSS option, among a SYN's options (else the smallest every
+// TCP must take: 536).
+fn tcp_mss(o: []const u8) -> i64 {
+    i: i64 = 0;
+    while i < o.len && o[i] != 0 {      // 0: the end.
+        if o[i] == 1 {                  // 1: nothing, for alignment.
+            i += 1;
+            continue;
+        }
+        if i + 1 >= o.len || o[i + 1] < 2 {
+            break;
+        }
+        if o[i] == 2 && o[i + 1] == 4 && i + 4 <= o.len {
+            mss: i64 = net_get16(o, i + 2);
+            if mss > TCP_MSS {
+                mss = TCP_MSS;
+            }
+            if mss >= 64 {
+                return mss;
+            }
+        }
+        i += o[i + 1] as i64;
+    }
+    return TCP_DEFAULT_MSS;
+}
+
+// tcp_output: a segment of s's connection: these flags, this sequence
+// number, this data, the acknowledgment and window as they are now.
+fn tcp_output(n: *Net, s: *Socket, flags: i64, seq: i64, data: []const u8) -> bool {
+    h: TcpHead;
+    h.ip = s.remote_ip;
+    h.from_port = s.local_port;
+    h.to_port = s.remote_port;
+    h.flags = flags;
+    h.seq = seq;
+    h.ack = s.rcv_nxt;
+    h.window = SOCKET_BUFFER - s.count;
+    return tcp_send(n, s.mac[..], &h, data);
+}
+
+// tcp_send: a segment, to the card at mac. Never sleeps: from the
+// interrupt too.
+fn tcp_send(n: *Net, mac: []const u8, h: *TcpHead, data: []const u8) -> bool {
+    size: i64 = TCP_HEADER;
+    if h.flags & TCP_SYN != 0 {
+        size = TCP_HEADER + 4;          // With the MSS option.
+    }
+    old: i64 = interrupts_off();        // n.segment: ours alone.
+    seg: []u8 = n.segment[0..size + data.len];
+    net_put16(seg, 0, h.from_port);
+    net_put16(seg, 2, h.to_port);
+    net_put32(seg, 4, h.seq);
+    net_put32(seg, 8, 0);
+    if h.flags & TCP_ACK != 0 {
+        net_put32(seg, 8, h.ack);
+    }
+    seg[12] = (size / 4 << 4) as u8;
+    seg[13] = h.flags as u8;
+    net_put16(seg, 14, h.window);
+    net_put32(seg, 16, 0);              // The checksum, and "urgent".
+    if size > TCP_HEADER {
+        seg[20] = 2;                    // MSS, 4 bytes:
+        seg[21] = 4;
+        net_put16(seg, 22, TCP_MSS);
+    }
+    for i: i64 in 0..data.len {
+        seg[size + i] = data[i];
+    }
+    net_put16(seg, 16, net_checksum(seg, net_pseudo(n.ip, h.ip, IP_TCP, seg.len)));
+    ok: bool = ip_send_to(n, mac, h.ip, IP_TCP, seg);
+    interrupts_restore(old);
+    return ok;
+}
+
+// tcp_first_seq: where a connection's sequence numbers start. From the
+// clock: a new connection, between the same ports, mustn't take an old
+// one's late segments for its own. (RFC 6528 adds a secret: numbers that
+// can be guessed let others make segments that look like ours.)
+fn tcp_first_seq(n: *Net) -> i64 {
+    return time_us() * 4 & 0xffffffff;
+}
+
+// Sequence numbers are 32 bits, and wrap around: after 0xffffffff, 0. So
+// a <= b if b is at most 2 GiB ahead.
+fn seq_add(a: i64, k: i64) -> i64 {
+    return (a + k) & 0xffffffff;
+}
+
+fn seq_le(a: i64, b: i64) -> bool {
+    return (b - a) & 0xffffffff < 0x80000000;
+}
+
+fn seq_lt(a: i64, b: i64) -> bool {
+    return a != b && seq_le(a, b);
 }
 
 // --- Sockets ----------------------------------------------------------------------------
 // What file.hob calls (through network.s) for a descriptor that's a socket.
 
 // net_socket_open: a new socket. ip 0: listening on local_port; else
-// connected to (ip, port), from a port of ours. -> its number, or -error.
+// connected to (ip, port), from a port of ours: for TCP, once the
+// handshake is done. -> its number, or -error.
 fn net_socket_open(n: *Net, protocol: i64, ip: i64, port: i64, local_port: i64) -> i64 {
-    if protocol != IP_UDP || port < 0 || port > 0xffff || local_port < 0 || local_port > 0xffff
-        || ip == 0 && local_port == 0 || ip != 0 && port == 0 {
+    if (protocol != IP_UDP && protocol != IP_TCP) || port < 0 || port > 0xffff
+        || local_port < 0 || local_port > 0xffff || (ip == 0 && local_port == 0)
+        || (ip != 0 && port == 0) {
         return -ERR_BAD_FD;
     }
+    mac: [6]u8;                         // TCP: the card all its segments
+    if protocol == IP_TCP && ip != 0 && !net_route(n, ip, mac[..]) {   // go to.
+        return -ERR_TIMEOUT;            // (No answer to ARP.)
+    }
+    old: i64 = interrupts_off();        // (The interrupt makes sockets too.)
     if ip == 0 {
         for i: i64 in 0..SOCKETS {
-            if n.sockets[i].protocol != 0 && n.sockets[i].local_port == local_port {
+            s: *Socket = &n.sockets[i];
+            if s.protocol == protocol && s.local_port == local_port
+                && (protocol == IP_UDP || s.state == TCP_LISTEN) {
+                interrupts_restore(old);
                 return -ERR_PORT_TAKEN;
             }
         }
     }
-    for i: i64 in 0..SOCKETS {
-        s: *Socket = &n.sockets[i];
-        if s.protocol == 0 {
-            s.page = page_alloc();
-            if s.page == 0 {
-                return -ERR_NO_MEMORY;
-            }
-            s.protocol = protocol;
-            s.remote_ip = ip;
-            s.remote_port = port;
-            s.local_port = local_port;
-            if ip != 0 {                // A port of ours, for the answers.
-                s.local_port = n.next_port;
-                n.next_port += 1;
-                if n.next_port > 0xffff {
-                    n.next_port = FIRST_PORT;
-                }
-            }
-            s.count = 0;
-            s.first = 0;
-            s.reply_ip = 0;
-            return i;
+    id: i64 = socket_new(n);
+    if id < 0 {
+        interrupts_restore(old);
+        return -ERR_TOO_MANY;
+    }
+    s: *Socket = &n.sockets[id];
+    s.protocol = protocol;
+    s.remote_ip = ip;
+    s.remote_port = port;
+    s.local_port = local_port;
+    if ip != 0 {                        // A port of ours, for the answers.
+        s.local_port = n.next_port;
+        n.next_port += 1;
+        if n.next_port > 0xffff {
+            n.next_port = FIRST_PORT;
         }
     }
-    return -ERR_TOO_MANY;
+    for i: i64 in 0..6 {
+        s.mac[i] = mac[i];
+    }
+    result: i64 = id;
+    if protocol == IP_TCP && ip == 0 {
+        s.state = TCP_LISTEN;
+    } else if protocol == IP_TCP {
+        result = tcp_connect(n, s, id);
+    }
+    interrupts_restore(old);
+    return result;
 }
 
-// net_socket_read: the next datagram, into buf (cut if it's bigger). If
-// there's none, wait: UDP_WAIT ms for a connected socket (then
-// -ERR_TIMEOUT), for ever for a listening one. -> its length, or -error
-// (-1: the program was killed meanwhile).
-fn net_socket_read(n: *Net, id: i64, buf: i64, length: i64) -> i64 {
-    s: *Socket = &n.sockets[id];
-    deadline: i64 = 0;                  // (In the time counter's units.)
-    if s.remote_ip != 0 {
-        deadline = (time_us() + UDP_WAIT * 1000) * 10;
+// tcp_connect: send SYN, and wait for SYN ACK: 1 second, then 2, then 4,
+// then give up. (Interrupts off.) -> id, or -error.
+fn tcp_connect(n: *Net, s: *Socket, id: i64) -> i64 {
+    s.snd_una = tcp_first_seq(n);
+    s.snd_nxt = seq_add(s.snd_una, 1);
+    s.state = TCP_SYN_SENT;
+    wait: i64 = SYN_WAIT;
+    for attempt: i64 in 0..SYN_TRIES {
+        _ = tcp_output(n, s, TCP_SYN, s.snd_una, n.segment[0..0]);
+        deadline: i64 = net_deadline(wait);
+        while s.state == TCP_SYN_SENT && time_us() * 10 < deadline {
+            if proc_killed() != 0 {
+                s.protocol = 0;
+                return -1;
+            }
+            sleep_until(s as i64, deadline);
+        }
+        if s.state != TCP_SYN_SENT {
+            break;
+        }
+        wait = wait * 2;
     }
-    old: i64 = interrupts_off();        // (A datagram arriving between our
-    while s.count == 0 {                // look and our sleep would be lost.)
+    if s.state == TCP_ESTABLISHED || s.state == TCP_CLOSE_WAIT {
+        return id;
+    }
+    refused: bool = s.reset;            // RST: nobody listens there.
+    s.protocol = 0;
+    if refused {
+        return -ERR_REFUSED;
+    }
+    return -ERR_TIMEOUT;
+}
+
+// net_socket_accept: the next connection to a listening TCP socket:
+// wait for one. -> its socket's number, or -error (-1: killed).
+fn net_socket_accept(n: *Net, id: i64) -> i64 {
+    l: *Socket = &n.sockets[id];
+    if l.protocol != IP_TCP || l.state != TCP_LISTEN {
+        return -ERR_BAD_FD;
+    }
+    old: i64 = interrupts_off();
+    while true {
+        for i: i64 in 0..SOCKETS {      // One of ours, past its handshake?
+            s: *Socket = &n.sockets[i];
+            if s.protocol == IP_TCP && s.parent == id + 1 && s.state != TCP_SYN_RECEIVED {
+                s.parent = 0;           // The program's now.
+                interrupts_restore(old);
+                return i;
+            }
+        }
         if proc_killed() != 0 {
             interrupts_restore(old);
             return -1;
         }
+        sleep_until(l as i64, 0);
+    }
+    return -1;
+}
+
+// net_socket_read: UDP: the next datagram, into buf (cut if it's bigger).
+// TCP: the bytes that arrived, up to length; 0 when the other end closed.
+// If there's nothing, wait: for UDP, UDP_WAIT ms for a connected socket
+// (then -ERR_TIMEOUT), for ever for a listening one. -> a length, or
+// -error (-1: the program was killed meanwhile).
+fn net_socket_read(n: *Net, id: i64, buf: i64, length: i64) -> i64 {
+    s: *Socket = &n.sockets[id];
+    to: []u8 = (buf as *u8)[0..length];
+    old: i64 = interrupts_off();        // (Something arriving between our
+    result: i64 = 0;                    // look and our sleep would be lost.)
+    if s.protocol == IP_TCP {
+        result = tcp_read(n, s, to);
+    } else {
+        result = udp_read(s, to);
+    }
+    interrupts_restore(old);
+    return result;
+}
+
+fn udp_read(s: *Socket, to: []u8) -> i64 {
+    deadline: i64 = 0;                  // (In the time counter's units.)
+    if s.remote_ip != 0 {
+        deadline = net_deadline(UDP_WAIT);
+    }
+    while s.count == 0 {
+        if proc_killed() != 0 {
+            return -1;
+        }
         if deadline != 0 && time_us() * 10 >= deadline {
-            interrupts_restore(old);
             return -ERR_TIMEOUT;
         }
         sleep_until(s as i64, deadline);
@@ -637,24 +1133,58 @@ fn net_socket_read(n: *Net, id: i64, buf: i64, length: i64) -> i64 {
     s.reply_ip = *(&slot[8] as *i64);
     s.reply_port = *(&slot[16] as *i64);
     count: i64 = size;
-    if count > length {
-        count = length;
+    if count > to.len {
+        count = to.len;
     }
-    to: []u8 = (buf as *u8)[0..count];
     for i: i64 in 0..count {
         to[i] = slot[SLOT_DATA + i];
     }
     s.first = (s.first + 1) % SLOTS;
     s.count -= 1;
-    interrupts_restore(old);
     return count;
 }
 
-// net_socket_write: send data, in one datagram: to the other end, or, for
-// a listening socket, to whoever sent the last datagram read. -> its
-// length, or -error.
+fn tcp_read(n: *Net, s: *Socket, to: []u8) -> i64 {
+    while s.count == 0 && s.state == TCP_ESTABLISHED {
+        if proc_killed() != 0 {
+            return -1;
+        }
+        sleep_until(s as i64, 0);
+    }
+    if s.count == 0 {                   // They closed: the end. (Or it
+        if s.reset {                    // broke.)
+            return -ERR_RESET;
+        }
+        return 0;
+    }
+    small: bool = SOCKET_BUFFER - s.count < s.mss;
+    count: i64 = s.count;
+    if count > to.len {
+        count = to.len;
+    }
+    for i: i64 in 0..count {
+        to[i] = s.buffer[(s.first + i) % SOCKET_BUFFER];
+    }
+    s.first = (s.first + count) % SOCKET_BUFFER;
+    s.count -= count;
+    if small && s.state == TCP_ESTABLISHED {    // The window was nearly
+        _ = tcp_output(n, s, TCP_ACK, s.snd_nxt, n.segment[0..0]);  // shut:
+    }                                           // tell them it's open.
+    return count;
+}
+
+// net_socket_write: UDP: send data, in one datagram: to the other end, or,
+// for a listening socket, to whoever sent the last datagram read. TCP:
+// send it all, and wait until it's all acknowledged. -> its length, or
+// -error.
 fn net_socket_write(n: *Net, id: i64, data: i64, length: i64) -> i64 {
     s: *Socket = &n.sockets[id];
+    if s.protocol == IP_TCP {
+        old: i64 = interrupts_off();
+        result: i64 = tcp_write(n, s, (data as *u8)[0..length]);
+        interrupts_restore(old);
+        return result;
+    }
     if length > UDP_MAX_DATA {
         return -ERR_TOO_BIG;
     }
@@ -673,16 +1203,153 @@ fn net_socket_write(n: *Net, id: i64, data: i64, length: i64) -> i64 {
     return length;
 }
 
+// tcp_write: send data, in segments of up to s.mss bytes, as many at a
+// time as the other end's window lets us. When some aren't acknowledged
+// in time, send them again, from the first one, waiting twice as long
+// each time. (Interrupts off.)
+fn tcp_write(n: *Net, s: *Socket, data: []const u8) -> i64 {
+    if s.state != TCP_ESTABLISHED && s.state != TCP_CLOSE_WAIT {
+        return -ERR_RESET;
+    }
+    start: i64 = s.snd_una;             // data[0]'s sequence number
+    end: i64 = seq_add(start, data.len);
+    wait: i64 = TCP_WAIT;
+    tries: i64 = 0;
+    deadline: i64 = 0;
+    while seq_lt(s.snd_una, end) {
+        if s.reset {
+            return -ERR_RESET;
+        }
+        if proc_killed() != 0 {
+            return -1;
+        }
+        window: i64 = s.snd_wnd;
+        if window == 0 {                // Shut: one byte at a time, to
+            window = 1;                 // see when it opens.
+        }
+        limit: i64 = seq_add(s.snd_una, window);
+        while seq_lt(s.snd_nxt, end) && seq_lt(s.snd_nxt, limit) {
+            at: i64 = seq_add(s.snd_nxt, -start);
+            count: i64 = seq_add(limit, -s.snd_nxt);
+            if count > seq_add(end, -s.snd_nxt) {
+                count = seq_add(end, -s.snd_nxt);
+            }
+            if count > s.mss {
+                count = s.mss;
+            }
+            _ = tcp_output(n, s, TCP_ACK | TCP_PSH, s.snd_nxt, data[at..at + count]);
+            s.snd_nxt = seq_add(s.snd_nxt, count);
+        }
+        if deadline == 0 {
+            deadline = net_deadline(wait);
+        }
+        before: i64 = s.snd_una;
+        sleep_until(s as i64, deadline);        // An ACK, or the deadline.
+        if s.snd_una != before {
+            tries = 0;                  // Progress.
+            wait = TCP_WAIT;
+            deadline = 0;
+        } else if time_us() * 10 >= deadline {
+            if s.snd_wnd != 0 {
+                tries += 1;
+                wait = wait * 2;
+            }
+            if tries == TCP_TRIES {     // Nobody there any more.
+                _ = tcp_output(n, s, TCP_RST, s.snd_nxt, n.segment[0..0]);
+                s.reset = true;
+                s.state = TCP_CLOSED;
+                return -ERR_TIMEOUT;
+            }
+            s.snd_nxt = s.snd_una;      // Again, from the first one lost.
+            deadline = 0;
+        }
+    }
+    return data.len;
+}
+
+// net_socket_close: the program is done with it. A TCP connection sends
+// FIN, and the socket stays until the other end has acknowledged it and
+// closed too: then the interrupt frees it.
 fn net_socket_close(n: *Net, id: i64) {
     s: *Socket = &n.sockets[id];
     old: i64 = interrupts_off();
-    s.protocol = 0;
-    page_free(s.page);
+    s.orphan = true;
+    if s.protocol == IP_TCP && s.state == TCP_ESTABLISHED {
+        _ = tcp_output(n, s, TCP_FIN | TCP_ACK, s.snd_nxt, n.segment[0..0]);
+        s.snd_nxt = seq_add(s.snd_nxt, 1);
+        s.state = TCP_FIN_WAIT_1;
+    } else if s.protocol == IP_TCP && s.state == TCP_CLOSE_WAIT {
+        _ = tcp_output(n, s, TCP_FIN | TCP_ACK, s.snd_nxt, n.segment[0..0]);
+        s.snd_nxt = seq_add(s.snd_nxt, 1);
+        s.state = TCP_LAST_ACK;
+    } else {
+        if s.protocol == IP_TCP && s.state == TCP_LISTEN {
+            for i: i64 in 0..SOCKETS {  // Connections not accepted: reset.
+                c: *Socket = &n.sockets[i];
+                if c.protocol == IP_TCP && c.parent == id + 1 {
+                    _ = tcp_output(n, c, TCP_RST, c.snd_nxt, n.segment[0..0]);
+                    c.protocol = 0;
+                }
+            }
+        }
+        s.protocol = 0;
+    }
     interrupts_restore(old);
 }
 
+// socket_new: a free socket, cleared (interrupts off). If there's none,
+// one its program closed, whose connection isn't over: it's reset (its
+// FIN may have been lost, and we don't send it again). -> its number, or
+// -1.
+fn socket_new(n: *Net) -> i64 {
+    for i: i64 in 0..SOCKETS {
+        if n.sockets[i].protocol == 0 {
+            return socket_clear(n, i);
+        }
+    }
+    for i: i64 in 0..SOCKETS {
+        s: *Socket = &n.sockets[i];
+        if s.protocol == IP_TCP && s.orphan {
+            _ = tcp_output(n, s, TCP_RST, s.snd_nxt, n.segment[0..0]);
+            return socket_clear(n, i);
+        }
+    }
+    return -1;
+}
+
+fn socket_clear(n: *Net, i: i64) -> i64 {
+    s: *Socket = &n.sockets[i];
+    s.protocol = 0;
+    s.state = 0;
+    s.local_port = 0;
+    s.remote_ip = 0;
+    s.remote_port = 0;
+    s.reply_ip = 0;
+    s.reply_port = 0;
+    s.count = 0;
+    s.first = 0;
+    s.snd_una = 0;
+    s.snd_nxt = 0;
+    s.snd_wnd = 0;
+    s.rcv_nxt = 0;
+    s.mss = TCP_DEFAULT_MSS;
+    s.parent = 0;
+    s.orphan = false;
+    s.reset = false;
+    return i;
+}
+
+fn socket_number(n: *Net, s: *Socket) -> i64 {
+    return (s as i64 - &n.sockets[0] as i64) / size_of(Socket);
+}
+
 fn socket_slot(s: *Socket, i: i64) -> []u8 {
-    return ((s.page + i * SLOT_SIZE) as *u8)[0..SLOT_SIZE];
+    return s.buffer[i * SLOT_SIZE..(i + 1) * SLOT_SIZE];
+}
+
+// net_deadline: the time counter's value ms milliseconds from now.
+fn net_deadline(ms: i64) -> i64 {
+    return (time_us() + ms * 1000) * 10;
 }
 
 // --- The shell's commands ----------------------------------------------------------
@@ -713,6 +1380,61 @@ fn net_command(n: *Net, args: i64) {
             net_print("\n");
         }
     }
+    shown: bool = false;                // The sockets (step 42), if any:
+    for i: i64 in 0..SOCKETS {          // "TCP 10.0.2.15:49152 10.0.2.2:80
+        s: *Socket = &n.sockets[i];     // ESTABLISHED"
+        if s.protocol == 0 {
+            continue;
+        }
+        if !shown {
+            net_print("Sockets\n");
+            shown = true;
+        }
+        if s.protocol == IP_TCP {
+            net_print("  TCP ");
+        } else {
+            net_print("  UDP ");
+        }
+        net_print_ip(n.ip);
+        net_print(":");
+        print_dec(s.local_port);
+        if s.remote_ip != 0 {
+            net_print(" ");
+            net_print_ip(s.remote_ip);
+            net_print(":");
+            print_dec(s.remote_port);
+        }
+        net_print(" ");
+        net_print(socket_state(s));
+        net_print("\n");
+    }
+}
+
+fn socket_state(s: *Socket) -> []const u8 {
+    if s.protocol == IP_UDP && s.remote_ip == 0 {
+        return "listening";
+    } else if s.protocol == IP_UDP {
+        return "connected";
+    } else if s.state == TCP_LISTEN {
+        return "LISTEN";
+    } else if s.state == TCP_SYN_SENT {
+        return "SYN_SENT";
+    } else if s.state == TCP_SYN_RECEIVED {
+        return "SYN_RECEIVED";
+    } else if s.state == TCP_ESTABLISHED {
+        return "ESTABLISHED";
+    } else if s.state == TCP_FIN_WAIT_1 {
+        return "FIN_WAIT_1";
+    } else if s.state == TCP_FIN_WAIT_2 {
+        return "FIN_WAIT_2";
+    } else if s.state == TCP_CLOSE_WAIT {
+        return "CLOSE_WAIT";
+    } else if s.state == TCP_CLOSING {
+        return "CLOSING";
+    } else if s.state == TCP_LAST_ACK {
+        return "LAST_ACK";
+    }
+    return "CLOSED";
 }
 
 // arp_command: "arp 10.0.2.2": ask, even if it's in the cache.
