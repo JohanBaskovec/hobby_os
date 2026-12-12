@@ -127,6 +127,7 @@ Each step has a lesson in `docs/`:
 | 37 | Pipes: a ring buffer between two Files, readers and writers that sleep, broken pipes; process groups for Ctrl-C | [docs/37-pipes.md](docs/37-pipes.md) |
 | 38 | Small tools that fit together: `cat` becomes a program, `grep`, `head`, `sort` (a merge sort), `tee` | [docs/38-tools.md](docs/38-tools.md) |
 | 39 | A network card: virtio-net, Ethernet frames, ARP and its cache; QEMU's user-mode network | [docs/39-network-card.md](docs/39-network-card.md) |
+| 40 | IP and ping: packets, the Internet checksum, routing through the gateway; ICMP echo, both ways | [docs/40-ping.md](docs/40-ping.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -294,7 +295,7 @@ assembled.
     `tee`
 - [ ] 39-42. Networking, from frames to the web:
   - [x] 39. A network card: Ethernet frames, and ARP
-  - [ ] 40. IP and ICMP: `ping`
+  - [x] 40. IP and ICMP: `ping`
   - [ ] 41. UDP, through file descriptors; asking a DNS server
   - [ ] 42. TCP: connections, and a web page
 

@@ -1,4 +1,5 @@
-// net.hob - the network, in Hob: Ethernet and ARP (step 39)
+// net.hob - the network, in Hob: Ethernet and ARP (step 39), IP and ICMP
+// (step 40)
 //
 // A part of the kernel (hobc -k). The network card (virtio.hob) sends and
 // receives FRAMES: a few bytes of addresses, then up to 1500 bytes of data.
@@ -27,10 +28,14 @@
 // (net_get16, net_put16...). An IP address is an i64 here: 10.0.2.2 is
 // 0x0a000202.
 //
+// On top of Ethernet, IP (step 40): PACKETS from one IP address to
+// another, which can cross networks, from router to router. Their first
+// use here: ICMP's echo, "ping".
+//
 // Received frames arrive in the card's interrupt (net_interrupt), which
-// answers ARP requests at once. The kernel's other code sends with
+// answers ARP requests and pings at once. The kernel's other code sends with
 // interrupts off (net_send_frame), so the two never use the card at once.
-// (docs/39-network-card.md)
+// (docs/39-network-card.md, docs/40-ping.md)
 
 const ETH_HEADER: i64 = 14;
 const ETH_MAX: i64 = 1514;              // header + 1500 bytes
@@ -43,6 +48,18 @@ const ARP_REQUEST: i64 = 1;
 const ARP_REPLY: i64 = 2;
 const ARP_ENTRIES: i64 = 8;
 const ARP_WAIT: i64 = 1000;             // ms to wait for an answer
+
+const IP_HEADER: i64 = 20;              // (without options)
+const IP_MAX_DATA: i64 = 1480;          // 1500, less the header
+const IP_ICMP: i64 = 1;                 // protocols, in IP's header
+const IP_TTL: i64 = 64;                 // routers a packet may cross
+const BROADCAST_IP: i64 = 0xffffffff;
+
+const ICMP_ECHO_REPLY: i64 = 0;
+const ICMP_ECHO: i64 = 8;
+const PING_DATA: i64 = 56;              // bytes after ICMP's 8 (as Unix)
+const PING_SIZE: i64 = 64;              // ICMP's 8, and 56 bytes
+const PING_ID: i64 = 0x4842;            // "HB": our pings' identifier
 
 const OUR_IP: i64 = 0x0a00020f;         // 10.0.2.15
 const GATEWAY: i64 = 0x0a000202;        // 10.0.2.2
@@ -65,6 +82,12 @@ struct Net {
     sent: i64,                          // frames, counted
     received: i64,
     ignored: i64,                       // not for us, or not understood
+    ip_id: i64,                         // the last IP packet's number
+    packet: [ETH_MAX]u8,                // an IP packet being made
+    pong_seq: i64,                      // the last echo reply to our ping:
+    pong_time: i64,                     // its number, when (us),
+    pong_ttl: i64,                      // its TTL and who sent it
+    pong_from: i64,
 }
 
 // The kernel's functions.
@@ -76,6 +99,7 @@ fn netcard_ack(c: i64);
 fn interrupts_off() -> i64;             // (network.s) -> the old state
 fn interrupts_restore(old: i64);
 fn time_ms() -> i64;                    // (network.s) ms since boot
+fn time_us() -> i64;                    // (network.s) microseconds
 fn proc_sleep_ms(ms: i64) -> i64;
 fn console_write(text: i64, length: i64);
 fn print_dec(n: i64);
@@ -135,6 +159,8 @@ fn net_receive(n: *Net, f: []u8) {
     data: []u8 = f[ETH_HEADER..];
     if type == ETH_ARP {
         arp_receive(n, data);
+    } else if type == ETH_IP {
+        ip_receive(n, f[6..12], data);
     } else {
         n.ignored += 1;
     }
@@ -285,6 +311,143 @@ fn arp_resolve(n: *Net, ip: i64) -> *ArpEntry {
     return e;
 }
 
+// --- IP -----------------------------------------------------------------------------------
+//
+//     0  version 4, header length (in 4-byte words: 5)
+//     1  type of service: 0
+//     2  total length: header and data
+//     4  identification: a number per packet   6  flags, fragment offset
+//     8  time to live (TTL)   9  protocol: 1 ICMP, 17 UDP, 6 TCP
+//    10  the header's checksum
+//    12  from (IP address)   16  to (IP address)   20  the data
+
+// ip_receive: an IP packet, in a frame from the card `from`.
+fn ip_receive(n: *Net, from: []const u8, p: []u8) {
+    if p.len < IP_HEADER || p[0] >> 4 != 4 {
+        n.ignored += 1;                 // Too short, or not IPv4.
+        return;
+    }
+    header: i64 = (p[0] & 15) as i64 * 4;
+    total: i64 = net_get16(p, 2);
+    if header < IP_HEADER || total < header || total > p.len
+        || net_checksum(p[0..header], 0) != 0 {
+        n.ignored += 1;                 // Damaged.
+        return;
+    }
+    if net_get16(p, 6) & 0x3fff != 0 {  // A fragment (a piece of a packet
+        n.ignored += 1;                 // too big for a frame): we don't
+        return;                         // put them back together.
+    }
+    to: i64 = net_get32(p, 16);
+    if to != n.ip && to != BROADCAST_IP {
+        n.ignored += 1;
+        return;
+    }
+    sender: i64 = net_get32(p, 12);
+    data: []u8 = p[header..total];      // (A frame may be padded.)
+    if p[9] as i64 == IP_ICMP {
+        icmp_receive(n, from, sender, p[8] as i64, data);
+    } else {
+        n.ignored += 1;
+    }
+}
+
+// ip_send: send data to the IP address `to`, in a packet of this
+// protocol. Through the gateway if `to` isn't on our network. May sleep:
+// for ARP. -> false if it couldn't be sent.
+fn ip_send(n: *Net, to: i64, protocol: i64, data: []const u8) -> bool {
+    next: i64 = to;
+    if to & n.netmask != n.ip & n.netmask {
+        next = n.gateway;               // Another network: the router.
+    }
+    e: *ArpEntry = arp_resolve(n, next);
+    if e == 0 as *ArpEntry {
+        return false;
+    }
+    mac: [6]u8;                         // (A copy: the entry may change.)
+    for i: i64 in 0..6 {
+        mac[i] = e.mac[i];
+    }
+    return ip_send_to(n, mac[..], to, protocol, data);
+}
+
+// ip_send_to: the same, to a card we know: from the interrupt handler,
+// answering. -> false if it couldn't be sent.
+fn ip_send_to(n: *Net, mac: []const u8, to: i64, protocol: i64, data: []const u8) -> bool {
+    if data.len > IP_MAX_DATA {
+        return false;
+    }
+    old: i64 = interrupts_off();        // n.packet: ours alone.
+    p: []u8 = n.packet[0..IP_HEADER + data.len];
+    p[0] = 0x45;                        // IPv4, 5 words of header.
+    p[1] = 0;
+    net_put16(p, 2, p.len);
+    n.ip_id = (n.ip_id + 1) & 0xffff;
+    net_put16(p, 4, n.ip_id);
+    net_put16(p, 6, 0x4000);            // "Don't fragment."
+    p[8] = IP_TTL as u8;
+    p[9] = protocol as u8;
+    net_put16(p, 10, 0);
+    net_put32(p, 12, n.ip);
+    net_put32(p, 16, to);
+    net_put16(p, 10, net_checksum(p[0..IP_HEADER], 0));
+    for i: i64 in 0..data.len {
+        p[IP_HEADER + i] = data[i];
+    }
+    ok: bool = net_send_frame(n, mac, ETH_IP, p);
+    interrupts_restore(old);
+    return ok;
+}
+
+// net_checksum: the Internet checksum of b: add it up as 16-bit numbers,
+// carrying what overflows back into the low bits, and flip every bit.
+// start: a sum to begin with (UDP and TCP add a "pseudo-header"). A
+// header with its checksum in gives 0: that's how it's checked.
+fn net_checksum(b: []const u8, start: i64) -> i64 {
+    sum: i64 = start;
+    i: i64 = 0;
+    while i + 1 < b.len {
+        sum += net_get16(b, i);
+        i += 2;
+    }
+    if i < b.len {                      // An odd length: a last byte, as
+        sum += (b[i] as i64) << 8;      // if followed by a 0.
+    }
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    return ~sum & 0xffff;
+}
+
+// --- ICMP -----------------------------------------------------------------------------
+//
+// IP's messages about itself: "unreachable", "too many routers"... and
+// "echo": send me back these bytes. That's ping.
+//
+//     0  type: 8 echo, 0 echo reply   1  code: 0   2  checksum
+//     4  identifier   6  sequence number   8  data
+
+fn icmp_receive(n: *Net, from: []const u8, sender: i64, ttl: i64, m: []u8) {
+    if m.len < 8 || net_checksum(m, 0) != 0 {
+        n.ignored += 1;
+        return;
+    }
+    type: i64 = m[0] as i64;
+    if type == ICMP_ECHO {              // Someone pings us: the same bytes
+        m[0] = ICMP_ECHO_REPLY as u8;   // back, as a reply.
+        net_put16(m, 2, 0);
+        net_put16(m, 2, net_checksum(m, 0));
+        _ = ip_send_to(n, from, sender, IP_ICMP, m);
+    } else if type == ICMP_ECHO_REPLY && net_get16(m, 4) == PING_ID {
+        n.pong_time = time_us();        // An answer to our ping.
+        n.pong_ttl = ttl;
+        n.pong_from = sender;
+        n.pong_seq = net_get16(m, 6);
+    } else {
+        n.ignored += 1;
+    }
+}
+
 // --- The shell's commands ----------------------------------------------------------
 
 // net_command: "net": what we know.
@@ -338,6 +501,94 @@ fn arp_command(n: *Net, args: i64) {
     net_print(" (");
     print_dec(time_ms() - start);
     net_print(" ms)\n");
+}
+
+// ping_command: "ping 10.0.2.2 [count]": echo requests, one a second.
+fn ping_command(n: *Net, args: i64) {
+    text: []const u8 = net_string(args);
+    space: i64 = 0;
+    while space < text.len && text[space] != ' ' {
+        space += 1;
+    }
+    to: i64, ok: bool = net_parse_ip(text[0..space]);
+    count: i64 = 4;
+    if space < text.len {
+        count, ok = net_parse_count(text[space + 1..], ok);
+    }
+    if !ok {
+        net_print("Usage: ping <address> [count], for example: ping 10.0.2.2\n");
+        return;
+    }
+    received: i64 = 0;
+    for seq: i64 in 1..count + 1 {
+        start: i64 = time_ms();
+        if ping_once(n, to, seq) {
+            received += 1;
+        }
+        while time_ms() - start < 1000 && seq < count {
+            _ = proc_sleep_ms(10);      // One a second.
+        }
+    }
+    print_dec(count);
+    net_print(" sent, ");
+    print_dec(received);
+    net_print(" received\n");
+}
+
+// ping_once: one echo request, and wait a second for its reply. -> true
+// if it came.
+fn ping_once(n: *Net, to: i64, seq: i64) -> bool {
+    m: [PING_SIZE]u8;
+    m[0] = ICMP_ECHO as u8;
+    net_put16(m[..], 4, PING_ID);
+    net_put16(m[..], 6, seq);
+    for i: i64 in 0..PING_DATA {        // Something to send back.
+        m[8 + i] = (i + 0x20) as u8;
+    }
+    net_put16(m[..], 2, net_checksum(m[..], 0));
+    sent: i64 = time_us();
+    if !ip_send(n, to, IP_ICMP, m[..]) {
+        net_print("seq ");
+        print_dec(seq);
+        net_print(": can't send it (no answer to ARP)\n");
+        return false;
+    }
+    while time_us() - sent < 1000000 {
+        if n.pong_seq == seq && n.pong_from == to {
+            us: i64 = n.pong_time - sent;
+            net_print("reply from ");
+            net_print_ip(to);
+            net_print(": seq ");
+            print_dec(seq);
+            net_print(", ttl ");
+            print_dec(n.pong_ttl);
+            net_print(", ");
+            print_dec(us / 1000);       // ms, with 3 decimals.
+            net_print(".");
+            print_dec(us / 100 % 10);
+            print_dec(us / 10 % 10);
+            print_dec(us % 10);
+            net_print(" ms\n");
+            return true;
+        }
+        _ = proc_sleep_ms(1);
+    }
+    net_print("seq ");
+    print_dec(seq);
+    net_print(": no reply\n");
+    return false;
+}
+
+// net_parse_count: "3" -> 3, if ok so far and it's 1 to 100.
+fn net_parse_count(text: []const u8, ok: bool) -> (i64, bool) {
+    count: i64 = 0;
+    for i: i64 in 0..text.len {
+        if text[i] < '0' || text[i] > '9' || count > 100 {
+            return 0, false;
+        }
+        count = count * 10 + (text[i] - '0') as i64;
+    }
+    return count, ok && count >= 1 && count <= 100;
 }
 
 // --- Numbers, addresses, text ------------------------------------------------------

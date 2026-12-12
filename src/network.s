@@ -21,8 +21,10 @@
 .global interrupts_off
 .global interrupts_restore
 .global time_ms
+.global time_us
 .global cmd_net
 .global cmd_arp
+.global cmd_ping
 
 # -----------------------------------------------------------------------------
 # net_init: look for a network card. If there's one, net_irq is its
@@ -84,6 +86,13 @@ time_ms:
     divu    a0, a0, t0
     ret
 
+# time_us: -> a0 = microseconds since boot (step 40: ping's times).
+time_us:
+    rdtime  a0
+    li      t0, 10
+    divu    a0, a0, t0
+    ret
+
 # The shell's commands: a0 = their arguments.
 cmd_net:
     mv      a1, a0
@@ -100,6 +109,15 @@ cmd_arp:
     la      t0, net_irq
     ld      t0, 0(t0)
     bnez    t0, arp_command
+    la      a0, msg_no_net
+    j       uart_puts
+
+cmd_ping:
+    mv      a1, a0
+    la      a0, net_state
+    la      t0, net_irq
+    ld      t0, 0(t0)
+    bnez    t0, ping_command
     la      a0, msg_no_net
     j       uart_puts
 

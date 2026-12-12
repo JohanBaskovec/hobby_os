@@ -892,6 +892,7 @@ commands:
     .dword name_ps,       name_ps,        desc_ps,       cmd_ps
     .dword name_net,      name_net,       desc_net,      cmd_net
     .dword name_arp,      usage_arp,      desc_arp,      cmd_arp
+    .dword name_ping,     usage_ping,     desc_ping,     cmd_ping
     .dword name_kill,     usage_kill,     desc_kill,     cmd_kill
     .dword name_mem,      name_mem,       desc_mem,      cmd_mem
     .dword name_alloc,    name_alloc,     desc_alloc,    cmd_alloc
@@ -942,6 +943,9 @@ desc_net:       .asciz "the network card, its address, the ARP cache"
 name_arp:       .asciz "arp"
 usage_arp:      .asciz "arp <address>"
 desc_arp:       .asciz "find the card that has an IP address"
+name_ping:      .asciz "ping"
+usage_ping:     .asciz "ping <address> [n]"
+desc_ping:      .asciz "is it there? n echo requests (4)"
 desc_ps:        .asciz "list the running programs"
 name_kill:      .asciz "kill"
 usage_kill:     .asciz "kill <pid>"
