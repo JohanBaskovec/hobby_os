@@ -126,6 +126,7 @@ Each step has a lesson in `docs/`:
 | 36 | Redirection: `<`, `>`, `>>`; the command line parsed in Hob; quotes; the shell's own commands captured into files | [docs/36-redirection.md](docs/36-redirection.md) |
 | 37 | Pipes: a ring buffer between two Files, readers and writers that sleep, broken pipes; process groups for Ctrl-C | [docs/37-pipes.md](docs/37-pipes.md) |
 | 38 | Small tools that fit together: `cat` becomes a program, `grep`, `head`, `sort` (a merge sort), `tee` | [docs/38-tools.md](docs/38-tools.md) |
+| 39 | A network card: virtio-net, Ethernet frames, ARP and its cache; QEMU's user-mode network | [docs/39-network-card.md](docs/39-network-card.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -290,6 +291,11 @@ assembled.
   - [x] 37. Pipes: `cat notes.txt | wc`, and process groups for Ctrl-C
   - [x] 38. Small tools that fit together: `cat`, `grep`, `head`, `sort`,
     `tee`
+- [ ] 39-42. Networking, from frames to the web:
+  - [x] 39. A network card: Ethernet frames, and ARP
+  - [ ] 40. IP and ICMP: `ping`
+  - [ ] 41. UDP, through file descriptors; asking a DNS server
+  - [ ] 42. TCP: connections, and a web page
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

@@ -46,8 +46,8 @@ plic_init:
     sw      t1, 0(t0)           # Disk priority = 1
 
     li      t2, (1 << UART_IRQ) | (1 << DISK_IRQ)   # One bit per device:
-    la      t0, keyboard_irq    # enable 10 and 1, and the keyboard's.
-    ld      t0, 0(t0)
+    la      t0, keyboard_irq    # enable 10 and 1, the keyboard's, and the
+    ld      t0, 0(t0)           # network card's (step 39).
     beqz    t0, 1f
     slli    t3, t0, 2           # Its priority: 1 too.
     li      t4, PLIC_PRIORITY
@@ -55,7 +55,16 @@ plic_init:
     sw      t1, 0(t3)
     sll     t3, t1, t0          # Its bit.
     or      t2, t2, t3
-1:  li      t0, PLIC_ENABLE
+1:  la      t0, net_irq
+    ld      t0, 0(t0)
+    beqz    t0, 5f
+    slli    t3, t0, 2
+    li      t4, PLIC_PRIORITY
+    add     t3, t3, t4
+    sw      t1, 0(t3)
+    sll     t3, t1, t0
+    or      t2, t2, t3
+5:  li      t0, PLIC_ENABLE
     sw      t2, 0(t0)
 
     li      t0, PLIC_THRESHOLD
@@ -87,8 +96,13 @@ plic_handle_interrupt:
     j       3f
 4:  la      t1, keyboard_irq
     ld      t1, 0(t1)
-    bne     s0, t1, 3f
+    bne     s0, t1, 5f
     call    keyboard_interrupt
+    j       3f
+5:  la      t1, net_irq
+    ld      t1, 0(t1)
+    bne     s0, t1, 3f
+    call    net_card_interrupt
 
 3:  li      t0, PLIC_CLAIM
     sw      s0, 0(t0)           # "Complete": we're done with this device.

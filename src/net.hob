@@ -1,0 +1,421 @@
+// net.hob - the network, in Hob: Ethernet and ARP (step 39)
+//
+// A part of the kernel (hobc -k). The network card (virtio.hob) sends and
+// receives FRAMES: a few bytes of addresses, then up to 1500 bytes of data.
+//
+//     Ethernet frame:  [ to: 6 bytes ][ from: 6 bytes ][ type: 2 ][ data ]
+//
+// The addresses are the cards' MAC addresses, fixed by their makers (or by
+// QEMU: 52:54:00:12:34:56). The type says what the data is: 0x0806 an ARP
+// message, 0x0800 an IP packet (step 40).
+//
+// Programs talk to IP ADDRESSES, like 10.0.2.2: numbers that the network's
+// owner hands out. To send to 10.0.2.2, we need the MAC address of the
+// card that has it. ARP asks everyone ("who has 10.0.2.2? tell 10.0.2.15",
+// sent to ff:ff:ff:ff:ff:ff, every card), and the one that has it answers.
+// We keep the answers, in the ARP cache, and answer when we're asked.
+//
+// QEMU's network ("user mode") is a small one, behind a router QEMU
+// pretends to be:
+//
+//     10.0.2.15   us
+//     10.0.2.2    the router (the gateway): the way out, to the host
+//     10.0.2.3    a DNS server
+//
+// Numbers on the network are BIG-ENDIAN: the most significant byte first.
+// RISC-V is little-endian, so we read and write them a byte at a time
+// (net_get16, net_put16...). An IP address is an i64 here: 10.0.2.2 is
+// 0x0a000202.
+//
+// Received frames arrive in the card's interrupt (net_interrupt), which
+// answers ARP requests at once. The kernel's other code sends with
+// interrupts off (net_send_frame), so the two never use the card at once.
+// (docs/39-network-card.md)
+
+const ETH_HEADER: i64 = 14;
+const ETH_MAX: i64 = 1514;              // header + 1500 bytes
+const ETH_MIN: i64 = 60;                // shorter frames are padded
+const ETH_ARP: i64 = 0x0806;
+const ETH_IP: i64 = 0x0800;
+
+const ARP_SIZE: i64 = 28;
+const ARP_REQUEST: i64 = 1;
+const ARP_REPLY: i64 = 2;
+const ARP_ENTRIES: i64 = 8;
+const ARP_WAIT: i64 = 1000;             // ms to wait for an answer
+
+const OUR_IP: i64 = 0x0a00020f;         // 10.0.2.15
+const GATEWAY: i64 = 0x0a000202;        // 10.0.2.2
+const NETMASK: i64 = 0xffffff00;        // 255.255.255.0: 10.0.2.x is here
+
+struct ArpEntry {
+    ip: i64,                            // 0: a free entry
+    mac: [6]u8,
+}
+
+struct Net {
+    card: i64,                          // the NetCard (virtio.hob)
+    mac: [6]u8,                         // ours
+    ip: i64,
+    gateway: i64,
+    netmask: i64,
+    arp: [ARP_ENTRIES]ArpEntry,
+    arp_next: i64,                      // the entry to replace next
+    frame: [ETH_MAX]u8,                 // a frame being sent
+    sent: i64,                          // frames, counted
+    received: i64,
+    ignored: i64,                       // not for us, or not understood
+}
+
+// The kernel's functions.
+fn netcard_mac(c: i64) -> i64;
+fn netcard_send(c: i64, frame: i64, length: i64) -> bool;
+fn netcard_take(c: i64) -> (i64, i64, i64);
+fn netcard_give_back(c: i64, id: i64);
+fn netcard_ack(c: i64);
+fn interrupts_off() -> i64;             // (network.s) -> the old state
+fn interrupts_restore(old: i64);
+fn time_ms() -> i64;                    // (network.s) ms since boot
+fn proc_sleep_ms(ms: i64) -> i64;
+fn console_write(text: i64, length: i64);
+fn print_dec(n: i64);
+
+// net_setup: at boot, once the card is there. room: the bytes network.s has.
+fn net_setup(n: *Net, room: i64, card: i64) -> bool {
+    if size_of(Net) > room {
+        return false;
+    }
+    n.card = card;
+    mac: []const u8 = (netcard_mac(card) as *u8)[0..6];
+    for i: i64 in 0..6 {
+        n.mac[i] = mac[i];
+    }
+    n.ip = OUR_IP;
+    n.gateway = GATEWAY;
+    n.netmask = NETMASK;
+    return true;
+}
+
+// net_boot_message: "Network: virtio-net, 52:54:00:12:34:56, 10.0.2.15"
+fn net_boot_message(n: *Net) {
+    net_print("Network: virtio-net, ");
+    net_print_mac(n.mac[..]);
+    net_print(", ");
+    net_print_ip(n.ip);
+    net_print("\n");
+}
+
+// --- Receiving -------------------------------------------------------------------
+
+// net_interrupt: the card received frames (from the PLIC, interrupts off).
+fn net_interrupt(n: *Net) {
+    netcard_ack(n.card);
+    while true {
+        id: i64, frame: i64, length: i64 = netcard_take(n.card);
+        if id < 0 {
+            return;
+        }
+        n.received += 1;
+        net_receive(n, (frame as *u8)[0..length]);
+        netcard_give_back(n.card, id);
+    }
+}
+
+// net_receive: one Ethernet frame.
+fn net_receive(n: *Net, f: []u8) {
+    if f.len < ETH_HEADER {
+        n.ignored += 1;
+        return;
+    }
+    if !net_is_ours(n, f[0..6]) && !net_is_broadcast(f[0..6]) {
+        n.ignored += 1;                 // For another card.
+        return;
+    }
+    type: i64 = net_get16(f, 12);
+    data: []u8 = f[ETH_HEADER..];
+    if type == ETH_ARP {
+        arp_receive(n, data);
+    } else {
+        n.ignored += 1;
+    }
+}
+
+fn net_is_ours(n: *Net, mac: []const u8) -> bool {
+    for i: i64 in 0..6 {
+        if mac[i] != n.mac[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn net_is_broadcast(mac: []const u8) -> bool {
+    for i: i64 in 0..6 {
+        if mac[i] != 0xff {
+            return false;
+        }
+    }
+    return true;
+}
+
+// --- Sending ------------------------------------------------------------------------
+
+// net_send_frame: an Ethernet frame to the card at `to`, of this type,
+// with this data. -> false if the card didn't take it.
+fn net_send_frame(n: *Net, to: []const u8, type: i64, data: []const u8) -> bool {
+    if ETH_HEADER + data.len > ETH_MAX {
+        return false;
+    }
+    old: i64 = interrupts_off();        // n.frame and the card: ours alone.
+    for i: i64 in 0..6 {
+        n.frame[i] = to[i];
+        n.frame[6 + i] = n.mac[i];
+    }
+    net_put16(n.frame[..], 12, type);
+    for i: i64 in 0..data.len {
+        n.frame[ETH_HEADER + i] = data[i];
+    }
+    length: i64 = ETH_HEADER + data.len;
+    while length < ETH_MIN {            // Padding, up to the minimum.
+        n.frame[length] = 0;
+        length += 1;
+    }
+    ok: bool = netcard_send(n.card, &n.frame[0] as i64, length);
+    if ok {
+        n.sent += 1;
+    }
+    interrupts_restore(old);
+    return ok;
+}
+
+// --- ARP --------------------------------------------------------------------------------
+//
+//     0  hardware type: 1 (Ethernet)     2  protocol: 0x0800 (IP)
+//     4  6 (a MAC's size), 4 (an IP's)    6  operation: 1 request, 2 reply
+//     8  sender's MAC, then its IP (14)  18  target's MAC, then its IP (24)
+
+fn arp_receive(n: *Net, a: []u8) {
+    if a.len < ARP_SIZE || net_get16(a, 0) != 1 || net_get16(a, 2) != ETH_IP
+        || a[4] != 6 || a[5] != 4 {
+        n.ignored += 1;
+        return;
+    }
+    operation: i64 = net_get16(a, 6);
+    sender: i64 = net_get32(a, 14);
+    target: i64 = net_get32(a, 24);
+    if target != n.ip {                 // About someone else.
+        return;
+    }
+    arp_learn(n, sender, a[8..14]);     // It told us its MAC: keep it.
+    if operation == ARP_REQUEST {       // "Who has our IP?" Us.
+        answer: [ARP_SIZE]u8;
+        arp_message(n, answer[..], ARP_REPLY, a[8..14], sender);
+        _ = net_send_frame(n, a[8..14], ETH_ARP, answer[..]);
+    }
+}
+
+// arp_message: an ARP message from us, about target (MAC and IP).
+fn arp_message(n: *Net, a: []u8, operation: i64, target_mac: []const u8, target: i64) {
+    net_put16(a, 0, 1);
+    net_put16(a, 2, ETH_IP);
+    a[4] = 6;
+    a[5] = 4;
+    net_put16(a, 6, operation);
+    for i: i64 in 0..6 {
+        a[8 + i] = n.mac[i];
+        a[18 + i] = target_mac[i];
+    }
+    net_put32(a, 14, n.ip);
+    net_put32(a, 24, target);
+}
+
+// arp_learn: ip is at mac. A new entry replaces the oldest.
+fn arp_learn(n: *Net, ip: i64, mac: []const u8) {
+    e: *ArpEntry = arp_find(n, ip);
+    if e == 0 as *ArpEntry {
+        e = &n.arp[n.arp_next];
+        n.arp_next = (n.arp_next + 1) % ARP_ENTRIES;
+        e.ip = 0;                       // (Not valid while it changes.)
+    }
+    for i: i64 in 0..6 {
+        e.mac[i] = mac[i];
+    }
+    e.ip = ip;
+}
+
+fn arp_find(n: *Net, ip: i64) -> *ArpEntry {
+    for i: i64 in 0..ARP_ENTRIES {
+        if n.arp[i].ip == ip && ip != 0 {
+            return &n.arp[i];
+        }
+    }
+    return 0 as *ArpEntry;
+}
+
+// arp_ask: send "who has ip?" to every card.
+fn arp_ask(n: *Net, ip: i64) -> bool {
+    question: [ARP_SIZE]u8;
+    nobody: [6]u8;
+    everyone: [6]u8;
+    for i: i64 in 0..6 {
+        everyone[i] = 0xff;
+    }
+    arp_message(n, question[..], ARP_REQUEST, nobody[..], ip);
+    return net_send_frame(n, everyone[..], ETH_ARP, question[..]);
+}
+
+// arp_resolve: the MAC address of ip: from the cache, or else ask, and
+// wait for the answer (sleeping), ARP_WAIT ms at most. -> its entry, or 0.
+fn arp_resolve(n: *Net, ip: i64) -> *ArpEntry {
+    e: *ArpEntry = arp_find(n, ip);
+    if e != 0 as *ArpEntry {
+        return e;
+    }
+    if !arp_ask(n, ip) {
+        return e;
+    }
+    start: i64 = time_ms();
+    while time_ms() - start < ARP_WAIT {
+        _ = proc_sleep_ms(10);          // The interrupt fills the cache.
+        e = arp_find(n, ip);
+        if e != 0 as *ArpEntry {
+            return e;
+        }
+    }
+    return e;
+}
+
+// --- The shell's commands ----------------------------------------------------------
+
+// net_command: "net": what we know.
+fn net_command(n: *Net, args: i64) {
+    net_print("Card     ");
+    net_print_mac(n.mac[..]);
+    net_print("\nAddress  ");
+    net_print_ip(n.ip);
+    net_print(", mask ");
+    net_print_ip(n.netmask);
+    net_print(", gateway ");
+    net_print_ip(n.gateway);
+    net_print("\nFrames   ");
+    print_dec(n.sent);
+    net_print(" sent, ");
+    print_dec(n.received);
+    net_print(" received (");
+    print_dec(n.ignored);
+    net_print(" ignored)\nARP cache\n");
+    for i: i64 in 0..ARP_ENTRIES {
+        if n.arp[i].ip != 0 {
+            net_print("  ");
+            net_print_ip(n.arp[i].ip);
+            net_print("  ");
+            net_print_mac(n.arp[i].mac[..]);
+            net_print("\n");
+        }
+    }
+}
+
+// arp_command: "arp 10.0.2.2": ask, even if it's in the cache.
+fn arp_command(n: *Net, args: i64) {
+    ip: i64, ok: bool = net_parse_ip(net_string(args));
+    if !ok {
+        net_print("Usage: arp <address>, for example: arp 10.0.2.2\n");
+        return;
+    }
+    e: *ArpEntry = arp_find(n, ip);
+    if e != 0 as *ArpEntry {
+        e.ip = 0;                       // Forget it: ask again.
+    }
+    start: i64 = time_ms();
+    e = arp_resolve(n, ip);
+    net_print_ip(ip);
+    if e == 0 as *ArpEntry {
+        net_print(": no answer\n");
+        return;
+    }
+    net_print(" is at ");
+    net_print_mac(e.mac[..]);
+    net_print(" (");
+    print_dec(time_ms() - start);
+    net_print(" ms)\n");
+}
+
+// --- Numbers, addresses, text ------------------------------------------------------
+
+fn net_get16(b: []const u8, at: i64) -> i64 {
+    return (b[at] as i64) << 8 | b[at + 1] as i64;
+}
+
+fn net_get32(b: []const u8, at: i64) -> i64 {
+    return net_get16(b, at) << 16 | net_get16(b, at + 2);
+}
+
+fn net_put16(b: []u8, at: i64, value: i64) {
+    b[at] = (value >> 8) as u8;
+    b[at + 1] = value as u8;
+}
+
+fn net_put32(b: []u8, at: i64, value: i64) {
+    net_put16(b, at, value >> 16);
+    net_put16(b, at + 2, value);
+}
+
+// net_parse_ip: "10.0.2.2" -> 0x0a000202, and true; or false.
+fn net_parse_ip(text: []const u8) -> (i64, bool) {
+    ip: i64 = 0;
+    part: i64 = 0;
+    digits: i64 = 0;
+    parts: i64 = 0;
+    for i: i64 in 0..text.len + 1 {
+        if i == text.len || text[i] == '.' {
+            if digits == 0 || part > 255 {
+                return 0, false;
+            }
+            ip = ip << 8 | part;
+            parts += 1;
+            part = 0;
+            digits = 0;
+        } else if text[i] >= '0' && text[i] <= '9' && digits < 3 {
+            part = part * 10 + (text[i] - '0') as i64;
+            digits += 1;
+        } else {
+            return 0, false;
+        }
+    }
+    return ip, parts == 4;
+}
+
+fn net_print_ip(ip: i64) {
+    for i: i64 in 0..4 {
+        if i > 0 {
+            net_print(".");
+        }
+        print_dec((ip >> ((3 - i) * 8)) & 0xff);
+    }
+}
+
+fn net_print_mac(mac: []const u8) {
+    digits: []const u8 = "0123456789abcdef";
+    text: [17]u8;
+    for i: i64 in 0..6 {
+        text[i * 3] = digits[(mac[i] >> 4) as i64];
+        text[i * 3 + 1] = digits[(mac[i] & 15) as i64];
+        if i < 5 {
+            text[i * 3 + 2] = ':';
+        }
+    }
+    net_print(text[..]);
+}
+
+fn net_print(text: []const u8) {
+    console_write(text.ptr as i64, text.len);
+}
+
+// net_string: a string ending with 0 (the shell's arguments), as a slice.
+fn net_string(p: i64) -> []const u8 {
+    n: i64 = 0;
+    while *((p + n) as *u8) != 0 {
+        n += 1;
+    }
+    return (p as *u8)[0..n];
+}

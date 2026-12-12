@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen, the keyboard, open files and the shell
+# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen, the keyboard, open files, the shell and the network
 
 ```bash
 make test
@@ -39,6 +39,10 @@ python3 tests/shell.py
 ok   ls > list.txt: nothing on the screen
 ...
 All the shell tests passed
+python3 tests/net.py
+ok   the card, found at boot
+...
+All the network tests passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -307,4 +311,19 @@ their input, and in pipes of up to 4 of them.
 
 ```bash
 python3 tests/shell.py
+```
+
+## The network
+
+[`net.py`](net.py) tests the network (step 39,
+[docs/39-network-card.md](../docs/39-network-card.md)), on two networks.
+On QEMU's user-mode network, the one `make run` gives, it asks for the
+router's and the DNS server's MAC addresses. Then on a network it makes
+itself: QEMU's `-netdev dgram` sends each frame of the card to a UDP
+socket of the test's, and gives the card what the test sends there. A
+thread plays the other computers: it asks hobby_os who has 10.0.2.15,
+answers its questions, and checks every frame byte by byte.
+
+```bash
+python3 tests/net.py
 ```

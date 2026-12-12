@@ -1,4 +1,5 @@
-// virtio.hob - drivers for virtio devices, in Hob: the screen (a GPU).
+// virtio.hob - drivers for virtio devices, in Hob: the screen (a GPU), the
+// keyboard (step 32), the network card (step 39).
 //
 // A part of the kernel, compiled by "hobc -k virtio.hob" (step 30). The disk
 // has its own driver, in assembly (disk.s); this file does what it does in
@@ -83,6 +84,7 @@ struct Queue {
 struct Device {
     base: i64,                          // its registers
     irq: i64,                           // its interrupt: slot + 1
+    index: i64,                         // which of its queues (step 39)
     queue: *Queue,
     seen: u16,                          // how many used entries we've taken
 }
@@ -114,16 +116,25 @@ fn virtio_find(device_id: i64) -> i64 {
 // virtio_start: the start-up handshake, as in disk.s, then queue 0.
 // -> false if the device refused, or if there's no memory for the queue.
 fn virtio_start(d: *Device, base: i64) -> bool {
-    d.base = base;
-    d.irq = (base - VIRTIO_FIRST) / VIRTIO_SLOT_SIZE + 1;
+    if !virtio_begin(base, 0) || !virtio_queue(d, base, 0) {
+        return false;
+    }
+    virtio_ready(base);
+    return true;
+}
+
+// virtio_begin: steps 1 to 6 of the handshake. features: the bits we want
+// among the first 32 (the network card's MAC, step 39), on top of
+// VERSION_1 (bit 32). -> false if the device refused them.
+fn virtio_begin(base: i64, features: i64) -> bool {
     vio_write(base, VIO_STATUS, 0);                     // 1. Reset.
     status: i64 = STATUS_ACKNOWLEDGE;                   // 2. "I see you."
     vio_write(base, VIO_STATUS, status);
     status |= STATUS_DRIVER;                            // 3. "I can drive you."
     vio_write(base, VIO_STATUS, status);
-    vio_write(base, VIO_DRV_FEAT_SEL, 0);               // 4. No features but
-    vio_write(base, VIO_DRV_FEATURES, 0);               // VERSION_1 (bit 32).
-    vio_write(base, VIO_DRV_FEAT_SEL, 1);
+    vio_write(base, VIO_DRV_FEAT_SEL, 0);               // 4. Our features:
+    vio_write(base, VIO_DRV_FEATURES, features);        // these, and
+    vio_write(base, VIO_DRV_FEAT_SEL, 1);               // VERSION_1.
     vio_write(base, VIO_DRV_FEATURES, 1);
     status |= STATUS_FEATURES_OK;                       // 5. "My features."
     vio_write(base, VIO_STATUS, status);
@@ -131,8 +142,15 @@ fn virtio_start(d: *Device, base: i64) -> bool {
         vio_write(base, VIO_STATUS, STATUS_FAILED);
         return false;
     }
+    return true;
+}
 
-    vio_write(base, VIO_QUEUE_SEL, 0);                  // 7. Queue 0.
+// virtio_queue: step 7, a queue (number index), its page, for d.
+fn virtio_queue(d: *Device, base: i64, index: i64) -> bool {
+    d.base = base;
+    d.irq = (base - VIRTIO_FIRST) / VIRTIO_SLOT_SIZE + 1;
+    d.index = index;
+    vio_write(base, VIO_QUEUE_SEL, index);
     if vio_read(base, VIO_QUEUE_NUM_MAX) < QUEUE_SIZE {
         vio_write(base, VIO_STATUS, STATUS_FAILED);
         return false;
@@ -150,10 +168,13 @@ fn virtio_start(d: *Device, base: i64) -> bool {
     vio_write_address(base, VIO_QUEUE_DRIVER, &q.avail_flags as i64);
     vio_write_address(base, VIO_QUEUE_DEVICE, &q.used_flags as i64);
     vio_write(base, VIO_QUEUE_READY, 1);
-
-    status |= STATUS_DRIVER_OK;                         // 8. "Ready."
-    vio_write(base, VIO_STATUS, status);
     return true;
+}
+
+// virtio_ready: step 8, "ready": the device may start.
+fn virtio_ready(base: i64) {
+    status: i64 = vio_read(base, VIO_STATUS);
+    vio_write(base, VIO_STATUS, status | STATUS_DRIVER_OK);
 }
 
 // A 64-bit address, written as two 32-bit halves.
@@ -171,7 +192,7 @@ fn virtio_submit(d: *Device, first: i64) {
     memory_barrier();
     q.avail_idx += 1;                                   // (A u16: it wraps.)
     memory_barrier();
-    vio_write(d.base, VIO_QUEUE_NOTIFY, 0);
+    vio_write(d.base, VIO_QUEUE_NOTIFY, d.index);
 }
 
 // virtio_take: the next chain the device has finished with: its first
@@ -610,4 +631,106 @@ fn kbd_layout(shift: bool) -> []const u8 {
         return "\0\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
     }
     return "\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
+}
+
+// --- The network card (step 39) ------------------------------------------------
+//
+// virtio's network card has two queues: 0 to receive, 1 to transmit. We
+// give it 16 empty buffers to receive into: each one it fills is a frame
+// that arrived, and goes back to it once we've read it. To send, one buffer
+// of ours, and we wait until the card has taken it.
+//
+// Each frame, both ways, starts with a 12-byte header for the card: for
+// checksums it could compute, big packets it could cut up. We ask for
+// neither: zeros.
+//
+//     [ header: 12 bytes ][ the Ethernet frame: 14 + 46 to 1500 bytes ]
+
+const VIRTIO_ID_NET: i64 = 1;
+const NET_F_MAC: i64 = 32;              // Feature bit 5: it has a MAC
+const NET_HEADER: i64 = 12;
+const NET_BUFFER: i64 = 2048;           // A header and a frame fit
+const NET_RX_ROOM: i64 = 32768;         // QUEUE_SIZE buffers
+const AVAIL_F_NO_INTERRUPT: u16 = 1;
+
+struct NetCard {
+    rx: Device,                         // queue 0: receiving
+    tx: Device,                         // queue 1: transmitting
+    mac: [6]u8,                         // its address, from the card
+    rx_buffers: [NET_RX_ROOM]u8,        // buffer i at i * NET_BUFFER
+    tx_buffer: [NET_BUFFER]u8,
+}
+
+// netcard_init: find the card, start it, give it its buffers. -> its
+// interrupt number, or 0 if there's none (or it refused). room: the bytes
+// network.s has for the NetCard.
+fn netcard_init(c: *NetCard, room: i64) -> i64 {
+    if size_of(NetCard) > room {
+        return 0;
+    }
+    base: i64 = virtio_find(VIRTIO_ID_NET);
+    if base == 0 || !virtio_begin(base, NET_F_MAC) || !virtio_queue(&c.rx, base, 0)
+        || !virtio_queue(&c.tx, base, 1) {
+        return 0;
+    }
+    for i: i64 in 0..6 {                // The MAC: the start of its
+        c.mac[i] = *((base + VIO_CONFIG + i) as *u8);   // configuration.
+    }
+    c.tx.queue.avail_flags = AVAIL_F_NO_INTERRUPT;  // (We wait for those.)
+    virtio_ready(base);
+    q: *Queue = c.rx.queue;
+    for i: i64 in 0..QUEUE_SIZE {       // Every buffer, to receive.
+        q.desc[i].addr = &c.rx_buffers[i * NET_BUFFER] as u64;
+        q.desc[i].len = NET_BUFFER as u32;
+        q.desc[i].flags = DESC_F_WRITE;
+        virtio_submit(&c.rx, i);
+    }
+    return c.rx.irq;
+}
+
+// netcard_mac: where its MAC address is: 6 bytes.
+fn netcard_mac(c: *NetCard) -> i64 {
+    return &c.mac[0] as i64;
+}
+
+// netcard_send: send a frame (length bytes at frame). Call it with
+// interrupts off: there's one buffer. -> false if it's too big, or if the
+// card never took it.
+fn netcard_send(c: *NetCard, frame: i64, length: i64) -> bool {
+    if length > NET_BUFFER - NET_HEADER {
+        return false;
+    }
+    for i: i64 in 0..NET_HEADER {
+        c.tx_buffer[i] = 0;
+    }
+    from: []const u8 = (frame as *u8)[0..length];
+    for i: i64 in 0..length {
+        c.tx_buffer[NET_HEADER + i] = from[i];
+    }
+    q: *Queue = c.tx.queue;
+    q.desc[0].addr = &c.tx_buffer[0] as u64;
+    q.desc[0].len = (NET_HEADER + length) as u32;
+    q.desc[0].flags = 0;                // The card reads it.
+    virtio_submit(&c.tx, 0);
+    return virtio_wait(&c.tx) >= 0;
+}
+
+// netcard_take: the next frame the card received -> its buffer's number,
+// the frame's address and length; or -1 if there's none. Give the buffer
+// back with netcard_give_back when done.
+fn netcard_take(c: *NetCard) -> (i64, i64, i64) {
+    id: i64, length: i64 = virtio_take(&c.rx);
+    if id < 0 {
+        return -1, 0, 0;
+    }
+    return id, &c.rx_buffers[id * NET_BUFFER + NET_HEADER] as i64, length - NET_HEADER;
+}
+
+fn netcard_give_back(c: *NetCard, id: i64) {
+    virtio_submit(&c.rx, id);
+}
+
+// netcard_ack: tell the card we've seen its interrupt.
+fn netcard_ack(c: *NetCard) {
+    vio_write(c.rx.base, VIO_INT_ACK, vio_read(c.rx.base, VIO_INT_STATUS));
 }

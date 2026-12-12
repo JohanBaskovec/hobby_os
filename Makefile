@@ -106,20 +106,29 @@ QEMU       := qemu-system-riscv64
 # -drive/-device : attach disk.img as a virtio disk, in the first virtio slot
 #                  (registers at 0x10001000, interrupt 1)
 # -global ...    : use modern virtio (version 2) rather than the legacy one
+# -netdev/-device: a network card (step 39), in the fourth virtio slot,
+#                  on QEMU's "user mode" network: we're 10.0.2.15, behind a
+#                  router at 10.0.2.2 that leads to this computer
 MEM        ?= 128M
 BOOT       ?= $(LOADER)
 MACHINE    := -machine virt -bios default -m $(MEM) -kernel $(BOOT) \
               -global virtio-mmio.force-legacy=false \
               -drive file=$(DISK),if=none,format=raw,id=disk0 \
-              -device virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0
-QEMU_FLAGS := $(MACHINE) -nographic
+              -device virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0 \
+              -netdev user,id=net0 \
+              -device virtio-net-device,netdev=net0,bus=virtio-mmio-bus.3
+# QEMU_EXTRA: more options, for "make run" and "make screen". For example,
+# to record the network's frames (step 39):
+#   make run QEMU_EXTRA="-object filter-dump,id=d,netdev=net0,file=net.pcap"
+QEMU_EXTRA ?=
+QEMU_FLAGS := $(MACHINE) -nographic $(QEMU_EXTRA)
 # make screen: the same machine with a screen (a virtio GPU, step 31) and a
 # keyboard (step 32), in the next two virtio slots, shown in a window.
 # -serial mon:stdio: the serial port (and QEMU's Ctrl-A commands) stay in
 # the terminal.
 SCREEN_FLAGS := $(MACHINE) -serial mon:stdio \
               -device virtio-gpu-device,bus=virtio-mmio-bus.1 \
-              -device virtio-keyboard-device,bus=virtio-mmio-bus.2
+              -device virtio-keyboard-device,bus=virtio-mmio-bus.2 $(QEMU_EXTRA)
 
 .PHONY: all run screen dump disasm kernel-out test fuzz seed newdisk clean
 
@@ -242,8 +251,8 @@ kernel-out:
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
 # Then the assembler's: see tests/asm.py. Then the boot loader's
 # (tests/boot.py), the file system's folders (tests/fs.py), the screen
-# (tests/screen.py), open files (tests/files.py) and the shell's command
-# line (tests/shell.py).
+# (tests/screen.py), open files (tests/files.py), the shell's command
+# line (tests/shell.py) and the network (tests/net.py).
 test: $(KERNEL) $(LOADER) $(USER_BINS)
 	python3 tests/run.py $(TESTS)
 	python3 tests/asm.py $(TESTS)
@@ -252,6 +261,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 	python3 tests/screen.py
 	python3 tests/files.py
 	python3 tests/shell.py
+	python3 tests/net.py
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)

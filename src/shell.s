@@ -890,6 +890,8 @@ commands:
     .dword name_rm,       usage_rm,       desc_rm,       cmd_rm
     .dword name_sector,   usage_sector,   desc_sector,   cmd_sector
     .dword name_ps,       name_ps,        desc_ps,       cmd_ps
+    .dword name_net,      name_net,       desc_net,      cmd_net
+    .dword name_arp,      usage_arp,      desc_arp,      cmd_arp
     .dword name_kill,     usage_kill,     desc_kill,     cmd_kill
     .dword name_mem,      name_mem,       desc_mem,      cmd_mem
     .dword name_alloc,    name_alloc,     desc_alloc,    cmd_alloc
@@ -935,6 +937,11 @@ name_translate: .asciz "translate"
 usage_translate:.asciz "translate <addr>"
 desc_translate: .asciz "show how an address is translated"
 name_ps:        .asciz "ps"
+name_net:       .asciz "net"
+desc_net:       .asciz "the network card, its address, the ARP cache"
+name_arp:       .asciz "arp"
+usage_arp:      .asciz "arp <address>"
+desc_arp:       .asciz "find the card that has an IP address"
 desc_ps:        .asciz "list the running programs"
 name_kill:      .asciz "kill"
 usage_kill:     .asciz "kill <pid>"

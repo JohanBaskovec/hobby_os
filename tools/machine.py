@@ -67,20 +67,30 @@ class Machine:
     options for QEMU, as tools/profile.py adds; boot: what QEMU loads, if
     not the kernel: the boot loader, say, as tests/boot.py does).
     boot_text is what it printed before the first prompt, and prompt the
-    last prompt: "hobby> ", or "hobby:/work> " in a folder."""
+    last prompt: "hobby> ", or "hobby:/work> " in a folder.
 
-    def __init__(self, image, qemu_args=(), boot=None, screen=False):
+    It has a network card (step 39), on QEMU's user-mode network unless
+    netdev says otherwise (QEMU's -netdev: "user,id=net0,hostfwd=...", or
+    "dgram,id=net0,..." for a network made by a test, tests/net.py).
+    dump=FILE records every frame in FILE, for Wireshark or tcpdump -r."""
+
+    def __init__(self, image, qemu_args=(), boot=None, screen=False, netdev="user,id=net0",
+                 dump=None):
         self.qmp_socket = None
         if screen:                      # QMP: QEMU's control socket, for
             self.tmp = tempfile.mkdtemp(prefix="hobby_qmp_")    # screenshots
             path = os.path.join(self.tmp, "qmp")                # and keys
             qemu_args = [*SCREEN_DEVICES, "-qmp", f"unix:{path},server,nowait", *qemu_args]
+        if dump:
+            qemu_args = ["-object", f"filter-dump,id=dump0,netdev=net0,file={dump}", *qemu_args]
         self.p = subprocess.Popen(
             ["qemu-system-riscv64", "-machine", "virt", "-bios", "default",
              "-nographic", "-m", "128M", "-kernel", boot or KERNEL,
              "-global", "virtio-mmio.force-legacy=false",
              "-drive", f"file={image},if=none,format=raw,id=disk0",
              "-device", "virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0",
+             "-netdev", netdev,
+             "-device", "virtio-net-device,netdev=net0,bus=virtio-mmio-bus.3",
              *qemu_args],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL)
