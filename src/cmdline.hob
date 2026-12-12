@@ -65,6 +65,8 @@ const MODE_APPEND: i64 = 2;
 fn file_open_file(t: i64, path: i64, mode: i64) -> (i64, i64);
 fn file_release(t: i64, f: i64) -> i64;
 fn file_spawn(t: i64, input: i64, output: i64);
+fn file_pipe(t: i64) -> (i64, i64, i64);
+fn proc_set_group(group: i64);
 fn capture_set(f: i64);
 fn shell_find(name: i64) -> i64;
 fn shell_call(function: i64, args: i64);
@@ -187,6 +189,14 @@ fn cl_parse(l: *CommandLine, line: i64) -> []const u8 {
     if c.name_len == 0 && (c.input_len > 0 || c.output_len > 0) {
         return "< and > need a command";
     }
+    for k: i64 in 0..l.count {          // In a pipe, the first command reads
+        if k > 0 && l.commands[k].input_len > 0 {   // the pipe's input,
+            return "in a pipe, < goes with the first command";
+        }                               // the last one writes its output.
+        if k < l.count - 1 && l.commands[k].output_len > 0 {
+            return "in a pipe, > goes with the last command";
+        }
+    }
     return "";
 }
 
@@ -219,62 +229,118 @@ fn cl_min(a: i64, b: i64) -> i64 {
     return b;
 }
 
-// cl_run: run a parsed line.
+// cl_run: run a parsed line: a command, or a pipe of commands. For "a |
+// b | c", one pipe between a and b, one between b and c:
+//
+//     < file --> a --pipe--> b --pipe--> c --> > file
+//
+// They're started from left to right, then the shell waits for them all.
+// They're one group (proc_set_group): Ctrl-C stops them all.
 fn cl_run(l: *CommandLine, t: i64) {
-    c: *Command = &l.commands[0];
-    if c.name_len == 0 {                // An empty line.
+    if l.commands[0].name_len == 0 {    // An empty line.
         return;
     }
-    if l.count > 1 {
-        cl_print("Pipes come in step 37.\n");
-        return;
-    }
-    input: i64, output: i64, ok: bool = cl_open(c, t);
+    first_input: i64, last_output: i64, ok: bool = cl_open(l, t);
     if !ok {
         return;
     }
-    function: i64 = shell_find(&c.name as i64);
-    if function != 0 {                  // One of the shell's own commands.
-        if input != 0 {
-            cl_print("The shell's own commands don't read an input: < is for programs.\n");
-        } else {
-            capture_set(output);        // (0: no capture, the screen.)
-            shell_call(function, &c.args as i64);
-            capture_set(0);
+    pids: [COMMANDS]i64;                // 0: not a program, or not started
+    group: i64 = 0;
+    input: i64 = first_input;           // This command's input, or 0 (the
+    for k: i64 in 0..l.count {          // console): we hold a reference.
+        c: *Command = &l.commands[k];
+        output: i64 = last_output;
+        next_input: i64 = 0;
+        if k < l.count - 1 {            // Not the last: a pipe to the next.
+            err: i64 = 0;
+            next_input, output, err = file_pipe(t);
+            if err != 0 {
+                cl_print("Can't make a pipe: ");
+                if err == -14 {
+                    cl_print("not enough memory.\n");
+                } else {
+                    cl_print("too many open files.\n");
+                }
+                cl_close(t, input, last_output);
+                proc_set_group(0);      // Wait for the ones started.
+                cl_wait(l, &pids[0], group);
+                return;
+            }
         }
-        cl_close(t, input, output);
-        return;
+        function: i64 = shell_find(&c.name as i64);
+        if function != 0 {              // One of the shell's own commands:
+            if input != 0 && k == 0 {   // it runs now, its output captured.
+                cl_print("The shell's own commands don't read an input: < is for programs.\n");
+            } else {
+                capture_set(output);    // (0: no capture, the screen.)
+                shell_call(function, &c.args as i64);
+                capture_set(0);
+            }
+        } else {                        // A program: it starts, it doesn't
+            file_spawn(t, input, output);   // run yet. Its 0 and 1...
+            proc_set_group(group);
+            pids[k] = cl_spawn(c, l.background);
+            file_spawn(t, 0, 0);        // ...and back to the console.
+            if pids[k] < 0 {
+                pids[k] = 0;
+            } else if group == 0 {      // The first one names the group.
+                group = pids[k];
+            }
+        }
+        cl_close(t, input, 0);          // The programs have theirs now.
+        if output != last_output {
+            cl_close(t, 0, output);
+        }
+        input = next_input;
     }
-    file_spawn(t, input, output);       // The new process's 0 and 1...
-    pid: i64 = cl_spawn(c, l.background);
-    file_spawn(t, 0, 0);  // ...and back to the console.
-    cl_close(t, input, output);         // (The process has them now.)
-    if pid < 0 {
+    proc_set_group(0);
+    cl_close(t, 0, last_output);
+    cl_wait(l, &pids[0], group);
+}
+
+// cl_wait: wait for the programs of a line (pids: COMMANDS of them, 0 for
+// none). Or, in the background, say they started.
+fn cl_wait(l: *CommandLine, pids: *i64, group: i64) {
+    all: []i64 = pids[0..COMMANDS];
+    if group == 0 {                     // No program started.
         return;
     }
     if l.background {
-        cl_print("[started in the background: pid ");
-        print_dec(pid);
+        cl_print("[started in the background: pid");
+        for k: i64 in 0..l.count {
+            if all[k] != 0 {
+                cl_print(" ");
+                print_dec(all[k]);
+            }
+        }
         cl_print("]\n");
         return;
     }
-    proc_set_foreground(pid);           // It gets the keyboard, and we
-    code: i64 = proc_wait(pid);         // wait until it's done.
+    proc_set_foreground(group);         // They get the keyboard, and we
+    code: i64 = 0;                      // wait until they're all done.
+    for k: i64 in 0..l.count {
+        if all[k] != 0 {
+            code = proc_wait(all[k]);
+        }
+    }
     proc_set_foreground(0);
-    if code != 0 {
+    last: i64 = l.count - 1;            // As in Unix: the last command's
+    if all[last] != 0 && code != 0 {    // exit code is the line's.
         cl_print("[exited with code ");
         print_signed(code);
         cl_print("]\n");
     }
 }
 
-// cl_open: open a command's < and > files. -> them (0 if none), and false
-// if one couldn't be opened (then nothing stays open).
-fn cl_open(c: *Command, t: i64) -> (i64, i64, bool) {
+// cl_open: open the < file of the first command, and the > file of the
+// last. -> them (0 if none), and false if one couldn't be opened (then
+// nothing stays open).
+fn cl_open(l: *CommandLine, t: i64) -> (i64, i64, bool) {
     none: i64 = 0;
     input: i64 = none;
     output: i64 = none;
     err: i64 = 0;
+    c: *Command = &l.commands[0];
     if c.input_len > 0 {
         input, err = file_open_file(t, &c.input as i64, MODE_READ);
         if err != 0 {
@@ -282,6 +348,7 @@ fn cl_open(c: *Command, t: i64) -> (i64, i64, bool) {
             return none, none, false;
         }
     }
+    c = &l.commands[l.count - 1];
     if c.output_len > 0 {
         mode: i64 = MODE_WRITE;
         if c.append {

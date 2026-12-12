@@ -1,0 +1,23 @@
+// count: print the numbers from 1 to n, one per line (tests/shell.py).
+// "count 10000 | wc": 48,894 bytes through a pipe of 16 KiB. At the end,
+// "count: done" on the error output, which stays on the console.
+import "std";
+
+fn main(args: []u8) -> i64 {
+    n: i64 = 0;
+    for i: i64 in 0..args.len {
+        if args[i] < '0' || args[i] > '9' {
+            print_error("Usage: count <n>\n");
+            return 1;
+        }
+        n = n * 10 + (args[i] - '0') as i64;
+    }
+    for i: i64 in 1..n + 1 {
+        buf: [24]u8;
+        k: i64 = format_int(buf[..], i);
+        buf[k] = '\n';
+        _ = write(STDOUT, buf[0..k + 1]);
+    }
+    print_error("count: done\n");
+    return 0;
+}

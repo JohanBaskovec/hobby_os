@@ -69,6 +69,8 @@
 .equ P_EXIT,        80          # Exit code, once it's a zombie
 .equ P_DETACHED,    88          # 1 = background: nobody waits for it
 .equ P_NAME,        96          # Program name, 24 bytes
+.equ P_GROUP,       120         # Its group (step 37): the programs of a
+                                # pipe, "ls | wc", are one group
 .equ P_CONTEXT,     128         # Saved registers, while it's switched out
 .equ P_CWD,         256         # Its current folder, 128 bytes: "/src", or
                                 # "" for the root (step 29; see fs.s)
@@ -100,6 +102,8 @@
 .global proc_kill
 .global proc_kill_foreground
 .global proc_set_foreground
+.global proc_set_group
+.global sleep_unless_killed
 .global proc_is_foreground
 .global proc_pid
 .global proc_pagetable
@@ -345,6 +349,11 @@ proc_spawn:
     addi    t1, a0, 1
     sd      t1, 0(t0)
     sd      a0, P_PID(s3)
+    la      t0, spawn_group     # Its group: the one proc_set_group gave,
+    ld      t0, 0(t0)           # else its own, numbered as its PID.
+    bnez    t0, 14f
+    mv      t0, a0
+14: sd      t0, P_GROUP(s3)
     li      t0, READY
     sd      t0, P_STATE(s3)
     j       .Lspawn_return
@@ -759,41 +768,97 @@ proc_kill:
     ret
 
 # -----------------------------------------------------------------------------
-# The FOREGROUND process is the one the shell is waiting for: it gets the
-# keyboard, and Ctrl-C stops it. Background processes get no keys.
+# The FOREGROUND programs are the ones the shell is waiting for: they get
+# the keyboard, and Ctrl-C stops them. Background processes get no keys.
+#
+# Since step 37 that's a GROUP of processes: "ls | grep a | wc" is three
+# programs, which Ctrl-C stops together. Each process has a group number
+# (P_GROUP): the first one's PID, which the shell gives the others with
+# proc_set_group before it starts them. A program on its own is its own
+# group.
 # -----------------------------------------------------------------------------
 
-# proc_set_foreground: a0 = PID, or 0 for none
-proc_set_foreground:
-    la      t0, fg_pid
+# proc_set_group: a0 = the group of the processes proc_spawn makes next, or
+# 0 for a new group each time.
+proc_set_group:
+    la      t0, spawn_group
     sd      a0, 0(t0)
     ret
 
-# proc_kill_foreground: -> a0 = 1 if there was a foreground process to kill
-proc_kill_foreground:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    la      t0, fg_pid
-    ld      a0, 0(t0)
-    beqz    a0, 1f
-    call    proc_kill
-    li      a0, 1
-1:  ld      ra, 8(sp)
-    addi    sp, sp, 16
+# proc_set_foreground: a0 = a group, or 0 for none
+proc_set_foreground:
+    la      t0, fg_group
+    sd      a0, 0(t0)
     ret
 
-# proc_is_foreground: -> a0 = 1 if the running process is the foreground one
+# proc_kill_foreground: -> a0 = 1 if there was a foreground group to kill
+# (its processes are asked to stop, as proc_kill does). From the Ctrl-C
+# interrupt.
+proc_kill_foreground:
+    la      t0, fg_group
+    ld      t0, 0(t0)
+    li      a0, 0
+    beqz    t0, 3f
+    la      t1, proc_table
+    li      t2, PROC_SIZE * MAX_PROCS
+    add     t2, t1, t2
+1:  ld      t3, P_STATE(t1)
+    beqz    t3, 2f              # UNUSED
+    li      t4, ZOMBIE
+    beq     t3, t4, 2f
+    ld      t4, P_GROUP(t1)
+    bne     t4, t0, 2f
+    li      t4, 1               # One of the group: killed...
+    sd      t4, P_KILLED(t1)
+    li      t4, SLEEPING
+    bne     t3, t4, 2f
+    li      t4, READY           # ...and woken up if it sleeps.
+    sd      t4, P_STATE(t1)
+2:  addi    t1, t1, PROC_SIZE
+    bltu    t1, t2, 1b
+    li      a0, 1
+3:  ret
+
+# proc_is_foreground: -> a0 = 1 if the running process is in the
+# foreground group
 proc_is_foreground:
-    la      t0, fg_pid
+    la      t0, fg_group
     ld      t0, 0(t0)
     la      t1, current_proc
     ld      t1, 0(t1)
-    ld      t1, P_PID(t1)
+    ld      t1, P_GROUP(t1)
     li      a0, 0
     bne     t0, t1, 1f
     beqz    t0, 1f
     li      a0, 1
 1:  ret
+
+# -----------------------------------------------------------------------------
+# sleep_unless_killed: sleep on a channel, unless the running process has
+# been killed. For file.hob (a pipe, step 37), which can't turn interrupts
+# off: Ctrl-C between its check and its sleep would be lost, and it would
+# sleep for good.
+#   a0 = the channel
+#   returns a0 = 1 if the process has been killed (before or meanwhile)
+# -----------------------------------------------------------------------------
+sleep_unless_killed:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    li      t0, SSTATUS_SIE
+    csrc    sstatus, t0
+    call    proc_killed
+    bnez    a0, 1f
+    mv      a0, s0
+    call    sleep
+    call    proc_killed
+1:  li      t0, SSTATUS_SIE
+    csrs    sstatus, t0
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
 
 # proc_pid: -> a0 = the running process's PID (for display.s, step 33)
 proc_pid:
@@ -1027,4 +1092,5 @@ state_names:    .dword state_unused, state_ready, state_sleeping, state_zombie
 proc_table:     .space PROC_SIZE * MAX_PROCS
 current_proc:   .dword 0        # The running process's slot
 next_pid:       .dword 0        # PID for the next process
-fg_pid:         .dword 0        # The foreground process, 0 if none
+fg_group:       .dword 0        # The foreground group, 0 if none
+spawn_group:    .dword 0        # For proc_spawn: see proc_set_group

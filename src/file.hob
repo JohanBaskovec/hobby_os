@@ -30,10 +30,22 @@
 //     updated when the file is closed. Until then, the folder still says
 //     what it said before.
 //
+// A PIPE (step 37) is two Files: its read end and its write end, which
+// share 16 KiB of memory, a ring buffer like the console's (console.s).
+// "ls | wc": ls's descriptor 1 is the write end, wc's 0 the read end.
+//
+//     write end --> [ . . . h e l l o . . . ] --> read end
+//                           ^pos      ^size
+//
+// The reader sleeps while it's empty, the writer while it's full: each one
+// wakes the other. When the last writer is gone, reading what's left, then
+// 0: the end. When the last reader is gone, writing is pointless: the
+// writer is stopped (Unix sends it the signal SIGPIPE).
+//
 // The kernel never switches to another process in the middle of a system
-// call, except where it sleeps on purpose (waiting for a key): so nothing
-// else touches the table, or the disk, while one of these functions runs.
-// (docs/35-file-descriptors.md)
+// call, except where it sleeps on purpose (waiting for a key, or a pipe):
+// so nothing else touches the table, or the disk, while one of these
+// functions runs. (docs/35-file-descriptors.md, docs/37-pipes.md)
 
 const FILE_COUNT: i64 = 32;             // open files, for the whole kernel
 const FD_COUNT: i64 = 8;                // descriptors per process (proc.s)
@@ -44,6 +56,12 @@ const KIND_FREE: i64 = 0;               // What a File is.
 const KIND_CONSOLE: i64 = 1;            // the keyboard and the terminal
 const KIND_READ: i64 = 2;               // a file on the disk, to read
 const KIND_WRITE: i64 = 3;              // ... to write
+const KIND_PIPE_READ: i64 = 4;          // a pipe's read end (step 37)
+const KIND_PIPE_WRITE: i64 = 5;         // ... its write end
+
+const PAGE: i64 = 4096;
+const PIPE_PAGES: i64 = 4;
+const PIPE_SIZE: i64 = 16384;           // PIPE_PAGES pages
 
 const MODE_READ: i64 = 0;               // open's modes:
 const MODE_WRITE: i64 = 1;              // a new, empty file (replacing one)
@@ -53,6 +71,8 @@ const ERR_NOT_FOUND: i64 = 1;           // Errors: the file system's (fs.s),
 const ERR_DISK_FULL: i64 = 4;           // then
 const ERR_TOO_MANY: i64 = 11;           // no free descriptor, or File
 const ERR_BAD_FD: i64 = 12;             // not open, or not open that way
+const ERR_BROKEN_PIPE: i64 = 13;        // a pipe nobody reads any more
+const ERR_NO_MEMORY: i64 = 14;          // no pages for a pipe
 
 const CTRL_D: i64 = 4;                  // "the end", on the console
 const BACKSPACE: i64 = 127;
@@ -71,7 +91,11 @@ struct File {
     entry_place: i64,
     name: [24]u8,                       // ... and the name it has there
     buf: [BLOCK]u8,
-}
+    other: i64,                         // a pipe: its other end, 0 once
+                                        // that's closed
+    pages: [PIPE_PAGES]i64,             // a pipe's read end: the buffer.
+}                                       // size: all that was written in
+                                        // it, pos: all that was read
 
 struct Files {
     files: [FILE_COUNT]File,            // files[0]: the console
@@ -93,6 +117,11 @@ fn fs_update_entry(block: i64, place: i64, name: i64, first: i64, size: i64) -> 
 fn console_write(text: i64, length: i64);
 fn console_getc() -> i64;
 fn proc_is_foreground() -> i64;
+fn proc_exit(code: i64);
+fn page_alloc() -> i64;
+fn page_free(page: i64);
+fn sleep_unless_killed(channel: i64) -> i64;
+fn wakeup(channel: i64);
 
 // files_setup: at boot. room: the bytes files.s has for the table.
 fn files_setup(t: *Files, room: i64) -> bool {
@@ -246,6 +275,18 @@ fn file_release(t: *Files, f: *File) -> i64 {
         result = -fs_update_entry(f.entry_block, f.entry_place, &f.name as i64,
                                   f.first, f.size);
     }
+    if f.kind == KIND_PIPE_READ || f.kind == KIND_PIPE_WRITE {
+        if f.other != 0 {               // Tell the other end: it may be
+            other: *File = f.other as *File;    // sleeping, waiting for us.
+            other.other = 0;
+            wakeup(other as i64);
+        }
+        if f.kind == KIND_PIPE_READ {
+            for i: i64 in 0..PIPE_PAGES {
+                page_free(f.pages[i]);
+            }
+        }
+    }
     f.kind = KIND_FREE;
     return result;
 }
@@ -264,6 +305,9 @@ fn file_read(t: *Files, fds: i64, fd: i64, buf: i64, n: i64) -> i64 {
     to: []u8 = (buf as *u8)[0..n];
     if f.kind == KIND_CONSOLE {
         return file_read_console(t, to);
+    }
+    if f.kind == KIND_PIPE_READ {
+        return file_read_pipe(f, to);
     }
     if f.kind != KIND_READ {
         return -ERR_BAD_FD;
@@ -301,23 +345,32 @@ fn file_write(t: *Files, fds: i64, fd: i64, data: i64, n: i64) -> i64 {
     if n <= 0 {
         return 0;
     }
-    return file_put(f, (data as *u8)[0..n]);
+    done: i64 = file_put(f, (data as *u8)[0..n], true);
+    if done == -ERR_BROKEN_PIPE {       // Nobody will ever read it: stop
+        proc_exit(-ERR_BROKEN_PIPE);    // the program (step 37).
+    }
+    return done;
 }
 
 // file_put_char: one character, for a File the shell's own command prints
-// into (step 36: "ls > list.txt"; files.s, capture_putc).
+// into (step 36: "ls > list.txt"; files.s, capture_putc). Into a pipe,
+// without waiting: the shell mustn't sleep in the middle of a command.
 fn file_put_char(f: i64, c: i64) {
     one: [1]u8;
     one[0] = c as u8;
-    _ = file_put(f as *File, one[..]);
+    _ = file_put(f as *File, one[..], false);
 }
 
-// file_put: write into a File. -> how many bytes, or -error.
-fn file_put(f: *File, from: []const u8) -> i64 {
+// file_put: write into a File. wait: if a pipe is full, sleep until there's
+// room (else: drop the rest). -> how many bytes, or -error.
+fn file_put(f: *File, from: []const u8, wait: bool) -> i64 {
     n: i64 = from.len;
     if f.kind == KIND_CONSOLE {
         console_write(from.ptr as i64, n);
         return n;
+    }
+    if f.kind == KIND_PIPE_WRITE {
+        return file_write_pipe(f, from, wait);
     }
     if f.kind != KIND_WRITE {
         return -ERR_BAD_FD;
@@ -355,6 +408,101 @@ fn file_put(f: *File, from: []const u8) -> i64 {
         f.dirty = true;
         f.size += count;
         done += count;
+    }
+    return done;
+}
+
+// file_pipe: a new pipe. -> its read end and its write end (refs 1 each:
+// the caller's), and 0; or an error.
+fn file_pipe(t: *Files) -> (*File, *File, i64) {
+    none: *File = 0 as *File;
+    r: *File = file_free(t);
+    if r == none {
+        return none, none, -ERR_TOO_MANY;
+    }
+    r.kind = KIND_PIPE_READ;            // (Taken: file_free won't give it
+    w: *File = file_free(t);            // again.)
+    if w == none {
+        r.kind = KIND_FREE;
+        return none, none, -ERR_TOO_MANY;
+    }
+    for i: i64 in 0..PIPE_PAGES {
+        r.pages[i] = page_alloc();
+        if r.pages[i] == 0 {            // Give back the ones we got.
+            for j: i64 in 0..i {
+                page_free(r.pages[j]);
+            }
+            r.kind = KIND_FREE;
+            return none, none, -ERR_NO_MEMORY;
+        }
+    }
+    r.refs = 1;
+    r.size = 0;
+    r.pos = 0;
+    r.other = w as i64;
+    w.kind = KIND_PIPE_WRITE;
+    w.refs = 1;
+    w.other = r as i64;
+    return r, w, 0;
+}
+
+// file_pipe_byte: where the byte at position at of the pipe is.
+fn file_pipe_byte(r: *File, at: i64) -> *u8 {
+    place: i64 = at % PIPE_SIZE;
+    return (r.pages[place / PAGE] + place % PAGE) as *u8;
+}
+
+// file_read_pipe: what's in the pipe, up to to.len bytes. If it's empty,
+// wait for a writer, unless there's none left: then 0, the end. -> the
+// bytes read, 0, or -1 if the program was killed meanwhile.
+fn file_read_pipe(r: *File, to: []u8) -> i64 {
+    while r.pos == r.size {             // Empty.
+        if r.other == 0 {               // No writer left: the end.
+            return 0;
+        }
+        if sleep_unless_killed(r as i64) != 0 {
+            return -1;                  // (The writers wake us: r.)
+        }
+    }
+    count: i64 = file_min(to.len, r.size - r.pos);
+    for i: i64 in 0..count {
+        to[i] = *file_pipe_byte(r, r.pos + i);
+    }
+    r.pos += count;
+    if r.other != 0 {                   // There's room now: a writer may be
+        wakeup(r.other);                // waiting for it.
+    }
+    return count;
+}
+
+// file_write_pipe: put from into the pipe. When it's full, wait for the
+// reader (or, if !wait, drop the rest). -> the bytes written, or
+// -ERR_BROKEN_PIPE if there's no reader left, or -1 if the program was
+// killed meanwhile.
+fn file_write_pipe(w: *File, from: []const u8, wait: bool) -> i64 {
+    done: i64 = 0;
+    while done < from.len {
+        if w.other == 0 {               // No reader left.
+            return -ERR_BROKEN_PIPE;
+        }
+        r: *File = w.other as *File;
+        room: i64 = PIPE_SIZE - (r.size - r.pos);
+        if room == 0 {                  // Full.
+            if !wait {
+                return done;
+            }
+            if sleep_unless_killed(w as i64) != 0 {
+                return -1;              // (The reader wakes us: w.)
+            }
+            continue;
+        }
+        count: i64 = file_min(from.len - done, room);
+        for i: i64 in 0..count {
+            *file_pipe_byte(r, r.size + i) = from[done + i];
+        }
+        r.size += count;
+        done += count;
+        wakeup(r as i64);               // Something to read.
     }
     return done;
 }
