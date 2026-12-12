@@ -236,7 +236,10 @@ paths with `.`, `..` and `//`, a folder that grows past one block, hobc and
 asm working in a folder, a program using paths; and the errors: names and
 paths too long, a full root, a full disk, a folder used as a file and the
 other way round. Then it checks that `tools/mkfs.py` and the kernel agree
-on folders, both ways.
+on folders, both ways. And (step 44, [docs/44-folders.md](../docs/44-folders.md))
+that the kernel reads a disk of the old layout (2 MiB, a root of 128
+entries), and that `mkfs.py` turns it into a new one, keeping its files
+and folders.
 
 ```bash
 python3 tests/fs.py
@@ -311,7 +314,11 @@ their input, and in pipes of up to 4 of them. Then `time` (step 43,
 [docs/43-spawn.md](../docs/43-spawn.md)), a program that starts another:
 its line apart from the command's output, the exit code passed on, and
 Ctrl-C stopping both. (`tests/programs/spawning.hob` tests the system
-calls themselves, `spawn` and `wait`, and their errors.)
+calls themselves, `spawn` and `wait`, and their errors.) Then the programs
+of step 44 ([docs/44-folders.md](../docs/44-folders.md)), `ls`, `mkdir`,
+`rm`, `echo` and `pwd`: folders made, listed sorted, used after `cd`,
+removed, and their errors. (`tests/programs/folders.hob` tests their
+system calls, and `pipe`.)
 
 ```bash
 python3 tests/shell.py

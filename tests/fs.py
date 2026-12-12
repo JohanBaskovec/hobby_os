@@ -21,6 +21,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, MKFS      # tools/machine.py
+import mkfs as tool                     # tools/mkfs.py: its Disk, for an old disk
 
 BUILD = os.path.join(ROOT, "build", "user")
 STD = os.path.join(ROOT, "disk", "std.hob")
@@ -202,18 +203,18 @@ def main():
                 data, f"progs/paths.hob={paths}", f"progs/far.s={far}"])
         session(image)
 
-        # A full root: 128 entries.
-        files = [HELLO_TXT] + [f"r{i}={HELLO_TXT}" for i in range(126)]
+        # A full root: 256 entries.
+        files = [HELLO_TXT] + [f"r{i}={HELLO_TXT}" for i in range(254)]
         mkfs(image, files)
         m = Machine(image)
-        check("the 128th entry", m.command("mkdir d"), "")
-        check("a full root", m.command("write x y"), "The root folder is full (128 entries).\n")
+        check("the 256th entry", m.command("mkdir d"), "")
+        check("a full root", m.command("write x y"), "The root folder is full.\n")
         check("a folder isn't limited", m.command("write d/x y"), "Wrote 2 bytes to d/x\n")
         m.stop()
 
         # A full disk: one block left.
         big = os.path.join(tmp, "big")
-        open(big, "wb").write(b"x" * (4096 - 25 - 1) * 512)
+        open(big, "wb").write(b"x" * (8192 - 49 - 1) * 512)
         mkfs(image, [big])
         m = Machine(image)
         check("mkdir on a full disk", m.command("mkdir d"), "Not enough free space on the disk.\n")
@@ -235,6 +236,29 @@ def main():
         check("mkfs.py --get a/b/new.txt", open(out).read(), "made in hobby_os\n")
         subprocess.check_call([sys.executable, MKFS, "--get", image, "a/b/c/f39.txt", out])
         check("mkfs.py --get a/b/c/f39.txt", open(out).read(), open(HELLO_TXT).read())
+
+        # A disk of the old layout (2 MiB, a root of 128 entries, until step
+        # 44): the kernel reads it, and mkfs.py makes it a new one.
+        old = tool.Disk(layout=tool.OLD_LAYOUT)
+        old.add("hello.txt", open(HELLO_TXT, "rb").read())
+        old.add("cat", open(os.path.join(BUILD, "cat"), "rb").read())
+        for i in range(20):
+            old.add(f"a/b/f{i}.txt", b"file %d\n" % i)
+        old.folder("empty", create=True)
+        old.save(image)
+        m = Machine(image)
+        check("an old disk: ls", m.command("ls"), free_line(2, 2))
+        check("an old disk: a file in a folder", m.command("cat a/b/f19.txt"), "file 19\n")
+        m.stop()
+        upgrade = subprocess.run([sys.executable, MKFS, image], capture_output=True, text=True)
+        check("mkfs.py upgrades it", upgrade.stdout.splitlines()[0],
+              f"{image}: an older layout: copying its files to a new one")
+        check("4 MiB", os.path.getsize(image), 4 * 1024 * 1024)
+        m = Machine(image)
+        check("upgraded: cat", m.command("cat a/b/f19.txt"), "file 19\n")
+        check("upgraded: ls a/b", m.command("ls a/b"), free_line(20, 0))
+        check("upgraded: the empty folder", m.command("ls empty"), free_line(0, 0))
+        m.stop()
     finally:
         shutil.rmtree(tmp)
 

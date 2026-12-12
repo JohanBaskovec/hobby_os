@@ -1,0 +1,30 @@
+// rm: delete files, or empty folders.
+//
+//     rm notes.txt
+//     rm a.txt b.txt work      (work must be empty)
+//
+// With the system call remove (step 44, docs/44-folders.md).
+import "std";
+
+fn main(args: []u8) -> i64 {
+    if args.len == 0 {
+        print_error("Usage: rm <file>...\n");
+        return 2;
+    }
+    code: i64 = 0;
+    rest: []const u8 = args;
+    while rest.len > 0 {
+        path: []const u8 = "";
+        path, rest = split_word(rest);
+        err: i64 = remove(path);
+        if err < 0 {
+            print_error("rm: ");
+            print_error(path);
+            print_error(": ");
+            print_error(error_text(err));
+            print_error("\n");
+            code = 1;
+        }
+    }
+    return code;
+}

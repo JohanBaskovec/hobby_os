@@ -70,7 +70,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="asmbuild_")
     try:
         image = os.path.join(tmp, "disk.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", image, ASM, USER_LD] + files,
+        subprocess.check_call([sys.executable, MKFS, "--new", "--old-layout", image, ASM, USER_LD] + files,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
         out = m.command(command)

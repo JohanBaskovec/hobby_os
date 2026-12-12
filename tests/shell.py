@@ -33,7 +33,8 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
-            for p in ("wc", "hello", "cat", "grep", "head", "sort", "tee", "time")]
+            for p in ("wc", "hello", "cat", "grep", "head", "sort", "tee", "time",
+                      "ls", "mkdir", "rm", "echo", "pwd")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -273,6 +274,41 @@ def main():
         check("time cat, Ctrl-C: both stop (one group)", out is not None, repr(out))
         tool("ps", "  PID  STATE     NAME\n    0  running   shell (kernel)\n",
              "...nothing left running")
+
+        # Step 44: folders, from programs. The kernel's shell has an ls, a
+        # mkdir, an rm and an echo of its own: "/ls" is the program.
+        def line(name, what):                   # one line of ls
+            return f"  {name:<24}{what}\n"
+        tool("/mkdir box box/in", "", "mkdir: two folders")
+        tool("/mkdir box", "mkdir: box: that name is taken\n[exited with code 1]\n",
+             "mkdir: a name that's taken")
+        tool("/mkdir nope/in", "mkdir: nope/in: no such file or folder\n"
+             "[exited with code 1]\n", "mkdir: in a folder that isn't there")
+        tool("/mkdir", "Usage: mkdir <folder>...\n[exited with code 2]\n", "mkdir: no folder")
+        tool("/echo hi   there > box/b.txt", "",       # (The shell splits the
+             "echo, into a file")                       # words: "hi there".)
+        tool("/echo a > box/a.txt", "", "echo, into another")
+        tool("/ls box", line("a.txt", "2 bytes") + line("b.txt", "9 bytes")
+             + line("in/", "folder") + "2 files, 1 folder\n", "ls: sorted, and counted")
+        tool("/ls box/b.txt", line("b.txt", "9 bytes"), "ls: a file")
+        tool("/ls box/in box/a.txt", "box/in:\n0 files, 0 folders\nbox/a.txt:\n"
+             + line("a.txt", "2 bytes"), "ls: two of them")
+        tool("/ls nope", "ls: nope: no such file or folder\n[exited with code 1]\n",
+             "ls: what isn't there")
+        tool("/ls | grep hello.txt", line("hello.txt", "67 bytes"), "ls | grep")
+        tool("/pwd", "/\n", "pwd: the root")
+        m.command("cd box/in")
+        tool("/pwd", "/box/in\n", "pwd: where the shell is")
+        tool("/ls ..", line("a.txt", "2 bytes") + line("b.txt", "9 bytes")
+             + line("in/", "folder") + "2 files, 1 folder\n", "ls ..")
+        tool("/rm ../a.txt", "", "rm: a path from here")
+        m.command("cd /")
+        tool("/rm box", "rm: box: the folder isn't empty\n[exited with code 1]\n",
+             "rm: a folder that isn't empty")
+        tool("/rm box/b.txt box/in box", "", "rm: a file, then the folders")
+        tool("/ls box", "ls: box: no such file or folder\n[exited with code 1]\n",
+             "...all gone")
+        tool("/rm", "Usage: rm <file>...\n[exited with code 2]\n", "rm: no file")
         m.stop()
     finally:
         shutil.rmtree(tmp)

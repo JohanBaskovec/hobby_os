@@ -54,8 +54,22 @@
 #                   will the caller wait?
 #   19  wait        a0 = PID (a program the      its exit code, or < 0
 #                   caller spawned)
+#   20  pipe        a0 = 2 numbers, for the two  0, or < 0
+#                   descriptors (read, write)
+#   21  chdir       a0 = path, a1 = its length   0, or < 0
+#   22  getcwd      a0 = buffer, a1 = its size   the current folder's length
+#                                                ("/src": 4; only what fits
+#                                                is copied)
+#   23  list        a0 = path, a1 = its length,  how many entries the folder
+#                   a2 = buffer, a3 = how many   holds, or < 0 (only what
+#                   entries fit there (40 bytes  fits is copied: fs_entries)
+#                   each)
+#   24  mkdir       a0 = path, a1 = its length   0, or < 0
+#   25  remove      a0 = path, a1 = its length   0, or < 0 (a file, or an
+#                                                empty folder)
 #
-# 18 and 19 (step 43): programs start programs (spawn.hob).
+# 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
+# (step 44): what the shell did itself, for a shell that's a program.
 # 9 to 11 are in display.s. 12 to 17 (step 35, 41, 42) work on FILE
 # DESCRIPTORS: file.hob does the work. Errors 11 and 12 are theirs: no
 # free descriptor, and a descriptor that isn't open (or not that way). A
@@ -77,8 +91,10 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         20
+.equ SYS_COUNT,         26
 .equ SPAWN_SIZE,        40      # std.hob's Spawn
+.equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
+.equ LIST_MAX,          65536   # More entries than a disk can hold
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
@@ -373,6 +389,121 @@ sys_spawn:
 sys_wait:
     j       proc_wait_child
 
+# --- 20: pipe(ends) ------------------------------------------------------------
+# file_pipe_fds(table, fds, ends), once ends is checked: 2 numbers, 16 bytes.
+sys_pipe:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    li      a1, 16
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 1f
+    call    proc_files
+    mv      a1, a0
+    la      a0, file_table
+    mv      a2, s0
+    call    file_pipe_fds
+1:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- 21: chdir(path), 24: mkdir(path), 25: remove(path) -----------------------
+# The same: copy the path, and call fs.s's function with it. It returns an
+# error code, 0 = OK, that we make negative.
+sys_chdir:
+    la      a2, fs_chdir
+    j       path_call
+sys_mkdir:
+    la      a2, fs_mkdir
+    j       path_call
+sys_remove:
+    la      a2, fs_delete
+path_call:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a2              # s0 = the function
+    call    copy_name
+    bnez    a0, 1f
+    la      a0, name_buf
+    jalr    s0
+    neg     a0, a0
+1:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- 22: getcwd(buffer, size) ---------------------------------------------------
+# Copy the current folder's path, as much as fits (no 0 after it: a Hob
+# program knows the length). The kernel keeps "" for the root: that's "/".
+sys_getcwd:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0              # s0 = buffer
+    mv      s1, a1              # s1 = size
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 4f
+    call    proc_cwd
+    lbu     t0, 0(a0)
+    bnez    t0, 1f
+    la      a0, root_path_text
+1:  li      t0, 0               # t0 = index
+2:  add     t1, a0, t0
+    lbu     t1, 0(t1)
+    beqz    t1, 3f
+    bgeu    t0, s1, 5f          # (No room left for it: just count it.)
+    add     t2, s0, t0
+    sb      t1, 0(t2)
+5:  addi    t0, t0, 1
+    j       2b
+3:  mv      a0, t0
+4:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- 23: list(path, buffer, count) ----------------------------------------------
+# fs_entries(path, buffer, count), once the buffer is checked: count
+# entries of LIST_SIZE bytes. (count is checked first, so that count *
+# LIST_SIZE can't wrap around.)
+sys_list:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    mv      s1, a2              # s1 = buffer
+    mv      s2, a3              # s2 = count
+    call    copy_name
+    bnez    a0, 1f
+    li      a0, -FS_BAD_ADDRESS
+    li      t0, LIST_MAX
+    bgeu    s2, t0, 1f          # (Unsigned: refuses a "negative" count.)
+    mv      a0, s1
+    li      t0, LIST_SIZE
+    mul     a1, s2, t0
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 1f
+    la      a0, name_buf
+    mv      a1, s1
+    mv      a2, s2
+    call    fs_entries
+1:  ld      ra, 24(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into name_buf, and
 # put a zero after it for the file system's functions.
@@ -432,6 +563,10 @@ syscall_table:
     .dword sys_getc_timeout, display_take, display_present, display_key
     .dword sys_open, sys_close, sys_read, sys_write_fd
     .dword sys_socket, sys_accept, sys_spawn, sys_wait
+    .dword sys_pipe, sys_chdir, sys_getcwd, sys_list
+    .dword sys_mkdir, sys_remove
+
+root_path_text: .asciz "/"
 
 .section .bss
 name_buf:   .space NAME_SIZE

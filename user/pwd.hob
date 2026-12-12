@@ -1,0 +1,16 @@
+// pwd: print the current folder ("print working directory").
+//
+//     pwd
+//     /work
+//
+// It's the shell's, since a program starts in its parent's. (step 44,
+// docs/44-folders.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    buf: [128]u8;                       // (A path has 127 characters at most.)
+    n: i64 = getcwd(buf[..]);
+    print(buf[0..n]);
+    print("\n");
+    return 0;
+}

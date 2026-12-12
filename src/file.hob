@@ -51,7 +51,7 @@
 // call, except where it sleeps on purpose (waiting for a key, or a pipe):
 // so nothing else touches the table, or the disk, while one of these
 // functions runs. (docs/35-file-descriptors.md, docs/37-pipes.md,
-// docs/41-udp.md, docs/42-tcp.md)
+// docs/41-udp.md, docs/42-tcp.md, docs/44-folders.md)
 
 const FILE_COUNT: i64 = 32;             // open files, for the whole kernel
 const FD_COUNT: i64 = 8;                // descriptors per process (proc.s)
@@ -541,6 +541,33 @@ fn file_pipe(t: *Files) -> (*File, *File, i64) {
     w.refs = 1;
     w.other = r as i64;
     return r, w, 0;
+}
+
+// file_pipe_fds: system call 20, pipe(ends) (step 44): a pipe for the
+// program itself, on two descriptors: ends[0] reads what ends[1] writes.
+// Until now only the shell made pipes ("ls | wc"); a shell that's a
+// program needs this. ends: 2 numbers in the program's memory (checked
+// by syscall.s). -> 0, or -error.
+fn file_pipe_fds(t: *Files, fds: i64, ends: i64) -> i64 {
+    mine: []i64 = (fds as *i64)[0..FD_COUNT];
+    a: i64 = file_free_fd(fds);         // Two free descriptors:
+    b: i64 = a + 1;                     // the lowest, and the next.
+    while b < FD_COUNT && mine[b] != 0 {
+        b += 1;
+    }
+    if a < 0 || b >= FD_COUNT {
+        return -ERR_TOO_MANY;
+    }
+    r: *File, w: *File, err: i64 = file_pipe(t);
+    if err != 0 {
+        return err;
+    }
+    mine[a] = r as i64;
+    mine[b] = w as i64;
+    out: []i64 = (ends as *i64)[0..2];
+    out[0] = a;
+    out[1] = b;
+    return 0;
 }
 
 // file_pipe_byte: where the byte at position at of the pipe is.

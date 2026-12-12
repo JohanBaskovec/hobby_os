@@ -23,6 +23,12 @@ const SYS_SOCKET: i64 = 16;
 const SYS_ACCEPT: i64 = 17;
 const SYS_SPAWN: i64 = 18;
 const SYS_WAIT: i64 = 19;
+const SYS_PIPE: i64 = 20;
+const SYS_CHDIR: i64 = 21;
+const SYS_GETCWD: i64 = 22;
+const SYS_LIST: i64 = 23;
+const SYS_MKDIR: i64 = 24;
+const SYS_REMOVE: i64 = 25;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -237,14 +243,22 @@ fn error_text(err: i64) -> []const u8 {
         return "no such file or folder";
     } else if err == -2 {
         return "bad name";
-    } else if err == -3 || err == -4 {
+    } else if err == -3 {
+        return "the root folder is full";
+    } else if err == -4 {
         return "the disk is full";
+    } else if err == -5 {
+        return "no file system";
     } else if err == -6 {
         return "bad memory address";
     } else if err == -7 {
         return "not a folder";
     } else if err == -8 {
         return "that's a folder";
+    } else if err == -9 {
+        return "the folder isn't empty";
+    } else if err == -10 {
+        return "that name is taken";
     } else if err == -11 {
         return "too many open files";
     } else if err == -12 {
@@ -390,6 +404,64 @@ fn spawn_detached(command: []const u8, input: i64, output: i64) -> i64 {
 // wait: wait for a program we spawned to end -> its exit code.
 fn wait(pid: i64) -> i64 {
     return syscall(SYS_WAIT, pid, 0, 0, 0);
+}
+
+// pipe: a pipe, between two descriptors: what's written to ends[1] can be
+// read from ends[0]. Give one end to a program you spawn, keep the other
+// (and close what you don't use: the reader sees the end once every write
+// end is closed). -> 0, or an error. (step 44)
+fn pipe(ends: *[2]i64) -> i64 {
+    return syscall(SYS_PIPE, ends as i64, 0, 0, 0);
+}
+
+// --- Folders (step 44) ---------------------------------------------------------
+// A path names a file through folders: "notes.txt", "src/kernel.s",
+// "/disk/hello.txt", "../work". Without a "/" at the start, it starts at
+// the program's CURRENT FOLDER, its parent's when it started.
+
+struct Entry {                          // What list gives, for each file
+    name: [24]u8,                       // its name, then zeros
+    size: i64,                          // in bytes (0 for a folder)
+    folder: bool,
+}
+
+// entry_name: an Entry's name, without the zeros.
+fn entry_name(e: *Entry) -> []const u8 {
+    n: i64 = 0;
+    while n < 24 && e.name[n] != 0 {
+        n += 1;
+    }
+    return e.name[0..n];
+}
+
+// list: what a folder holds, into entries -> how many it holds (if more
+// than entries.len, only the first ones are there: ask again with more
+// room), or an error (-7, "not a folder": a file is in its folder's list).
+fn list(path: []const u8, entries: []Entry) -> i64 {
+    return syscall(SYS_LIST, path.ptr as i64, path.len, entries.ptr as i64,
+                   entries.len);
+}
+
+// chdir: change the current folder ("cd") -> 0, or an error. Only this
+// program's: not its parent's.
+fn chdir(path: []const u8) -> i64 {
+    return syscall(SYS_CHDIR, path.ptr as i64, path.len, 0, 0);
+}
+
+// getcwd: the current folder, "/" or "/src", into buf -> its length (if
+// more than buf.len, only what fits is there).
+fn getcwd(buf: []u8) -> i64 {
+    return syscall(SYS_GETCWD, buf.ptr as i64, buf.len, 0, 0);
+}
+
+// mkdir: create a folder -> 0, or an error.
+fn mkdir(path: []const u8) -> i64 {
+    return syscall(SYS_MKDIR, path.ptr as i64, path.len, 0, 0);
+}
+
+// remove: delete a file, or an empty folder -> 0, or an error.
+fn remove(path: []const u8) -> i64 {
+    return syscall(SYS_REMOVE, path.ptr as i64, path.len, 0, 0);
 }
 
 // --- Time --------------------------------------------------------------------

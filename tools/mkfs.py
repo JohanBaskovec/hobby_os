@@ -8,6 +8,7 @@ OS's disk in the first place.
     python3 tools/mkfs.py --new disk.img [files...]  start from an empty disk
     python3 tools/mkfs.py --get disk.img path dest   copy a file OUT of it
     python3 tools/mkfs.py disk.img [files...] --if-missing [files...]
+    python3 tools/mkfs.py --new --old-layout disk.img [files...]
 
 Without --new, an existing image is updated: each file given replaces the
 file of the same name (if any), and every other file is kept. If the image
@@ -23,18 +24,27 @@ the disk, and the folders on the way are created ("src/boot.s=src/boot.s").
 HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
 
     block 0          superblock: magic "HOBBYFS", then the layout below
-    blocks 1-16      FAT: one 16-bit entry per block of the disk
+    blocks 1-32      FAT: one 16-bit entry per block of the disk
                          0      = the block is free
                          0xFFFF = last block of a file (or reserved)
                          n      = the file continues in block n
-    blocks 17-24     the root folder: 128 entries of 32 bytes
+    blocks 33-48     the root folder: 256 entries of 32 bytes
                          name (24 bytes, zero-terminated, so 23 chars max)
                          first block (16 bits, 0 for an empty file)
                          type (8 bits): 0 = file, 1 = folder; then 8 bits, 0
                          size in bytes (32 bits; 0 for a folder)
                      an entry whose name starts with a 0 byte is free
-    blocks 25-4095   file contents, and the other folders: chains of
+    blocks 49-8191   file contents, and the other folders: chains of
                      blocks of entries like the root's (see src/fs.s)
+
+The disk is 4 MiB since step 44 (2 MiB before, with a root of 128 entries:
+blocks 1-16, 17-24, 25-4095). The kernel and the boot loader read the
+layout from the superblock, so they read both. Given a disk of the old
+layout, this makes a new one, with the same files and folders.
+
+--old-layout makes a new disk of the old layout: for seed/kernel, which
+the build boots first (tools/hobbuild.py, tools/asmbuild.py). It comes from
+step 26, and doesn't have room for a FAT of 32 blocks.
 """
 
 import os
@@ -42,56 +52,83 @@ import struct
 import sys
 
 BLOCK_SIZE = 512
-BLOCK_COUNT = 4096                                  # 2 MiB disk
+BLOCK_COUNT = 8192                                  # 4 MiB disk
 FAT_START = 1
-FAT_BLOCKS = BLOCK_COUNT * 2 // BLOCK_SIZE          # 16
-DIR_START = FAT_START + FAT_BLOCKS                  # 17
-DIR_BLOCKS = 8
-DATA_START = DIR_START + DIR_BLOCKS                 # 25
+FAT_BLOCKS = BLOCK_COUNT * 2 // BLOCK_SIZE          # 32
+DIR_START = FAT_START + FAT_BLOCKS                  # 33
+DIR_BLOCKS = 16                                     # 256 entries
+DATA_START = DIR_START + DIR_BLOCKS                 # 49
+LAYOUT = (BLOCK_COUNT, FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START)
+OLD_LAYOUT = (4096, 1, 16, 17, 8, 25)               # 2 MiB, until step 44
 ENTRY_SIZE = 32
 ENTRY = "<24sHBxI"          # name, first block, type, (unused), size
 PER_BLOCK = BLOCK_SIZE // ENTRY_SIZE                # 16
 NAME_MAX = 23
 END_OF_CHAIN = 0xFFFF
 FILE, FOLDER = 0, 1
-ROOT = DIR_START            # A folder is known by its first block.
 
 
 class Disk:
-    def __init__(self, path=None):
+    def __init__(self, path=None, layout=LAYOUT):
         if path is None:                            # An empty disk.
-            self.image = bytearray(BLOCK_COUNT * BLOCK_SIZE)
-            self.fat = [0] * BLOCK_COUNT
-            for block in range(DATA_START):         # Superblock, FAT and
+            self.use_layout(layout)
+            self.image = bytearray(self.count * BLOCK_SIZE)
+            self.fat = [0] * self.count
+            for block in range(self.data_start):    # Superblock, FAT and
                 self.fat[block] = END_OF_CHAIN      # root: never free.
             return
         self.image = bytearray(open(path, "rb").read())
-        magic, count, *_ = struct.unpack_from("<8sIIIIII", self.image, 0)
-        if magic != b"HOBBYFS\0" or count != BLOCK_COUNT:
+        magic, *layout = struct.unpack_from("<8sIIIIII", self.image, 0)
+        count, fat_start, fat_blocks, dir_start, dir_blocks, data_start = layout
+        if (magic != b"HOBBYFS\0" or len(self.image) != count * BLOCK_SIZE
+                or fat_blocks * BLOCK_SIZE // 2 < count
+                or not fat_start < dir_start < data_start <= count):
             sys.exit(f"{path} isn't a HobbyFS disk made by this tool "
                      "(use --new to start over)")
-        self.fat = list(struct.unpack_from(f"<{BLOCK_COUNT}H", self.image,
-                                           FAT_START * BLOCK_SIZE))
+        self.use_layout(layout)
+        self.fat = list(struct.unpack_from(f"<{count}H", self.image,
+                                           fat_start * BLOCK_SIZE))
+
+    def use_layout(self, layout):
+        (self.count, self.fat_start, self.fat_blocks, self.dir_start,
+         self.dir_blocks, self.data_start) = self.layout = tuple(layout)
+        self.root = self.dir_start          # A folder is known by its first block.
 
     def save(self, path):
-        struct.pack_into("<8sIIIIII", self.image, 0, b"HOBBYFS", BLOCK_COUNT,
-                         FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START)
-        struct.pack_into(f"<{BLOCK_COUNT}H", self.image, FAT_START * BLOCK_SIZE,
-                         *self.fat)
+        struct.pack_into("<8sIIIIII", self.image, 0, b"HOBBYFS", *self.layout)
+        struct.pack_into(f"<{self.count}H", self.image,
+                         self.fat_start * BLOCK_SIZE, *self.fat)
         with open(path, "wb") as f:
             f.write(self.image)
+
+    def upgraded(self):
+        """This disk, if its layout is today's; or else a new disk, with the
+        same files and folders."""
+        if self.layout == LAYOUT:
+            return self
+        new = Disk()
+
+        def copy(folder, path):
+            for _, _, name, first, kind, size in self.entries(folder):
+                if kind == FOLDER:
+                    new.folder(path + name, create=True)
+                    copy(first, path + name + "/")
+                else:
+                    new.add(path + name, self.get(path + name))
+        copy(self.root, "")
+        return new
 
     def chain(self, block):
         """The blocks of a chain, from its first one."""
         blocks = []
-        while DATA_START <= block < BLOCK_COUNT and len(blocks) < BLOCK_COUNT:
+        while self.data_start <= block < self.count and len(blocks) < self.count:
             blocks.append(block)
             block = self.fat[block]
         return blocks
 
     def folder_blocks(self, folder):
-        if folder == ROOT:
-            return list(range(DIR_START, DIR_START + DIR_BLOCKS))
+        if folder == self.root:
+            return list(range(self.dir_start, self.dir_start + self.dir_blocks))
         return self.chain(folder)
 
     def entries(self, folder):
@@ -115,7 +152,7 @@ class Disk:
         return None
 
     def alloc(self, count):
-        free = [b for b in range(DATA_START, BLOCK_COUNT) if self.fat[b] == 0]
+        free = [b for b in range(self.data_start, self.count) if self.fat[b] == 0]
         if count > len(free):
             sys.exit("disk full")
         blocks = free[:count]
@@ -129,7 +166,7 @@ class Disk:
                 offset = block * BLOCK_SIZE + slot * ENTRY_SIZE
                 if self.image[offset] == 0:
                     return block, slot
-        if folder == ROOT:
+        if folder == self.root:
             sys.exit("the root folder is full")
         new = self.alloc(1)[0]                      # The folder grows.
         self.fat[self.folder_blocks(folder)[-1]] = new
@@ -138,7 +175,7 @@ class Disk:
 
     def folder(self, path, create=False):
         """The folder a path names ("src/user", "" for the root)."""
-        folder = ROOT
+        folder = self.root
         for name in [n for n in path.split("/") if n]:
             entry = self.find(folder, name)
             if entry is None and create:
@@ -184,9 +221,9 @@ class Disk:
                         for b in self.chain(entry[3]))
         return data[:entry[5]]
 
-    def count_files(self, folder=ROOT):
+    def count_files(self, folder=None):
         n = 0
-        for entry in self.entries(folder):
+        for entry in self.entries(self.root if folder is None else folder):
             n += self.count_files(entry[3]) if entry[4] == FOLDER else 1
         return n
 
@@ -214,7 +251,8 @@ def main():
             f.write(data)
         return
     new = "--new" in args
-    args = [a for a in args if a != "--new"]
+    old = "--old-layout" in args
+    args = [a for a in args if a not in ("--new", "--old-layout")]
     missing = []
     if "--if-missing" in args:
         i = args.index("--if-missing")
@@ -223,7 +261,15 @@ def main():
         sys.exit(__doc__)
     image_path, files = args[0], args[1:]
 
-    disk = Disk() if new or not os.path.exists(image_path) else Disk(image_path)
+    if old:
+        disk = Disk(layout=OLD_LAYOUT)
+    elif new or not os.path.exists(image_path):
+        disk = Disk()
+    else:
+        disk = Disk(image_path)
+    if disk.layout != LAYOUT and not old:
+        print(f"{image_path}: an older layout: copying its files to a new one")
+        disk = disk.upgraded()
     added = []
     for path, local in map(where, files):
         disk.add(path, open(local, "rb").read())
@@ -234,7 +280,7 @@ def main():
             added.append(path)
     disk.save(image_path)
 
-    free = sum(1 for b in range(DATA_START, BLOCK_COUNT) if disk.fat[b] == 0)
+    free = sum(1 for b in range(disk.data_start, disk.count) if disk.fat[b] == 0)
     print(f"{image_path}: HobbyFS, {disk.count_files()} files, {free} blocks free"
           + (f" (wrote: {', '.join(added)})" if added else ""))
 

@@ -6,12 +6,12 @@ The disk is cut into blocks of 512 bytes, numbered from 0.
 Block 0 is the superblock. It starts with the word HOBBYFS and says where
 everything else is.
 
-Blocks 1 to 16 hold the FAT, the File Allocation Table: one 16-bit number for
+Blocks 1 to 32 hold the FAT, the File Allocation Table: one 16-bit number for
 each block of the disk. 0 means the block is free. 0xFFFF means "this is the
 last block of a file". Any other number is the block where the file
 continues. A file is a chain: start at its first block, then follow the FAT.
 
-Blocks 17 to 24 hold the root folder: 128 entries of 32 bytes. Each entry
+Blocks 33 to 48 hold the root folder: 256 entries of 32 bytes. Each entry
 has a name (up to 23 characters), the number of the file's first block, its
 type (a file, or a folder), and the file's size in bytes.
 
@@ -21,7 +21,7 @@ makes one, "cd notes" goes in, "cd .." comes back out.
 
 This file is about 1700 bytes: more than three blocks can hold, so it uses
 four. Try "ls" to find its first block, then "sector 1" to look at the FAT
-and find which blocks come next.
+and find which blocks come next. (The disk has 8192 blocks: 4 MiB.)
 
 To read a file, the OS:
   1. finds its name in its folder (for "notes/todo.txt": "notes" in the

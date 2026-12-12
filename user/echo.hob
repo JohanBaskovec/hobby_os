@@ -1,0 +1,15 @@
+// echo: print its arguments.
+//
+//     echo Hello, world      Hello, world
+//     echo hi > note.txt     a file with a line, for a shell that can't
+//                            do it itself
+//
+// The kernel's shell has an echo of its own; a shell that's a program
+// needs this one. (step 44, docs/44-folders.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    print(args);
+    print("\n");
+    return 0;
+}

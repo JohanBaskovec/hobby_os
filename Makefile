@@ -5,7 +5,7 @@
 #   make run      boot it in QEMU: the boot loader, which loads the file
 #                 "kernel" from the disk. The serial console is your
 #                 terminal. Quit with the shell command "shutdown", or
-#                 Ctrl-A then X. (make run BOOT=seed/kernel: QEMU loads that
+#                 Ctrl-A then X. (make run BOOT=build/kernel: QEMU loads that
 #                 kernel itself, without the loader.)
 #   make screen   the same, with a screen and a keyboard, in a window: the
 #                 shell shows there too, and on the terminal
@@ -77,7 +77,8 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 #    the disk too, and so does user/edit.s, the editor of step 9, before it
 #    was written in Hob.
 HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
-              cat grep head sort tee host udp get serve time
+              cat grep head sort tee host udp get serve time \
+              ls mkdir rm echo pwd
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -100,7 +101,7 @@ QEMU       := qemu-system-riscv64
 # -nographic     : no window; connect the serial port to this terminal
 # -kernel        : load a program into memory, at 0x80200000, where OpenSBI
 #                  jumps: the boot loader. Or a kernel: make run
-#                  BOOT=seed/kernel, say.
+#                  BOOT=build/kernel, say.
 # -m             : amount of RAM. Try "make run MEM=512M": the kernel finds
 #                  out by itself, from the device tree.
 # -drive/-device : attach disk.img as a virtio disk, in the first virtio slot

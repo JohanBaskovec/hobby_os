@@ -573,7 +573,7 @@ cmd_write:
     ret
 
 # --- sector: show a raw 512-byte sector of the disk -----------------------------
-#   0000: 48 4f 42 42 59 46 53 00 00 10 00 00 01 00 00 00  HOBBYFS.........
+#   0000: 48 4f 42 42 59 46 53 00 00 20 00 00 01 00 00 00  HOBBYFS.. ......
 .equ SECTOR_SIZE,       512
 .equ DUMP_PER_LINE,     16
 

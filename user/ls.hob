@@ -1,0 +1,179 @@
+// ls: list what a folder holds.
+//
+//     ls                      the current folder
+//     ls src /disk            these folders
+//     ls notes.txt            a file: just its line
+//
+//       notes.txt               1306 bytes
+//       work/                   folder
+//       1 file, 1 folder
+//
+// The kernel's shell has an ls of its own, which reads the disk itself.
+// This one is a program: it asks the kernel with the system call list
+// (step 44), and sorts the names. (docs/44-folders.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    if args.len == 0 {
+        return ls(".");
+    }
+    code: i64 = 0;
+    rest: []const u8 = args;
+    several: bool = false;
+    first: []const u8 = "";
+    first, rest = split_word(args);
+    several = rest.len > 0;
+    rest = args;
+    while rest.len > 0 {
+        path: []const u8 = "";
+        path, rest = split_word(rest);
+        if several {                    // "src:", before each folder's list.
+            print(path);
+            print(":\n");
+        }
+        if ls(path) != 0 {
+            code = 1;
+        }
+    }
+    return code;
+}
+
+// ls: list a folder (or a file's line) -> 0, or 1 after saying what's wrong.
+fn ls(path: []const u8) -> i64 {
+    room: i64 = 32;
+    entries: []Entry = make_room(room);
+    n: i64 = list(path, entries);
+    if n > room {                       // A big folder: again, with room for
+        room = n;                       // all of it.
+        entries = make_room(room);
+        n = list(path, entries);
+    }
+    if n == -7 {                        // Not a folder: a file, in its own
+        return ls_file(path);           // folder's list.
+    }
+    if n < 0 {
+        return complain(path, n);
+    }
+    if n > room {                       // (It grew meanwhile.)
+        n = room;
+    }
+    sort(entries[0..n]);
+    files: i64 = 0;
+    folders: i64 = 0;
+    for i: i64 in 0..n {
+        line(&entries[i]);
+        if entries[i].folder {
+            folders += 1;
+        } else {
+            files += 1;
+        }
+    }
+    print_int(files);                   // "3 files, 1 folder"
+    print(" file");
+    if files != 1 {
+        print("s");
+    }
+    print(", ");
+    print_int(folders);
+    print(" folder");
+    if folders != 1 {
+        print("s");
+    }
+    print("\n");
+    return 0;
+}
+
+// ls_file: a file's line. "src/notes.txt": find notes.txt in src's list.
+fn ls_file(path: []const u8) -> i64 {
+    cut: i64 = path.len;                // After the last "/".
+    while cut > 0 && path[cut - 1] != '/' {
+        cut -= 1;
+    }
+    folder: []const u8 = ".";
+    if cut == 1 {
+        folder = "/";
+    } else if cut > 1 {
+        folder = path[0..cut - 1];
+    }
+    name: []const u8 = path[cut..];
+    room: i64 = 128;
+    entries: []Entry = make_room(room);
+    n: i64 = list(folder, entries);
+    for i: i64 in 0..n {
+        if i < room && equal(entry_name(&entries[i]), name) {
+            line(&entries[i]);
+            return 0;
+        }
+    }
+    return complain(path, -1);
+}
+
+// line: "  notes.txt               1306 bytes", or "  work/   folder".
+fn line(e: *Entry) {
+    name: []const u8 = entry_name(e);
+    print("  ");
+    print(name);
+    width: i64 = name.len;
+    if e.folder {
+        print("/");
+        width += 1;
+    }
+    while width < 24 {
+        print(" ");
+        width += 1;
+    }
+    if e.folder {
+        print("folder\n");
+    } else {
+        print_int(e.size);
+        print(" bytes\n");
+    }
+}
+
+fn complain(path: []const u8, err: i64) -> i64 {
+    print_error("ls: ");
+    print_error(path);
+    print_error(": ");
+    print_error(error_text(err));
+    print_error("\n");
+    return 1;
+}
+
+// make_room: memory for n entries.
+fn make_room(n: i64) -> []Entry {
+    bytes: []u8 = alloc(n * 40);        // (An Entry is 40 bytes.)
+    return (bytes.ptr as *Entry)[0..n];
+}
+
+// sort: by name (insertion sort: a folder isn't big).
+fn sort(entries: []Entry) {
+    for i: i64 in 1..entries.len {
+        j: i64 = i;
+        while j > 0 && before(entry_name(&entries[j]), entry_name(&entries[j - 1])) {
+            swap(&entries[j], &entries[j - 1]);
+            j -= 1;
+        }
+    }
+}
+
+// before: does a come before b, in alphabetical (byte) order?
+fn before(a: []const u8, b: []const u8) -> bool {
+    i: i64 = 0;
+    while i < a.len && i < b.len {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    return a.len < b.len;
+}
+
+fn swap(a: *Entry, b: *Entry) {
+    pa: []u8 = (a as *u8)[0..40];
+    pb: []u8 = (b as *u8)[0..40];
+    for i: i64 in 0..40 {
+        t: u8 = pa[i];
+        pa[i] = pb[i];
+        pb[i] = t;
+    }
+}

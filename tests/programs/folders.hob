@@ -1,0 +1,116 @@
+// Step 44: what the shell did itself, from a program: folders (mkdir,
+// chdir, getcwd, list, remove) and pipes.
+import "std";
+
+fn show(path: []const u8) {
+    entries: [8]Entry;
+    n: i64 = list(path, entries[..]);
+    print("list ");
+    print(path);
+    print(": ");
+    print_int(n);
+    print("\n");
+    i: i64 = 0;
+    while i < n && i < 8 {
+        print("  ");
+        print(entry_name(&entries[i]));
+        if entries[i].folder {
+            print("/");
+        } else {
+            print(", ");
+            print_int(entries[i].size);
+            print(" bytes");
+        }
+        print("\n");
+        i += 1;
+    }
+}
+
+fn where() {
+    buf: [128]u8;
+    n: i64 = getcwd(buf[..]);
+    print("in: ");
+    print(buf[0..n]);
+    print("\n");
+}
+
+fn result(what: []const u8, r: i64) {
+    print(what);
+    print(": ");
+    print_int(r);
+    print("\n");
+}
+
+fn main(args: []u8) -> i64 {
+    where();
+    result("mkdir box", mkdir("box"));
+    result("again", mkdir("box"));
+    result("mkdir box/inner", mkdir("box/inner"));
+    result("mkdir nope/inner", mkdir("nope/inner"));
+    _ = write_file("box/a.txt", "hello\n");
+    show("box");
+    show("box/a.txt");                  // (A file: it's in box's list.)
+    show("nope");
+
+    result("chdir box", chdir("box"));
+    where();
+    show(".");
+    result("chdir a.txt", chdir("a.txt"));
+    result("chdir inner", chdir("inner"));
+    where();
+    result("chdir /", chdir("/"));
+    where();
+    result("chdir box/../box/inner/..", chdir("box/../box/inner/.."));
+    where();
+    _ = chdir("..");
+
+    // A program's current folder is its own: cat starts in ours.
+    _ = chdir("box");
+    print("cat a.txt, from box: ");
+    _ = wait(spawn("cat a.txt", STDIN, STDOUT));
+    _ = chdir("/");
+
+    result("remove box", remove("box"));
+    result("remove box/a.txt", remove("box/a.txt"));
+    result("remove box/inner", remove("box/inner"));
+    result("remove box", remove("box"));
+    result("again", remove("box"));
+    result("remove /", remove("/"));
+
+    none: [1]Entry;                     // No room: just how many.
+    result("list / counts", (list("/", none[0..0]) > 3) as i64);
+    small: [3]u8;
+    result("getcwd, no room", getcwd(small[0..0]));
+    result("list into the kernel", syscall(SYS_LIST, "/".ptr as i64, 1, 16, 1));
+    result("list, a huge count", syscall(SYS_LIST, "/".ptr as i64, 1,
+                                         &none as i64, 1 << 40));
+    result("getcwd into the kernel", syscall(SYS_GETCWD, 16, 10, 0, 0));
+    result("pipe into the kernel", syscall(SYS_PIPE, 16, 0, 0, 0));
+
+    ends: [2]i64;
+    result("pipe", pipe(&ends));
+    result("its ends", ends[0] * 10 + ends[1]);
+    _ = write(ends[1], "through the pipe\n");
+    _ = close(ends[1]);
+    buf: [64]u8;
+    n: i64 = read(ends[0], buf[..]);
+    print(buf[0..n]);
+    result("then", read(ends[0], buf[..]));
+    _ = close(ends[0]);
+
+    _ = pipe(&ends);                    // To a program we start.
+    pid: i64 = spawn("cat", ends[0], STDOUT);
+    _ = close(ends[0]);
+    _ = write(ends[1], "cat read this from the pipe\n");
+    _ = close(ends[1]);                 // cat sees the end,
+    result("cat", wait(pid));           // and exits.
+
+    count: i64 = 0;                     // 8 descriptors: 0 to 2 taken,
+    while pipe(&ends) == 0 {            // 2 more by each pipe.
+        count += 1;
+    }
+    result("pipes until it's full", count);
+    print(error_text(pipe(&ends)));
+    print("\n");
+    return 0;
+}

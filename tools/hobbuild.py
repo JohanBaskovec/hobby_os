@@ -49,7 +49,7 @@ def main():
         hobc = os.path.join(tmp, "hobc")
         shutil.copy(compiler, hobc)
         image = os.path.join(tmp, "disk.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", image, hobc, STD, source] + imported,
+        subprocess.check_call([sys.executable, MKFS, "--new", "--old-layout", image, hobc, STD, source] + imported,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
         out = m.command(("hobc -k " if kernel else "hobc ") + os.path.basename(source))

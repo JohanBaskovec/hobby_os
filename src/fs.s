@@ -5,17 +5,17 @@
 # The disk is a row of 512-byte blocks (one block = one sector):
 #
 #   block 0          superblock: "HOBBYFS", then where everything else is
-#   blocks 1-16      FAT (File Allocation Table): a 16-bit number per block
+#   blocks 1-32      FAT (File Allocation Table): a 16-bit number per block
 #                        0      = free
 #                        0xFFFF = last block of a file (or reserved)
 #                        n      = the file continues in block n
-#   blocks 17-24     the root folder: 128 entries of 32 bytes
+#   blocks 33-48     the root folder: 256 entries of 32 bytes
 #                        name (24 bytes, zero-terminated; "" = a free entry)
 #                        first block (16 bits, 0 if the file is empty)
 #                        type (8 bits): 0 = a file, 1 = a folder
 #                        (8 bits unused, 0)
 #                        size in bytes (32 bits; 0 for a folder)
-#   blocks 25-...    file contents, and the other folders
+#   blocks 49-8191   file contents, and the other folders
 #
 # A file is a CHAIN of blocks: its entry gives the first one, and the FAT
 # says which one comes next, until 0xFFFF:
@@ -25,8 +25,12 @@
 #
 # A FOLDER (step 29) is a chain of blocks too, holding entries like the
 # root's: 16 per block. It starts with one block, and gets one more when
-# it's full. Only the root has a fixed size, and fixed blocks (17-24, not a
-# chain). A folder is known by its first block: the root's is 17.
+# it's full. Only the root has a fixed size, and fixed blocks (33-48, not a
+# chain). A folder is known by its first block: the root's is 33.
+#
+# Those are the numbers of tools/mkfs.py's disks since step 44: 4 MiB. (Until
+# then: 2 MiB, a FAT of 16 blocks, a root of 8: 128 entries.) The kernel
+# reads them in the superblock, so it reads either.
 #
 # A PATH names a file through folders: "src/kernel.s", "/disk/hello.txt",
 # "../notes". It starts at the root if it begins with "/", or else at the
@@ -69,7 +73,8 @@
 
 .equ PATH_MAX,          127     # A normalized path: 128 bytes with its 0
                                 # (proc.s keeps the current folder in as many)
-.equ MAX_FAT_BLOCKS,    16      # Room we reserve for the in-memory FAT
+.equ MAX_FAT_BLOCKS,    32      # Room we reserve for the in-memory FAT:
+                                # disks of 8192 blocks (4 MiB) at most
 
 # Error codes returned by the functions below (system calls return them
 # negated: -1 for "no such file")
@@ -89,6 +94,7 @@
 .section .text
 .global fs_init
 .global fs_list
+.global fs_entries              # For system call 23, list (step 44)
 .global fs_read
 .global fs_write
 .global fs_delete
@@ -895,6 +901,98 @@ print_entry:
     ret
 
 # -----------------------------------------------------------------------------
+# fs_entries: what a folder holds, for a program (system call 23, step 44).
+# fs_list prints; this copies, and the program prints it as it likes.
+#   a0 = the path, a1 = where to copy the entries, a2 = how many fit there
+#   returns a0 = how many the folder holds (only the first a2 are copied:
+#           with more, the program can ask again with more room), or
+#           -error (-FS_NOT_FOLDER for a file: it's in its folder's list).
+#
+# A copied entry is LIST_SIZE bytes, std.hob's Entry: the name (24 bytes,
+# zeros after it), the size (64 bits), 1 if it's a folder (64 bits). Not
+# the disk's own format: Hob has no 16- or 32-bit numbers, and where a
+# file starts on the disk is none of a program's business.
+# -----------------------------------------------------------------------------
+.equ LIST_SIZE,         40
+
+fs_entries:
+    addi    sp, sp, -64
+    sd      ra, 56(sp)
+    sd      s0, 48(sp)
+    sd      s1, 40(sp)
+    sd      s2, 32(sp)
+    sd      s3, 24(sp)
+    sd      s4, 16(sp)
+    sd      s5, 8(sp)
+    mv      s0, a1              # s0 = where the next one goes
+    mv      s1, a2              # s1 = room left (entries)
+    mv      s2, a0
+    call    check_ready
+    bnez    a0, .Lentries_error
+    mv      a0, s2
+    call    fs_lookup
+    bnez    a0, .Lentries_error
+    li      s2, 0               # s2 = entries seen
+    lbu     t0, E_TYPE(a1)
+    li      t1, T_FOLDER
+    li      a0, FS_NOT_FOLDER
+    bne     t0, t1, .Lentries_error
+    lhu     s3, E_FIRST(a1)     # s3 = the folder
+    mv      s4, s3              # s4 = the block
+.Lentries_block:
+    mv      a0, s4
+    la      a1, fs_dirbuf
+    call    disk_read
+    la      s5, fs_dirbuf       # s5 = the entry
+.Lentries_entry:
+    lbu     t0, E_NAME(s5)
+    beqz    t0, 2f              # (A free one.)
+    mv      a0, s5
+    call    entries_put
+2:  addi    s5, s5, ENTRY_SIZE
+    la      t0, fs_dirbuf + BLOCK_SIZE
+    bltu    s5, t0, .Lentries_entry
+    mv      a0, s3
+    mv      a1, s4
+    call    folder_next
+    mv      s4, a0
+    bnez    s4, .Lentries_block
+    mv      a0, s2
+    j       3f
+.Lentries_error:
+    neg     a0, a0
+3:  ld      ra, 56(sp)
+    ld      s0, 48(sp)
+    ld      s1, 40(sp)
+    ld      s2, 32(sp)
+    ld      s3, 24(sp)
+    ld      s4, 16(sp)
+    ld      s5, 8(sp)
+    addi    sp, sp, 64
+    ret
+
+# entries_put: count one more entry, and copy it if there's room.
+#   a0 = the entry, on the disk's format. Uses fs_entries's s0, s1, s2.
+entries_put:
+    addi    s2, s2, 1
+    beqz    s1, 2f              # No room: only counted.
+    li      t0, 0               # The name: 24 bytes.
+1:  add     t1, a0, t0
+    lbu     t2, 0(t1)
+    add     t1, s0, t0
+    sb      t2, 0(t1)
+    addi    t0, t0, 1
+    li      t1, NAME_MAX + 1
+    bltu    t0, t1, 1b
+    lwu     t0, E_SIZE(a0)      # The size,
+    sd      t0, 24(s0)
+    lbu     t0, E_TYPE(a0)      # and folder or not.
+    sd      t0, 32(s0)
+    addi    s0, s0, LIST_SIZE
+    addi    s1, s1, -1
+2:  ret
+
+# -----------------------------------------------------------------------------
 # fs_read: copy a file's contents into memory.
 #   a0 = the path, a1 = destination, a2 = maximum number of bytes to copy
 #   returns a0 = the file's FULL size (even if only "maximum" bytes were
@@ -1355,7 +1453,7 @@ msg_close:          .asciz ")\r\n"
 err_ok:             .asciz "OK\r\n"
 err_not_found:      .asciz "No such file or folder.\r\n"
 err_bad_name:       .asciz "Bad name: 1 to 23 characters, and 127 for a whole path.\r\n"
-err_dir_full:       .asciz "The root folder is full (128 entries).\r\n"
+err_dir_full:       .asciz "The root folder is full.\r\n"
 err_disk_full:      .asciz "Not enough free space on the disk.\r\n"
 err_no_fs:          .asciz "There's no file system (no disk, or not HobbyFS).\r\n"
 err_bad_address:    .asciz "Bad memory address.\r\n"

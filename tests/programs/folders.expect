@@ -1,0 +1,43 @@
+in: /
+mkdir box: 0
+again: -10
+mkdir box/inner: 0
+mkdir nope/inner: -1
+list box: 2
+  inner/
+  a.txt, 6 bytes
+list box/a.txt: -7
+list nope: -1
+chdir box: 0
+in: /box
+list .: 2
+  inner/
+  a.txt, 6 bytes
+chdir a.txt: -7
+chdir inner: 0
+in: /box/inner
+chdir /: 0
+in: /
+chdir box/../box/inner/..: 0
+in: /box
+cat a.txt, from box: hello
+remove box: -9
+remove box/a.txt: 0
+remove box/inner: 0
+remove box: 0
+again: -1
+remove /: -2
+list / counts: 1
+getcwd, no room: 1
+list into the kernel: -6
+list, a huge count: -6
+getcwd into the kernel: -6
+pipe into the kernel: -6
+pipe: 0
+its ends: 34
+through the pipe
+then: 0
+cat read this from the pipe
+cat: 0
+pipes until it's full: 2
+too many open files

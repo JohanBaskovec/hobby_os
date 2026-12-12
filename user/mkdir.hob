@@ -1,0 +1,30 @@
+// mkdir: create folders.
+//
+//     mkdir work
+//     mkdir work/notes old     (work must be there for work/notes)
+//
+// With the system call mkdir (step 44, docs/44-folders.md).
+import "std";
+
+fn main(args: []u8) -> i64 {
+    if args.len == 0 {
+        print_error("Usage: mkdir <folder>...\n");
+        return 2;
+    }
+    code: i64 = 0;
+    rest: []const u8 = args;
+    while rest.len > 0 {
+        path: []const u8 = "";
+        path, rest = split_word(rest);
+        err: i64 = mkdir(path);
+        if err < 0 {
+            print_error("mkdir: ");
+            print_error(path);
+            print_error(": ");
+            print_error(error_text(err));
+            print_error("\n");
+            code = 1;
+        }
+    }
+    return code;
+}
