@@ -89,7 +89,6 @@
 .section .text
 .global fs_init
 .global fs_list
-.global fs_cat
 .global fs_read
 .global fs_write
 .global fs_delete
@@ -896,74 +895,6 @@ print_entry:
     ret
 
 # -----------------------------------------------------------------------------
-# fs_cat: print a file's contents.
-#   a0 = the path
-#   returns a0 = FS_OK or an error code
-# -----------------------------------------------------------------------------
-fs_cat:
-    addi    sp, sp, -48
-    sd      ra, 40(sp)
-    sd      s0, 32(sp)
-    sd      s1, 24(sp)
-    sd      s2, 16(sp)
-    sd      s3, 8(sp)
-    mv      s0, a0
-    call    check_ready
-    bnez    a0, .Lcat_error
-    mv      a0, s0
-    call    fs_lookup
-    bnez    a0, .Lcat_error
-    lbu     t0, E_TYPE(a1)
-    li      a0, FS_IS_FOLDER
-    bnez    t0, .Lcat_error
-    lhu     s0, E_FIRST(a1)     # s0 = current block
-    lwu     s1, E_SIZE(a1)      # s1 = bytes left to print
-
-.Lcat_block:
-    beqz    s1, .Lcat_ok
-    mv      a0, s0              # Never read outside the data area, even if
-    call    is_data_block       # the FAT is damaged.
-    beqz    a0, .Lcat_damaged
-    mv      a0, s0
-    la      a1, fs_buf
-    call    disk_read
-
-    li      s2, BLOCK_SIZE      # s2 = bytes to print from this block:
-    bleu    s2, s1, 1f          # 512, or fewer for the last one.
-    mv      s2, s1
-1:  sub     s1, s1, s2
-    la      s3, fs_buf
-2:  lbu     a0, 0(s3)
-    li      t0, '\n'            # Files use "\n" for a new line, terminals
-    bne     a0, t0, 3f          # want "\r\n".
-    li      a0, '\r'
-    call    uart_putc
-    li      a0, '\n'
-3:  call    uart_putc
-    addi    s3, s3, 1
-    addi    s2, s2, -1
-    bnez    s2, 2b
-
-    mv      a0, s0              # Follow the chain.
-    call    fat_get
-    mv      s0, a0
-    j       .Lcat_block
-
-.Lcat_damaged:
-    la      a0, msg_damaged
-    call    uart_puts
-.Lcat_ok:
-    li      a0, FS_OK
-.Lcat_error:
-    ld      ra, 40(sp)
-    ld      s0, 32(sp)
-    ld      s1, 24(sp)
-    ld      s2, 16(sp)
-    ld      s3, 8(sp)
-    addi    sp, sp, 48
-    ret
-
-# -----------------------------------------------------------------------------
 # fs_read: copy a file's contents into memory.
 #   a0 = the path, a1 = destination, a2 = maximum number of bytes to copy
 #   returns a0 = the file's FULL size (even if only "maximum" bytes were
@@ -1421,7 +1352,6 @@ msg_bytes:          .asciz " bytes"
 msg_folder:         .asciz "folder"
 msg_first:          .asciz "   (first block "
 msg_close:          .asciz ")\r\n"
-msg_damaged:        .asciz "\r\n(The file system is damaged: this file's chain is broken.)\r\n"
 err_ok:             .asciz "OK\r\n"
 err_not_found:      .asciz "No such file or folder.\r\n"
 err_bad_name:       .asciz "Bad name: 1 to 23 characters, and 127 for a whole path.\r\n"

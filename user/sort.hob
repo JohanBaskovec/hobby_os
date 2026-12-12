@@ -1,0 +1,172 @@
+// sort: print the lines of a file, or of the standard input, in order.
+//
+//     sort names.txt
+//     ls | sort               the files, by name
+//     sort -r names.txt       in reverse order
+//
+// The order is the bytes': "B" before "a" (66 < 97), "10" before "9".
+// sort must read everything before it prints anything: the last line
+// could be the first one out. So it keeps it all in memory, then sorts
+// the lines with a merge sort (docs/38-tools.md).
+import "std";
+
+const CHUNK: i64 = 4096;
+
+struct Lines {
+    data: []u8,                         // all of the input
+    starts: []i64,                      // line i: data[starts[i]..ends[i]]
+    ends: []i64,
+    reverse: bool,                      // -r
+}
+
+fn main(args: []u8) -> i64 {
+    word: []const u8 = "";
+    rest: []const u8 = "";
+    word, rest = split_word(args);
+    reverse: bool = equal(word, "-r");
+    if !reverse {
+        rest = args;
+    }
+    input: Input;
+    if !open_input(&input, "sort", rest) {
+        return 2;
+    }
+
+    // 1. Read it all. The heap grows CHUNK bytes at a time; each piece
+    // comes right after the one before (sbrk), so they make one block.
+    start: i64 = alloc(CHUNK).ptr as i64;
+    room: i64 = CHUNK;
+    size: i64 = 0;
+    while true {
+        if size == room {
+            more: []u8 = try_alloc(CHUNK);
+            if more.len == 0 || more.ptr as i64 != start + room {
+                print_error("sort: out of memory\n");
+                return 2;
+            }
+            room += CHUNK;
+        }
+        n: i64 = read(input.fd, (start as *u8)[size..room]);
+        if n <= 0 {
+            break;
+        }
+        size += n;
+    }
+    data: []u8 = (start as *u8)[0..size];
+
+    // 2. Find the lines: where each one starts and ends (without "\n").
+    count: i64 = 0;
+    for i: i64 in 0..size {
+        if data[i] == '\n' || i == size - 1 {
+            count += 1;
+        }
+    }
+    lines: Lines;
+    lines.data = data;
+    lines.reverse = reverse;
+    lines.starts = numbers(count);
+    lines.ends = numbers(count);
+    starts: []i64 = lines.starts;
+    ends: []i64 = lines.ends;
+    k: i64 = 0;
+    from: i64 = 0;
+    for i: i64 in 0..size {
+        if data[i] == '\n' || i == size - 1 {
+            starts[k] = from;
+            ends[k] = i;
+            if data[i] != '\n' {        // A last line without "\n".
+                ends[k] = i + 1;
+            }
+            k += 1;
+            from = i + 1;
+        }
+    }
+
+    // 3. Sort their numbers, then print them in that order.
+    order: []i64 = numbers(count);
+    for i: i64 in 0..count {
+        order[i] = i;
+    }
+    merge_sort(&lines, order);
+    for i: i64 in 0..count {
+        print(line(&lines, order[i]));
+        print("\n");
+    }
+    return 0;
+}
+
+// numbers: room for n i64s, from the heap.
+fn numbers(n: i64) -> []i64 {
+    return (alloc(n * 8 + 8).ptr as *i64)[0..n];
+}
+
+// merge_sort: put order in the order of the lines it numbers. Bottom up:
+// first each pair of lines is put in order, then each 4 (two sorted pairs,
+// merged), then each 8... For n lines: log2(n) rounds of n steps.
+fn merge_sort(lines: *Lines, order: []i64) {
+    n: i64 = order.len;
+    other: []i64 = numbers(n);
+    width: i64 = 1;
+    while width < n {
+        i: i64 = 0;
+        while i < n {                   // Merge order[i..mid] and
+            mid: i64 = min(i + width, n);   // order[mid..end] into other.
+            end: i64 = min(i + 2 * width, n);
+            a: i64 = i;
+            b: i64 = mid;
+            for k: i64 in i..end {
+                take_a: bool = b == end;
+                if a < mid && b < end {
+                    c: i64 = compare(line(lines, order[a]), line(lines, order[b]));
+                    if lines.reverse {
+                        c = -c;
+                    }
+                    take_a = c <= 0;    // (<=: equal lines keep their order.)
+                }
+                if take_a {
+                    other[k] = order[a];
+                    a += 1;
+                } else {
+                    other[k] = order[b];
+                    b += 1;
+                }
+            }
+            i = end;
+        }
+        for j: i64 in 0..n {
+            order[j] = other[j];
+        }
+        width *= 2;
+    }
+}
+
+// line: line number i, without its "\n".
+fn line(lines: *Lines, i: i64) -> []const u8 {
+    return lines.data[lines.starts[i]..lines.ends[i]];
+}
+
+// compare: -1 if x comes before y, 1 if after, 0 if they're the same.
+fn compare(x: []const u8, y: []const u8) -> i64 {
+    for i: i64 in 0..min(x.len, y.len) {
+        if x[i] != y[i] {
+            if x[i] < y[i] {
+                return -1;
+            }
+            return 1;
+        }
+    }
+    if x.len < y.len {
+        return -1;
+    }
+    if x.len > y.len {
+        return 1;
+    }
+    return 0;
+}
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}

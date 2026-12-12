@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """shell.py - test the shell's command line, in hobby_os: redirection and
-quotes (step 36), pipes (step 37).
+quotes (step 36), pipes (step 37), and the tools that go with them (step
+38).
 
     python3 tests/shell.py          (make test runs it too)
 
@@ -15,7 +16,8 @@ checks what they print and the files they write:
 - the mistakes, each with its message;
 - pipes: from the shell's commands and from programs, of 2 to 4 commands,
   more than the pipe holds (16 KiB), with < and >, a reader that stops
-  early, in the background, Ctrl-C and Ctrl-D.
+  early, in the background, Ctrl-C and Ctrl-D;
+- the tools: cat, grep, head, sort and tee, reading files and pipes.
 """
 
 import os
@@ -30,7 +32,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
-PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("wc", "hello")]
+PROGRAMS = [os.path.join(ROOT, "build", "user", p)
+            for p in ("wc", "hello", "cat", "grep", "head", "sort", "tee")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -100,7 +103,7 @@ def main():
         # In the background.
         out = m.command("wc < hello.txt > bg.txt &")
         check("in the background", out.startswith("[started in the background: pid "), out)
-        done = m.expect(rb"exited with code 0\]")
+        done = m.expect(rb"exited with code 0\]\r\n")
         check("...it ends", done is not None, m.out.decode(errors="replace"))
         run("cat bg.txt", "1 lines, 10 words, 67 bytes\n", "...its output")
 
@@ -109,7 +112,7 @@ def main():
         run('echo "it\'s"', "it's\n", '"double quotes"')
         run("echo a'b c'd   e", "ab cd e\n", "quotes in a word; one space between words")
         run("echo 'out put' > 'my file'", "", "quoted file names")
-        run("cat 'my file'", "out put\n", "...the file")
+        run("cat < 'my file'", "out put\n", "...the file")
 
         # The mistakes.
         run("wc < nothere.txt", "nothere.txt: No such file or folder.\n", "< a missing file")
@@ -163,7 +166,7 @@ def main():
         out = m.command("count 10 | wc > bg2.txt &")
         check("a pipe in the background",
               re.fullmatch(r"\[started in the background: pid \d+ \d+\]\n", out), out)
-        done = m.expect(rb"wc \(pid \d+\) exited with code 0\]")
+        done = m.expect(rb"wc \(pid \d+\) exited with code 0\]\r\n")
         check("...both end", done is not None and "count (pid" in done, done or m.out.decode())
         run("cat bg2.txt", "10 lines, 10 words, 21 bytes\n", "...its output")
 
@@ -183,6 +186,67 @@ def main():
         out = m.wait_prompt(0)
         check("the keyboard, for the first one; Ctrl-D: the end",
               out == b"1 lines, 6 words, 26 bytes\r\n", repr(out))
+
+        # Step 38: the tools. (count's "count: done" goes to the console,
+        # whenever count ends: left out.)
+        def tool(line, expected, name):
+            out = m.command(line)
+            out = None if out is None else out.replace("count: done\n", "")
+            check(name, out == expected, repr(out))
+
+        hello = open(HELLO_TXT).read()
+        tool("cat hello.txt hello.txt", hello * 2, "cat: two files")
+        tool("cat nothere hello.txt",
+             "cat: nothere: no such file or folder\n" + hello + "[exited with code 1]\n",
+             "cat: a missing file, and the next one")
+        tool("hello | cat", "Hello from Hob!\n", "cat: its input")
+        tool("count 10000 | cat | cat | wc", "10000 lines, 10000 words, 48894 bytes\n",
+             "cat: 48,894 bytes, through 3 pipes")
+        m.send("cat\r")
+        m.expect(rb"cat\r\n")
+        m.send("typed\r")
+        m.send(CTRL_D)
+        out = m.wait_prompt(0)
+        check("cat: the keyboard, up to Ctrl-D", out == b"typed\r\ntyped\r\n", repr(out))
+
+        tool("count 20 | grep 1", "".join(f"{i}\n" for i in range(1, 21) if "1" in str(i)),
+             "grep: the lines with it")
+        tool("count 20 | grep -v 1", "".join(f"{i}\n" for i in range(1, 21) if "1" not in str(i)),
+             "grep -v: the lines without it")
+        tool("grep disk hello.txt", hello, "grep: in a file")
+        tool("grep zzz hello.txt", "[exited with code 1]\n", "grep: none: exit code 1")
+        tool("grep", "Usage: grep [-v] <text> [file]\n[exited with code 2]\n", "grep: no text")
+        tool("grep a nothere", "grep: nothere: no such file or folder\n[exited with code 2]\n",
+             "grep: a missing file")
+
+        tool("count 100 | head -3", "1\n2\n3\n", "head -3")
+        tool("count 100 | head | wc", "10 lines, 10 words, 21 bytes\n", "head: 10 lines")
+        tool("head -1 hello.txt", hello, "head: a file")
+        start = time.time()
+        out = m.command("count 100000000 | head -2")
+        check("head ends: count is stopped at once (no \"count: done\")",
+              out == "1\n2\n" and time.time() - start < 10, repr(out))
+        tool("head -x", "Usage: head [-<lines>] [file]\n[exited with code 2]\n", "head: -x")
+
+        m.command("echo pear > fruit.txt")
+        m.command("echo apple >> fruit.txt")
+        m.command("echo fig >> fruit.txt")
+        m.command("echo Zucchini >> fruit.txt")
+        tool("sort fruit.txt", "Zucchini\napple\nfig\npear\n", "sort: by the bytes (Z < a)")
+        tool("sort -r fruit.txt", "pear\nfig\napple\nZucchini\n", "sort -r")
+        tool("cat fruit.txt | sort | head -2", "Zucchini\napple\n", "sort: its input")
+        tool("count 12 | sort | head -4", "1\n10\n11\n12\n", "sort: \"10\" before \"2\"")
+        tool("count 10000 | sort -r | head -3", "9999\n9998\n9997\n", "sort: 10,000 lines")
+        tool("hello | sort", "Hello from Hob!\n", "sort: one line")
+        tool("sort < nothere", "nothere: No such file or folder.\n", "sort: a missing file")
+
+        tool("count 3 | tee t.txt | wc", "3 lines, 3 words, 6 bytes\n", "tee: on to the next one...")
+        tool("cat t.txt", "1\n2\n3\n", "...and into the file")
+        tool("hello | tee -a t.txt", "Hello from Hob!\n", "tee -a")
+        tool("cat t.txt", "1\n2\n3\nHello from Hob!\n", "...at the end of the file")
+        tool("tee", "Usage: tee [-a] <file>\n[exited with code 2]\n", "tee: no file")
+
+        tool("cat fruit.txt | grep p | sort | head -1", "apple\n", "four tools")
         m.stop()
     finally:
         shutil.rmtree(tmp)

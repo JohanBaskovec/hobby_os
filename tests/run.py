@@ -54,6 +54,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, HOBC, MKFS, STD      # tools/machine.py
 
 TOKENS = os.path.join(ROOT, "build", "user", "tokens")
+CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")    # the graphics library (step 33)
 DIRS = ["tests/programs", "tests/errors", "tests/tokens"]
 
@@ -129,7 +130,7 @@ def run_group(tests, tmp):
         files.append(os.path.join(d, t.name + ".hob"))
         open(files[-1], "w", newline="").write(t.source)
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, STD, GFX] + LIBS + files,
+    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, CAT, STD, GFX] + LIBS + files,
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
     compiled = []

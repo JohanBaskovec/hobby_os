@@ -119,8 +119,8 @@ def session(image):
         # Errors.
         run("cd nowhere", "No such file or folder.\n")
         run("cd work/a.txt", "Not a folder.\n")
-        run("cat work", "That's a folder.\n")
-        run("cat work/a.txt/x", "Not a folder.\n")
+        run("cat work", "cat: work: that's a folder\n[exited with code 1]\n")
+        run("cat work/a.txt/x", "cat: work/a.txt/x: not a folder\n[exited with code 1]\n")
         run("write work/sub x", "That's a folder.\n", "write over a folder")
         run("write nope/a.txt x", "No such file or folder.\n")
         run("mkdir work", "That name is taken.\n")
@@ -139,7 +139,8 @@ def session(image):
         run("write abcdef x", "Wrote 2 bytes to abcdef\n", "a path of 127 characters")
         run("write abcdefg x", "Bad name: 1 to 23 characters, and 127 for a whole path.\n",
             "a path of 128 characters")
-        run("cat ../abcdefg", "No such file or folder.\n", "a path that's shorter once normalized")
+        run("cat ../abcdefg", "cat: ../abcdefg: no such file or folder\n[exited with code 1]\n",
+            "a path that's shorter once normalized")
         run("rm abcdef", "")
         for i in range(5):
             m.command("cd ..")
@@ -196,7 +197,7 @@ def main():
         open(far, "w").write(FAR_S)
         data = os.path.join(tmp, "data.txt")
         open(data, "w").write("the data\n")
-        mkfs(image, [os.path.join(BUILD, f) for f in ("hello", "cp", "hobc", "asm")]
+        mkfs(image, [os.path.join(BUILD, f) for f in ("hello", "cp", "hobc", "asm", "cat")]
              + [STD, HELLO_TXT, os.path.join(ROOT, "user", "user.ld"),
                 data, f"progs/paths.hob={paths}", f"progs/far.s={far}"])
         session(image)

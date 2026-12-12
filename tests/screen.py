@@ -42,6 +42,7 @@ SPIN = os.path.join(ROOT, "build", "user", "spin")
 EDIT = os.path.join(ROOT, "build", "user", "edit")
 SKETCH = os.path.join(ROOT, "build", "user", "sketch")
 RALLY = os.path.join(ROOT, "build", "user", "rally")
+CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 
 # sketch's colours, and where things are (user/sketch.hob).
@@ -130,7 +131,7 @@ def main():
         open(escapes, "w").write(ESCAPES_HOB)
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
-        mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, GFX, escapes, numbers])
+        mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, escapes, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]

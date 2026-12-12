@@ -125,6 +125,7 @@ Each step has a lesson in `docs/`:
 | 35 | File descriptors: open, read, write, close; a table per process and one for the kernel; standard input and output; a line discipline | [docs/35-file-descriptors.md](docs/35-file-descriptors.md) |
 | 36 | Redirection: `<`, `>`, `>>`; the command line parsed in Hob; quotes; the shell's own commands captured into files | [docs/36-redirection.md](docs/36-redirection.md) |
 | 37 | Pipes: a ring buffer between two Files, readers and writers that sleep, broken pipes; process groups for Ctrl-C | [docs/37-pipes.md](docs/37-pipes.md) |
+| 38 | Small tools that fit together: `cat` becomes a program, `grep`, `head`, `sort` (a merge sort), `tee` | [docs/38-tools.md](docs/38-tools.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -281,12 +282,12 @@ assembled.
   - [x] 32. A keyboard: the virtio keyboard, typing in the window
   - [x] 33. Graphics for programs: the screen and the keys, as system calls
   - [x] 34. A game: two paddles and a ball
-- [ ] 35-38. Pipes, the Unix way:
+- [x] 35-38. Pipes, the Unix way:
   - [x] 35. File descriptors: open, read, write, close; standard input
     and output
   - [x] 36. Redirection: `wc < notes.txt`, `ls > list.txt`, `>>`
   - [x] 37. Pipes: `cat notes.txt | wc`, and process groups for Ctrl-C
-  - [ ] 38. Small tools that fit together: `cat`, `grep`, `head`, `sort`,
+  - [x] 38. Small tools that fit together: `cat`, `grep`, `head`, `sort`,
     `tee`
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

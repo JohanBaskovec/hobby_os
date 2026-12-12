@@ -1,0 +1,44 @@
+// head: print the first lines of a file, or of the standard input.
+//
+//     head notes.txt          the first 10 lines
+//     head -3 notes.txt       the first 3
+//     ls | head -5            the first 5 files
+//
+// It stops when it has them: a program writing into its pipe then gets a
+// broken pipe, and is stopped too (step 37). "count 1000000 | head -3"
+// takes no time.
+import "std";
+
+fn main(args: []u8) -> i64 {
+    count: i64 = 10;
+    word: []const u8 = "";
+    rest: []const u8 = "";
+    word, rest = split_word(args);
+    if word.len > 0 && word[0] == '-' {     // -3: how many.
+        ok: bool = false;
+        count, ok = parse_int(word[1..]);
+        if !ok {
+            print_error("Usage: head [-<lines>] [file]\n");
+            return 2;
+        }
+    } else {
+        rest = args;
+    }
+    input: Input;
+    if !open_input(&input, "head", rest) {
+        return 2;
+    }
+    line: [1024]u8;
+    printed: i64 = 0;
+    while printed < count {
+        n: i64 = read_line(&input, line[..]);
+        if n <= 0 {
+            break;
+        }
+        print(line[0..n]);
+        if line[n - 1] == '\n' {        // (Not a piece of a long line.)
+            printed += 1;
+        }
+    }
+    return 0;
+}

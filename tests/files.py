@@ -45,7 +45,8 @@ def main():
         image = os.path.join(tmp, "disk.img")
         sources = sorted(os.path.join(PROGRAMS, f) for f in os.listdir(PROGRAMS)
                          if f.endswith(".hob"))
-        subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC, STD] + sources,
+        cat = os.path.join(ROOT, "build", "user", "cat")   # a program since step 38
+        subprocess.check_call([sys.executable, MKFS, "--new", image, HOBC, STD, cat] + sources,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
         for source in sources:

@@ -1,0 +1,54 @@
+// grep: print the lines that have a text in them.
+//
+//     grep hob notes.txt      the lines of notes.txt with "hob" in them
+//     ls | grep .hob          the files whose names have ".hob"
+//     grep -v hob notes.txt   the lines WITHOUT it
+//
+// The exit code says if there were any: 0 yes, 1 no, 2 for an error. The
+// name comes from the editor ed's command g/re/p: "globally, for a regular
+// expression, print". Our text is just text, not a pattern.
+import "std";
+
+fn main(args: []u8) -> i64 {
+    text: []const u8 = "";
+    rest: []const u8 = "";
+    text, rest = split_word(args);
+    without: bool = equal(text, "-v");
+    if without {
+        text, rest = split_word(rest);
+    }
+    if text.len == 0 {
+        print_error("Usage: grep [-v] <text> [file]\n");
+        return 2;
+    }
+    input: Input;
+    if !open_input(&input, "grep", rest) {
+        return 2;
+    }
+    found: i64 = 0;
+    line: [1024]u8;
+    while true {
+        n: i64 = read_line(&input, line[..]);
+        if n <= 0 {
+            break;
+        }
+        if contains(line[0..n], text) != without {
+            print(line[0..n]);
+            found += 1;
+        }
+    }
+    if found == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// contains: is text somewhere in line?
+fn contains(line: []const u8, text: []const u8) -> bool {
+    for start: i64 in 0..line.len - text.len + 1 {
+        if equal(line[start..start + text.len], text) {
+            return true;
+        }
+    }
+    return false;
+}

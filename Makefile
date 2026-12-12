@@ -76,7 +76,8 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 #    tools/asmbuild.py), laid out as user/user.ld says. Their sources go on
 #    the disk too, and so does user/edit.s, the editor of step 9, before it
 #    was written in Hob.
-HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally
+HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
+              cat grep head sort tee
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \

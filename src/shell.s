@@ -491,22 +491,6 @@ cmd_mkdir:
     addi    sp, sp, 16
     ret
 
-# --- cat: print a file ------------------------------------------------------------
-cmd_cat:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    lbu     t0, 0(a0)
-    beqz    t0, 1f              # No name given.
-    call    fs_cat
-    beqz    a0, 2f
-    call    fs_print_error
-    j       2f
-1:  la      a0, msg_cat_usage
-    call    uart_puts
-2:  ld      ra, 8(sp)
-    addi    sp, sp, 16
-    ret
-
 # --- rm: delete a file ------------------------------------------------------------
 cmd_rm:
     addi    sp, sp, -16
@@ -902,7 +886,6 @@ commands:
     .dword name_ls,       usage_ls,       desc_ls,       cmd_ls
     .dword name_cd,       usage_cd,       desc_cd,       cmd_cd
     .dword name_mkdir,    usage_mkdir,    desc_mkdir,    cmd_mkdir
-    .dword name_cat,      usage_cat,      desc_cat,      cmd_cat
     .dword name_write,    usage_write,    desc_write,    cmd_write
     .dword name_rm,       usage_rm,       desc_rm,       cmd_rm
     .dword name_sector,   usage_sector,   desc_sector,   cmd_sector
@@ -936,9 +919,6 @@ desc_cd:        .asciz "go into a folder (.. = up, / = the root)"
 name_mkdir:     .asciz "mkdir"
 usage_mkdir:    .asciz "mkdir <folder>"
 desc_mkdir:     .asciz "create a folder"
-name_cat:       .asciz "cat"
-usage_cat:      .asciz "cat <file>"
-desc_cat:       .asciz "print a file"
 name_write:     .asciz "write"
 usage_write:    .asciz "write <file> <text>"
 desc_write:     .asciz "create a file with a line of text"
@@ -982,7 +962,7 @@ msg_ctrl_c:       .asciz "^C\r\n"
 msg_unknown:      .asciz "Unknown command or program: "
 msg_try_help:     .asciz ". Type 'help' to see the commands.\r\n"
 msg_help_title:   .asciz "Commands:\r\n"
-msg_help_programs:.asciz "To run a program from the disk, type its name, for example: hello\r\n(It's looked for in the current folder, then in the root.)\r\nAdd & at the end to run it in the background: spin &\r\nSend what a command prints into a file with > (or >> to add to its end),\r\nand give a program a file as its input with <: ls > list.txt, wc < list.txt\r\nConnect what one prints to what the next one reads with |: ls | wc\r\n"
+msg_help_programs:.asciz "To run a program from the disk, type its name, for example: hello\r\n(It's looked for in the current folder, then in the root.)\r\nAdd & at the end to run it in the background: spin &\r\nSend what a command prints into a file with > (or >> to add to its end),\r\nand give a program a file as its input with <: ls > list.txt, wc < list.txt\r\nConnect what one prints to what the next one reads with |: ls | wc\r\nTools for that, programs on the disk: cat, grep, head, sort, tee, wc.\r\nFor example: ls | grep .hob | sort -r | head -5\r\n"
 msg_exit_code:    .asciz "[exited with code "
 msg_exit_end:     .asciz "]\r\n"
 msg_no_memory:    .asciz "Not enough memory to run it.\r\n"
@@ -1014,7 +994,6 @@ msg_allocated:    .asciz "Allocated a page at "
 msg_out_of_memory:.asciz "Out of memory!\r\n"
 msg_freed:        .asciz "Freed the page at "
 msg_free_usage:   .asciz "Usage: free <address>, with an address given by alloc\r\n"
-msg_cat_usage:    .asciz "Usage: cat <file>. Type 'ls' to see the files.\r\n"
 msg_rm_usage:     .asciz "Usage: rm <file>\r\n"
 msg_mkdir_usage:  .asciz "Usage: mkdir <folder>\r\n"
 msg_write_usage:  .asciz "Usage: write <file> <text>, for example: write notes.txt Buy milk\r\n"

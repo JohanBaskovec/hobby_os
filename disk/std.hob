@@ -159,6 +159,19 @@ fn split_word(text: []const u8) -> ([]const u8, []const u8) {
     return text[start..end], text[rest..];
 }
 
+// parse_int: a number written in decimal, like "42" -> it, and true; or 0
+// and false if text isn't one (empty, a sign, a letter...).
+fn parse_int(text: []const u8) -> (i64, bool) {
+    n: i64 = 0;
+    for i: i64 in 0..text.len {
+        if text[i] < '0' || text[i] > '9' {
+            return 0, false;
+        }
+        n = n * 10 + (text[i] - '0') as i64;
+    }
+    return n, text.len > 0;
+}
+
 // --- Files -------------------------------------------------------------------
 
 // read_file: a whole file -> its bytes, and 0. Or, if it can't be read: no
@@ -231,6 +244,83 @@ fn error_text(err: i64) -> []const u8 {
         return "not an open file";
     }
     return "error";
+}
+
+// --- Reading a line at a time (step 38) ---------------------------------------
+// The tools (cat, grep, head, sort, tee) read a file, or their standard
+// input when they're given no file's name: "grep hob notes.txt", or
+// "ls | grep hob". A line at a time:
+//
+//     input: Input;
+//     if !open_input(&input, "grep", name) {
+//         return 2;
+//     }
+//     line: [1024]u8;
+//     while true {
+//         n: i64 = read_line(&input, line[..]);
+//         if n <= 0 {
+//             break;                  // The end.
+//         }
+//         ...line[0..n], with its "\n" at the end...
+//     }
+
+struct Input {
+    fd: i64,
+    buf: [512]u8,                       // what read gave, not taken yet:
+    start: i64,                         // buf[start..end]
+    end: i64,
+}
+
+// open_input: read the file name, or the standard input if name is "".
+// -> true; or false, after saying on the error output what's wrong:
+// "grep: notes.txt: no such file or folder".
+fn open_input(input: *Input, program: []const u8, name: []const u8) -> bool {
+    input.fd = STDIN;
+    input.start = 0;
+    input.end = 0;
+    if name.len == 0 {
+        return true;
+    }
+    fd: i64 = open(name, OPEN_READ);
+    if fd < 0 {
+        print_error(program);
+        print_error(": ");
+        print_error(name);
+        print_error(": ");
+        print_error(error_text(fd));
+        print_error("\n");
+        return false;
+    }
+    input.fd = fd;
+    return true;
+}
+
+// read_line: the next line, with its "\n" (the last one may have none),
+// into line -> its length; 0 at the end, or an error code. A line longer
+// than line.len comes in pieces.
+fn read_line(input: *Input, line: []u8) -> i64 {
+    n: i64 = 0;
+    while n < line.len {
+        if input.start == input.end {   // Nothing left in buf: read more.
+            got: i64 = read(input.fd, input.buf[..]);
+            if got <= 0 {               // The end (or an error).
+                if n > 0 {
+                    return n;
+                }
+                return got;
+            }
+            input.start = 0;
+            input.end = got;
+        }
+        c: u8 = input.buf[input.start];
+        input.start += 1;
+        line[n] = c;
+        n += 1;
+        if c == '\n' {
+            return n;
+        }
+    }
+    return n;
 }
 
 // --- Time --------------------------------------------------------------------

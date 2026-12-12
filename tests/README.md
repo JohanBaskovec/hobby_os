@@ -292,8 +292,9 @@ python3 tests/files.py
 ## The shell's command line
 
 [`shell.py`](shell.py) tests what the shell does with a line (steps 36
-and 37, [docs/36-redirection.md](../docs/36-redirection.md),
-[docs/37-pipes.md](../docs/37-pipes.md)). It compiles the programs of
+to 38, [docs/36-redirection.md](../docs/36-redirection.md),
+[docs/37-pipes.md](../docs/37-pipes.md),
+[docs/38-tools.md](../docs/38-tools.md)). It compiles the programs of
 [`shell/`](shell/) inside hobby_os, then types lines with `<`, `>` and
 `>>`, for the shell's own commands (`ls`, `echo`, `help`) and for
 programs (`wc`, `hello`), in the foreground and in the background, and
@@ -301,6 +302,8 @@ checks what they print and the files they write. Then quotes, and every
 mistake, with its message. Then pipes: of 2 to 4 commands, more than a
 pipe holds (`count 10000 | wc`), a reader that ends first (the writer is
 stopped), in the background, Ctrl-C (it stops them all) and Ctrl-D.
+Then the tools, `cat`, `grep`, `head`, `sort` and `tee`, on files, on
+their input, and in pipes of up to 4 of them.
 
 ```bash
 python3 tests/shell.py

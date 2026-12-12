@@ -1,0 +1,40 @@
+// tee: copy the standard input to the standard output AND into a file.
+//
+//     ls | tee list.txt | wc  the list goes into list.txt, and on to wc
+//
+// Named after a T-shaped pipe fitting: one way in, two ways out.
+import "std";
+
+fn main(args: []u8) -> i64 {
+    name: []const u8 = "";
+    rest: []const u8 = "";
+    name, rest = split_word(args);
+    mode: i64 = OPEN_WRITE;
+    if equal(name, "-a") {              // -a: at the end of the file.
+        mode = OPEN_APPEND;
+        name, rest = split_word(rest);
+    }
+    if name.len == 0 {
+        print_error("Usage: tee [-a] <file>\n");
+        return 2;
+    }
+    fd: i64 = open(name, mode);
+    if fd < 0 {
+        print_error("tee: ");
+        print_error(name);
+        print_error(": ");
+        print_error(error_text(fd));
+        print_error("\n");
+        return 2;
+    }
+    buf: [1024]u8;
+    while true {
+        n: i64 = read(STDIN, buf[..]);
+        if n <= 0 {
+            break;
+        }
+        _ = write(fd, buf[0..n]);
+        _ = write(STDOUT, buf[0..n]);
+    }
+    return close(fd);
+}
