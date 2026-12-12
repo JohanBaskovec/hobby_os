@@ -1,0 +1,382 @@
+// file.hob - open files: what a file descriptor stands for (step 35)
+//
+// A part of the kernel, in Hob (hobc -k). Until step 35, a program read or
+// wrote a whole file at once, by its name, and everything it printed went
+// to the terminal. Now it can OPEN a file, and get a FILE DESCRIPTOR: a
+// small number, 0 to 7, that stands for the open file in the system calls
+// that follow:
+//
+//     fd = open("notes.txt", OPEN_WRITE)      -> 3
+//     write(fd, "Hello\n")                    -> 6
+//     close(fd)
+//
+// Each process has 8 descriptors (in its slot, P_FILES in proc.s). Each is
+// 0 (closed) or the address of a File, in a table of 32 that the whole
+// kernel shares. Two descriptors can point to the same File, in two
+// processes even: refs counts them, and the File is closed when the last
+// one goes.
+//
+// Descriptors 0, 1 and 2 are a program's STANDARD INPUT, OUTPUT and ERROR
+// OUTPUT. They start as the console: reading 0 reads a line from the
+// keyboard, and writing 1 (what print does) prints. Step 36 has the shell
+// change them before a program starts: "wc < notes.txt", "ls > list.txt".
+// The program doesn't know: it reads 0, writes 1, whatever they are.
+//
+// A File keeps one block of the file in memory, in buf:
+//   - reading, the block that holds pos, the next byte to read: a program
+//     reading a byte at a time causes one disk read per 512 bytes;
+//   - writing, the file's last block. It goes to the disk when it's full,
+//     and the file's entry in its folder (its first block, its size) is
+//     updated when the file is closed. Until then, the folder still says
+//     what it said before.
+//
+// The kernel never switches to another process in the middle of a system
+// call, except where it sleeps on purpose (waiting for a key): so nothing
+// else touches the table, or the disk, while one of these functions runs.
+// (docs/35-file-descriptors.md)
+
+const FILE_COUNT: i64 = 32;             // open files, for the whole kernel
+const FD_COUNT: i64 = 8;                // descriptors per process (proc.s)
+const BLOCK: i64 = 512;
+const LINE_SIZE: i64 = 256;             // a line typed on the console
+
+const KIND_FREE: i64 = 0;               // What a File is.
+const KIND_CONSOLE: i64 = 1;            // the keyboard and the terminal
+const KIND_READ: i64 = 2;               // a file on the disk, to read
+const KIND_WRITE: i64 = 3;              // ... to write
+
+const MODE_READ: i64 = 0;               // open's modes:
+const MODE_WRITE: i64 = 1;              // a new, empty file (replacing one)
+const MODE_APPEND: i64 = 2;             // at the end of the file (or new)
+
+const ERR_NOT_FOUND: i64 = 1;           // Errors: the file system's (fs.s),
+const ERR_DISK_FULL: i64 = 4;           // then
+const ERR_TOO_MANY: i64 = 11;           // no free descriptor, or File
+const ERR_BAD_FD: i64 = 12;             // not open, or not open that way
+
+const CTRL_D: i64 = 4;                  // "the end", on the console
+const BACKSPACE: i64 = 127;
+
+struct File {
+    kind: i64,
+    refs: i64,                          // the descriptors that point here
+    size: i64,                          // the file's size (so far)
+    pos: i64,                           // reading: the next byte
+    first: i64,                         // its first block, 0 if empty
+    block: i64,                         // reading: the block at pos;
+                                        // writing: the last one
+    loaded: i64,                        // the block in buf, 0 if none
+    dirty: bool,                        // buf has what the disk hasn't
+    entry_block: i64,                   // where its entry is (writing)
+    entry_place: i64,
+    name: [24]u8,                       // ... and the name it has there
+    buf: [BLOCK]u8,
+}
+
+struct Files {
+    files: [FILE_COUNT]File,            // files[0]: the console
+    spawn: [FD_COUNT]i64,               // a new process's descriptors
+    line: [LINE_SIZE]u8,                // a line typed on the console,
+    line_start: i64,                    // not all read yet
+    line_end: i64,
+}
+
+// The kernel's functions (in assembly).
+fn disk_read(block: i64, buf: i64);
+fn disk_write(block: i64, buf: i64);
+fn fat_get(block: i64) -> i64;
+fn fat_set(block: i64, next: i64);
+fn alloc_block() -> i64;
+fn is_data_block(block: i64) -> i64;
+fn fs_open_entry(path: i64, create: i64, name: i64) -> (i64, i64, i64, i64, i64);
+fn fs_update_entry(block: i64, place: i64, name: i64, first: i64, size: i64) -> i64;
+fn console_write(text: i64, length: i64);
+fn console_getc() -> i64;
+fn proc_is_foreground() -> i64;
+
+// files_setup: at boot. room: the bytes files.s has for the table.
+fn files_setup(t: *Files, room: i64) -> bool {
+    if size_of(Files) > room {
+        return false;
+    }
+    t.files[0].kind = KIND_CONSOLE;     // Never closed: its refs aren't
+    t.files[0].refs = 1;                // counted.
+    for i: i64 in 0..3 {
+        t.spawn[i] = &t.files[0] as i64;
+    }
+    return true;
+}
+
+// file_inherit: a new process's descriptors: t.spawn, which the shell
+// prepares. fds: the address of its 8.
+fn file_inherit(t: *Files, fds: i64) {
+    mine: []i64 = (fds as *i64)[0..FD_COUNT];
+    for i: i64 in 0..FD_COUNT {
+        mine[i] = t.spawn[i];
+        if mine[i] != 0 {
+            (mine[i] as *File).refs += 1;
+        }
+    }
+}
+
+// file_close_all: a process ends: close what it left open.
+fn file_close_all(t: *Files, fds: i64) {
+    for fd: i64 in 0..FD_COUNT {
+        _ = file_close(t, fds, fd);
+    }
+}
+
+// file_open: system call 12, open(path, mode). path: in the kernel, with a
+// 0 at its end (copy_name, syscall.s). -> a descriptor, or -error.
+fn file_open(t: *Files, fds: i64, path: i64, mode: i64) -> i64 {
+    if mode < MODE_READ || mode > MODE_APPEND {
+        return -ERR_BAD_FD;
+    }
+    mine: []i64 = (fds as *i64)[0..FD_COUNT];
+    fd: i64 = 0;                        // The lowest free descriptor,
+    while fd < FD_COUNT && mine[fd] != 0 {
+        fd += 1;
+    }
+    f: *File = file_free(t);            // and a free File.
+    if fd == FD_COUNT || f == 0 as *File {
+        return -ERR_TOO_MANY;
+    }
+    err: i64, first: i64, size: i64, block: i64, place: i64 =
+        fs_open_entry(path, (mode == MODE_WRITE) as i64, &f.name as i64);
+    if err == ERR_NOT_FOUND && mode == MODE_APPEND {
+        err, first, size, block, place = fs_open_entry(path, 1, &f.name as i64);
+    }
+    if err != 0 {
+        return -err;
+    }
+    f.refs = 1;
+    f.size = size;
+    f.pos = 0;
+    f.first = first;
+    f.loaded = 0;
+    f.dirty = false;
+    f.entry_block = block;
+    f.entry_place = place;
+    if mode == MODE_READ {
+        f.kind = KIND_READ;
+        f.block = first;
+    } else {
+        f.kind = KIND_WRITE;            // Writing goes at the end: find the
+        f.block = first;                // last block.
+        if size > 0 {
+            for i: i64 in 0..(size - 1) / BLOCK {
+                if is_data_block(f.block) == 0 {
+                    break;
+                }
+                f.block = fat_get(f.block);
+            }
+        }
+    }
+    mine[fd] = f as i64;
+    return fd;
+}
+
+fn file_free(t: *Files) -> *File {
+    for i: i64 in 1..FILE_COUNT {
+        if t.files[i].kind == KIND_FREE {
+            return &t.files[i];
+        }
+    }
+    return 0 as *File;
+}
+
+// file_get: the File behind a descriptor, or 0.
+fn file_get(fds: i64, fd: i64) -> *File {
+    if fd < 0 || fd >= FD_COUNT {
+        return 0 as *File;
+    }
+    return ((fds as *i64)[0..FD_COUNT][fd]) as *File;
+}
+
+// file_close: system call 13, close(fd). -> 0, or -error.
+fn file_close(t: *Files, fds: i64, fd: i64) -> i64 {
+    f: *File = file_get(fds, fd);
+    if f == 0 as *File {
+        return -ERR_BAD_FD;
+    }
+    (fds as *i64)[0..FD_COUNT][fd] = 0;
+    if f.kind == KIND_CONSOLE {
+        return 0;
+    }
+    f.refs -= 1;
+    if f.refs > 0 {                     // Someone else still uses it.
+        return 0;
+    }
+    result: i64 = 0;
+    if f.kind == KIND_WRITE {           // The last block, and the entry.
+        file_flush_block(f);
+        result = -fs_update_entry(f.entry_block, f.entry_place, &f.name as i64,
+                                  f.first, f.size);
+    }
+    f.kind = KIND_FREE;
+    return result;
+}
+
+// file_read: system call 14, read(fd, buf, n): up to n bytes into the
+// program's buf (syscall.s checked it's the program's). -> the number of
+// bytes read, 0 at the end, or -error.
+fn file_read(t: *Files, fds: i64, fd: i64, buf: i64, n: i64) -> i64 {
+    f: *File = file_get(fds, fd);
+    if f == 0 as *File {
+        return -ERR_BAD_FD;
+    }
+    if n <= 0 {
+        return 0;
+    }
+    to: []u8 = (buf as *u8)[0..n];
+    if f.kind == KIND_CONSOLE {
+        return file_read_console(t, to);
+    }
+    if f.kind != KIND_READ {
+        return -ERR_BAD_FD;
+    }
+    done: i64 = 0;
+    while done < n && f.pos < f.size {
+        if is_data_block(f.block) == 0 {        // A broken chain: stop.
+            break;
+        }
+        if f.loaded != f.block {
+            disk_read(f.block, &f.buf as i64);
+            f.loaded = f.block;
+        }
+        at: i64 = f.pos % BLOCK;
+        count: i64 = file_min(file_min(n - done, BLOCK - at), f.size - f.pos);
+        for i: i64 in 0..count {
+            to[done + i] = f.buf[at + i];
+        }
+        done += count;
+        f.pos += count;
+        if f.pos % BLOCK == 0 {                 // The end of the block:
+            f.block = fat_get(f.block);         // the next one.
+        }
+    }
+    return done;
+}
+
+// file_write: system call 15, write(fd, data, n). -> n (or fewer, if the
+// disk is full), or -error.
+fn file_write(t: *Files, fds: i64, fd: i64, data: i64, n: i64) -> i64 {
+    f: *File = file_get(fds, fd);
+    if f == 0 as *File {
+        return -ERR_BAD_FD;
+    }
+    if n <= 0 {
+        return 0;
+    }
+    if f.kind == KIND_CONSOLE {
+        console_write(data, n);
+        return n;
+    }
+    if f.kind != KIND_WRITE {
+        return -ERR_BAD_FD;
+    }
+    from: []const u8 = (data as *u8)[0..n];
+    done: i64 = 0;
+    while done < n {
+        at: i64 = f.size % BLOCK;
+        if at == 0 {                    // The last block is full (or there
+            file_flush_block(f);        // isn't one): a new one.
+            b: i64 = alloc_block();
+            if b == 0 {
+                if done == 0 {
+                    return -ERR_DISK_FULL;
+                }
+                return done;
+            }
+            if f.block == 0 {
+                f.first = b;
+            } else {
+                fat_set(f.block, b);
+            }
+            f.block = b;
+            for i: i64 in 0..BLOCK {
+                f.buf[i] = 0;
+            }
+            f.loaded = b;
+        } else if f.loaded != f.block {         // (Opened to append.)
+            disk_read(f.block, &f.buf as i64);
+            f.loaded = f.block;
+        }
+        count: i64 = file_min(n - done, BLOCK - at);
+        for i: i64 in 0..count {
+            f.buf[at + i] = from[done + i];
+        }
+        f.dirty = true;
+        f.size += count;
+        done += count;
+    }
+    return done;
+}
+
+fn file_flush_block(f: *File) {
+    if f.dirty {
+        disk_write(f.loaded, &f.buf as i64);
+        f.dirty = false;
+    }
+}
+
+// file_read_console: read from the keyboard, a line at a time, as a
+// terminal does: the program gets nothing until Enter. Meanwhile the line
+// can be edited (Backspace), and it's shown as it's typed. Ctrl-D on an
+// empty line is the end: read returns 0. -> the bytes read, 0, or -1 if
+// the program was killed (Ctrl-C).
+fn file_read_console(t: *Files, to: []u8) -> i64 {
+    if proc_is_foreground() == 0 {      // In the background: no keyboard.
+        return 0;
+    }
+    if t.line_start == t.line_end {
+        n: i64 = file_read_line(t);
+        if n <= 0 {
+            return n;
+        }
+    }
+    count: i64 = file_min(to.len, t.line_end - t.line_start);
+    for i: i64 in 0..count {
+        to[i] = t.line[t.line_start + i];
+    }
+    t.line_start += count;
+    return count;
+}
+
+// file_read_line: a new line from the keyboard, into t.line. -> its length
+// (with its "\n"), 0 for Ctrl-D on an empty line, -1 if killed.
+fn file_read_line(t: *Files) -> i64 {
+    t.line_start = 0;
+    t.line_end = 0;
+    while true {
+        c: i64 = console_getc();
+        if c < 0 {
+            return -1;
+        }
+        if c == CTRL_D {                // What's there, without a "\n"; or
+            return t.line_end;          // nothing at all: the end.
+        } else if c == '\r' || c == '\n' {
+            t.line[t.line_end] = '\n';
+            t.line_end += 1;
+            console_write(&t.line[t.line_end - 1] as i64, 1);
+            return t.line_end;
+        } else if c == BACKSPACE || c == 8 {
+            if t.line_end > 0 {
+                t.line_end -= 1;
+                console_write("\x08 \x08".ptr as i64, 3);
+            }
+        } else if c >= ' ' && c < BACKSPACE && t.line_end < LINE_SIZE - 1 {
+            t.line[t.line_end] = c as u8;
+            t.line_end += 1;
+            console_write(&t.line[t.line_end - 1] as i64, 1);
+        }                               // (Other keys: ignored.)
+    }
+    return -1;
+}
+
+fn file_min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}

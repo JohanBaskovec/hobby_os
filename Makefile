@@ -247,6 +247,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 	python3 tests/boot.py
 	python3 tests/fs.py
 	python3 tests/screen.py
+	python3 tests/files.py
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)

@@ -1,2 +1,2 @@
-std.hob:28:4: error: this name is already declared in redefine_std.hob
+std.hob:43:4: error: this name is already declared in redefine_std.hob
 [exited with code 1]

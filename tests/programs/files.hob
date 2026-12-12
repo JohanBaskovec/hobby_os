@@ -1,0 +1,91 @@
+// File descriptors (step 35): open, write, read, close, append, errors.
+import "std";
+
+fn main() -> i64 {
+    fd: i64 = open("out.txt", OPEN_WRITE);
+    print("open to write: ");
+    print_int(fd);                              // 3: after 0, 1 and 2
+    print("\n");
+    line: []const u8 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!\n";
+    total: i64 = 0;
+    for i: i64 in 0..20 {                       // 20 x 64 bytes: 3 blocks
+        total += write(fd, line);
+    }
+    print_int(total);
+    print(" bytes written, close: ");
+    print_int(close(fd));
+    print("\n");
+
+    data: []u8, err: i64 = read_file("out.txt");
+    print_int(data.len);
+    print(" bytes in the file, the same: ");
+    print_int((data.len == 1280 && data[1279] == '\n' && data[640] == '0') as i64);
+    print("\n");
+
+    fd = open("out.txt", OPEN_READ);
+    buf: [100]u8;
+    got: i64 = 0;
+    reads: i64 = 0;
+    same: bool = true;
+    while true {
+        n: i64 = read(fd, buf[..]);
+        if n <= 0 {
+            break;
+        }
+        for i: i64 in 0..n {
+            same = same && buf[i] == line[(got + i) % line.len];
+        }
+        got += n;
+        reads += 1;
+    }
+    print_int(got);
+    print(" bytes read back in ");
+    print_int(reads);
+    print(" reads, the same: ");
+    print_int(same as i64);
+    print("\n");
+    print_int(read(fd, buf[..]));               // still the end
+    print(" at the end\n");
+    _ = close(fd);
+
+    fd = open("out.txt", OPEN_APPEND);
+    _ = write(fd, "and one more line\n");
+    _ = close(fd);
+    data, err = read_file("out.txt");
+    print_int(data.len);
+    print(" bytes after appending: ");
+    print(data[1280..]);
+
+    fd = open("new.txt", OPEN_APPEND);           // append: a new file too
+    _ = write(fd, "new\n");
+    _ = close(fd);
+    data, err = read_file("new.txt");
+    print(data);
+
+    print_int(open("nothing.txt", OPEN_READ));  // -1: no such file
+    print(" ");
+    print_int(read(5, buf[..]));                // -12: not open
+    print(" ");
+    print_int(close(5));
+    print(" ");
+    fd = open("new.txt", OPEN_READ);
+    print_int(write(fd, "x"));                  // -12: open to read
+    print(" ");
+    print_int(open("new.txt", 7));              // -12: no such mode
+    print(" ");
+    print_int(open("/", OPEN_READ));            // -8: a folder
+    print("\n");
+    count: i64 = 0;                             // 0, 1, 2 and fd: 4 used
+    while open("new.txt", OPEN_READ) >= 0 {
+        count += 1;
+    }
+    print_int(count);
+    print(" more opened, then: ");
+    print_int(open("new.txt", OPEN_READ));      // -11: too many
+    print("\n");
+    _ = write(STDOUT, "and fd 1 is the console\n");
+    print_error("so is fd 2\n");
+    print_error(error_text(-1));
+    print("\n");
+    return 0;
+}

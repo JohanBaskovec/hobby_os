@@ -1,0 +1,8 @@
+// leave: open a file, write, and end without closing it (tests/files.py).
+import "std";
+
+fn main() -> i64 {
+    fd: i64 = open("left.txt", OPEN_WRITE);
+    _ = write(fd, "written, never closed\n");
+    return 0;
+}

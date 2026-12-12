@@ -68,8 +68,8 @@ const SEC_BSS: i64 = 4;
 
 section_names: [5][]const u8 = { ".text.entry", ".text", ".rodata", ".data", ".bss" };
 
-const MAX_FILES: i64 = 24;
-const MAX_PIECES: i64 = 120;        // MAX_FILES * SECTIONS
+const MAX_FILES: i64 = 40;
+const MAX_PIECES: i64 = 200;        // MAX_FILES * SECTIONS
 
 struct SourceFile {
     name: []const u8,
@@ -2643,7 +2643,7 @@ fn main(args: []u8) -> i64 {
             output = w;
         } else {
             if files_count >= MAX_FILES {
-                print("asm: too many files (24 at most)\n");
+                print("asm: too many files (40 at most)\n");
                 return 1;
             }
             files[files_count].name = w;

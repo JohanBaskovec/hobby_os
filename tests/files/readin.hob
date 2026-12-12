@@ -1,0 +1,21 @@
+// readin: what read(STDIN) gives, piece by piece (tests/files.py).
+import "std";
+
+fn main() -> i64 {
+    buf: [10]u8;
+    while true {
+        n: i64 = read(STDIN, buf[..]);
+        if n < 0 {
+            print("error\n");
+            return 1;
+        }
+        if n == 0 {
+            print("<end>\n");
+            return 0;
+        }
+        print("[");
+        print(buf[0..n]);
+        print("]");
+    }
+    return 0;
+}

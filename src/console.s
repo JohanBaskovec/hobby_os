@@ -34,6 +34,38 @@
 .global console_input
 .global console_getc
 .global console_getc_timeout
+.global console_write
+
+# -----------------------------------------------------------------------------
+# console_write: print text on the terminal (and the screen). What writing
+# to the console does (file.hob, step 35).
+#   a0 = text, a1 = its length
+# "\n" becomes "\r\n", as the terminal wants it.
+# -----------------------------------------------------------------------------
+console_write:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0              # s0 = next character
+    mv      s1, a1              # s1 = characters left
+1:  beqz    s1, 2f
+    lbu     a0, 0(s0)
+    li      t0, '\n'
+    bne     a0, t0, 3f
+    li      a0, '\r'
+    call    uart_putc
+    li      a0, '\n'
+3:  call    uart_putc
+    addi    s0, s0, 1
+    addi    s1, s1, -1
+    j       1b
+2:  call    display_flush_soon  # Step 31: show it on the screen too.
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
 
 # -----------------------------------------------------------------------------
 # console_input: store one received character in the buffer.

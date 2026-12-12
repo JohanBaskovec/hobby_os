@@ -122,6 +122,7 @@ Each step has a lesson in `docs/`:
 | 32 | A keyboard: a device that talks first, key codes to characters, Shift, Caps Lock and Ctrl, two terminals answering one question | [docs/32-keyboard.md](docs/32-keyboard.md) |
 | 33 | Graphics for programs: the framebuffer in a program's memory, a page it doesn't own, key events, a graphics library, frames | [docs/33-graphics.md](docs/33-graphics.md) |
 | 34 | A game, rally: a game loop, states, moving in pixels per frame, collisions without tunnelling, a beatable computer, random numbers | [docs/34-rally.md](docs/34-rally.md) |
+| 35 | File descriptors: open, read, write, close; a table per process and one for the kernel; standard input and output; a line discipline | [docs/35-file-descriptors.md](docs/35-file-descriptors.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -275,6 +276,13 @@ assembled.
   - [x] 32. A keyboard: the virtio keyboard, typing in the window
   - [x] 33. Graphics for programs: the screen and the keys, as system calls
   - [x] 34. A game: two paddles and a ball
+- [ ] 35-38. Pipes, the Unix way:
+  - [x] 35. File descriptors: open, read, write, close; standard input
+    and output
+  - [ ] 36. Redirection: `wc < notes.txt`, `ls > list.txt`, `>>`
+  - [ ] 37. Pipes: `cat notes.txt | wc`, and process groups for Ctrl-C
+  - [ ] 38. Small tools that fit together: `cat`, `grep`, `head`, `sort`,
+    `tee`
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

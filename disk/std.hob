@@ -15,6 +15,20 @@ const SYS_UPTIME: i64 = 5;
 const SYS_SBRK: i64 = 6;
 const SYS_SLEEP: i64 = 7;
 const SYS_GETC_TIMEOUT: i64 = 8;
+const SYS_OPEN: i64 = 12;               // (9 to 11: the screen, gfx.hob)
+const SYS_CLOSE: i64 = 13;
+const SYS_READ: i64 = 14;
+const SYS_WRITE_FD: i64 = 15;
+
+// File descriptors (step 35): what open returns, for read, write, close.
+// A program starts with three, the console unless the shell says otherwise.
+const STDIN: i64 = 0;                   // the standard input
+const STDOUT: i64 = 1;                  // the standard output: print
+const STDERR: i64 = 2;                  // for errors: print_error
+
+const OPEN_READ: i64 = 0;               // open's modes
+const OPEN_WRITE: i64 = 1;              // a new, empty file
+const OPEN_APPEND: i64 = 2;             // write at its end
 
 // --- The program -------------------------------------------------------------
 
@@ -24,6 +38,7 @@ fn exit(code: i64) {
 }
 
 // --- Writing to the screen ---------------------------------------------------
+// (To the standard output, since step 35: the screen, or a file.)
 
 fn print(text: []const u8) {
     _ = syscall(SYS_WRITE, text.ptr as i64, text.len, 0, 0);
@@ -165,6 +180,57 @@ fn read_file(name: []const u8) -> ([]u8, i64) {
 // write_file: make the file hold these bytes -> 0, or an error code.
 fn write_file(name: []const u8, data: []const u8) -> i64 {
     return syscall(SYS_WRITE_FILE, name.ptr as i64, name.len, data.ptr as i64, data.len);
+}
+
+// open: open a file (OPEN_READ, OPEN_WRITE or OPEN_APPEND) -> a file
+// descriptor, for read, write and close; or an error code (negative).
+fn open(name: []const u8, mode: i64) -> i64 {
+    return syscall(SYS_OPEN, name.ptr as i64, name.len, mode, 0);
+}
+
+// close: done with a file descriptor -> 0, or an error code. Closing a file
+// opened to write is what tells its folder its new size.
+fn close(fd: i64) -> i64 {
+    return syscall(SYS_CLOSE, fd, 0, 0, 0);
+}
+
+// read: up to buf.len bytes -> how many it read (fewer at the end of a
+// file, or a line from the keyboard), 0 at the end, or an error code.
+fn read(fd: i64, buf: []u8) -> i64 {
+    return syscall(SYS_READ, fd, buf.ptr as i64, buf.len, 0);
+}
+
+// write: the bytes -> how many it wrote, or an error code.
+fn write(fd: i64, data: []const u8) -> i64 {
+    return syscall(SYS_WRITE_FD, fd, data.ptr as i64, data.len, 0);
+}
+
+// print_error: text for the standard error output, which stays on the
+// screen when the standard output goes to a file.
+fn print_error(text: []const u8) {
+    _ = write(STDERR, text);
+}
+
+// error_text: what an error code (negative) means.
+fn error_text(err: i64) -> []const u8 {
+    if err == -1 {
+        return "no such file or folder";
+    } else if err == -2 {
+        return "bad name";
+    } else if err == -3 || err == -4 {
+        return "the disk is full";
+    } else if err == -6 {
+        return "bad memory address";
+    } else if err == -7 {
+        return "not a folder";
+    } else if err == -8 {
+        return "that's a folder";
+    } else if err == -11 {
+        return "too many open files";
+    } else if err == -12 {
+        return "not an open file";
+    }
+    return "error";
 }
 
 // --- Time --------------------------------------------------------------------

@@ -117,6 +117,31 @@ class Machine:
             if r:
                 self.out += self.p.stdout.read() or b""
 
+    def send(self, text):
+        """Type text on the serial port, as is (no Enter added)."""
+        for ch in text.encode():
+            self.p.stdin.write(bytes([ch]))
+            self.p.stdin.flush()
+            time.sleep(0.002)
+
+    def expect(self, pattern):
+        """Read until the output matches the regular expression (bytes)
+        pattern, from where the last expect or command stopped. Returns
+        what came until the end of the match, or None after TIMEOUT
+        seconds."""
+        end = time.time() + TIMEOUT
+        while True:
+            found = re.search(pattern, self.out)
+            if found:
+                text = self.out[:found.end()]
+                self.out = self.out[found.end():]
+                return text.decode(errors="replace")
+            if time.time() > end or self.p.poll() is not None:
+                return None
+            r, _, _ = select.select([self.p.stdout], [], [], 0.05)
+            if r:
+                self.out += self.p.stdout.read() or b""
+
     def command(self, line):
         """Type a command, wait for the next prompt, return what was printed
         (as text, without the command's own echo), or None on a timeout."""

@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen and the keyboard
+# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen, the keyboard and open files
 
 ```bash
 make test
@@ -9,8 +9,9 @@ each test, as you would by hand. It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds. Then
 it tests the assembler, asm (see [below](#the-assembler)), the boot
 loader (see [further](#the-boot-loader)), the file system's folders (see
-[folders](#folders)), and the screen and the keyboard (see
-[the end](#the-screen-and-the-keyboard)).
+[folders](#folders)), the screen and the keyboard (see
+[below](#the-screen-and-the-keyboard)), and open files (see
+[the end](#open-files)).
 
 ```
 Running 294 tests...
@@ -30,6 +31,10 @@ python3 tests/screen.py
 ok   the boot messages, printed before the screen was set up
 ...
 All the screen and keyboard tests passed
+python3 tests/files.py
+ok   console: a line, when Enter is pressed
+...
+All the file tests passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -263,4 +268,19 @@ one player.
 
 ```bash
 python3 tests/screen.py
+```
+
+## Open files
+
+[`files.py`](files.py) tests file descriptors (step 35,
+[docs/35-file-descriptors.md](../docs/35-file-descriptors.md)). It compiles
+the programs of [`files/`](files/) inside hobby_os, then types into the
+shell: reading the console as descriptor 0 (a line at a time, a line
+longer than the program's buffer, Backspace, Ctrl-D), and a file a program
+leaves open, which must be written when it ends.
+[`programs/files.hob`](programs/files.hob), which `run.py` runs, checks
+`open`, `read`, `write` and `close` themselves, and their errors.
+
+```bash
+python3 tests/files.py
 ```

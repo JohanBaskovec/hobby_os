@@ -1,0 +1,12 @@
+open to write: 3
+1280 bytes written, close: 0
+1280 bytes in the file, the same: 1
+1280 bytes read back in 13 reads, the same: 1
+0 at the end
+1298 bytes after appending: and one more line
+new
+-1 -12 -12 -12 -12 -8
+4 more opened, then: -11
+and fd 1 is the console
+so is fd 2
+no such file or folder

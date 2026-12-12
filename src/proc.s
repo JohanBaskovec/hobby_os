@@ -73,7 +73,9 @@
 .equ P_CWD,         256         # Its current folder, 128 bytes: "/src", or
                                 # "" for the root (step 29; see fs.s)
 .equ CWD_SIZE,      128
-.equ PROC_SIZE,     384
+.equ P_FILES,       384         # Its file descriptors (step 35): 8, each
+                                # the address of an open File, or 0
+.equ PROC_SIZE,     448
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -101,6 +103,7 @@
 .global proc_is_foreground
 .global proc_pid
 .global proc_pagetable
+.global proc_files
 .global proc_killed
 .global proc_print_current
 .global proc_list
@@ -270,6 +273,9 @@ proc_spawn:
     addi    a0, a0, 1
     addi    t1, t1, 1
     bnez    t2, 9b
+    la      a0, file_table      # Its file descriptors: as the shell
+    addi    a1, s3, P_FILES     # prepared them (step 35; file.hob).
+    call    file_inherit
 
     # --- 7. Load the file and the arguments ---
     # They go to the program's addresses, which only exist in ITS page
@@ -628,6 +634,9 @@ proc_sleep_ms:
 # returns: the process becomes a ZOMBIE, and a zombie never runs again.
 # -----------------------------------------------------------------------------
 proc_exit:
+    mv      s0, a0
+    call    files_exit          # Close its files (step 35): that may write
+    mv      a0, s0              # to the disk, so it comes first.
     li      t0, SSTATUS_SIE
     csrc    sstatus, t0
     mv      s0, a0              # s0 = exit code, all 64 bits (Unix keeps
@@ -798,6 +807,14 @@ proc_pagetable:
     la      t0, current_proc
     ld      t0, 0(t0)
     ld      a0, P_PAGETABLE(t0)
+    ret
+
+# proc_files: -> a0 = the address of the running process's 8 file
+# descriptors (for file.hob, step 35)
+proc_files:
+    la      t0, current_proc
+    ld      a0, 0(t0)
+    addi    a0, a0, P_FILES
     ret
 
 # proc_killed: -> a0 = 1 if the running process has been killed

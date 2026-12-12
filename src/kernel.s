@@ -145,6 +145,7 @@ _start:
     # --- 7. Disk and file system ---------------------------------------------
     call    disk_init
     call    fs_init
+    call    files_init          # Open files (step 35): none yet.
 
     # --- 8. Hand over to the shell ---------------------------------------------
     call    shell_run           # Never returns.

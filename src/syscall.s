@@ -17,7 +17,8 @@
 #
 #   a7  name        arguments                    result
 #   0   exit        a0 = exit code               (doesn't return)
-#   1   write       a0 = text, a1 = length       length, or < 0
+#   1   write       a0 = text, a1 = length       length, or < 0 (to the
+#                                                standard output, fd 1)
 #   2   getc        -                            a character, or -1 (Ctrl-C,
 #                                                or not in the foreground)
 #   3   read_file   a0 = name, a1 = its length,  the file's size, or < 0
@@ -35,8 +36,18 @@
 #                   a2, a3 = width, height       program drew there)
 #   11  key_event   -                            +code (a key went down),
 #                                                -code (up), or 0 (none)
+#   12  open        a0 = name, a1 = its length,  a file descriptor, or < 0
+#                   a2 = mode (0 read, 1 write,
+#                   2 append)
+#   13  close       a0 = fd                      0, or < 0
+#   14  read        a0 = fd, a1 = buffer,        bytes read (0: the end),
+#                   a2 = its size                or < 0
+#   15  write_fd    a0 = fd, a1 = data,          bytes written, or < 0
+#                   a2 = its length
 #
-# 9 to 11 are in display.s.
+# 9 to 11 are in display.s. 12 to 15 (step 35) work on FILE DESCRIPTORS:
+# file.hob does the work. Errors 11 and 12 are theirs: no free descriptor,
+# and a descriptor that isn't open (or not that way).
 #
 # Errors are negative numbers: minus the file system's error codes (see
 # fs.s: -1 for "no such file", ...), and -6 for an address that isn't the
@@ -53,7 +64,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         12
+.equ SYS_COUNT,         16
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
@@ -95,38 +106,13 @@ sys_exit:
     j       proc_exit           # Never returns.
 
 # --- 1: write(text, length) --------------------------------------------------
+# Since step 35: write_fd(1, text, length), to the standard output. It's
+# the terminal, unless the shell made it a file (step 36).
 sys_write:
-    addi    sp, sp, -32
-    sd      ra, 24(sp)
-    sd      s0, 16(sp)
-    sd      s1, 8(sp)
-    sd      s2, 0(sp)
-    mv      s0, a0              # s0 = text
-    mv      s1, a1              # s1 = length
-    mv      s2, a1              # s2 = characters left
-    call    check_user_range
-    li      t0, -FS_BAD_ADDRESS
-    beqz    a0, 3f
-1:  beqz    s2, 2f
-    lbu     a0, 0(s0)
-    li      t0, '\n'            # "\n" becomes "\r\n" for the terminal.
-    bne     a0, t0, 4f
-    li      a0, '\r'
-    call    uart_putc
-    li      a0, '\n'
-4:  call    uart_putc
-    addi    s0, s0, 1
-    addi    s2, s2, -1
-    j       1b
-2:  call    display_flush_soon  # Step 31: show it on the screen too.
-    mv      t0, s1
-3:  mv      a0, t0
-    ld      ra, 24(sp)
-    ld      s0, 16(sp)
-    ld      s1, 8(sp)
-    ld      s2, 0(sp)
-    addi    sp, sp, 32
-    ret
+    mv      a2, a1
+    mv      a1, a0
+    li      a0, 1
+    j       sys_write_fd
 
 # --- 2: getc() ---------------------------------------------------------------
 # Only the foreground process gets keys. A background one gets -1 at once:
@@ -236,6 +222,80 @@ sys_getc_timeout:
     addi    sp, sp, 16
     ret
 
+# --- 12: open(name, name_length, mode) ---------------------------------------
+sys_open:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a2              # s0 = mode
+    call    copy_name
+    bnez    a0, 1f
+    call    proc_files          # file_open(table, fds, name, mode)
+    mv      a1, a0
+    la      a0, file_table
+    la      a2, name_buf
+    mv      a3, s0
+    call    file_open
+1:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- 13: close(fd) ------------------------------------------------------------
+sys_close:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    call    proc_files          # file_close(table, fds, fd)
+    mv      a1, a0
+    la      a0, file_table
+    mv      a2, s0
+    call    file_close
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- 14: read(fd, buffer, size) and 15: write_fd(fd, data, length) -----------
+# The same, but for the function file.hob runs. The memory is checked first:
+# it must all be the program's.
+sys_read:
+    la      a3, file_read
+    j       1f
+sys_write_fd:
+    la      a3, file_write
+1:  addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    mv      s0, a0              # s0 = fd
+    mv      s1, a1              # s1 = memory
+    mv      s2, a2              # s2 = size
+    mv      s3, a3              # s3 = the function
+    mv      a0, a1
+    mv      a1, a2
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 2f
+    call    proc_files          # function(table, fds, fd, memory, size)
+    mv      a1, a0
+    la      a0, file_table
+    mv      a2, s0
+    mv      a3, s1
+    mv      a4, s2
+    jalr    s3
+2:  ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    addi    sp, sp, 48
+    ret
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into name_buf, and
 # put a zero after it for the file system's functions.
@@ -293,6 +353,7 @@ syscall_table:
     .dword sys_exit, sys_write, sys_getc, sys_read_file
     .dword sys_write_file, sys_uptime, sys_sbrk, sys_sleep
     .dword sys_getc_timeout, display_take, display_present, display_key
+    .dword sys_open, sys_close, sys_read, sys_write_fd
 
 .section .bss
 name_buf:   .space NAME_SIZE

@@ -84,6 +84,7 @@
 .equ FS_IS_FOLDER,      8       # reading or writing a folder as a file
 .equ FS_NOT_EMPTY,      9       # deleting a folder that holds something
 .equ FS_EXISTS,         10      # mkdir with a name that's taken
+                                # (file.hob adds 11 to 13: open files)
 
 .section .text
 .global fs_init
@@ -95,6 +96,13 @@
 .global fs_mkdir
 .global fs_chdir
 .global fs_print_error
+.global fs_open_entry           # For file.hob, the open files (step 35):
+.global fs_update_entry
+.global fs_flush
+.global alloc_block
+.global fat_get
+.global fat_set
+.global is_data_block
 
 # -----------------------------------------------------------------------------
 # transfer_blocks: read or write several consecutive blocks.
@@ -1019,6 +1027,112 @@ fs_read:
 .Lread_return:
     mv      a0, s4
     ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    ld      s4, 0(sp)
+    addi    sp, sp, 48
+    ret
+
+# -----------------------------------------------------------------------------
+# fs_open_entry: find a file to open, and where its entry is (step 35).
+#   a0 = the path, a1 = 1 to create it first (empty, replacing a file of the
+#   same name), a2 = 24 bytes where its name is copied
+#   returns a0 = FS_OK or an error code; a1 = its first block, a2 = its
+#   size, a3 = the block that holds its entry, a4 = where in that block
+#
+# file.hob reads the file's blocks itself, and writes them. It tells the
+# entry the new first block and size with fs_update_entry, which checks
+# that the name there is still the same (the file may have been deleted
+# while it was open: then the entry may be someone else's).
+# -----------------------------------------------------------------------------
+fs_open_entry:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0              # s0 = path
+    mv      s1, a2              # s1 = where the name goes
+    beqz    a1, 1f
+    li      a1, 0               # Create it: an empty file.
+    li      a2, 0
+    call    fs_write
+    bnez    a0, 3f
+1:  mv      a0, s0
+    call    fs_lookup
+    bnez    a0, 3f
+    li      a0, FS_IS_FOLDER
+    beqz    a2, 3f              # (The root.)
+    lbu     t0, E_TYPE(a1)
+    bnez    t0, 3f
+    li      t0, 0               # Its name, 24 bytes.
+2:  add     t1, a1, t0
+    lbu     t2, E_NAME(t1)
+    add     t1, s1, t0
+    sb      t2, 0(t1)
+    addi    t0, t0, 1
+    li      t1, NAME_MAX + 1
+    blt     t0, t1, 2b
+    mv      a3, a2              # The entry's block,
+    la      t0, fs_dirbuf
+    sub     a4, a1, t0          # its place in the block,
+    lwu     a2, E_SIZE(a1)      # the size,
+    lhu     a1, E_FIRST(a1)     # the first block.
+    li      a0, FS_OK
+3:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
+# fs_update_entry: give a file's entry a new first block and size, and
+# write the FAT (step 35).
+#   a0 = the entry's block, a1 = its place, a2 = the name it must still
+#   have (24 bytes), a3 = first block, a4 = size
+#   returns a0 = FS_OK, or FS_NOT_FOUND if the entry isn't that file's any
+#   more
+# -----------------------------------------------------------------------------
+fs_update_entry:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    sd      s4, 0(sp)
+    mv      s0, a0
+    mv      s1, a1
+    mv      s2, a2
+    mv      s3, a3
+    mv      s4, a4
+    la      a1, fs_dirbuf
+    call    disk_read
+    la      t0, fs_dirbuf
+    add     t0, t0, s1          # t0 = the entry
+    li      a0, FS_NOT_FOUND
+    lbu     t1, E_TYPE(t0)
+    bnez    t1, 3f
+    li      t1, 0               # The same name?
+1:  add     t2, t0, t1
+    lbu     t3, E_NAME(t2)
+    add     t2, s2, t1
+    lbu     t4, 0(t2)
+    bne     t3, t4, 3f
+    beqz    t3, 2f
+    addi    t1, t1, 1
+    li      t2, NAME_MAX + 1
+    blt     t1, t2, 1b
+    j       3f
+2:  sh      s3, E_FIRST(t0)
+    sw      s4, E_SIZE(t0)
+    mv      a0, s0
+    la      a1, fs_dirbuf
+    call    disk_write
+    call    fs_flush
+    li      a0, FS_OK
+3:  ld      ra, 40(sp)
     ld      s0, 32(sp)
     ld      s1, 24(sp)
     ld      s2, 16(sp)
