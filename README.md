@@ -163,6 +163,7 @@ that step's commit (`git checkout main` to come back):
 | 32 | `git checkout 9b66004` |
 | 33 | `git checkout 3f3a44e` |
 | 34 | `git checkout 069d754` |
+| 35 | `git checkout 9787691` |
 
 ## Design decisions (and why)
 
