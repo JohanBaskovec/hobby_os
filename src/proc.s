@@ -132,6 +132,7 @@
 .global proc_print_current
 .global proc_list
 .global proc_entries
+.global hart_entries
 .global proc_sbrk
 .global proc_cwd
 .global proc_sleep_ms
@@ -567,7 +568,17 @@ hart_scheduler:
     # gets ready), let go of the lock, and wait (hart_wait, harts.s). Then
     # take the lock back, turn interrupts on for a moment, to let the trap
     # handler deal with the one that woke us, and look again.
-    ld      t0, H_ID(tp)
+    #
+    # First, forget the old nudges: from now on, one means "look again".
+    # (Nobody nudges us before we say we're idle, and we hold the lock.)
+    li      t0, SIP_SSIP
+    csrc    sip, t0
+    ld      t0, H_STATE(tp)     # Another hart than the boot hart doesn't
+    li      t1, HART_BOOT       # need its timer to wait: only a nudge
+    beq     t0, t1, 1f          # gives it work. (The boot hart's ticks
+    li      t0, SIE_STIE        # still wake it up, to wake the sleepers
+    csrc    sie, t0             # whose time has come: step 49.)
+1:  ld      t0, H_ID(tp)
     li      t1, 1
     sll     s4, t1, t0          # s4 = our bit
     la      t0, idle_harts
@@ -577,9 +588,15 @@ hart_scheduler:
     call    kernel_unlock
     call    hart_wait
     call    kernel_lock
+    li      t0, SIE_STIE        # Our timer again (the tick that may have
+    csrs    sie, t0             # come meanwhile: the window below).
+    not     t2, s4              # Not idle, not nudged any more.
     la      t0, idle_harts
     ld      t1, 0(t0)
-    not     t2, s4
+    and     t1, t1, t2
+    sd      t1, 0(t0)
+    la      t0, nudged_harts
+    ld      t1, 0(t0)
     and     t1, t1, t2
     sd      t1, 0(t0)
     li      t0, SSTATUS_SIE
@@ -1248,6 +1265,66 @@ proc_entries:
     addi    a0, a0, PS_SIZE
     addi    a1, a1, -1
 4:  addi    t0, t0, PROC_SIZE
+    bltu    t0, t1, 1b
+    mv      a0, a2
+    ret
+
+# -----------------------------------------------------------------------------
+# hart_entries: the harts, for a program (system call 29, step 49): what
+# each one did since it started, to measure how well they share the work.
+#   a0 = where to copy them (HS_SIZE bytes each), a1 = how many fit there
+#   returns a0 = how many harts there are (only the first a1 copied)
+#
+# A copied entry is std.hob's Hart, 64 bits each: its id; the PID of the
+# process it runs, or -1; then, in microseconds, how long since it started,
+# how long it ran processes (busy: their code, and the kernel's for them),
+# how long it waited for the kernel lock; and how many turns it gave.
+# Busy counts the turn going on: the caller's own, at least.
+#
+# Every hart writes its numbers with the kernel lock held, as we read
+# them: they don't change under us.
+# -----------------------------------------------------------------------------
+.equ HS_SIZE,       48
+.equ COUNTS_PER_US, 10          # The time counter: 10 MHz (timer.s)
+
+hart_entries:
+    li      a2, 0               # a2 = harts seen
+    rdtime  a3                  # a3 = now
+    li      a4, COUNTS_PER_US
+    la      t0, harts
+    li      t1, HART_SIZE * MAX_HARTS
+    add     t1, t0, t1
+1:  ld      t2, H_STATE(t0)
+    li      t3, HART_STARTED    # (Absent, or never came: not a hart of
+    bltu    t2, t3, 4f          # ours.)
+    addi    a2, a2, 1
+    beqz    a1, 4f              # No room: only counted.
+    ld      t3, H_ID(t0)
+    sd      t3, 0(a0)
+    li      t3, -1              # Its process's PID, or -1.
+    ld      t4, H_PROC(t0)      # t4 = its process, or 0
+    beqz    t4, 2f
+    ld      t3, P_PID(t4)
+2:  sd      t3, 8(a0)
+    ld      t3, H_UP(t0)        # Up since...
+    sub     t3, a3, t3
+    divu    t3, t3, a4
+    sd      t3, 16(a0)
+    ld      t3, H_BUSY(t0)      # Busy, with the turn going on.
+    beqz    t4, 3f
+    ld      t5, H_START(t0)
+    sub     t5, a3, t5
+    add     t3, t3, t5
+3:  divu    t3, t3, a4
+    sd      t3, 24(a0)
+    ld      t3, H_WAITED(t0)
+    divu    t3, t3, a4
+    sd      t3, 32(a0)
+    ld      t3, H_TURNS(t0)
+    sd      t3, 40(a0)
+    addi    a0, a0, HS_SIZE
+    addi    a1, a1, -1
+4:  addi    t0, t0, HART_SIZE
     bltu    t0, t1, 1b
     mv      a0, a2
     ret

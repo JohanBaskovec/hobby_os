@@ -75,6 +75,9 @@
 #   28  processes   a0 = buffer, a1 = how many   how many processes there
 #                   entries fit there (56 bytes  are (only what fits is
 #                   each)                        copied: proc_entries)
+#   29  harts       a0 = buffer, a1 = how many   how many harts there are
+#                   entries fit there (48 bytes  (only what fits is copied:
+#                   each)                        hart_entries, step 49)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -101,12 +104,14 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         29
+.equ SYS_COUNT,         30
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
 .equ PS_SIZE,           56      # std.hob's Process (proc_entries)
 .equ PS_MAX,            1024    # More than the process table holds
+.equ HS_SIZE,           48      # std.hob's Hart (hart_entries)
+.equ HS_MAX,            1024    # More than there are harts
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
@@ -545,6 +550,34 @@ sys_processes:
     addi    sp, sp, 32
     ret
 
+# --- 29: harts(buffer, count) -------------------------------------------------
+# hart_entries(buffer, count), once the buffer is checked (step 49).
+sys_harts:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    li      a0, -FS_BAD_ADDRESS
+    li      t0, HS_MAX
+    bgeu    s1, t0, 1f
+    mv      a0, s0
+    li      t0, HS_SIZE
+    mul     a1, s1, t0
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 1f
+    mv      a0, s0
+    mv      a1, s1
+    call    hart_entries
+1:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into name_buf, and
 # put a zero after it for the file system's functions.
@@ -606,7 +639,7 @@ syscall_table:
     .dword sys_socket, sys_accept, sys_spawn, sys_wait
     .dword sys_pipe, sys_chdir, sys_getcwd, sys_list
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
-    .dword sys_processes
+    .dword sys_processes, sys_harts
 
 root_path_text: .asciz "/"
 

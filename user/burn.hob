@@ -1,0 +1,94 @@
+// burn: keep a hart busy, so that we can see what several harts do.
+//
+//     burn            count the primes below 2000000, the slow way
+//     burn 50000      ...below 50000
+//     burn -k         ask the kernel the time, 1000000 times
+//     burn -k 5000    ...5000 times
+//
+//     burn: 148933 primes below 2000000, in 0.622 s
+//
+// The first kind of work is all the program's own: it never asks the
+// kernel anything until it prints. The second (-k, for kernel) is all
+// system calls: each one takes the kernel lock (step 48). Run several of
+// each at once, with bench, and compare. (docs/49-measured.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    kernel: bool = false;
+    word: []const u8 = "";
+    rest: []const u8 = "";
+    word, rest = split_word(args);
+    if equal(word, "-k") {
+        kernel = true;
+        word, rest = split_word(rest);
+    }
+    n: i64 = 2000000;                   // (Under a second, on QEMU.)
+    if kernel {
+        n = 1000000;
+    }
+    if word.len > 0 {
+        ok: bool = false;
+        n, ok = parse_int(word);
+        if !ok || rest.len > 0 {
+            print_error("Usage: burn [-k] [count]\n");
+            return 2;
+        }
+    }
+
+    start: i64 = uptime();
+    found: i64 = 0;
+    if kernel {
+        for i: i64 in 0..n {
+            _ = uptime();               // A system call: the kernel lock.
+        }
+    } else {
+        found = primes_below(n);
+    }
+    ms: i64 = uptime() - start;
+
+    if kernel {
+        print("burn: ");
+        print_int(n);
+        print(" system calls");
+    } else {
+        print("burn: ");
+        print_int(found);
+        print(" primes below ");
+        print_int(n);
+    }
+    print(", in ");
+    print_seconds(ms);
+    print("\n");
+    return 0;
+}
+
+// primes_below: how many primes there are below n, trying every divisor
+// (up to the square root): slow on purpose.
+fn primes_below(n: i64) -> i64 {
+    count: i64 = 0;
+    for k: i64 in 2..n {
+        prime: bool = true;
+        d: i64 = 2;
+        while d * d <= k {
+            if k % d == 0 {
+                prime = false;
+                break;
+            }
+            d += 1;
+        }
+        if prime {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+// print_seconds: milliseconds, as seconds: "0.622 s".
+fn print_seconds(ms: i64) {
+    print_int(ms / 1000);
+    print(".");
+    print_char(('0' + ms / 100 % 10) as u8);
+    print_char(('0' + ms / 10 % 10) as u8);
+    print_char(('0' + ms % 10) as u8);
+    print(" s");
+}

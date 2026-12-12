@@ -144,6 +144,7 @@ Each step has a lesson in `docs/`:
 | 46 | Logging in over the network: `remote` and `login` start `sh` on a connection; a program's error output; a broken connection stops its writer | [docs/46-remote.md](docs/46-remote.md) |
 | 47 | Waking the other harts (SBI's HSM), a stack and `tp` for each, parked until an IPI; atomic instructions in `asm`; spinlocks; `harts`, `race` | [docs/47-harts.md](docs/47-harts.md) |
 | 48 | Programs on every hart: a scheduler per hart, the big kernel lock, idle harts nudged; `make test` on 4 harts | [docs/48-big-lock.md](docs/48-big-lock.md) |
+| 49 | Measured: what each hart did (`harts`, system call 29); `burn` and `bench`: computing scales, system calls don't (Amdahl's law); a lost wakeup, a thundering herd, tickless idle harts | [docs/49-measured.md](docs/49-measured.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -243,7 +244,9 @@ until 2003; it's simple and plenty fast with one core. With several cores
 (step 48), programs run in parallel, one per core, but the kernel is still
 one core at a time: a core holds the **big kernel lock** while it runs
 kernel code. Linux did the same from 1996, and took its big lock apart
-piece by piece until 2011.
+piece by piece until 2011. Measured (step 49): programs that compute get
+done 4 times as fast on 4 cores; programs that make system calls, no
+faster than on one.
 
 **The compiler and the kernel are built from seeds.** hobc is written in
 Hob, so building it takes a Hob compiler: `seed/hobc`, kept in the
@@ -332,10 +335,10 @@ assembled.
   - [x] 44. The rest of the shell's work as system calls: pipes, folders
   - [x] 45. `sh`: a shell in Hob
   - [x] 46. Logging in over the network
-- [ ] 47-49. Several harts (processor cores):
+- [x] 47-49. Several harts (processor cores):
   - [x] 47. Waking the other harts; atomic instructions and spinlocks
   - [x] 48. Programs on every hart: one big lock for the kernel
-  - [ ] 49. Programs in parallel, measured
+  - [x] 49. Programs in parallel, measured
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

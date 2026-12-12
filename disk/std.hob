@@ -32,6 +32,7 @@ const SYS_REMOVE: i64 = 25;
 const SYS_CATCH_CTRL_C: i64 = 26;
 const SYS_KILL: i64 = 27;
 const SYS_PROCESSES: i64 = 28;
+const SYS_HARTS: i64 = 29;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -482,6 +483,22 @@ fn process_name(p: *Process) -> []const u8 {
         n += 1;
     }
     return p.name[0..n];
+}
+
+struct Hart {                           // What harts gives, for each hart
+    id: i64,                            // (step 49)
+    pid: i64,                           // the process it runs, or -1
+    up: i64,                            // microseconds since it started
+    busy: i64,                          // ...running processes
+    waited: i64,                        // ...waiting for the kernel lock
+    turns: i64,                         // how many turns it gave processes
+}
+
+// harts: the computer's harts, its processor cores, into table -> how
+// many there are (if more than table.len, only the first ones are there).
+// Ask twice and subtract: what they did in between.
+fn harts(table: []Hart) -> i64 {
+    return syscall(SYS_HARTS, table.ptr as i64, table.len, 0, 0);
 }
 
 // pipe: a pipe, between two descriptors: what's written to ends[1] can be

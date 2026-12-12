@@ -1,0 +1,82 @@
+// Step 49: the system call harts, what each hart did. On any board: 1
+// hart or 8, the answers don't depend on how many.
+import "std";
+
+fn result(what: []const u8, ok: bool) {
+    print(what);
+    if ok {
+        print(": yes\n");
+    } else {
+        print(": NO\n");
+    }
+}
+
+// me: our PID, found by our name in the process table.
+fn me() -> i64 {
+    table: [16]Process;
+    n: i64 = processes(table[..]);
+    for i: i64 in 0..n {
+        if equal(process_name(&table[i]), "hart_times") {
+            return table[i].pid;
+        }
+    }
+    return -1;
+}
+
+fn main() -> i64 {
+    before: [8]Hart;
+    n: i64 = harts(before[..]);
+    result("one hart at least, 8 at most", n >= 1 && n <= 8);
+    if n < 1 || n > 8 {
+        return 1;
+    }
+
+    ids: i64 = 0;                       // A bit for each id: all different?
+    sane: bool = true;
+    ours: i64 = 0;                      // How many harts run us (one).
+    pid: i64 = me();
+    for i: i64 in 0..n {
+        h: *Hart = &before[i];
+        sane = sane && h.id >= 0 && h.id < 8 && h.up > 0 && h.busy >= 0
+               && h.busy <= h.up && h.waited >= 0 && h.waited <= h.up && h.turns >= 0;
+        ids |= 1 << h.id;
+        if h.pid == pid {
+            ours += 1;
+        }
+    }
+    result("each with its own id", popcount(ids) == n);
+    result("its times make sense", sane);
+    result("one runs us", ours == 1);
+
+    // Busy for 100 ms: our hart's busy time grows by as much. (Even if a
+    // tick moved us to another hart: we count the sum.)
+    start: i64 = uptime();
+    while uptime() - start < 100 {
+    }
+    after: [8]Hart;
+    _ = harts(after[..]);
+    busy: i64 = 0;
+    up: i64 = 0;
+    for i: i64 in 0..n {
+        busy += after[i].busy - before[i].busy;
+        up += after[i].up - before[i].up;
+    }
+    result("100 ms of work: 100 ms busier", busy >= 95000 && busy <= up);
+    result("the harts' clocks went on", up >= n * 95000);
+
+    // A short table: only the first ones, but the count of all.
+    one: [1]Hart;
+    result("a table too short: the count", harts(one[..]) == n);
+    result("a table of none: the count", harts(one[0..0]) == n);
+    result("a table that isn't ours", syscall(SYS_HARTS, 0x80200000, 1, 0, 0) == -6);
+    return 0;
+}
+
+fn popcount(x: i64) -> i64 {
+    count: i64 = 0;
+    while x != 0 {
+        count += x & 1;
+        x = x >> 1;
+    }
+    return count;
+}

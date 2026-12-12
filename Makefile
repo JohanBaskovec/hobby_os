@@ -80,7 +80,7 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               cat grep head sort tee host udp get serve time \
               ls mkdir rm echo pwd sh ps \
-              remote login
+              remote login burn bench
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \

@@ -21,7 +21,12 @@ checks that:
 - the programs and the shell's pipes work as before;
 - with 4 harts, through the boot loader too;
 - the firmware starts the kernel on any hart, hart 0 or not: we boot until
-  it's another one, and the disk (its interrupts) still works.
+  it's another one, and the disk (its interrupts) still works;
+- step 49, measured: on 3 harts, bench runs 1, 2, then 3 copies of burn at
+  once. Copies that compute go faster together (a speed-up of 1.8 at least
+  with 3); copies that make system calls don't, and their harts wait for
+  the kernel lock. (Timings on a busy computer vary: a measure that misses
+  gets a second chance.)
 """
 
 import os
@@ -36,7 +41,8 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, MKFS      # tools/machine.py
 
 BOOT = os.path.join(ROOT, "build", "boot")
-PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("hello", "wc", "evil", "spin")]
+PROGRAMS = [os.path.join(ROOT, "build", "user", p)
+            for p in ("hello", "wc", "evil", "spin", "burn", "bench")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 
 failed = 0
@@ -184,6 +190,47 @@ def not_hart_0(tmp):
     print("     (always hart 0 in 20 boots: not tested)")
 
 
+def bench(m, command, copies):
+    """Run bench, read its table: [(copies, ms, speed-up, busy %, lock %)]."""
+    out = m.command("bench " + command) or ""
+    rows = [(int(c), round(float(t) * 1000), float(x), int(b), int(l))
+            for c, t, x, b, l in re.findall(
+                r"^ +(\d+)  (\d+\.\d{3}) s +(\d+\.\d\d) +(\d+)% +(\d+)%$", out, re.M)]
+    ok = (out.startswith("burn: ") and "\ncopies  time       speed-up  busy  lock\n" in out
+          and [r[0] for r in rows] == list(range(1, copies + 1)) and rows[0][2] == 1.0)
+    check(f"  bench {command}: a row for 1 to {copies} copies", ok, out)
+    return rows if ok else None
+
+
+def measured(tmp):
+    """Step 49: bench, on 3 harts (QEMU needs a core of the computer for
+    each, and one for itself: 4 cores are enough)."""
+    print("-- 3 harts, measured")
+    image = os.path.join(tmp, "disk4.img")     # (board made it)
+    m = Machine(image, qemu_args=["-smp", "3"])
+    try:
+        for attempt in (1, 2):
+            rows = bench(m, "burn 2000000", 3)
+            if rows and rows[2][2] >= 1.8 and rows[2][4] <= 15 or attempt == 2:
+                break
+            print("     (once more: the computer may have been busy)")
+        if rows:
+            check("  computing: 3 copies, a speed-up of 1.8 at least", rows[2][2] >= 1.8, rows)
+            check("  ...the harts busy", rows[2][3] >= 60, rows)
+            check("  ...and they hardly wait for the lock", rows[2][4] <= 15, rows)
+        compute = rows[2][2] if rows else 3
+        for attempt in (1, 2):
+            rows = bench(m, "burn -k 500000", 3)
+            if rows and rows[2][4] >= 15 and rows[2][2] < min(compute, 2.4) or attempt == 2:
+                break
+            print("     (once more: the computer may have been busy)")
+        if rows:
+            check("  system calls: 3 copies wait for the kernel lock", rows[2][4] >= 15, rows)
+            check("  ...and they go slower than computing", rows[2][2] < min(compute, 2.4), rows)
+    finally:
+        m.stop()
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hobby_harts_")
     try:
@@ -191,6 +238,7 @@ def main():
             board(tmp, harts)
         board(tmp, 4, loader=True)
         not_hart_0(tmp)
+        measured(tmp)
     finally:
         shutil.rmtree(tmp)
     print("all passed" if failed == 0 else f"{failed} failed")

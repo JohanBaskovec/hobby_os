@@ -1,6 +1,6 @@
 # =============================================================================
 # hart.inc - the record of a hart (a processor core), shared by the files
-# that need to know which hart they run on (steps 47-48)
+# that need to know which hart they run on (steps 47-49)
 # =============================================================================
 #
 # Each hart has a record in the table `harts`, at harts + id * HART_SIZE.
@@ -29,6 +29,8 @@
                                 # process runs (as a process's: proc.s)
 .equ HC_RA,         H_CONTEXT       # (ra and sp in it, as C_RA, C_SP)
 .equ HC_SP,         H_CONTEXT + 8
+.equ H_UP,          208         # When it started (time counter, step 49).
+                                # (H_CONTEXT holds 112 bytes: up to 208.)
 
 .equ HART_ABSENT,   0           # No such hart (or it didn't start)
 .equ HART_STARTING, 1           # Asked to start: hasn't said it's there yet

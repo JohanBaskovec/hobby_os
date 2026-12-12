@@ -1,0 +1,165 @@
+// bench: run a command once, then 2 copies of it at once, then 3... up to
+// one copy per hart. Does the work get done faster with more harts?
+//
+//     bench burn
+//     burn: 148933 primes below 2000000, in 0.622 s
+//     copies  time       speed-up  busy  lock
+//          1  0.629 s      1.00    24%    0%
+//          2  0.641 s      1.96    49%    0%
+//          3  0.652 s      2.89    73%    1%
+//          4  0.658 s      3.82    96%    2%
+//
+// time: until the last copy ended. speed-up: how much more work got done
+// in a second than with one copy (copies x the first time / this time):
+// with 4 copies on 4 harts, at best 4. busy: the share of the harts' time
+// that went to running programs (theirs, and the kernel's for them). lock:
+// the share they spent waiting for the kernel lock (step 48): wasted.
+// The numbers come from the harts system call: what each hart did,
+// asked before and after. (docs/49-measured.md)
+//
+// The first copy prints; the others' output is thrown away.
+import "std";
+
+const SLOTS: i64 = 8;                   // The kernel's process table (proc.s)
+const MAX_COPIES: i64 = 8;
+
+fn main(args: []u8) -> i64 {
+    if args.len == 0 {
+        print_error("Usage: bench <command>, for example: bench burn\n");
+        return 2;
+    }
+    table: [MAX_COPIES]Hart;
+    n: i64 = harts(table[..]);
+    copies: i64 = n;                    // One per hart...
+    if copies > MAX_COPIES {
+        copies = MAX_COPIES;
+    }
+    procs: [SLOTS]Process;              // ...if the process table has room.
+    free: i64 = SLOTS - processes(procs[..]);
+    if copies > free {
+        copies = free;
+    }
+
+    first: i64 = 0;                     // The time of one copy, alone.
+    for k: i64 in 1..copies + 1 {
+        before: [MAX_COPIES]Hart;
+        after: [MAX_COPIES]Hart;
+        _ = harts(before[..]);
+        start: i64 = uptime();
+        if !run(args, k) {
+            return 1;
+        }
+        ms: i64 = uptime() - start;
+        _ = harts(after[..]);
+        if ms == 0 {
+            ms = 1;
+        }
+        if k == 1 {
+            first = ms;
+            print("copies  time       speed-up  busy  lock\n");
+        }
+
+        up: i64 = 0;                    // What all the harts did meanwhile.
+        busy: i64 = 0;
+        waited: i64 = 0;
+        for h: i64 in 0..n {
+            if h < MAX_COPIES {
+                up += after[h].up - before[h].up;
+                busy += after[h].busy - before[h].busy;
+                waited += after[h].waited - before[h].waited;
+            }
+        }
+        if up == 0 {
+            up = 1;
+        }
+        column(k, 6);
+        print("  ");
+        print_seconds(ms);
+        speedup: i64 = k * first * 100 / ms;   // In hundredths
+        column(speedup / 100, 7);
+        print(".");
+        print_char(('0' + speedup / 10 % 10) as u8);
+        print_char(('0' + speedup % 10) as u8);
+        column(busy * 100 / up, 6);
+        print("%");
+        column(waited * 100 / up, 5);
+        print("%\n");
+    }
+    return 0;
+}
+
+// run: start k copies of the command, at once, and wait for them all ->
+// true, or false if one couldn't start or failed (said on the error
+// output). The first copy, alone, prints; the others print into a pipe
+// that we empty, and that's all.
+fn run(command: []const u8, k: i64) -> bool {
+    pids: [MAX_COPIES]i64;
+    ends: [2]i64;
+    output: i64 = STDOUT;
+    if k > 1 {
+        if pipe(&ends) < 0 {
+            print_error("bench: no pipe\n");
+            return false;
+        }
+        output = ends[1];
+    }
+    started: i64 = 0;
+    ok: bool = true;
+    for i: i64 in 0..k {
+        pid: i64 = spawn(command, STDIN, output);
+        if pid < 0 {
+            name: []const u8 = "";
+            rest: []const u8 = "";
+            name, rest = split_word(command);
+            print_error("bench: ");
+            print_error(name);
+            print_error(": ");
+            print_error(error_text(pid));
+            print_error("\n");
+            ok = false;
+            break;
+        }
+        pids[i] = pid;
+        started += 1;
+    }
+    if k > 1 {
+        _ = close(ends[1]);             // Ours: the copies have theirs.
+        buf: [256]u8;
+        while read(ends[0], buf[..]) > 0 {
+            // Thrown away. (Until the last copy ends: no writer left.)
+        }
+        _ = close(ends[0]);
+    }
+    for i: i64 in 0..started {
+        code: i64 = wait(pids[i]);
+        if code != 0 && ok {
+            print_error("bench: the command failed (exit code ");
+            text: [24]u8;
+            len: i64 = format_int(text[..], code);
+            print_error(text[0..len]);
+            print_error(")\n");
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+// column: n, right-aligned in width columns.
+fn column(n: i64, width: i64) {
+    text: [24]u8;
+    len: i64 = format_int(text[..], n);
+    for i: i64 in len..width {
+        print(" ");
+    }
+    print(text[0..len]);
+}
+
+// print_seconds: milliseconds, as seconds: "0.622 s".
+fn print_seconds(ms: i64) {
+    print_int(ms / 1000);
+    print(".");
+    print_char(('0' + ms / 100 % 10) as u8);
+    print_char(('0' + ms / 10 % 10) as u8);
+    print_char(('0' + ms % 10) as u8);
+    print(" s");
+}

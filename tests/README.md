@@ -375,7 +375,7 @@ python3 tests/net.py
 
 ## The harts
 
-[`harts.py`](harts.py) tests the other processor cores (steps 47 and 48,
+[`harts.py`](harts.py) tests the other processor cores (steps 47 to 49,
 [docs/47-harts.md](../docs/47-harts.md),
 [docs/48-big-lock.md](../docs/48-big-lock.md)). It boots hobby_os with 1,
 2, 4 and 8 harts (QEMU's `-smp`), then 4 through the boot loader, and
@@ -389,6 +389,17 @@ at once: with spins started (3 at most), `ps` shows each on its own hart,
 them. Then a program, a pipe and the disk. Last, it boots 8 harts until
 the firmware starts the kernel on another hart than 0, and reads the disk
 from there: the PLIC must send the disk's interrupts to that hart.
+
+Step 49 ([docs/49-measured.md](../docs/49-measured.md)): on 3 harts,
+`bench` runs 1, 2 and 3 copies of `burn` at once. Copies that compute go
+faster together (a speed-up of 1.8 at least with 3), with hardly any wait
+for the kernel lock; copies that make system calls wait for it (15% of the
+harts' time at least) and go slower than those that compute. Timings vary
+on a busy computer: a measure that misses gets a second try. (QEMU needs a
+core of your computer per hart, and one for itself: 3 harts are measured
+steadily on 4 cores.) `tests/programs/hart_times.hob`, which `run.py`
+runs, checks the system call `harts` on any board: one entry per hart,
+times that make sense, 100 ms of work making the harts 100 ms busier.
 
 ```bash
 python3 tests/harts.py

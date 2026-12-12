@@ -61,6 +61,7 @@
 .global cmd_race
 .global harts
 .global idle_harts
+.global nudged_harts
 
 # -----------------------------------------------------------------------------
 # harts_boot: make the running hart the boot hart: its record, in tp. From
@@ -77,6 +78,7 @@ harts_boot:
     sd      t0, H_STATE(tp)
     rdtime  t0
     sd      t0, H_START(tp)
+    sd      t0, H_UP(tp)
     li      t0, SIE_SSIE        # Another hart's nudge wakes it up (wfi).
     csrs    sie, t0
     la      t0, big_lock
@@ -218,6 +220,7 @@ hart_entry:
     call    timer_init          # and our own timer, for our programs' turns.
     rdtime  t0
     sd      t0, H_START(tp)
+    sd      t0, H_UP(tp)
     fence   rw, rw
     li      t0, HART_STARTED    # We're here.
     sd      t0, H_STATE(tp)
@@ -271,12 +274,12 @@ kernel_unlock:
 # or after running a job.
 #
 # wfi ends when an interrupt is pending, even with the master switch off:
-# then no trap, we just go on. We clear the nudge BEFORE looking at the
-# job: a nudge that comes after that stays pending, and wfi doesn't wait.
+# then no trap, we just go on. The caller cleared the old nudges BEFORE it
+# said it's idle (proc.s): a nudge that came since then is pending, and wfi
+# doesn't wait. (Clearing it here would lose it, and the hart would sleep
+# until its next tick: step 49 measured it.)
 # -----------------------------------------------------------------------------
 hart_wait:
-    li      t0, SIP_SSIP
-    csrc    sip, t0
     ld      t0, H_JOB(tp)
     bnez    t0, hart_job
     wfi
@@ -301,14 +304,21 @@ hart_job:
 1:  ret
 
 # -----------------------------------------------------------------------------
-# harts_nudge: wake the idle harts up (an IPI to each: a software
-# interrupt), so that they look for a process to run. Called with the
-# kernel lock, when a process gets ready (proc.s). Changes no register but
-# t0 and t1: wakeup's callers don't expect more.
+# harts_nudge: wake an idle hart up (an IPI: a software interrupt), so
+# that it looks for a process to run. Called with the kernel lock, when a
+# process gets ready (proc.s). Changes no register but t0 and t1: wakeup's
+# callers don't expect more.
+#
+# ONE hart: a process needs only one. Until step 49, every idle hart woke
+# up; they all ran for the lock, one found the process, the others spun,
+# then went back to sleep: a "thundering herd". We wake an idle hart that
+# wasn't nudged yet: if another process gets ready before it has the
+# lock, the next nudge wakes another hart. (It stays in idle_harts: until
+# it has the lock, it can still do a job, see harts_run.)
 # -----------------------------------------------------------------------------
 harts_nudge:
-    la      t0, idle_harts
-    ld      t0, 0(t0)
+    la      t1, idle_harts
+    ld      t0, 0(t1)
     beqz    t0, 1f              # Nobody idle: nobody to wake.
     addi    sp, sp, -48
     sd      ra, 40(sp)
@@ -316,10 +326,18 @@ harts_nudge:
     sd      a1, 24(sp)
     sd      a6, 16(sp)
     sd      a7, 8(sp)
-    mv      a0, t0              # The mask: bit N = hart N.
-    li      a1, 0
+    la      t1, nudged_harts
+    ld      a1, 0(t1)
+    not     a0, a1
+    and     t0, t0, a0          # The idle harts not nudged yet.
+    beqz    t0, 2f              # (All of them are: they'll look.)
+    neg     a0, t0              # x & -x: its lowest bit set. (-x = ~x + 1:
+    and     a0, a0, t0          # the bits below the lowest 1 stay 0, it
+    or      a1, a1, a0          # stays 1, those above flip.) Nudged.
+    sd      a1, 0(t1)
+    li      a1, 0               # a0 = the mask: bit N = hart N.
     call    sbi_send_ipi
-    ld      ra, 40(sp)
+2:  ld      ra, 40(sp)
     ld      a0, 32(sp)
     ld      a1, 24(sp)
     ld      a6, 16(sp)
@@ -630,3 +648,4 @@ race_counter:   .dword 0
 race_lock:      .dword 0
 big_lock:       .dword 0        # The kernel lock: 1 = a hart runs the kernel
 idle_harts:     .dword 0        # Bit N = hart N has nothing to run (proc.s)
+nudged_harts:   .dword 0        # ...and it was nudged already (step 49)
