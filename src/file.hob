@@ -80,6 +80,7 @@ const ERR_TOO_MANY: i64 = 11;           // no free descriptor, or File
 const ERR_BAD_FD: i64 = 12;             // not open, or not open that way
 const ERR_BROKEN_PIPE: i64 = 13;        // a pipe nobody reads any more
 const ERR_NO_MEMORY: i64 = 14;          // no pages for a pipe
+const ERR_RESET: i64 = 20;              // a connection that broke (net.hob)
 
 const CTRL_C: i64 = 3;                  // for a program that catches it
 const CTRL_D: i64 = 4;                  // "the end", on the console
@@ -179,12 +180,14 @@ fn file_spawn(t: *Files, input: i64, output: i64) {
 }
 
 // file_spawn_fds: the next process's descriptors, when a program starts
-// it (step 43): its 0 and 1 are the caller's descriptors input and output,
-// its 2 the caller's 2. -> false if input or output isn't open.
-fn file_spawn_fds(t: *Files, fds: i64, input: i64, output: i64) -> bool {
+// it (step 43): its 0, 1 and 2 are the caller's descriptors input, output
+// and error (until step 46, its 2 was always the caller's 2). -> false if
+// one of them isn't open.
+fn file_spawn_fds(t: *Files, fds: i64, input: i64, output: i64, error: i64) -> bool {
     f_in: *File = file_get(fds, input);
     f_out: *File = file_get(fds, output);
-    if f_in == 0 as *File || f_out == 0 as *File {
+    f_err: *File = file_get(fds, error);
+    if f_in == 0 as *File || f_out == 0 as *File || f_err == 0 as *File {
         return false;
     }
     for i: i64 in 0..FD_COUNT {
@@ -192,7 +195,7 @@ fn file_spawn_fds(t: *Files, fds: i64, input: i64, output: i64) -> bool {
     }
     t.spawn[0] = f_in as i64;
     t.spawn[1] = f_out as i64;
-    t.spawn[2] = file_get(fds, 2) as i64;       // (0 if it's closed.)
+    t.spawn[2] = f_err as i64;
     return true;
 }
 
@@ -444,6 +447,9 @@ fn file_write(t: *Files, fds: i64, fd: i64, data: i64, n: i64) -> i64 {
     if done == -ERR_BROKEN_PIPE {       // Nobody will ever read it: stop
         proc_exit(-ERR_BROKEN_PIPE);    // the program (step 37).
     }
+    if done == -ERR_RESET && f.kind == KIND_SOCKET {    // The same, for a
+        proc_exit(-ERR_RESET);          // connection (step 46): whoever read
+    }                                   // it is gone.
     return done;
 }
 

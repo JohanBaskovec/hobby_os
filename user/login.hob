@@ -1,0 +1,52 @@
+// login: ask for the password, then start a shell.
+//
+// remote (remote.hob) starts it for each connection, with the connection
+// as its standard input and outputs. The password is the first line of
+// /password. Three tries, a second apart: guessing takes time. Then sh,
+// which gets our input and outputs: the connection. (docs/46-remote.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    input: Input;
+    _ = open_input(&input, "login", "");
+    print("Welcome to hobby_os!\n");
+    for tries: i64 in 0..3 {
+        print("Password: ");
+        line: [128]u8;
+        n: i64 = read_line(&input, line[..]);
+        if n <= 0 {
+            return 1;                   // Gone.
+        }
+        password: []u8, err: i64 = read_file("/password");
+        if err < 0 || first_line(password).len == 0 {
+            print("No password is set here: nobody can log in.\n");
+            return 1;
+        }
+        if equal(first_line(line[0..n]), first_line(password)) {
+            print("Type exit to leave.\n");
+            pid: i64 = spawn("sh", STDIN, STDOUT);
+            if pid < 0 {
+                print("login: sh: ");
+                print(error_text(pid));
+                print("\n");
+                return 1;
+            }
+            _ = wait(pid);
+            print("Bye.\n");
+            return 0;
+        }
+        sleep(1000);
+        print("Wrong password.\n");
+    }
+    return 1;
+}
+
+// first_line: text up to its first "\n" (and a "\r" before it).
+fn first_line(text: []const u8) -> []const u8 {
+    for i: i64 in 0..text.len {
+        if text[i] == '\n' || text[i] == '\r' {
+            return text[0..i];
+        }
+    }
+    return text;
+}

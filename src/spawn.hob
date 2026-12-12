@@ -7,7 +7,8 @@
 //
 //         command: "wc notes.txt", the program's name and its arguments
 //         input:   a descriptor of the caller's: the new program's 0
-//         output:  another (or the same): its 1. Its 2 is the caller's 2.
+//         output:  another (or the same): its 1
+//         error:   (step 46) its 2. (Until then: the caller's 2.)
 //         wait:    true: the caller will wait for it (system call 19,
 //                  wait(pid) -> its exit code). false: nobody will, and
 //                  its slot is freed as soon as it's done.
@@ -24,10 +25,10 @@
 //
 // The caller is its PARENT; if the parent ends first, nobody will wait
 // for it any more: it's freed when it's done (proc.s, proc_exit).
-// (docs/43-spawn.md, docs/45-sh.md)
+// (docs/43-spawn.md, docs/45-sh.md, docs/46-remote.md)
 
 const TEXT: i64 = 128;                  // a command line, with its 0
-const REQUEST_SIZE: i64 = 48;           // size_of(Spawn)
+const REQUEST_SIZE: i64 = 56;           // size_of(Spawn)
 
 const ERR_NOT_FOUND: i64 = 1;           // Errors, as std.hob knows them:
 const ERR_BAD_NAME: i64 = 2;            // no such file, bad name,
@@ -45,6 +46,7 @@ struct Spawn {
     command_len: i64,
     input: i64,
     output: i64,
+    error: i64,
     wait: bool,
     foreground: bool,
     group: i64,
@@ -52,7 +54,7 @@ struct Spawn {
 
 // The kernel's functions.
 fn check_user_range(address: i64, length: i64) -> i64;
-fn file_spawn_fds(t: i64, fds: i64, input: i64, output: i64) -> bool;
+fn file_spawn_fds(t: i64, fds: i64, input: i64, output: i64, error: i64) -> bool;
 fn file_spawn(t: i64, input: i64, output: i64);
 fn proc_group() -> i64;
 fn proc_child_group(pid: i64) -> i64;
@@ -119,7 +121,7 @@ fn spawn_program(t: i64, fds: i64, request: i64) -> i64 {
             return -ERR_NOT_FOREGROUND;                     // joins ls, who
         }                                                   // has it.)
     }
-    if !file_spawn_fds(t, fds, r.input, r.output) {
+    if !file_spawn_fds(t, fds, r.input, r.output, r.error) {
         return -ERR_BAD_FD;
     }
     background: i64 = 2;                // 2: nobody waits, nobody's told.

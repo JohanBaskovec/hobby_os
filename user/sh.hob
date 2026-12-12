@@ -300,9 +300,12 @@ fn run(l: *Line) -> i64 {
         }
         words: []const u8 = c.words[0..c.words_len];
         if l.background {               // In the background: nobody waits;
-            pids[k] = spawn_job(words, from, to, NEW_GROUP, false, false);
+            pids[k] = spawn_job(words, from, to, STDERR, NEW_GROUP, false, false);
         } else {                        // here, the keyboard is theirs.
-            pids[k] = spawn_job(words, from, to, group, true, true);
+            pids[k] = spawn_job(words, from, to, STDERR, group, true, true);
+            if pids[k] == -23 {         // Unless we haven't it: a shell on
+                pids[k] = spawn_job(words, from, to, STDERR, group, false, true);
+            }                           // the network (step 46).
         }
         if pids[k] < 0 {
             program: []const u8 = "";

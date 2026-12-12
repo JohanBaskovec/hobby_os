@@ -1,0 +1,64 @@
+// remote: log in to hobby_os from another computer, over the network.
+//
+//     hobby> write /password open sesame
+//     hobby> remote &
+//
+// Then, on your computer, with QEMU forwarding its port 2323 to our 23:
+//
+//     make run NETDEV=user,id=net0,hostfwd=tcp:127.0.0.1:2323-:23
+//     nc localhost 2323
+//     Password: open sesame
+//     sh>
+//
+// For each connection, remote starts login (login.hob), with the
+// connection as its standard input, output AND error output. login asks
+// for the password, then starts sh, which gets them too: a shell on the
+// other computer. That's how telnet worked, on port 23, from 1969: no
+// encryption, so the password crosses the network as you type it. (SSH,
+// 1995, encrypts it all.) (docs/46-remote.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    port: i64 = 23;
+    ok: bool = true;
+    if args.len > 0 {
+        port, ok = parse_int(args);
+    }
+    if !ok || port == 0 || port > 65535 {
+        print_error("Usage: remote [port]\n");
+        return 2;
+    }
+    password: []u8, err: i64 = read_file("/password");
+    if err < 0 || password.len == 0 {
+        print_error("remote: no password: nobody could log in. Choose one first:\n");
+        print_error("    write /password <a password>\n");
+        return 1;
+    }
+    server: i64 = tcp_listen(port);
+    if server < 0 {
+        print_error("remote: ");
+        print_error(error_text(server));
+        print_error("\n");
+        return 1;
+    }
+    print("Waiting for logins on port ");
+    print_int(port);
+    print("\n");
+    while true {
+        fd: i64 = accept(server);       // Wait for a connection.
+        if fd >= 0 {
+            // login, in a group of its own (Ctrl-C here doesn't stop it),
+            // which nobody waits for: we wait for the next connection.
+            pid: i64 = spawn_job("login", fd, fd, fd, NEW_GROUP, false, false);
+            if pid < 0 {
+                _ = write(fd, "Sorry: too many programs running here.\n");
+            } else {
+                print("remote: a connection: login, pid ");
+                print_int(pid);
+                print("\n");
+            }
+            _ = close(fd);              // login has its own descriptors.
+        }
+    }
+    return 0;
+}

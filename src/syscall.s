@@ -50,7 +50,7 @@
 #   17  accept      a0 = fd (a listening TCP     a file descriptor, or < 0
 #                   socket)
 #   18  spawn       a0 = a Spawn: the command,   its PID, or < 0
-#                   its input and output fds,
+#                   its input, output, error fds,
 #                   will the caller wait?
 #   19  wait        a0 = PID (a program the      its exit code, or < 0
 #                   caller spawned)
@@ -102,7 +102,7 @@
 .include "trap.inc"
 
 .equ SYS_COUNT,         29
-.equ SPAWN_SIZE,        48      # std.hob's Spawn
+.equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
 .equ PS_SIZE,           56      # std.hob's Process (proc_entries)

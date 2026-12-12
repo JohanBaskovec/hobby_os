@@ -376,12 +376,14 @@ fn read_line(input: *Input, line: []u8) -> i64 {
 //     code: i64 = wait(pid);                  // its exit code
 //
 // input and output are descriptors of ours: they become the new program's
-// 0 and 1 (here, ours: it reads and prints where we do). Its 2 is our 2.
+// 0 and 1 (here, ours: it reads and prints where we do). Its 2 is our 2
+// (spawn_job, step 46, can say another).
 
 struct Spawn {                          // (The kernel reads it: spawn.hob.)
     command: []const u8,                // "wc notes.txt"
     input: i64,
     output: i64,
+    error: i64,                         // its 2 (step 46)
     wait: bool,                         // will we wait for it?
     foreground: bool,                   // its group gets the keyboard (step 45)
     group: i64,                         // ours (0), its own (NEW_GROUP), or
@@ -396,6 +398,7 @@ fn spawn(command: []const u8, input: i64, output: i64) -> i64 {
     r.command = command;
     r.input = input;
     r.output = output;
+    r.error = STDERR;
     r.wait = true;
     r.foreground = false;
     r.group = 0;
@@ -408,6 +411,7 @@ fn spawn_detached(command: []const u8, input: i64, output: i64) -> i64 {
     r.command = command;
     r.input = input;
     r.output = output;
+    r.error = STDERR;
     r.wait = false;
     r.foreground = false;
     r.group = 0;
@@ -427,13 +431,15 @@ fn wait(pid: i64) -> i64 {
 // it. Then the keyboard comes back to the shell. "ls | wc": wc joins
 // ls's group (group: ls's PID), so Ctrl-C stops them both.
 
-// spawn_job: spawn, saying the group, and if it gets the keyboard.
-fn spawn_job(command: []const u8, input: i64, output: i64, group: i64,
+// spawn_job: spawn, saying all: its error output too (step 46), its
+// group, and if it gets the keyboard.
+fn spawn_job(command: []const u8, input: i64, output: i64, error: i64, group: i64,
              foreground: bool, will_wait: bool) -> i64 {
     r: Spawn;
     r.command = command;
     r.input = input;
     r.output = output;
+    r.error = error;
     r.wait = will_wait;
     r.foreground = foreground;
     r.group = group;

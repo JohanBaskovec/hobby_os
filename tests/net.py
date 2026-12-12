@@ -21,6 +21,9 @@ Two networks:
   It sends UDP datagrams to udp -l, damaged ones too, and answers udp's.
   It plays TCP's other end, a segment at a time, for get and for serve:
   it loses segments, sends them out of order, and keeps its window small.
+
+And (step 46) logging in: remote, login and sh, on QEMU's network, through
+a port it forwards, as you would with nc.
 """
 
 import functools
@@ -45,7 +48,9 @@ from machine import Machine, MKFS                 # tools/machine.py
 
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
-PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("host", "udp", "get", "serve")]
+PROGRAMS = [os.path.join(ROOT, "build", "user", p)
+            for p in ("host", "udp", "get", "serve", "remote", "login", "sh", "ps", "spin",
+                      "cat", "wc")]
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16       # TCP's flags
 OUR_MAC = bytes.fromhex("525400123456")         # QEMU's card, by default
 BROADCAST = b"\xff" * 6
@@ -273,9 +278,11 @@ class FakeNetwork:
 
 def user_network(image, www):
     forwarded = free_port()             # The host's port, for hobby_os's 7,
-    web = free_port(socket.SOCK_STREAM)         # and its web server's 80.
+    web = free_port(socket.SOCK_STREAM)         # and its web server's 80,
+    login = free_port(socket.SOCK_STREAM)       # and remote's 23.
     m = Machine(image, netdev=f"user,id=net0,hostfwd=udp:127.0.0.1:{forwarded}-:7,"
-                              f"hostfwd=tcp:127.0.0.1:{web}-:80")
+                              f"hostfwd=tcp:127.0.0.1:{web}-:80,"
+                              f"hostfwd=tcp:127.0.0.1:{login}-:23")
     try:
         check("the card, found at boot",
               "Network: virtio-net, 52:54:00:12:34:56, 10.0.2.15" in m.boot_text, m.boot_text)
@@ -315,6 +322,7 @@ def user_network(image, www):
               out == "seq 1: can't send it (no answer to ARP)\n1 sent, 0 received\n", out)
         user_udp(m, forwarded)
         user_tcp(m, web, www)
+        user_remote(m, login)
     finally:
         m.stop()
 
@@ -489,6 +497,103 @@ def user_tcp(m, web, www):
     if pid:
         m.command("kill " + pid.group(1))
         m.expect(rb"exited with code 255\]\r\n")
+
+
+def receive(s, end, seconds=10):
+    """What a socket receives, up to (and with) end, or up to its end."""
+    s.settimeout(seconds)
+    got = b""
+    try:
+        while end not in got:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            got += chunk
+    except socket.timeout:
+        pass
+    return got.decode(errors="replace")
+
+
+def user_remote(m, port):
+    """Step 46: logging in from this computer: remote, login, sh."""
+    out = m.command("remote")
+    check("remote, with no password: no", out == "remote: no password: nobody could log in. "
+          "Choose one first:\n    write /password <a password>\n[exited with code 1]\n", out)
+    m.command("write /password open sesame")
+    out = m.command("remote > remote.txt &")
+    server = re.search(r"pid (\d+)", out or "")
+    check("remote &", server, out)
+    time.sleep(0.3)
+
+    s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    out = receive(s, b"Password: ")
+    check("remote: a connection, login asks", out == "Welcome to hobby_os!\nPassword: ", out)
+    start = time.time()
+    s.sendall(b"guess\n")
+    out = receive(s, b"Password: ")
+    check("...a wrong password: a second, and again",
+          out == "Wrong password.\nPassword: " and time.time() - start >= 1, out)
+    s.sendall(b"open sesame\r\n")              # (As telnet sends it.)
+    out = receive(s, b"sh> ")
+    check("...the right one: sh", out == "Type exit to leave.\nsh> ", out)
+    for line, expected, name in [
+            ("cat hello.txt | wc", "1 lines, 10 words, 67 bytes\n", "a pipe, over the network"),
+            ("nope", "sh: nope: no such program\n", "sh's errors come here too"),
+            ("cat nope", "cat: nope: no such file or folder\n[exited with code 1]\n",
+             "and a program's"),
+            ("cat < hello.txt > copy.txt", "", "files")]:
+        s.sendall(line.encode() + b"\n")
+        out = receive(s, b"sh> ")
+        check(f"remote sh: {line}: {name}", out == expected + "sh> ", out)
+    s.sendall(b"ps\n")
+    out = receive(s, b"sh> ")
+    check("remote sh: ps: remote, then login, then sh, then ps", re.search(
+        r" +(\d+)       0  sleeping  remote  \(background\)\n"
+        r" +(\d+) +\1  sleeping  login  \(background\)\n"
+        r" +(\d+) +\2  sleeping  sh\n"
+        r" +\d+ +\3  running   ps\nsh> $", out), out)
+
+    two = socket.create_connection(("127.0.0.1", port), timeout=10)     # Another
+    receive(two, b"Password: ")                                           # one,
+    two.sendall(b"open sesame\n")                                       # meanwhile.
+    receive(two, b"sh> ")
+    two.sendall(b"cat copy.txt\n")
+    out = receive(two, b"sh> ")
+    check("a second login, meanwhile", out == open(HELLO_TXT).read() + "sh> ", out)
+    two.sendall(b"exit\n")
+    out = receive(two, b"Bye.\n") + receive(two, b"never")
+    check("...exit: Bye, and the connection closes", out == "Bye.\n", out)
+    two.close()
+
+    s.sendall(b"spin\n")                       # It prints a dot a second,
+    out = receive(s, b".")                      # forever...
+    s.close()                                   # ...until nobody reads.
+    end = time.time() + 10
+    while True:
+        out = m.command("ps")
+        if "login" not in (out or "") or time.time() > end:
+            break
+        time.sleep(0.5)
+    check("we go away during spin: spin, sh and login stop",
+          re.fullmatch(r"  PID  STATE     NAME\n    0  running   shell \(kernel\)\n"
+                       r" +\d+  sleeping  remote  \(background\)\n", out or ""), out)
+
+    three = socket.create_connection(("127.0.0.1", port), timeout=10)
+    receive(three, b"Password: ")
+    for _ in range(3):
+        three.sendall(b"guess\n")
+    out = receive(three, b"never", 10)
+    check("three wrong passwords: the connection closes",
+          out == "Wrong password.\nPassword: Wrong password.\nPassword: Wrong password.\n", out)
+    three.close()
+
+    if server:
+        m.command("kill " + server.group(1))
+        m.expect(rb"exited with code 255\]\r\n")
+    out = m.command("cat remote.txt")
+    check("remote: a line per connection", re.fullmatch(
+        r"Waiting for logins on port 23\n(remote: a connection: login, pid \d+\n){3}", out or ""),
+        out)
 
 
 def our_network(image):

@@ -39,32 +39,32 @@ fn main(args: []u8) -> i64 {
 
     // A program in a group of its own, with the keyboard: then it's ours
     // again.
-    pid: i64 = spawn_job("jobs code 4", STDIN, STDOUT, NEW_GROUP, true, true);
+    pid: i64 = spawn_job("jobs code 4", STDIN, STDOUT, STDERR, NEW_GROUP, true, true);
     result("its own group, the keyboard", (pid > 0) as i64);
     result("its code", wait(pid));
-    pid = spawn_job("jobs code 5", STDIN, STDOUT, NEW_GROUP, true, true);
+    pid = spawn_job("jobs code 5", STDIN, STDOUT, STDERR, NEW_GROUP, true, true);
     result("the keyboard is ours again", (pid > 0) as i64);
     _ = wait(pid);
 
     // While a group of ours has it, we don't: we can't give it.
-    nap: i64 = spawn_job("jobs nap", STDIN, STDOUT, NEW_GROUP, true, true);
-    result("while it naps, ours", spawn_job("jobs code 0", STDIN, STDOUT, 0, true, true));
-    joined: i64 = spawn_job("jobs code 6", STDIN, STDOUT, nap, true, true);
+    nap: i64 = spawn_job("jobs nap", STDIN, STDOUT, STDERR, NEW_GROUP, true, true);
+    result("while it naps, ours", spawn_job("jobs code 0", STDIN, STDOUT, STDERR, 0, true, true));
+    joined: i64 = spawn_job("jobs code 6", STDIN, STDOUT, STDERR, nap, true, true);
     result("but its group can grow (a pipe)", (joined > 0) as i64);
     result("", wait(joined));
     result("the nap", wait(nap));
-    pid = spawn_job("jobs code 0", STDIN, STDOUT, 0, true, true);
+    pid = spawn_job("jobs code 0", STDIN, STDOUT, STDERR, 0, true, true);
     result("back to us", (pid > 0) as i64);
     _ = wait(pid);
 
-    result("a group that isn't a child's", spawn_job("jobs code 0", STDIN, STDOUT, 999, false, true));
+    result("a group that isn't a child's", spawn_job("jobs code 0", STDIN, STDOUT, STDERR, 999, false, true));
 
     // processes: us, and our children, whose parent we are.
     me: i64 = 0;
     parent: i64 = 0;
     me, parent = find("jobs");
     result("we're in the table, started by the shell", (me > 0 && parent == 0) as i64);
-    nap = spawn_job("jobs nap", STDIN, STDOUT, NEW_GROUP, false, true);
+    nap = spawn_job("jobs nap", STDIN, STDOUT, STDERR, NEW_GROUP, false, true);
     sleep(50);                          // (It runs, and falls asleep.)
     table: [16]Process;
     n: i64 = processes(table[..]);
@@ -91,7 +91,7 @@ fn main(args: []u8) -> i64 {
     print("\n");
 
     // A detached one, in the background: still ours to kill.
-    nap = spawn_job("jobs nap", STDIN, STDOUT, NEW_GROUP, false, false);
+    nap = spawn_job("jobs nap", STDIN, STDOUT, STDERR, NEW_GROUP, false, false);
     result("kill a detached one", kill(nap));
     return 0;
 }

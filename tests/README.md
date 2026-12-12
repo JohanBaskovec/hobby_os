@@ -343,7 +343,11 @@ server (two addresses, another name, an unknown name, a question it
 ignores the first time), an echo server; and `udp -l 7`, reached through a
 port QEMU forwards. `get` fetches pages from a web server on this computer,
 and `serve`, through a forwarded port, serves its disk to Python's
-`urllib`. Then on a network it makes
+`urllib`. And `remote` (step 46, [docs/46-remote.md](../docs/46-remote.md)):
+the test logs in through a forwarded port, as `nc` would: wrong passwords,
+then `sh` over the connection, with its errors, `ps`, a second login at
+the same time, and a connection closed while a program prints. Then on a
+network it makes
 itself: QEMU's `-netdev dgram` sends each frame of the card to a UDP
 socket of the test's, and gives the card what the test sends there. A
 thread plays the other computers: it asks hobby_os who has 10.0.2.15,

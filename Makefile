@@ -78,7 +78,8 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 #    was written in Hob.
 HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               cat grep head sort tee host udp get serve time \
-              ls mkdir rm echo pwd sh ps
+              ls mkdir rm echo pwd sh ps \
+              remote login
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -112,6 +113,8 @@ QEMU       := qemu-system-riscv64
 #                  router at 10.0.2.2 that leads to this computer. NETDEV
 #                  can forward a port of this computer to hobby_os (step 41):
 #   make run NETDEV=user,id=net0,hostfwd=udp:127.0.0.1:5555-:7
+#                  Or two (step 46: "remote", then "nc localhost 2323"):
+#   make run NETDEV=user,id=net0,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:2323-:23
 MEM        ?= 128M
 NETDEV     ?= user,id=net0
 BOOT       ?= $(LOADER)
