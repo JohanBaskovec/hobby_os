@@ -1,0 +1,97 @@
+// Step 43: programs that start programs. spawning starts copies of itself
+// ("spawning child N": print, exit with code N), and cat.
+import "std";
+
+fn main(args: []u8) -> i64 {
+    word: []const u8 = "";
+    rest: []const u8 = "";
+    word, rest = split_word(args);
+    if equal(word, "child") {
+        print("  child, with ");
+        print(rest);
+        print("\n");
+        n: i64 = 0;
+        ok: bool = false;
+        n, ok = parse_int(rest);
+        return n;
+    }
+    if equal(word, "nap") {
+        sleep(300);
+        return 0;
+    }
+
+    pid: i64 = spawn("spawning child 7", STDIN, STDOUT);
+    print("spawned: ");
+    print_int((pid > 0) as i64);
+    print("\n");
+    code: i64 = wait(pid);              // (The child runs meanwhile.)
+    print("its code: ");
+    print_int(code);
+    print("\n");
+    print("wait again: ");
+    print_int(wait(pid));
+    print("\n");
+
+    out: i64 = open("out.txt", OPEN_WRITE);         // Its output: a file.
+    pid = spawn("spawning child 0", STDIN, out);
+    _ = wait(pid);
+    _ = close(out);
+    text: []u8, err: i64 = read_file("out.txt");
+    print("in out.txt: ");
+    print(text);
+
+    input: i64 = open("out.txt", OPEN_READ);        // Its input: a file.
+    print("cat < out.txt: ");
+    _ = wait(spawn("cat", input, STDOUT));
+    _ = close(input);
+
+    print("cat, with arguments: ");
+    _ = wait(spawn("  cat   out.txt", STDIN, STDOUT));
+
+    print("no such program: ");
+    print_int(spawn("nope", STDIN, STDOUT));
+    print("\nno name: ");
+    print_int(spawn("", STDIN, STDOUT));
+    print(" ");
+    print_int(spawn("   ", STDIN, STDOUT));
+    print("\ntoo long: ");
+    long: [200]u8;
+    for i: i64 in 0..200 {
+        long[i] = 'x';
+    }
+    print_int(spawn(long[..], STDIN, STDOUT));
+    print("\nnot an open descriptor: ");
+    print_int(spawn("cat", 5, STDOUT));
+    print(" ");
+    print_int(spawn("cat", STDIN, -1));
+    print("\nnot ours: ");
+    print_int(wait(12345));
+    print(" ");
+    print_int(wait(0));
+    pid = spawn_detached("spawning nap", STDIN, STDOUT);
+    print("\ndetached, not ours to wait for: ");
+    print_int(wait(pid));
+    print("\n");
+
+    // 8 slots: the shell, us, the one that naps, and 5 more.
+    pids: [8]i64;
+    started: i64 = 0;
+    for i: i64 in 0..8 {
+        pids[i] = spawn("spawning nap", STDIN, STDOUT);
+        if pids[i] > 0 {
+            started += 1;
+        } else {
+            print("then: ");
+            print(error_text(pids[i]));
+            print("\n");
+            break;
+        }
+    }
+    print("started: ");
+    print_int(started);
+    print("\n");
+    for i: i64 in 0..started {
+        _ = wait(pids[i]);
+    }
+    return 3;
+}

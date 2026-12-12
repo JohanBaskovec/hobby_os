@@ -21,6 +21,8 @@ const SYS_READ: i64 = 14;
 const SYS_WRITE_FD: i64 = 15;
 const SYS_SOCKET: i64 = 16;
 const SYS_ACCEPT: i64 = 17;
+const SYS_SPAWN: i64 = 18;
+const SYS_WAIT: i64 = 19;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -263,6 +265,10 @@ fn error_text(err: i64) -> []const u8 {
         return "connection refused";
     } else if err == -20 {
         return "connection reset";
+    } else if err == -21 {
+        return "not a program of ours";
+    } else if err == -22 {
+        return "too many programs running";
     }
     return "error";
 }
@@ -342,6 +348,48 @@ fn read_line(input: *Input, line: []u8) -> i64 {
         }
     }
     return n;
+}
+
+// --- Programs (step 43) --------------------------------------------------------
+// A program can start another, and wait for it:
+//
+//     pid: i64 = spawn("wc notes.txt", STDIN, STDOUT);
+//     code: i64 = wait(pid);                  // its exit code
+//
+// input and output are descriptors of ours: they become the new program's
+// 0 and 1 (here, ours: it reads and prints where we do). Its 2 is our 2.
+
+struct Spawn {                          // (The kernel reads it: spawn.hob.)
+    command: []const u8,                // "wc notes.txt"
+    input: i64,
+    output: i64,
+    wait: bool,                         // will we wait for it?
+}
+
+// spawn: start a program (looked for here, then in the root folder, as
+// the shell does) -> its PID, or an error. wait for it.
+fn spawn(command: []const u8, input: i64, output: i64) -> i64 {
+    r: Spawn;
+    r.command = command;
+    r.input = input;
+    r.output = output;
+    r.wait = true;
+    return syscall(SYS_SPAWN, &r as i64, 0, 0, 0);
+}
+
+// spawn_detached: the same, but nobody will wait for it.
+fn spawn_detached(command: []const u8, input: i64, output: i64) -> i64 {
+    r: Spawn;
+    r.command = command;
+    r.input = input;
+    r.output = output;
+    r.wait = false;
+    return syscall(SYS_SPAWN, &r as i64, 0, 0, 0);
+}
+
+// wait: wait for a program we spawned to end -> its exit code.
+fn wait(pid: i64) -> i64 {
+    return syscall(SYS_WAIT, pid, 0, 0, 0);
 }
 
 // --- Time --------------------------------------------------------------------

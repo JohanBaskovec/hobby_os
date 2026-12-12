@@ -307,7 +307,11 @@ mistake, with its message. Then pipes: of 2 to 4 commands, more than a
 pipe holds (`count 10000 | wc`), a reader that ends first (the writer is
 stopped), in the background, Ctrl-C (it stops them all) and Ctrl-D.
 Then the tools, `cat`, `grep`, `head`, `sort` and `tee`, on files, on
-their input, and in pipes of up to 4 of them.
+their input, and in pipes of up to 4 of them. Then `time` (step 43,
+[docs/43-spawn.md](../docs/43-spawn.md)), a program that starts another:
+its line apart from the command's output, the exit code passed on, and
+Ctrl-C stopping both. (`tests/programs/spawning.hob` tests the system
+calls themselves, `spawn` and `wait`, and their errors.)
 
 ```bash
 python3 tests/shell.py

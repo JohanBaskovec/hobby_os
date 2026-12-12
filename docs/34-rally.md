@@ -142,7 +142,7 @@ by three rules:
 
 ```
 fn computer_target() -> i64 {
-    if ball_dx > 0 && wait == 0 && ball_x > screen_width / 2 {
+    if ball_dx > 0 && serve_wait == 0 && ball_x > screen_width / 2 {
         return ball_y + BALL / 2;
     }
     return (top + bottom) / 2;

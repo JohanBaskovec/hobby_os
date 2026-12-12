@@ -49,7 +49,13 @@
 #                   a2 = port, a3 = local port
 #   17  accept      a0 = fd (a listening TCP     a file descriptor, or < 0
 #                   socket)
+#   18  spawn       a0 = a Spawn: the command,   its PID, or < 0
+#                   its input and output fds,
+#                   will the caller wait?
+#   19  wait        a0 = PID (a program the      its exit code, or < 0
+#                   caller spawned)
 #
+# 18 and 19 (step 43): programs start programs (spawn.hob).
 # 9 to 11 are in display.s. 12 to 17 (step 35, 41, 42) work on FILE
 # DESCRIPTORS: file.hob does the work. Errors 11 and 12 are theirs: no
 # free descriptor, and a descriptor that isn't open (or not that way). A
@@ -71,7 +77,8 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         18
+.equ SYS_COUNT,         20
+.equ SPAWN_SIZE,        40      # std.hob's Spawn
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
@@ -339,6 +346,33 @@ sys_accept:
     addi    sp, sp, 16
     ret
 
+# --- 18: spawn(request) -------------------------------------------------------
+# spawn_program(table, fds, request), once the request is checked: it must
+# be in the program's memory. (step 43)
+sys_spawn:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    li      a1, SPAWN_SIZE
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 1f
+    call    proc_files
+    mv      a1, a0
+    la      a0, file_table
+    mv      a2, s0
+    call    spawn_program
+1:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- 19: wait(pid) -------------------------------------------------------------
+sys_wait:
+    j       proc_wait_child
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into name_buf, and
 # put a zero after it for the file system's functions.
@@ -397,7 +431,7 @@ syscall_table:
     .dword sys_write_file, sys_uptime, sys_sbrk, sys_sleep
     .dword sys_getc_timeout, display_take, display_present, display_key
     .dword sys_open, sys_close, sys_read, sys_write_fd
-    .dword sys_socket, sys_accept
+    .dword sys_socket, sys_accept, sys_spawn, sys_wait
 
 .section .bss
 name_buf:   .space NAME_SIZE

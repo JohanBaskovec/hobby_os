@@ -1,0 +1,47 @@
+// time: run a command, and say how long it took.
+//
+//     time hobc primes.hob
+//     hobc: wrote primes (5432 bytes)
+//     time: 2.315 s
+//
+// The command is a program of its own (spawn), and time waits for it
+// (wait). It reads and prints where time does; time's own line goes to the
+// error output, so "time wc notes.txt > count.txt" keeps it out of the
+// file. The exit code is the command's. (docs/43-spawn.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    if args.len == 0 {
+        print_error("Usage: time <command>, for example: time hobc primes.hob\n");
+        return 2;
+    }
+    start: i64 = uptime();
+    pid: i64 = spawn(args, STDIN, STDOUT);
+    if pid < 0 {
+        name: []const u8 = "";
+        rest: []const u8 = "";
+        name, rest = split_word(args);
+        print_error("time: ");
+        print_error(name);
+        print_error(": ");
+        print_error(error_text(pid));
+        print_error("\n");
+        return 1;
+    }
+    code: i64 = wait(pid);
+    ms: i64 = uptime() - start;
+    text: [40]u8;                       // "time: 2.315 s"
+    n: i64 = format_int(text[..], ms / 1000);
+    text[n] = '.';
+    n += 1;
+    d: i64 = 100;                       // The milliseconds: 3 digits.
+    while d > 0 {
+        text[n] = ('0' + ms % 1000 / d % 10) as u8;
+        n += 1;
+        d /= 10;
+    }
+    print_error("time: ");
+    print_error(text[0..n]);
+    print_error(" s\n");
+    return code;
+}

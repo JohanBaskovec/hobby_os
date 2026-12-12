@@ -1,0 +1,118 @@
+// spawn.hob - programs start programs (step 43)
+//
+// A part of the kernel, in Hob (hobc -k). Until step 43, only the shell
+// started programs. Now a program can too, with system call 18:
+//
+//     spawn(request)    request: a Spawn, in the program's memory:
+//
+//         command: "wc notes.txt", the program's name and its arguments
+//         input:   a descriptor of the caller's: the new program's 0
+//         output:  another (or the same): its 1. Its 2 is the caller's 2.
+//         wait:    true: the caller will wait for it (system call 19,
+//                  wait(pid) -> its exit code). false: nobody will, and
+//                  its slot is freed as soon as it's done.
+//
+//     -> its PID, or -error
+//
+// The new program belongs to the caller's group: Ctrl-C stops them both.
+// The caller is its PARENT; if the parent ends first, nobody will wait
+// for it any more: it's freed when it's done (proc.s, proc_exit).
+// (docs/43-spawn.md)
+
+const TEXT: i64 = 128;                  // a command line, with its 0
+const REQUEST_SIZE: i64 = 40;           // size_of(Spawn)
+
+const ERR_NOT_FOUND: i64 = 1;           // Errors, as std.hob knows them:
+const ERR_BAD_NAME: i64 = 2;            // no such file, bad name,
+const ERR_BAD_ADDRESS: i64 = 6;         // memory that isn't the program's,
+const ERR_BAD_FD: i64 = 12;             // a descriptor that isn't open,
+const ERR_NO_MEMORY: i64 = 14;          // not enough memory,
+const ERR_TOO_MANY_PROGRAMS: i64 = 22;  // no free slot in the process table
+
+// What the program passes: as std.hob's Spawn (the same layout: a slice
+// is its address, then its length).
+struct Spawn {
+    command: i64,
+    command_len: i64,
+    input: i64,
+    output: i64,
+    wait: bool,
+}
+
+// The kernel's functions.
+fn check_user_range(address: i64, length: i64) -> i64;
+fn file_spawn_fds(t: i64, fds: i64, input: i64, output: i64) -> bool;
+fn file_spawn(t: i64, input: i64, output: i64);
+fn proc_group() -> i64;
+fn proc_set_group(group: i64);
+fn proc_spawn(name: i64, args: i64, background: i64) -> i64;
+fn root_path(name: i64) -> i64;
+
+// spawn_program: system call 18. t: the file table, fds: the caller's
+// descriptors, request: the address of its Spawn (syscall.s checked that
+// it's the program's).
+fn spawn_program(t: i64, fds: i64, request: i64) -> i64 {
+    r: *Spawn = request as *Spawn;
+    if r.command_len <= 0 || r.command_len >= TEXT {
+        return -ERR_BAD_NAME;
+    }
+    if check_user_range(r.command, r.command_len) == 0 {
+        return -ERR_BAD_ADDRESS;
+    }
+    // A copy, in the kernel: the program can't change it meanwhile (it
+    // can't run meanwhile, but another of its threads could, one day).
+    line: [TEXT]u8;
+    command: []const u8 = (r.command as *u8)[0..r.command_len];
+    for i: i64 in 0..command.len {
+        if command[i] == 0 {
+            return -ERR_BAD_NAME;
+        }
+        line[i] = command[i];
+    }
+    // The name: the first word, then a 0. The arguments: the rest, after
+    // the spaces, then a 0. (The program's name doesn't need a copy: it
+    // stays in line.)
+    start: i64 = 0;
+    while start < command.len && line[start] == ' ' {
+        start += 1;
+    }
+    end: i64 = start;
+    while end < command.len && line[end] != ' ' {
+        end += 1;
+    }
+    if end == start {
+        return -ERR_BAD_NAME;
+    }
+    args: i64 = end;
+    while args < command.len && line[args] == ' ' {
+        args += 1;
+    }
+    line[command.len] = 0;
+    line[end] = 0;                      // (If there are no arguments, line
+    name: i64 = &line[start] as i64;    // [args] is the 0 at the end.)
+    if !file_spawn_fds(t, fds, r.input, r.output) {
+        return -ERR_BAD_FD;
+    }
+    background: i64 = 2;                // 2: nobody waits, nobody's told.
+    if r.wait {
+        background = 0;
+    }
+    proc_set_group(proc_group());       // The caller's group.
+    pid: i64 = proc_spawn(name, &line[args] as i64, background);
+    if pid == -1 {                      // Not here: in the root, as the
+        in_root: i64 = root_path(name); // shell looks for programs.
+        if in_root != 0 {
+            pid = proc_spawn(in_root, &line[args] as i64, background);
+        }
+    }
+    proc_set_group(0);                  // Back as the shell expects them.
+    file_spawn(t, 0, 0);
+    if pid == -1 {
+        return -ERR_NOT_FOUND;
+    } else if pid == -2 {
+        return -ERR_NO_MEMORY;
+    } else if pid == -3 {
+        return -ERR_TOO_MANY_PROGRAMS;
+    }
+    return pid;
+}

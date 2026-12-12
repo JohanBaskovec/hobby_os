@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
-            for p in ("wc", "hello", "cat", "grep", "head", "sort", "tee")]
+            for p in ("wc", "hello", "cat", "grep", "head", "sort", "tee", "time")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -247,6 +247,32 @@ def main():
         tool("tee", "Usage: tee [-a] <file>\n[exited with code 2]\n", "tee: no file")
 
         tool("cat fruit.txt | grep p | sort | head -1", "apple\n", "four tools")
+
+        # Step 43: programs start programs.
+        out = m.command("time hello")
+        check("time hello: its output, then how long",
+              re.fullmatch(r"Hello from Hob!\ntime: \d+\.\d{3} s\n", out or ""), repr(out))
+        out = m.command("time count 3 > c.txt")
+        check("time count 3 > c.txt: time's line stays out of the file (count's too)",
+              re.fullmatch(r"count: done\ntime: \d+\.\d{3} s\n", out or ""), repr(out))
+        tool("cat c.txt", "1\n2\n3\n", "...count's output is in it")
+        out = m.command("time grep zzz hello.txt")
+        check("time grep zzz: the command's exit code",
+              re.fullmatch(r"time: \d+\.\d{3} s\n\[exited with code 1\]\n", out or ""),
+              repr(out))
+        tool("time nope", "time: nope: no such file or folder\n[exited with code 1]\n",
+             "time nope")
+        tool("time", "Usage: time <command>, for example: time hobc primes.hob\n"
+             "[exited with code 2]\n", "time: no command")
+        m.send("time cat\r")
+        m.expect(rb"time cat\r\n")
+        m.send("typed\r")
+        m.expect(rb"typed\r\ntyped\r\n")
+        m.send(CTRL_C)
+        out = m.wait_prompt(0)
+        check("time cat, Ctrl-C: both stop (one group)", out is not None, repr(out))
+        tool("ps", "  PID  STATE     NAME\n    0  running   shell (kernel)\n",
+             "...nothing left running")
         m.stop()
     finally:
         shutil.rmtree(tmp)

@@ -14,15 +14,24 @@
 //
 //     GET /hello.txt 200
 //
-// One connection at a time: the request (see get.hob), the answer, and
-// the connection is closed: that's the end of the page. Ctrl-C stops it.
-// (docs/42-tcp.md)
+// A connection: the request (see get.hob), the answer, and the
+// connection is closed: that's the end of the page. Ctrl-C stops it.
+//
+// Since step 43, each connection is answered by a program of its own: a
+// copy of serve, started with "serve -c", whose standard input and output
+// are the connection. So a slow browser doesn't keep the others waiting.
+// That's how inetd, Unix's "Internet super-server", started servers.
+// (docs/42-tcp.md, docs/43-spawn.md)
 import "std";
 
 fn main(args: []u8) -> i64 {
     word: []const u8 = "";
     rest: []const u8 = "";
     word, rest = split_word(args);
+    if equal(word, "-c") && rest.len == 0 {
+        answer(STDIN, STDOUT);          // One connection: 0 and 1.
+        return 0;
+    }
     port: i64 = 80;
     ok: bool = true;
     if word.len > 0 {
@@ -45,15 +54,21 @@ fn main(args: []u8) -> i64 {
     while true {
         fd: i64 = accept(server);       // Wait for a connection.
         if fd >= 0 {
-            answer(fd);
-            _ = close(fd);
+            // A program of its own, which nobody waits for. If it can't
+            // start (7 programs running already), we answer it ourselves.
+            if spawn_detached("serve -c", fd, fd) < 0 {
+                answer(fd, fd);
+            }
+            _ = close(fd);              // The copy has its own descriptors.
         }
     }
     return 0;
 }
 
-// answer: read a request, send the file it asks for.
-fn answer(fd: i64) {
+// answer: read a request from `fd`, send the file it asks for to `out`
+// (the same connection). What happened goes to the error output: the
+// standard output is the connection.
+fn answer(fd: i64, out: i64) {
     request: [2048]u8;                  // Up to the empty line.
     size: i64 = 0;
     matched: i64 = 0;
@@ -91,11 +106,11 @@ fn answer(fd: i64) {
     rest: []const u8 = "";
     method, rest = split_word(line);
     path, rest = split_word(rest);
-    print(method);
-    print(" ");
-    print(path);
+    print_error(method);
+    print_error(" ");
+    print_error(path);
     if !equal(method, "GET") {
-        status(fd, "405 Method Not Allowed", "text/plain", "Only GET, here.\n");
+        status(out, "405 Method Not Allowed", "text/plain", "Only GET, here.\n");
         return;
     }
     name: []const u8 = path;
@@ -106,7 +121,7 @@ fn answer(fd: i64) {
         }
     }
     if name.len == 0 || name[0] != '/' || has_dots(name) {
-        status(fd, "400 Bad Request", "text/plain", "That's not a file's name.\n");
+        status(out, "400 Bad Request", "text/plain", "That's not a file's name.\n");
         return;
     }
     name = name[1..];
@@ -115,11 +130,11 @@ fn answer(fd: i64) {
     }
     file: i64 = open(name, OPEN_READ);
     if file < 0 {
-        status(fd, "404 Not Found", "text/html",
+        status(out, "404 Not Found", "text/html",
                "<!doctype html><title>Not found</title><h1>Not found</h1>\n");
         return;
     }
-    head(fd, "200 OK", content_type(name));
+    head(out, "200 OK", content_type(name));
     buf: [4096]u8;
     total: i64 = 0;
     while true {
@@ -127,24 +142,25 @@ fn answer(fd: i64) {
         if got <= 0 {
             break;
         }
-        if write(fd, buf[0..got]) < 0 {
+        if write(out, buf[0..got]) < 0 {
             break;                      // The browser went away.
         }
         total += got;
     }
     _ = close(file);
-    print(" 200 (");
-    print_int(total);
-    print(" bytes)\n");
+    print_error(" 200 (");
+    number: [20]u8;
+    print_error(number[..format_int(number[..], total)]);
+    print_error(" bytes)\n");
 }
 
 // status: an answer that isn't a file: a status, and a short text.
 fn status(fd: i64, code: []const u8, type: []const u8, text: []const u8) {
     head(fd, code, type);
     _ = write(fd, text);
-    print(" ");
-    print(code);
-    print("\n");
+    print_error(" ");
+    print_error(code);
+    print_error("\n");
 }
 
 // head: the status line and the headers. No Content-Length: the

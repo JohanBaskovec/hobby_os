@@ -138,6 +138,7 @@ Each step has a lesson in `docs/`:
 | 40 | IP and ping: packets, the Internet checksum, routing through the gateway; ICMP echo, both ways | [docs/40-ping.md](docs/40-ping.md) |
 | 41 | UDP and sockets: ports, datagrams through file descriptors; `host` asks a DNS server, `udp` talks and listens | [docs/41-udp.md](docs/41-udp.md) |
 | 42 | TCP: the handshake, sequence numbers, acknowledgments, windows, sending again; `accept`; HTTP: `get` fetches pages, `serve` is a web server | [docs/42-tcp.md](docs/42-tcp.md) |
+| 43 | Programs start programs: `spawn` and `wait`, parents and orphans; `time`, and a `serve` per connection | [docs/43-spawn.md](docs/43-spawn.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -311,6 +312,11 @@ assembled.
   - [x] 40. IP and ICMP: `ping`
   - [x] 41. UDP, through file descriptors; asking a DNS server
   - [x] 42. TCP: connections, and a web page
+- [ ] 43-46. The shell, a program like the others:
+  - [x] 43. Programs start programs: `spawn` and `wait`
+  - [ ] 44. The rest of the shell's work as system calls: pipes, folders
+  - [ ] 45. `sh`: a shell in Hob
+  - [ ] 46. Logging in over the network
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

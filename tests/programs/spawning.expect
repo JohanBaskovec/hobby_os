@@ -1,0 +1,16 @@
+spawned: 1
+  child, with 7
+its code: 7
+wait again: -21
+in out.txt:   child, with 0
+cat < out.txt:   child, with 0
+cat, with arguments:   child, with 0
+no such program: -1
+no name: -2 -2
+too long: -2
+not an open descriptor: -12 -12
+not ours: -21 -21
+detached, not ours to wait for: -21
+then: too many programs running
+started: 5
+[exited with code 3]

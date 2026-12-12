@@ -70,7 +70,7 @@ ball_x: i64;                            // the ball's top left corner
 ball_y: i64;
 ball_dx: i64;                           // its speed
 ball_dy: i64;
-wait: i64;                              // frames before the serve
+serve_wait: i64;                        // frames before the serve
 trail_x: [TRAIL]i64;                    // its last places, the oldest first
 trail_y: [TRAIL]i64;
 text: [80]u8;                           // for join
@@ -167,7 +167,7 @@ fn serve(direction: i64) {
     if random(2) == 0 {
         ball_dy = -ball_dy;
     }
-    wait = SERVE_FRAMES;
+    serve_wait = SERVE_FRAMES;
     for i: i64 in 0..TRAIL {
         trail_x[i] = ball_x;
         trail_y[i] = ball_y;
@@ -191,8 +191,8 @@ fn update() {
         right_y = move_paddle(right_y, target < middle - 8, target > middle + 8, CPU_SPEED);
     }
 
-    if wait > 0 {                       // Before the serve.
-        wait -= 1;
+    if serve_wait > 0 {                 // Before the serve.
+        serve_wait -= 1;
         return;
     }
     for i: i64 in 0..TRAIL - 1 {
@@ -249,7 +249,7 @@ fn move_paddle(y: i64, up: bool, down: bool, speed: i64) -> i64 {
 // doesn't guess where the ball will be: that, and its speed, are why it
 // can be beaten.
 fn computer_target() -> i64 {
-    if ball_dx > 0 && wait == 0 && ball_x > screen_width / 2 {
+    if ball_dx > 0 && serve_wait == 0 && ball_x > screen_width / 2 {
         return ball_y + BALL / 2;
     }
     return (top + bottom) / 2;
@@ -326,7 +326,7 @@ fn draw() {
 
     gfx_rect(left_x, left_y, PADDLE_W, PADDLE_H, LEFT_COLOR);
     gfx_rect(right_x, right_y, PADDLE_W, PADDLE_H, RIGHT_COLOR);
-    if state == PLAY && (wait == 0 || wait / 8 % 2 == 0) {     // (It blinks
+    if state == PLAY && (serve_wait == 0 || serve_wait / 8 % 2 == 0) {     // (It blinks
         for i: i64 in 0..TRAIL {                               // before the
             inset: i64 = TRAIL - i;                            // serve.)
             gfx_rect(trail_x[i] + inset, trail_y[i] + inset, BALL - 2 * inset,

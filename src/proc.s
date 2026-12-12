@@ -67,7 +67,8 @@
 .equ P_BRK,         64          # End of its heap
 .equ P_MAPPED,      72          # End of its heap's pages (brk rounded up)
 .equ P_EXIT,        80          # Exit code, once it's a zombie
-.equ P_DETACHED,    88          # 1 = background: nobody waits for it
+.equ P_DETACHED,    88          # 1 = background: nobody waits for it;
+                                # 2 = the same, and its end isn't announced
 .equ P_NAME,        96          # Program name, 24 bytes
 .equ P_GROUP,       120         # Its group (step 37): the programs of a
                                 # pipe, "ls | wc", are one group
@@ -77,7 +78,8 @@
 .equ CWD_SIZE,      128
 .equ P_FILES,       384         # Its file descriptors (step 35): 8, each
                                 # the address of an open File, or 0
-.equ PROC_SIZE,     448
+.equ P_PARENT,      448         # Who started it (step 43): its PID
+.equ PROC_SIZE,     456
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -91,6 +93,10 @@
 .equ SLEEPING,      2           # Waiting for something
 .equ ZOMBIE,        3           # Finished; its slot holds the exit code
 
+.equ DETACHED,      1           # P_DETACHED's values
+.equ DETACHED_QUIET, 2
+.equ ERR_NO_CHILD,  21          # wait: not one of the caller's programs
+
 .equ CHAN_TIMER,    1           # "Sleeping until P_WAKE" (not an address)
 .equ NAME_SIZE,     24
 
@@ -98,6 +104,8 @@
 .global proc_init
 .global proc_spawn
 .global proc_wait
+.global proc_wait_child
+.global proc_group
 .global proc_exit
 .global proc_kill
 .global proc_kill_foreground
@@ -155,6 +163,7 @@ proc_init:
 # yet: it's READY, and it gets its turn when the caller sleeps.
 #   a0 = file name, a1 = arguments (a string),
 #   a2 = 1 for a background process (nobody will wait for it), 0 if not
+#        (2: the same as 1, but its end isn't announced: step 43)
 #   returns a0 = its PID, or -1 if there's no such file, -2 if there isn't
 #   enough memory, -3 if the process table is full
 # -----------------------------------------------------------------------------
@@ -256,6 +265,10 @@ proc_spawn:
     sd      zero, P_CHAN(s3)
     sd      zero, P_EXIT(s3)
     sd      s2, P_DETACHED(s3)
+    la      t0, current_proc    # Its parent: whoever starts it (the shell,
+    ld      t0, 0(t0)           # or a program: step 43).
+    ld      t0, P_PID(t0)
+    sd      t0, P_PARENT(s3)
     mv      t0, s0              # The name: what follows the path's last
     li      t1, '/'             # "/", if any ("src/hello" -> "hello").
     mv      t3, s0              # It was found on the disk, so it fits: 23
@@ -671,12 +684,29 @@ proc_exit:
     li      t0, ZOMBIE
     sd      t0, P_STATE(s1)
 
+    la      t0, proc_table      # Its programs (step 43): nobody will wait
+    li      t1, PROC_SIZE * MAX_PROCS   # for them now. The scheduler frees
+    add     t1, t0, t1          # them when they're done (or now, if they
+    ld      t2, P_PID(s1)       # are already).
+3:  ld      t3, P_STATE(t0)
+    beqz    t3, 4f              # UNUSED
+    ld      t3, P_PARENT(t0)
+    bne     t3, t2, 4f
+    ld      t3, P_DETACHED(t0)
+    bnez    t3, 4f
+    li      t3, DETACHED_QUIET
+    sd      t3, P_DETACHED(t0)
+4:  addi    t0, t0, PROC_SIZE
+    bltu    t0, t1, 3b
+
     ld      t0, P_DETACHED(s1)
     bnez    t0, 1f
-    mv      a0, s1              # Someone (the shell) waits for us: wake it.
-    call    wakeup              # It will free our slot.
-    j       2f
-1:  la      a0, msg_bg_done     # In the background: say it's over. The
+    mv      a0, s1              # Someone waits for us (the shell, or the
+    call    wakeup              # program that started us): wake it. It
+    j       2f                  # will free our slot.
+1:  li      t1, DETACHED_QUIET  # Nobody to tell.
+    beq     t0, t1, 2f
+    la      a0, msg_bg_done     # In the background: say it's over. The
     call    uart_puts           # scheduler will free the slot.
     call    proc_print_current
     la      a0, msg_bg_code
@@ -716,6 +746,58 @@ proc_wait:
     ld      ra, 8(sp)
     ld      s0, 0(sp)
     addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_wait_child: the wait system call (step 43): wait for a program that
+# the running program started (and didn't detach), then free its slot.
+#   a0 = PID
+#   returns a0 = its exit code, or -ERR_NO_CHILD if it isn't one of ours,
+#   or -1 if we were killed meanwhile
+# -----------------------------------------------------------------------------
+proc_wait_child:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    li      t0, SSTATUS_SIE
+    csrc    sstatus, t0
+    call    find_pid
+    mv      s0, a0
+    li      a0, -ERR_NO_CHILD
+    beqz    s0, 3f
+    la      t0, current_proc
+    ld      t0, 0(t0)
+    ld      t1, P_PID(t0)
+    ld      t2, P_PARENT(s0)
+    bne     t1, t2, 3f          # Someone else's.
+    ld      t2, P_DETACHED(s0)
+    bnez    t2, 3f              # Nobody waits for it.
+1:  ld      t1, P_STATE(s0)
+    li      t2, ZOMBIE
+    beq     t1, t2, 2f
+    ld      t1, P_KILLED(t0)    # Killed: stop waiting. (The child is
+    li      a0, -1              # orphaned when we exit.)
+    bnez    t1, 3f
+    mv      a0, s0              # The channel: the child's slot.
+    call    sleep
+    la      t0, current_proc
+    ld      t0, 0(t0)
+    j       1b
+2:  mv      a0, s0
+    call    reap
+    ld      a0, P_EXIT(s0)
+3:  li      t0, SSTATUS_SIE
+    csrs    sstatus, t0
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# proc_group: -> a0 = the running process's group
+proc_group:
+    la      t0, current_proc
+    ld      t0, 0(t0)
+    ld      a0, P_GROUP(t0)
     ret
 
 # find_pid: a0 = PID -> a0 = its slot, or 0 (not the shell's: PID 0 is

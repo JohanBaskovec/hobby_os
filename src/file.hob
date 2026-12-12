@@ -163,14 +163,36 @@ fn file_inherit(t: *Files, fds: i64) {
 // file_spawn: the next process's standard input and output (step 36): a
 // File the shell opened, or 0 for the console.
 fn file_spawn(t: *Files, input: i64, output: i64) {
+    for i: i64 in 0..FD_COUNT {
+        t.spawn[i] = 0;
+    }
     t.spawn[0] = &t.files[0] as i64;
     t.spawn[1] = &t.files[0] as i64;
+    t.spawn[2] = &t.files[0] as i64;
     if input != 0 {
         t.spawn[0] = input;
     }
     if output != 0 {
         t.spawn[1] = output;
     }
+}
+
+// file_spawn_fds: the next process's descriptors, when a program starts
+// it (step 43): its 0 and 1 are the caller's descriptors input and output,
+// its 2 the caller's 2. -> false if input or output isn't open.
+fn file_spawn_fds(t: *Files, fds: i64, input: i64, output: i64) -> bool {
+    f_in: *File = file_get(fds, input);
+    f_out: *File = file_get(fds, output);
+    if f_in == 0 as *File || f_out == 0 as *File {
+        return false;
+    }
+    for i: i64 in 0..FD_COUNT {
+        t.spawn[i] = 0;
+    }
+    t.spawn[0] = f_in as i64;
+    t.spawn[1] = f_out as i64;
+    t.spawn[2] = file_get(fds, 2) as i64;       // (0 if it's closed.)
+    return true;
 }
 
 // file_close_all: a process ends: close what it left open.

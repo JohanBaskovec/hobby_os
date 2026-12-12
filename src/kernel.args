@@ -2,8 +2,9 @@
 # hobby_os: "asm @kernel.args". (They don't fit on a line of the shell.)
 # The Makefile reads the list of files from here too. -march=rv64imac: with
 # compressed instructions (docs/27-compressed.md). dtb.s, virtio.s,
-# screen.s, file.s, cmdline.s and net.s aren't in src/: hobc -k writes them
-# from dtb.hob, virtio.hob, screen.hob, file.hob, cmdline.hob and net.hob
+# screen.s, file.s, cmdline.s, net.s and spawn.s aren't in src/: hobc -k
+# writes them from dtb.hob, virtio.hob, screen.hob, file.hob, cmdline.hob,
+# net.hob and spawn.hob
 # (docs/30-kernel-in-hob.md); "hobc -k dtb.hob" in hobby_os's shell writes
 # dtb.s there too.
 
@@ -11,4 +12,4 @@
 kernel.s trap.s hobrt.s dtb.s page.s vm.s timer.s plic.s uart.s console.s disk.s
 fs.s proc.s syscall.s shell.s string.s print.s sbi.s
 display.s keyboard.s virtio.s screen.s font.s files.s file.s cmdline.s
-network.s net.s
+network.s net.s spawn.s

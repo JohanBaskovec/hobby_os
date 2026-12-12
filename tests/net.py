@@ -458,12 +458,25 @@ def user_tcp(m, web, www):
     check("...a file it doesn't have: 404", answers[3][0] == 404, answers[3])
     check("...a path with ..: 400", answers[4][0] == 400, answers[4])
     check("...a POST: 405", answers[5][0] == 405, answers[5])
+    slow = socket.create_connection(("127.0.0.1", web), timeout=10)
+    slow.sendall(b"GET /hel")                   # Half a request: its serve
+    time.sleep(0.5)                             # waits for the rest...
+    other = fetch(url + "/hello.txt")
+    slow.sendall(b"lo.txt HTTP/1.0\r\n\r\n")
+    answer = b""
+    while chunk := slow.recv(4096):
+        answer += chunk
+    slow.close()
+    check("...a slow browser doesn't hold the others up: a serve per connection (step 43)",
+          other == (200, open(HELLO_TXT, "rb").read())
+          and answer.endswith(open(HELLO_TXT, "rb").read()), (other, answer[:60]))
     log = m.expect(rb"POST /hello.txt 405 Method Not Allowed\r\n")
     check("...what it printed, a line per request", log is not None and
           f"GET / 200 ({os.path.getsize(INDEX_HTML)} bytes)\r\n"
           f"GET /hello.txt 200 ({os.path.getsize(HELLO_TXT)} bytes)\r\n"
           f"GET /big.txt 200 ({len(big)} bytes)\r\n"
           "GET /nope.txt 404 Not Found\r\n" in log, log)
+    m.expect(rb"GET /hello.txt 200 \(\d+ bytes\)\r\nGET /hello.txt 200 \(\d+ bytes\)\r\n")
     m.send("\x03")
     m.wait_prompt(0)
     out = m.command("serve > log.txt &")
