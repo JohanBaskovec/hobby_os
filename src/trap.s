@@ -35,6 +35,8 @@
 panic:
     li      t0, SSTATUS_SIE     # No more interrupts: nothing else should run.
     csrc    sstatus, t0
+    la      t0, shell_capture   # On the terminal, even in the middle of
+    sd      zero, 0(t0)         # "ls > list.txt" (step 36).
     mv      s0, a0              # (No need to save s0: we never return.)
     la      a0, msg_panic_title
     call    uart_puts
@@ -292,6 +294,8 @@ trap_handler:
 .Lpanic:
     # Something we don't know how to handle. Print everything we know, so the
     # bug can be found, then stop the machine.
+    la      t0, shell_capture   # On the terminal (step 36).
+    sd      zero, 0(t0)
     la      a0, msg_panic
     call    uart_puts
     mv      a0, s0

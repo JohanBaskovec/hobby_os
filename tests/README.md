@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen, the keyboard and open files
+# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen, the keyboard, open files and the shell
 
 ```bash
 make test
@@ -35,6 +35,10 @@ python3 tests/files.py
 ok   console: a line, when Enter is pressed
 ...
 All the file tests passed
+python3 tests/shell.py
+ok   ls > list.txt: nothing on the screen
+...
+All the shell tests passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -283,4 +287,17 @@ leaves open, which must be written when it ends.
 
 ```bash
 python3 tests/files.py
+```
+
+## The shell's command line
+
+[`shell.py`](shell.py) tests what the shell does with a line (step 36,
+[docs/36-redirection.md](../docs/36-redirection.md)). It types lines
+with `<`, `>` and `>>`, for the shell's own commands (`ls`, `echo`,
+`help`) and for programs (`wc`, `hello`), in the foreground and in the
+background, and checks what they print and the files they write. Then
+quotes, and every mistake, with its message.
+
+```bash
+python3 tests/shell.py
 ```

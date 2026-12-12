@@ -73,6 +73,12 @@ fn main() -> i64 {
 failed = 0
 
 
+
+def quote(text):
+    """text, quoted for the shell (step 36): '<>|&' are ordinary characters
+    between quotes. A ' goes between double quotes: 'it'"'"'s'."""
+    return "'" + text.replace("'", "'\"'\"'") + "'"
+
 def check(name, ok, output=""):
     global failed
     if ok:
@@ -143,8 +149,8 @@ def main():
               "hobby> cat hello.txt" in screen and out.strip() in screen, "\n".join(screen))
 
         text = "".join(chr(c) for c in range(33, 127))
-        m.command("echo " + text[:47])          # (On two lines: a line has
-        m.command("echo " + text[47:])          # 85 characters.)
+        m.command("echo " + quote(text[:47]))   # (On two lines: a line has
+        m.command("echo " + quote(text[47:]))   # 85 characters.)
         screen = m.screen_text()
         check("every character of the font, read back",
               text[:47] in screen and text[47:] in screen, "\n".join(screen))
@@ -179,10 +185,10 @@ def main():
         check("the keyboard, found at boot",
               "Keyboard: QEMU Virtio Keyboard" in (m.boot_text or ""), m.boot_text or "")
         text = "Hello, World! 1+2=3 (a_b) {x|y} ~`'\"<>?/\\;:[]@#$%^&*-"
-        out = m.type_command("echo " + text)
+        out = m.type_command("echo " + quote(text))
         screen = m.screen_text()
         check("typing a command: letters, Shift, symbols",
-              out == text + "\n" and "hobby> echo " + text in screen, "\n".join(screen))
+              out == text + "\n" and "hobby> echo " + quote(text) in screen, "\n".join(screen))
 
         m.type_text("echo tyop")
         for _ in range(3):

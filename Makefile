@@ -240,7 +240,9 @@ kernel-out:
 
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
 # Then the assembler's: see tests/asm.py. Then the boot loader's
-# (tests/boot.py), and the file system's folders (tests/fs.py).
+# (tests/boot.py), the file system's folders (tests/fs.py), the screen
+# (tests/screen.py), open files (tests/files.py) and the shell's command
+# line (tests/shell.py).
 test: $(KERNEL) $(LOADER) $(USER_BINS)
 	python3 tests/run.py $(TESTS)
 	python3 tests/asm.py $(TESTS)
@@ -248,6 +250,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 	python3 tests/fs.py
 	python3 tests/screen.py
 	python3 tests/files.py
+	python3 tests/shell.py
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)

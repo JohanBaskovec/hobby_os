@@ -26,6 +26,9 @@
 
 .section .text
 .global shell_run
+.global shell_find
+.global shell_call
+.global root_path
 
 # -----------------------------------------------------------------------------
 # shell_run: the shell's main loop. Never returns.
@@ -175,144 +178,60 @@ read_line:
     ret
 
 # -----------------------------------------------------------------------------
-# execute_line: split line_buf into a command and its arguments, then run it.
-#
-#   "  peek   0x80200000"
-#      ^cmd   ^args
-# We write a 0 after the command name, so it becomes a string of its own.
-#
-# A line ending with "&" runs a program in the BACKGROUND: the shell doesn't
-# wait for it to finish.
+# execute_line: run line_buf. Since step 36 that's cmdline.hob's work:
+# cl_parse cuts it into commands, arguments and redirections
+# ("wc < notes.txt > count.txt &"), cl_run runs them.
 # -----------------------------------------------------------------------------
+.equ CL_ROOM, 4096              # Room for cmdline.hob's CommandLine
+
 execute_line:
-    addi    sp, sp, -48
-    sd      ra, 40(sp)
-    sd      s0, 32(sp)
-    sd      s1, 24(sp)
-    sd      s2, 16(sp)
-    sd      s3, 8(sp)
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    la      a0, cl_state
+    la      a1, line_buf
+    call    cl_parse            # a0, a1 = what's wrong ("" if nothing)
+    beqz    a1, 1f
+    call    console_write       # Say what's wrong.
+    la      a0, msg_newline
+    call    uart_puts
+    j       2f
+1:  la      a0, cl_state
+    la      a1, file_table
+    call    cl_run
+2:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
 
-    # Remove spaces at the end, and one "&" (remembered in s3).
-    la      a0, line_buf
-    call    str_len
-    la      t0, line_buf
-    add     t1, t0, a0          # t1 = end of the line
-    li      s3, 0               # s3 = 1 if it ended with "&"
-1:  beq     t1, t0, 3f          # Nothing left.
-    lbu     t2, -1(t1)          # The last character.
-    li      t3, ' '
-    beq     t2, t3, 2f
-    li      t3, '&'
-    bne     t2, t3, 3f
-    bnez    s3, 3f              # (Only one "&".)
-    li      s3, 1
-2:  addi    t1, t1, -1          # Cut it off.
-    sb      zero, 0(t1)
-    j       1b
-3:
-    la      a0, line_buf
-    call    skip_spaces
-    lbu     t0, 0(a0)
-    beqz    t0, .Lexec_done     # Empty line: nothing to do.
-    mv      s0, a0              # s0 = start of the command name
-
-    # Find the end of the command name: a space or the end of the line.
-    mv      t0, s0
-    li      t2, ' '
-1:  lbu     t1, 0(t0)
-    beqz    t1, 2f              # End of line: there are no arguments.
-    beq     t1, t2, 3f          # A space: arguments may follow.
-    addi    t0, t0, 1
-    j       1b
-2:  mv      s1, t0              # s1 = arguments = the empty string at the end
-    j       4f
-3:  sb      zero, 0(t0)         # Cut the name off here...
-    addi    a0, t0, 1
-    call    skip_spaces
-    mv      s1, a0              # ...arguments start after the spaces.
-
-    # Look the name up in the command table.
-4:  la      s2, commands        # s2 = current record
-5:  ld      a1, CMD_NAME(s2)
-    beqz    a1, .Lunknown       # A zero name marks the end of the table.
+# shell_find: a0 = a command's name -> a0 = its function, or 0 if the shell
+# has no such command.
+shell_find:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    la      s1, commands        # s1 = current record
+1:  ld      a1, CMD_NAME(s1)
+    beqz    a1, 2f              # A zero name marks the end of the table.
     mv      a0, s0
     call    str_equal
-    bnez    a0, 6f
-    addi    s2, s2, CMD_SIZE    # Next record.
-    j       5b
-
-6:  ld      t0, CMD_FUNC(s2)
-    mv      a0, s1              # Pass the arguments...
-    jalr    t0                  # ...and call the function whose address is in t0.
-    j       .Lexec_done
-
-.Lunknown:
-    # Not a built-in command: maybe a program on the disk?
-    mv      a0, s0
-    mv      a1, s1
-    mv      a2, s3              # Background or not.
-    call    proc_spawn          # a0 = its PID, or an error (negative).
-    li      t0, -1
-    bne     a0, t0, 12f         # -1: no such file. Then, if the name has no
-    mv      a0, s0              # "/" (it isn't a path: "hello", not
-    call    root_path           # "work/hello"), try in the root folder:
-    beqz    a0, 7f              # "/hello". That's where the programs are.
-    mv      a1, s1
-    mv      a2, s3
-    call    proc_spawn
-12: li      t0, -1
-    beq     a0, t0, 7f          # -1: no such file.
-    li      t0, -2
-    beq     a0, t0, 8f          # -2: not enough memory.
-    li      t0, -3
-    beq     a0, t0, 9f          # -3: too many processes.
-    mv      s2, a0              # s2 = PID
-
-    beqz    s3, 10f             # In the background: say so, and carry on.
-    la      a0, msg_started
-    call    uart_puts
-    mv      a0, s2
-    call    print_dec
-    la      a0, msg_started_end
-    call    uart_puts
-    j       .Lexec_done
-
-10: mv      a0, s2              # In the foreground: it gets the keyboard,
-    call    proc_set_foreground # and we wait (sleeping) until it's done.
-    mv      a0, s2
-    call    proc_wait
-    mv      s2, a0              # s2 = exit code
-    li      a0, 0
-    call    proc_set_foreground
-    beqz    s2, .Lexec_done     # 0: all went well, nothing to say.
-    la      a0, msg_exit_code   # Anything else: show the exit code.
-    call    uart_puts
-    mv      a0, s2
-    call    print_signed        # (An exit code can be negative.)
-    la      a0, msg_exit_end
-    call    uart_puts
-    j       .Lexec_done
-9:  la      a0, msg_too_many
-    call    uart_puts
-    j       .Lexec_done
-8:  la      a0, msg_no_memory
-    call    uart_puts
-    j       .Lexec_done
-7:  la      a0, msg_unknown
-    call    uart_puts
-    mv      a0, s0
-    call    uart_puts
-    la      a0, msg_try_help
-    call    uart_puts
-
-.Lexec_done:
-    ld      ra, 40(sp)
-    ld      s0, 32(sp)
-    ld      s1, 24(sp)
-    ld      s2, 16(sp)
-    ld      s3, 8(sp)
-    addi    sp, sp, 48
+    bnez    a0, 3f
+    addi    s1, s1, CMD_SIZE    # Next record.
+    j       1b
+2:  li      a0, 0
+    j       4f
+3:  ld      a0, CMD_FUNC(s1)
+4:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
+
+# shell_call: a0 = a command's function, a1 = its arguments: run it.
+shell_call:
+    mv      t0, a0
+    mv      a0, a1
+    jr      t0                  # Tail call: it returns to our caller.
 
 # =============================================================================
 # The commands. Each receives a0 = its arguments (possibly an empty string).
@@ -1063,7 +982,7 @@ msg_ctrl_c:       .asciz "^C\r\n"
 msg_unknown:      .asciz "Unknown command or program: "
 msg_try_help:     .asciz ". Type 'help' to see the commands.\r\n"
 msg_help_title:   .asciz "Commands:\r\n"
-msg_help_programs:.asciz "To run a program from the disk, type its name, for example: hello\r\n(It's looked for in the current folder, then in the root.)\r\nAdd & at the end to run it in the background: spin &\r\n"
+msg_help_programs:.asciz "To run a program from the disk, type its name, for example: hello\r\n(It's looked for in the current folder, then in the root.)\r\nAdd & at the end to run it in the background: spin &\r\nSend what a command prints into a file with > (or >> to add to its end),\r\nand give a program a file as its input with <: ls > list.txt, wc < list.txt\r\n"
 msg_exit_code:    .asciz "[exited with code "
 msg_exit_end:     .asciz "]\r\n"
 msg_no_memory:    .asciz "Not enough memory to run it.\r\n"
@@ -1116,3 +1035,5 @@ msg_reset_failed: .asciz "The firmware refused.\r\n"
 line_buf:   .space LINE_MAX
 path_buf:   .space 32            # "/" and a program's name
 sector_buf: .space 512           # For the "sector" command
+.balign 8
+cl_state:   .space CL_ROOM       # The line, cut up by cl_parse

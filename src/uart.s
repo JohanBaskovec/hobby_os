@@ -39,6 +39,9 @@ uart_init:
 # too, if there is one (display_putc, which keeps that promise).
 # -----------------------------------------------------------------------------
 uart_putc:
+    la      t0, shell_capture   # Step 36: the shell's command prints into a
+    ld      t0, 0(t0)           # file ("ls > list.txt"), not here.
+    bnez    t0, capture_putc
     li      t0, UART_BASE
 1:  lbu     t1, UART_LSR(t0)    # "1:" is a numeric label. "1b" below means
     andi    t1, t1, LSR_TX_IDLE # "the nearest label 1 going backwards".

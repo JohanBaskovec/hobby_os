@@ -1,0 +1,348 @@
+// cmdline.hob - the shell's command line: read it, and run it (step 36)
+//
+// A part of the kernel, in Hob. The shell (shell.s) reads a line, then
+// hands it over here:
+//
+//     cl_parse:  "wc < notes.txt > count.txt &"  ->  a CommandLine:
+//                  command 0: name "wc", no arguments,
+//                             input "notes.txt", output "count.txt"
+//                  in the background
+//     cl_run:    run it.
+//
+// REDIRECTION: before a program starts, the shell changes its standard
+// input or output (descriptors 0 and 1, step 35):
+//
+//     wc < notes.txt          its input is the file
+//     ls > list.txt           its output is the file, new and empty
+//     echo more >> list.txt   its output goes at the end of the file
+//
+// The shell opens the files itself (file_open_file), and puts them where
+// proc_spawn takes a new process's descriptors from (t.spawn): the
+// program inherits them. It never knows: it reads 0, writes 1.
+//
+// The shell's own commands (ls, echo, cat...) are no programs: they're the
+// kernel's functions, and they print with uart_putc. So while one runs
+// with its output redirected, uart_putc puts what it prints into the file
+// instead (files.s: shell_capture, capture_putc).
+//
+// QUOTES make the signs ordinary characters, and keep the spaces:
+//
+//     echo '<b> & </b>'       prints  <b> & </b>
+//     echo "it's"             prints  it's
+//
+// The parser knows "|" too, for step 37: "cat notes.txt | wc".
+// (docs/36-redirection.md)
+
+const COMMANDS: i64 = 4;                // in a pipe: a | b | c | d
+const TEXT: i64 = 128;                  // the shell's lines are shorter
+
+struct Command {
+    name: [TEXT]u8,                     // each with a 0 at its end, for
+    name_len: i64,                      // proc_spawn and the shell
+    args: [TEXT]u8,                     // the words after the name
+    args_len: i64,
+    input: [TEXT]u8,                    // < a file, if input_len isn't 0
+    input_len: i64,
+    output: [TEXT]u8,                   // > or >> a file
+    output_len: i64,
+    append: bool,                       // >>
+}
+
+struct CommandLine {
+    commands: [COMMANDS]Command,
+    count: i64,
+    background: bool,                   // & at the end
+}
+
+// file.hob's structures, File and Files, are only passed around here: as
+// their addresses, i64s.
+
+const MODE_READ: i64 = 0;               // (As in file.hob.)
+const MODE_WRITE: i64 = 1;
+const MODE_APPEND: i64 = 2;
+
+// The kernel's functions.
+fn file_open_file(t: i64, path: i64, mode: i64) -> (i64, i64);
+fn file_release(t: i64, f: i64) -> i64;
+fn file_spawn(t: i64, input: i64, output: i64);
+fn capture_set(f: i64);
+fn shell_find(name: i64) -> i64;
+fn shell_call(function: i64, args: i64);
+fn root_path(name: i64) -> i64;
+fn proc_spawn(name: i64, args: i64, background: i64) -> i64;
+fn proc_set_foreground(pid: i64);
+fn proc_wait(pid: i64) -> i64;
+fn console_write(text: i64, length: i64);
+fn print_dec(n: i64);
+fn print_signed(n: i64);
+fn fs_print_error(err: i64);
+
+// cl_parse: cut a line into commands, arguments and redirections. -> ""
+// if it's right, or what's wrong with it.
+fn cl_parse(l: *CommandLine, line: i64) -> []const u8 {
+    text: []const u8 = (line as *u8)[0..cl_length(line)];
+    for i: i64 in 0..COMMANDS {
+        c: *Command = &l.commands[i];
+        c.name_len = 0;
+        c.args_len = 0;
+        c.input_len = 0;
+        c.output_len = 0;
+        c.append = false;
+        c.name[0] = 0;
+        c.args[0] = 0;
+    }
+    l.count = 1;
+    l.background = false;
+    c: *Command = &l.commands[0];
+    pending: u8 = 0;                    // '<' or '>': a file name is due
+    i: i64 = 0;
+    while true {
+        while i < text.len && text[i] == ' ' {
+            i += 1;
+        }
+        if i == text.len {
+            break;
+        }
+        ch: u8 = text[i];
+        if pending != 0 && cl_special(ch) {
+            return "a file name is missing after < or >";
+        }
+        if ch == '&' {                  // Only at the end.
+            l.background = true;
+            i += 1;
+            while i < text.len && text[i] == ' ' {
+                i += 1;
+            }
+            if i < text.len {
+                return "& goes at the end of the line";
+            }
+        } else if ch == '|' {
+            if c.name_len == 0 {
+                return "| needs a command on each side";
+            }
+            if l.count == COMMANDS {
+                return "too many commands in a pipe (4 at most)";
+            }
+            c = &l.commands[l.count];
+            l.count += 1;
+            i += 1;
+        } else if ch == '<' {
+            pending = '<';
+            i += 1;
+        } else if ch == '>' {
+            pending = '>';
+            i += 1;
+            c.append = i < text.len && text[i] == '>';
+            if c.append {
+                i += 1;
+            }
+        } else {                        // A word: up to a space or a sign,
+            word: [TEXT]u8;             // except between quotes.
+            n: i64 = 0;
+            quote: u8 = 0;              // ' or ": inside quotes
+            while i < text.len {
+                d: u8 = text[i];
+                if quote != 0 && d == quote {
+                    quote = 0;          // The end of the quotes.
+                } else if quote == 0 && (d == '\'' || d == '"') {
+                    quote = d;          // Their start.
+                } else if quote == 0 && (d == ' ' || cl_special(d)) {
+                    break;              // The end of the word.
+                } else if n < TEXT - 1 {
+                    word[n] = d;
+                    n += 1;
+                }
+                i += 1;
+            }
+            if quote != 0 {
+                return "a quote is missing its end";
+            }
+            if pending == '<' {
+                if c.input_len != 0 {
+                    return "one < per command";
+                }
+                c.input_len = cl_copy(c.input[..], 0, word[0..n]);
+            } else if pending == '>' {
+                if c.output_len != 0 {
+                    return "one > per command";
+                }
+                c.output_len = cl_copy(c.output[..], 0, word[0..n]);
+            } else if c.name_len == 0 {
+                c.name_len = cl_copy(c.name[..], 0, word[0..n]);
+            } else {                    // An argument: after a space.
+                if c.args_len > 0 {
+                    c.args_len = cl_copy(c.args[..], c.args_len, " ");
+                }
+                c.args_len = cl_copy(c.args[..], c.args_len, word[0..n]);
+            }
+            pending = 0;
+        }
+    }
+    if pending != 0 {
+        return "a file name is missing after < or >";
+    }
+    if c.name_len == 0 && l.count > 1 {
+        return "| needs a command on each side";
+    }
+    if c.name_len == 0 && (c.input_len > 0 || c.output_len > 0) {
+        return "< and > need a command";
+    }
+    return "";
+}
+
+fn cl_special(c: u8) -> bool {
+    return c == '<' || c == '>' || c == '|' || c == '&';
+}
+
+fn cl_length(p: i64) -> i64 {
+    n: i64 = 0;
+    while *((p + n) as *u8) != 0 {
+        n += 1;
+    }
+    return n;
+}
+
+// cl_copy: put text at to[at..], and a 0 after it. -> where it ends.
+fn cl_copy(to: []u8, at: i64, text: []const u8) -> i64 {
+    n: i64 = cl_min(text.len, to.len - 1 - at);
+    for i: i64 in 0..n {
+        to[at + i] = text[i];
+    }
+    to[at + n] = 0;
+    return at + n;
+}
+
+fn cl_min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+// cl_run: run a parsed line.
+fn cl_run(l: *CommandLine, t: i64) {
+    c: *Command = &l.commands[0];
+    if c.name_len == 0 {                // An empty line.
+        return;
+    }
+    if l.count > 1 {
+        cl_print("Pipes come in step 37.\n");
+        return;
+    }
+    input: i64, output: i64, ok: bool = cl_open(c, t);
+    if !ok {
+        return;
+    }
+    function: i64 = shell_find(&c.name as i64);
+    if function != 0 {                  // One of the shell's own commands.
+        if input != 0 {
+            cl_print("The shell's own commands don't read an input: < is for programs.\n");
+        } else {
+            capture_set(output);        // (0: no capture, the screen.)
+            shell_call(function, &c.args as i64);
+            capture_set(0);
+        }
+        cl_close(t, input, output);
+        return;
+    }
+    file_spawn(t, input, output);       // The new process's 0 and 1...
+    pid: i64 = cl_spawn(c, l.background);
+    file_spawn(t, 0, 0);  // ...and back to the console.
+    cl_close(t, input, output);         // (The process has them now.)
+    if pid < 0 {
+        return;
+    }
+    if l.background {
+        cl_print("[started in the background: pid ");
+        print_dec(pid);
+        cl_print("]\n");
+        return;
+    }
+    proc_set_foreground(pid);           // It gets the keyboard, and we
+    code: i64 = proc_wait(pid);         // wait until it's done.
+    proc_set_foreground(0);
+    if code != 0 {
+        cl_print("[exited with code ");
+        print_signed(code);
+        cl_print("]\n");
+    }
+}
+
+// cl_open: open a command's < and > files. -> them (0 if none), and false
+// if one couldn't be opened (then nothing stays open).
+fn cl_open(c: *Command, t: i64) -> (i64, i64, bool) {
+    none: i64 = 0;
+    input: i64 = none;
+    output: i64 = none;
+    err: i64 = 0;
+    if c.input_len > 0 {
+        input, err = file_open_file(t, &c.input as i64, MODE_READ);
+        if err != 0 {
+            cl_error(c.input[0..c.input_len], err);
+            return none, none, false;
+        }
+    }
+    if c.output_len > 0 {
+        mode: i64 = MODE_WRITE;
+        if c.append {
+            mode = MODE_APPEND;
+        }
+        output, err = file_open_file(t, &c.output as i64, mode);
+        if err != 0 {
+            cl_error(c.output[0..c.output_len], err);
+            cl_close(t, input, none);
+            return none, none, false;
+        }
+    }
+    return input, output, true;
+}
+
+fn cl_close(t: i64, input: i64, output: i64) {
+    if input != 0 {
+        _ = file_release(t, input);
+    }
+    if output != 0 {
+        _ = file_release(t, output);
+    }
+}
+
+// cl_spawn: start a program: the name as it is, or else in the root folder
+// ("hello" -> "/hello", where the programs are). -> its PID, or -1 after
+// saying what went wrong.
+fn cl_spawn(c: *Command, background: bool) -> i64 {
+    pid: i64 = proc_spawn(&c.name as i64, &c.args as i64, background as i64);
+    if pid == -1 {
+        in_root: i64 = root_path(&c.name as i64);
+        if in_root != 0 {
+            pid = proc_spawn(in_root, &c.args as i64, background as i64);
+        }
+    }
+    if pid == -1 {
+        cl_print("Unknown command or program: ");
+        cl_print(c.name[0..c.name_len]);
+        cl_print(". Type 'help' to see the commands.\n");
+    } else if pid == -2 {
+        cl_print("Not enough memory to run it.\n");
+    } else if pid == -3 {
+        cl_print("Too many programs running (7 at most).\n");
+    }
+    if pid < 0 {
+        return -1;
+    }
+    return pid;
+}
+
+// cl_error: "list.txt: No such file or folder."
+fn cl_error(name: []const u8, err: i64) {
+    cl_print(name);
+    cl_print(": ");
+    if err == -11 {
+        cl_print("Too many open files.\n");
+    } else {
+        fs_print_error(-err);           // The file system's own messages.
+    }
+}
+
+fn cl_print(text: []const u8) {
+    console_write(text.ptr as i64, text.len);
+}

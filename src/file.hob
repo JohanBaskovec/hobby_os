@@ -119,6 +119,19 @@ fn file_inherit(t: *Files, fds: i64) {
     }
 }
 
+// file_spawn: the next process's standard input and output (step 36): a
+// File the shell opened, or 0 for the console.
+fn file_spawn(t: *Files, input: i64, output: i64) {
+    t.spawn[0] = &t.files[0] as i64;
+    t.spawn[1] = &t.files[0] as i64;
+    if input != 0 {
+        t.spawn[0] = input;
+    }
+    if output != 0 {
+        t.spawn[1] = output;
+    }
+}
+
 // file_close_all: a process ends: close what it left open.
 fn file_close_all(t: *Files, fds: i64) {
     for fd: i64 in 0..FD_COUNT {
@@ -129,17 +142,32 @@ fn file_close_all(t: *Files, fds: i64) {
 // file_open: system call 12, open(path, mode). path: in the kernel, with a
 // 0 at its end (copy_name, syscall.s). -> a descriptor, or -error.
 fn file_open(t: *Files, fds: i64, path: i64, mode: i64) -> i64 {
-    if mode < MODE_READ || mode > MODE_APPEND {
-        return -ERR_BAD_FD;
-    }
     mine: []i64 = (fds as *i64)[0..FD_COUNT];
-    fd: i64 = 0;                        // The lowest free descriptor,
+    fd: i64 = 0;                        // The lowest free descriptor.
     while fd < FD_COUNT && mine[fd] != 0 {
         fd += 1;
     }
-    f: *File = file_free(t);            // and a free File.
-    if fd == FD_COUNT || f == 0 as *File {
+    if fd == FD_COUNT {
         return -ERR_TOO_MANY;
+    }
+    f: *File, err: i64 = file_open_file(t, path, mode);
+    if err != 0 {
+        return err;
+    }
+    mine[fd] = f as i64;
+    return fd;
+}
+
+// file_open_file: open a file, without a descriptor: the shell does, for
+// "wc < notes.txt" (step 36). -> the File (refs 1: the caller's), and 0;
+// or an error (negative).
+fn file_open_file(t: *Files, path: i64, mode: i64) -> (*File, i64) {
+    if mode < MODE_READ || mode > MODE_APPEND {
+        return 0 as *File, -ERR_BAD_FD;
+    }
+    f: *File = file_free(t);
+    if f == 0 as *File {
+        return f, -ERR_TOO_MANY;
     }
     err: i64, first: i64, size: i64, block: i64, place: i64 =
         fs_open_entry(path, (mode == MODE_WRITE) as i64, &f.name as i64);
@@ -147,7 +175,7 @@ fn file_open(t: *Files, fds: i64, path: i64, mode: i64) -> i64 {
         err, first, size, block, place = fs_open_entry(path, 1, &f.name as i64);
     }
     if err != 0 {
-        return -err;
+        return 0 as *File, -err;
     }
     f.refs = 1;
     f.size = size;
@@ -172,8 +200,7 @@ fn file_open(t: *Files, fds: i64, path: i64, mode: i64) -> i64 {
             }
         }
     }
-    mine[fd] = f as i64;
-    return fd;
+    return f, 0;
 }
 
 fn file_free(t: *Files) -> *File {
@@ -200,6 +227,12 @@ fn file_close(t: *Files, fds: i64, fd: i64) -> i64 {
         return -ERR_BAD_FD;
     }
     (fds as *i64)[0..FD_COUNT][fd] = 0;
+    return file_release(t, f);
+}
+
+// file_release: one reference to a File less. The last one closes it. ->
+// 0, or -error (writing its entry).
+fn file_release(t: *Files, f: *File) -> i64 {
     if f.kind == KIND_CONSOLE {
         return 0;
     }
@@ -268,14 +301,27 @@ fn file_write(t: *Files, fds: i64, fd: i64, data: i64, n: i64) -> i64 {
     if n <= 0 {
         return 0;
     }
+    return file_put(f, (data as *u8)[0..n]);
+}
+
+// file_put_char: one character, for a File the shell's own command prints
+// into (step 36: "ls > list.txt"; files.s, capture_putc).
+fn file_put_char(f: i64, c: i64) {
+    one: [1]u8;
+    one[0] = c as u8;
+    _ = file_put(f as *File, one[..]);
+}
+
+// file_put: write into a File. -> how many bytes, or -error.
+fn file_put(f: *File, from: []const u8) -> i64 {
+    n: i64 = from.len;
     if f.kind == KIND_CONSOLE {
-        console_write(data, n);
+        console_write(from.ptr as i64, n);
         return n;
     }
     if f.kind != KIND_WRITE {
         return -ERR_BAD_FD;
     }
-    from: []const u8 = (data as *u8)[0..n];
     done: i64 = 0;
     while done < n {
         at: i64 = f.size % BLOCK;
