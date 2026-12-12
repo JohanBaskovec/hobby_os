@@ -897,6 +897,8 @@ commands:
     .dword name_mem,      name_mem,       desc_mem,      cmd_mem
     .dword name_alloc,    name_alloc,     desc_alloc,    cmd_alloc
     .dword name_free,     usage_free,     desc_free,     cmd_free
+    .dword name_harts,    name_harts,     desc_harts,    harts_list
+    .dword name_race,     usage_race,     desc_race,     cmd_race
     .dword name_reboot,   name_reboot,    desc_reboot,   cmd_reboot
     .dword name_shutdown, name_shutdown,  desc_shutdown, cmd_shutdown
     .dword 0
@@ -957,6 +959,11 @@ desc_alloc:     .asciz "allocate a page of memory"
 name_free:      .asciz "free"
 usage_free:     .asciz "free <address>"
 desc_free:      .asciz "give a page back"
+name_harts:     .asciz "harts"
+desc_harts:     .asciz "the processor cores, and what they do"
+name_race:      .asciz "race"
+usage_race:     .asciz "race [count]"
+desc_race:      .asciz "all harts add to one counter: is any lost?"
 name_reboot:    .asciz "reboot"
 desc_reboot:    .asciz "restart the computer"
 name_shutdown:  .asciz "shutdown"

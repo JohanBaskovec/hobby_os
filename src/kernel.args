@@ -12,4 +12,4 @@
 kernel.s trap.s hobrt.s dtb.s page.s vm.s timer.s plic.s uart.s console.s disk.s
 fs.s proc.s syscall.s shell.s string.s print.s sbi.s
 display.s keyboard.s virtio.s screen.s font.s files.s file.s cmdline.s
-network.s net.s spawn.s
+network.s net.s spawn.s harts.s

@@ -1,0 +1,2 @@
+amo_offset.s:1:22: error: an atomic instruction has no offset: (a0), not 8(a0)
+[exited with code 1]

@@ -15,7 +15,7 @@
 #   6. turn interrupts on
 #   7. find the disk and load the file system (the disk driver waits for
 #      the disk's interrupts, so interrupts must be on)
-#   8. start the shell
+#   8. start the other harts (step 47), then the shell
 # =============================================================================
 
 .include "riscv.inc"
@@ -51,6 +51,8 @@ _start:
     la      t0, trap_entry
     csrw    stvec, t0
     csrw    sscratch, zero      # 0 = "the kernel is running" (see trap.s).
+    mv      a0, s0              # tp = this hart's record (step 47, harts.s).
+    call    harts_boot
 
     # Let the kernel read and write pages marked U (user), which the CPU
     # otherwise forbids, to stop a buggy kernel from following a pointer a
@@ -147,6 +149,9 @@ _start:
     call    disk_init
     call    fs_init
     call    files_init          # Open files (step 35): none yet.
+
+    # --- 7b. The other harts (step 47) -------------------------------------------
+    call    harts_start         # They start, and wait for work.
 
     # --- 8. Hand over to the shell ---------------------------------------------
     call    shell_run           # Never returns.

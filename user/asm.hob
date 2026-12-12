@@ -13,8 +13,8 @@
 // docs/24-assembler.md, docs/25-kernel.md and tests/asm.py).
 //
 // The language it reads is the one of GNU as, for the instructions of
-// RV64IM (and C: see below), the CSRs and the privileged ones, and the
-// usual shorthands (li, la, call, j, ret, mv, beqz, bgt...):
+// RV64IMA (A, the atomic ones, since step 47; C: see below), the CSRs and
+// the privileged ones, and the usual shorthands (li, la, call, j, ret, mv, beqz, bgt...):
 //
 //   # a comment                       .section .text / .rodata / .data...
 //   name:   a label                   .global name, other
@@ -257,6 +257,8 @@ const P_CSRR: i64 = 32;         // csrr rd, csr: csrrs rd, csr, zero
 const P_CSRW: i64 = 33;         // csrw csr, rs: csrrw zero, csr, rs
 const P_CSRWI: i64 = 34;        // csrwi csr, 0..31: csrrwi zero, csr, imm
 const P_RDCSR: i64 = 35;        // rdtime rd: csrrs rd, time, zero
+const K_LR: i64 = 36;           // lr.d rd, (rs1)
+const K_AMO: i64 = 37;          // amoadd.d rd, rs2, (rs1) / sc.d rd, rs2, (rs1)
 
 const ADDI: i64 = 0x13;
 const ADDIW: i64 = 0x1b;
@@ -267,7 +269,7 @@ const JAL: i64 = 0x6f;
 const JALR: i64 = 0x67;
 const NOP: i64 = 0x13;          // addi zero, zero, 0
 
-const OPS: i64 = 114;
+const OPS: i64 = 136;
 
 op_names: [OPS][]const u8 = {
     "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and",
@@ -288,6 +290,10 @@ op_names: [OPS][]const u8 = {
     "bgt", "ble", "bgtu", "bleu",
     "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci",
     "rdtime", "rdcycle", "rdinstret",
+    "lr.w", "lr.d", "sc.w", "sc.d",
+    "amoswap.w", "amoswap.d", "amoadd.w", "amoadd.d", "amoxor.w", "amoxor.d",
+    "amoand.w", "amoand.d", "amoor.w", "amoor.d", "amomin.w", "amomin.d",
+    "amomax.w", "amomax.d", "amominu.w", "amominu.d", "amomaxu.w", "amomaxu.d",
 };
 
 op_kinds: [OPS]i64 = {
@@ -309,6 +315,10 @@ op_kinds: [OPS]i64 = {
     P_BSWAP, P_BSWAP, P_BSWAP, P_BSWAP,
     P_CSRR, P_CSRW, P_CSRW, P_CSRW, P_CSRWI, P_CSRWI, P_CSRWI,
     P_RDCSR, P_RDCSR, P_RDCSR,
+    K_LR, K_LR, K_AMO, K_AMO,
+    K_AMO, K_AMO, K_AMO, K_AMO, K_AMO, K_AMO,
+    K_AMO, K_AMO, K_AMO, K_AMO, K_AMO, K_AMO,
+    K_AMO, K_AMO, K_AMO, K_AMO, K_AMO, K_AMO,
 };
 
 op_bits: [OPS]i64 = {
@@ -330,6 +340,10 @@ op_bits: [OPS]i64 = {
     0x4063, 0x5063, 0x6063, 0x7063,
     0x2073, 0x1073, 0x2073, 0x3073, 0x5073, 0x6073, 0x7073,
     0xc0102073, 0xc0002073, 0xc0202073,
+    0x1000202f, 0x1000302f, 0x1800202f, 0x1800302f,
+    0x0800202f, 0x0800302f, 0x0000202f, 0x0000302f, 0x2000202f, 0x2000302f,
+    0x6000202f, 0x6000302f, 0x4000202f, 0x4000302f, 0x8000202f, 0x8000302f,
+    0xa000202f, 0xa000302f, 0xc000202f, 0xc000302f, 0xe000202f, 0xe000302f,
 };
 
 op_slots: [256]i64;
@@ -1549,14 +1563,42 @@ fn emit_pcrel(rd: i64, bits: i64, rd2: i64) {
 
 // --- Instructions ------------------------------------------------------------
 
+// ordering: the ordering bits of an atomic instruction's ending, .aq, .rl
+// or .aqrl (bits 26 and 25), and the ending's length. 0, 0 for no ending.
+fn ordering(mnemonic: []const u8) -> (i64, i64) {
+    if ends_with(mnemonic, ".aqrl") {
+        return 3 << 25, 5;
+    } else if ends_with(mnemonic, ".aq") {
+        return 2 << 25, 3;
+    } else if ends_with(mnemonic, ".rl") {
+        return 1 << 25, 3;
+    }
+    return 0, 0;
+}
+
+fn ends_with(s: []const u8, end: []const u8) -> bool {
+    return s.len > end.len && equal(s[s.len - end.len..], end);
+}
+
 fn do_instruction(mnemonic: []const u8, at: i64) {
     k: i64 = table_find(op_slots[..], op_names[..], mnemonic);
+    order: i64 = 0;
+    if k < 0 {                              // amoswap.w.aq: amoswap.w, with
+        cut: i64 = 0;                       // ordering bits
+        order, cut = ordering(mnemonic);
+        if cut > 0 {
+            k = table_find(op_slots[..], op_names[..], mnemonic[..mnemonic.len - cut]);
+            if k >= 0 && op_kinds[k] != K_LR && op_kinds[k] != K_AMO {
+                k = -1;
+            }
+        }
+    }
     if k < 0 {
         cursor = at;
         fail_name("unknown instruction: ", mnemonic);
     }
     kind: i64 = op_kinds[k];
-    bits: i64 = op_bits[k];
+    bits: i64 = op_bits[k] | order;
     expr_unknown = false;                   // (See emit.)
     no_compress = false;
     if kind == K_R {
@@ -1682,6 +1724,24 @@ fn do_instruction(mnemonic: []const u8, at: i64) {
             }
         }
         emit_r(bits, 0, rs1, rs2);
+    } else if kind == K_LR || kind == K_AMO {
+        rd: i64 = parse_reg();
+        expect_comma();
+        rs2: i64 = 0;
+        if kind == K_AMO {
+            rs2 = parse_reg();
+            expect_comma();
+        }
+        skip_spaces();
+        at2: i64 = cursor;
+        offset: i64 = 0;
+        rs1: i64 = 0;
+        offset, rs1 = parse_memory();
+        if offset != 0 {
+            cursor = at2;
+            fail("an atomic instruction has no offset: (a0), not 8(a0)");
+        }
+        emit_r(bits, rd, rs1, rs2);
     } else if kind == P_LI {
         rd: i64 = parse_reg();
         expect_comma();

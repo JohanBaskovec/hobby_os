@@ -113,5 +113,33 @@
     sfence.vma a0
     sfence.vma a0, a1
     sfence.vma zero, zero
+
+    lr.w    a0, (a1)
+    lr.d    t0, (s1)
+    lr.d.aq a0, (a1)
+    sc.w    a0, a2, (a1)
+    sc.d    t1, t2, (sp)
+    sc.d.rl a0, a2, 0(a1)
+    amoswap.w a0, a1, (a2)
+    amoswap.d a0, a1, (a2)
+    amoswap.d.aq t0, t1, (s0)
+    amoswap.d.rl zero, zero, (a0)
+    amoswap.d.aqrl a5, a4, (a3)
+    amoadd.w a0, a1, (a2)
+    amoadd.d zero, a1, (a2)
+    amoxor.w a0, a1, (a2)
+    amoxor.d a0, a1, (a2)
+    amoand.w a0, a1, (a2)
+    amoand.d a0, a1, (a2)
+    amoor.w a0, a1, (a2)
+    amoor.d s10, s11, (t6)
+    amomin.w a0, a1, (a2)
+    amomin.d a0, a1, (a2)
+    amomax.w a0, a1, (a2)
+    amomax.d a0, a1, (a2)
+    amominu.w a0, a1, (a2)
+    amominu.d a0, a1, (a2)
+    amomaxu.w a0, a1, (a2)
+    amomaxu.d.aqrl a0, a1, (a2)
     nop
     ret

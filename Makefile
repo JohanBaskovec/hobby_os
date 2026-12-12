@@ -105,6 +105,8 @@ QEMU       := qemu-system-riscv64
 #                  BOOT=build/kernel, say.
 # -m             : amount of RAM. Try "make run MEM=512M": the kernel finds
 #                  out by itself, from the device tree.
+# -smp           : the number of harts, processor cores (step 47). From 1
+#                  to 8: try "make run SMP=8", then "race" in the shell.
 # -drive/-device : attach disk.img as a virtio disk, in the first virtio slot
 #                  (registers at 0x10001000, interrupt 1)
 # -global ...    : use modern virtio (version 2) rather than the legacy one
@@ -116,9 +118,10 @@ QEMU       := qemu-system-riscv64
 #                  Or two (step 46: "remote", then "nc localhost 2323"):
 #   make run NETDEV=user,id=net0,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:2323-:23
 MEM        ?= 128M
+SMP        ?= 4
 NETDEV     ?= user,id=net0
 BOOT       ?= $(LOADER)
-MACHINE    := -machine virt -bios default -m $(MEM) -kernel $(BOOT) \
+MACHINE    := -machine virt -bios default -m $(MEM) -smp $(SMP) -kernel $(BOOT) \
               -global virtio-mmio.force-legacy=false \
               -drive file=$(DISK),if=none,format=raw,id=disk0 \
               -device virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0 \
@@ -260,7 +263,8 @@ kernel-out:
 # Then the assembler's: see tests/asm.py. Then the boot loader's
 # (tests/boot.py), the file system's folders (tests/fs.py), the screen
 # (tests/screen.py), open files (tests/files.py), the shell's command
-# line (tests/shell.py) and the network (tests/net.py).
+# line (tests/shell.py), the network (tests/net.py) and the harts
+# (tests/harts.py).
 test: $(KERNEL) $(LOADER) $(USER_BINS)
 	python3 tests/run.py $(TESTS)
 	python3 tests/asm.py $(TESTS)
@@ -270,6 +274,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 	python3 tests/files.py
 	python3 tests/shell.py
 	python3 tests/net.py
+	python3 tests/harts.py
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)

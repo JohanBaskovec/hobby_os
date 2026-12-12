@@ -18,8 +18,14 @@
 # --- sie: supervisor interrupt enable register ------------------------------
 # One bit per kind of interrupt. An interrupt is taken only if its bit here
 # AND the master switch in sstatus are both 1.
+.equ SIE_SSIE,      1 << 1      # Software interrupts: another hart's nudge (step 47)
 .equ SIE_STIE,      1 << 5      # Timer interrupts
 .equ SIE_SEIE,      1 << 9      # External interrupts (devices, through the PLIC)
+
+# --- sip: supervisor interrupt pending register ------------------------------
+# The same bits, set while an interrupt of that kind waits to be taken.
+.equ SIP_SSIP,      1 << 1      # A software interrupt is pending. The kernel
+                                # clears it itself.
 
 # --- scause: why did we trap? -------------------------------------------------
 # If the top bit (bit 63) is 1, it was an interrupt; the rest is its number.

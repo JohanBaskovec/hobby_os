@@ -1,0 +1,2 @@
+amo_ordering.s:1:5: error: unknown instruction: amoadd.d.xx
+[exited with code 1]

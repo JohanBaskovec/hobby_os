@@ -8,7 +8,7 @@
 #   offset   0      sepc     where to resume
 #   offset   8*N    xN       register xN, for N = 1..31 (x2 = sp)
 #   offset 256      sstatus  (its SPP bit says if we came from user mode)
-#   offset 264      (unused: keeps the size a multiple of 16)
+#   offset 264      the kernel's tp, while a program runs (step 47, trap.s)
 #
 # Whatever is in the frame when we return is what the interrupted code gets
 # back. That's how a system call returns a value (we change the saved a0),
@@ -25,3 +25,4 @@
 .equ F_A3,          13 * 8
 .equ F_A7,          17 * 8      # x17
 .equ F_SSTATUS,     32 * 8
+.equ F_KERNEL_TP,   33 * 8

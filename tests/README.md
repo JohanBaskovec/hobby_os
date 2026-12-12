@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen, the keyboard, open files, the shell and the network
+# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen, the keyboard, open files, the shell, the network and the harts
 
 ```bash
 make test
@@ -43,6 +43,11 @@ python3 tests/net.py
 ok   the card, found at boot
 ...
 All the network tests passed
+python3 tests/harts.py
+-- 1 hart
+ok   boots
+...
+all passed
 ```
 
 The tests use the compiler `make` built, `build/user/hobc`. Two options of
@@ -182,6 +187,10 @@ python3 tests/fuzz.py --ref build/old_hobc
 |-------|----------------|
 | `asm/NAME.s`, `user/evil.s` and `user/edit.s` (each with `user/lib.s`), the kernel (`asm @kernel.args`), the boot loader (`asm @boot.args`), and random programs (two of each kind) | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-mno-relax`: no relaxation). Each one twice: without compressed instructions (`-march=rv64ima_zicsr_zifencei`), and with them, as `NAME_c` (`asm -march=rv64imac`; see [docs/27-compressed.md](../docs/27-compressed.md)). The kernel and the loader once, as their `.args` file says |
 | `asm/errors/NAME.s` | A file with one mistake: asm's message must be `NAME.expect`, as for the compiler's error tests |
+
+`asm/insts.s` has every instruction asm knows, the atomic ones of step 47
+too (`amoswap.d.aq`, `lr.d`, `sc.d`...,
+[docs/47-harts.md](../docs/47-harts.md)).
 
 A test made of several files names the others in its first lines, `# with:
 other.s`; those aren't tests by themselves. A test laid out by another
@@ -359,4 +368,22 @@ lost and out-of-order data, small windows, RST.
 
 ```bash
 python3 tests/net.py
+```
+
+## The harts
+
+[`harts.py`](harts.py) tests the other processor cores (step 47,
+[docs/47-harts.md](../docs/47-harts.md)). It boots hobby_os with 1, 2, 4
+and 8 harts (QEMU's `-smp`), then 4 through the boot loader, and checks
+the boot message (how many harts, how many parked), `harts` (which one
+booted and runs the shell, the others parked, the jobs each has done),
+and `race`: plain additions may get lost (with one hart, never), with the
+spinlock and with `amoadd.d` none is. Then `evil 5`, which writes
+nonsense into `tp`: the program gets its value back, and the kernel keeps
+its own. Then a program, a pipe and the disk. Last, it boots 8 harts until
+the firmware starts the kernel on another hart than 0, and reads the disk
+from there: the PLIC must send the disk's interrupts to that hart.
+
+```bash
+python3 tests/harts.py
 ```

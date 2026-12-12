@@ -12,18 +12,22 @@
 # same number back to say "done".
 #
 # The PLIC has separate settings for each core and privilege level, called
-# "contexts". On the virt board, context 1 is core 0 in supervisor mode,
-# which is us. (We assume we run on core 0, which is the case with QEMU's
-# default of one core.)
+# "contexts". On the virt board, context 2 * N + 1 is core N in supervisor
+# mode. Until step 47 we assumed we were core 0. With several cores, the
+# firmware may start the kernel on any of them: we take the context of the
+# hart we run on (its id is in its record, at tp: see hart.inc).
 # =============================================================================
 
 .include "riscv.inc"
+.include "hart.inc"
 
 .equ PLIC_BASE,         0x0c000000
 .equ PLIC_PRIORITY,     PLIC_BASE               # One 32-bit priority per device
-.equ PLIC_ENABLE,       PLIC_BASE + 0x2080      # Context 1: which devices may interrupt us
-.equ PLIC_THRESHOLD,    PLIC_BASE + 0x201000    # Context 1: ignore priorities <= this
-.equ PLIC_CLAIM,        PLIC_BASE + 0x201004    # Context 1: claim / complete register
+.equ PLIC_ENABLE,       PLIC_BASE + 0x2000      # Context 0: which devices may interrupt
+.equ ENABLE_STEP,       0x80                    #   (and 0x80 further for each context)
+.equ PLIC_THRESHOLD,    PLIC_BASE + 0x200000    # Context 0: ignore priorities <= this
+.equ PLIC_CLAIM,        PLIC_BASE + 0x200004    # Context 0: claim / complete register
+.equ CONTEXT_STEP,      0x1000                  #   (and 0x1000 further for each context)
 
 .equ UART_IRQ,          10      # The UART's interrupt number on the virt board
 .equ DISK_IRQ,          1       # The first virtio slot (our disk)
@@ -64,10 +68,19 @@ plic_init:
     sw      t1, 0(t3)
     sll     t3, t1, t0
     or      t2, t2, t3
-5:  li      t0, PLIC_ENABLE
+5:  ld      t5, H_ID(tp)        # t5 = our context: 2 * id + 1
+    slli    t5, t5, 1
+    addi    t5, t5, 1
+    li      t0, ENABLE_STEP
+    mul     t0, t5, t0
+    li      t1, PLIC_ENABLE
+    add     t0, t0, t1
     sw      t2, 0(t0)
 
-    li      t0, PLIC_THRESHOLD
+    li      t0, CONTEXT_STEP
+    mul     t0, t5, t0
+    li      t1, PLIC_THRESHOLD
+    add     t0, t0, t1
     sw      zero, 0(t0)         # Accept any priority above 0
 
     li      t0, SIE_SEIE        # Allow external interrupts on the CPU side.
@@ -82,7 +95,7 @@ plic_handle_interrupt:
     sd      ra, 8(sp)
     sd      s0, 0(sp)
 
-    li      t0, PLIC_CLAIM
+    call    plic_claim_address
     lw      s0, 0(t0)           # s0 = number of the device that interrupted
     beqz    s0, 2f              # 0 means nobody (someone else claimed it).
 
@@ -104,10 +117,22 @@ plic_handle_interrupt:
     bne     s0, t1, 3f
     call    net_card_interrupt
 
-3:  li      t0, PLIC_CLAIM
+3:  call    plic_claim_address
     sw      s0, 0(t0)           # "Complete": we're done with this device.
 
 2:  ld      ra, 8(sp)
     ld      s0, 0(sp)
     addi    sp, sp, 16
+    ret
+
+# plic_claim_address: t0 = the address of the claim register of the hart
+# we run on (context 2 * id + 1).
+plic_claim_address:
+    ld      t0, H_ID(tp)
+    slli    t0, t0, 1
+    addi    t0, t0, 1
+    li      t1, CONTEXT_STEP
+    mul     t0, t0, t1
+    li      t1, PLIC_CLAIM
+    add     t0, t0, t1
     ret

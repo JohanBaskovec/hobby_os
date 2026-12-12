@@ -115,7 +115,11 @@ trap_entry:
     andi    t1, t1, SSTATUS_SPP # SPP = 1: the trap came from the kernel, and
     beqz    t1, 2f              # its sp was just above our frame.
     addi    t0, sp, FRAME_SIZE
-2:  sd      t0, F_SP(sp)
+    j       3f
+2:  ld      tp, F_KERNEL_TP(sp) # From user: the program may have changed tp,
+                                # which says which hart we are (step 47).
+                                # trap_return left the kernel's here.
+3:  sd      t0, F_SP(sp)
 
     csrr    t0, sepc            # Save sepc and sstatus too: another trap
     sd      t0, F_SEPC(sp)      # inside this one (or a switch to another
@@ -146,10 +150,13 @@ trap_return:
     bnez    t0, 1f
     addi    t0, sp, FRAME_SIZE
     csrw    sscratch, t0
-
+    sd      tp, F_KERNEL_TP(sp) # Keep the kernel's tp where the next trap
+    ld      x4,   4*8(sp)       # will find it: this frame's place is the next
+                                # frame's place. Then the program's tp. (Back
+                                # to the kernel, we keep tp as it is: the
+                                # kernel never changes it.)
 1:  ld      x1,   1*8(sp)
     ld      x3,   3*8(sp)
-    ld      x4,   4*8(sp)
     ld      x5,   5*8(sp)
     ld      x6,   6*8(sp)
     ld      x7,   7*8(sp)
