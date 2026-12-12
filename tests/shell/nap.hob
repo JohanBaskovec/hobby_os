@@ -1,0 +1,14 @@
+// nap: sleep, quietly. "nap 500": half a second; with no number, 60
+// seconds. For tests/shell.py: a program to run in the background, list
+// and kill.
+import "std";
+
+fn main(args: []u8) -> i64 {
+    ms: i64 = 60000;
+    ok: bool = false;
+    if args.len > 0 {
+        ms, ok = parse_int(args);
+    }
+    sleep(ms);
+    return 0;
+}

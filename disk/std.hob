@@ -29,6 +29,9 @@ const SYS_GETCWD: i64 = 22;
 const SYS_LIST: i64 = 23;
 const SYS_MKDIR: i64 = 24;
 const SYS_REMOVE: i64 = 25;
+const SYS_CATCH_CTRL_C: i64 = 26;
+const SYS_KILL: i64 = 27;
+const SYS_PROCESSES: i64 = 28;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -283,6 +286,8 @@ fn error_text(err: i64) -> []const u8 {
         return "not a program of ours";
     } else if err == -22 {
         return "too many programs running";
+    } else if err == -23 {
+        return "not in the foreground";
     }
     return "error";
 }
@@ -378,7 +383,11 @@ struct Spawn {                          // (The kernel reads it: spawn.hob.)
     input: i64,
     output: i64,
     wait: bool,                         // will we wait for it?
-}
+    foreground: bool,                   // its group gets the keyboard (step 45)
+    group: i64,                         // ours (0), its own (NEW_GROUP), or
+}                                       // that of a program we started
+
+const NEW_GROUP: i64 = -1;
 
 // spawn: start a program (looked for here, then in the root folder, as
 // the shell does) -> its PID, or an error. wait for it.
@@ -388,6 +397,8 @@ fn spawn(command: []const u8, input: i64, output: i64) -> i64 {
     r.input = input;
     r.output = output;
     r.wait = true;
+    r.foreground = false;
+    r.group = 0;
     return syscall(SYS_SPAWN, &r as i64, 0, 0, 0);
 }
 
@@ -398,12 +409,73 @@ fn spawn_detached(command: []const u8, input: i64, output: i64) -> i64 {
     r.input = input;
     r.output = output;
     r.wait = false;
+    r.foreground = false;
+    r.group = 0;
     return syscall(SYS_SPAWN, &r as i64, 0, 0, 0);
 }
 
 // wait: wait for a program we spawned to end -> its exit code.
 fn wait(pid: i64) -> i64 {
     return syscall(SYS_WAIT, pid, 0, 0, 0);
+}
+
+// --- Jobs (step 45) -------------------------------------------------------------
+// What a shell needs. spawn and spawn_detached put the new program in our
+// GROUP: Ctrl-C stops us both. A shell wants its commands stopped, not
+// itself: it starts each one in a group of its own (NEW_GROUP), which
+// gets the keyboard (foreground) until the shell has waited for all of
+// it. Then the keyboard comes back to the shell. "ls | wc": wc joins
+// ls's group (group: ls's PID), so Ctrl-C stops them both.
+
+// spawn_job: spawn, saying the group, and if it gets the keyboard.
+fn spawn_job(command: []const u8, input: i64, output: i64, group: i64,
+             foreground: bool, will_wait: bool) -> i64 {
+    r: Spawn;
+    r.command = command;
+    r.input = input;
+    r.output = output;
+    r.wait = will_wait;
+    r.foreground = foreground;
+    r.group = group;
+    return syscall(SYS_SPAWN, &r as i64, 0, 0, 0);
+}
+
+// catch_ctrl_c: with true, Ctrl-C doesn't stop us any more: reading the
+// keyboard, we get an empty line instead, the one typed so far dropped.
+fn catch_ctrl_c(on: bool) {
+    _ = syscall(SYS_CATCH_CTRL_C, on as i64, 0, 0, 0);
+}
+
+// kill: stop a program we started -> 0, or an error.
+fn kill(pid: i64) -> i64 {
+    return syscall(SYS_KILL, pid, 0, 0, 0);
+}
+
+struct Process {                        // What processes gives, for each
+    pid: i64,
+    parent: i64,                        // the PID of who started it
+    state: i64,                         // RUNNING, SLEEPING or ZOMBIE
+    name: [24]u8,                       // its name, then zeros
+    background: bool,                   // nobody waits for it
+}
+
+const RUNNING: i64 = 1;                 // (or ready to: its turn will come)
+const SLEEPING: i64 = 2;                // waiting: for a key, a pipe, time...
+const ZOMBIE: i64 = 3;                  // done, its exit code not taken yet
+
+// processes: the processes running, into table -> how many there are (if
+// more than table.len, only the first ones are there).
+fn processes(table: []Process) -> i64 {
+    return syscall(SYS_PROCESSES, table.ptr as i64, table.len, 0, 0);
+}
+
+// process_name: a Process's name, without the zeros.
+fn process_name(p: *Process) -> []const u8 {
+    n: i64 = 0;
+    while n < 24 && p.name[n] != 0 {
+        n += 1;
+    }
+    return p.name[0..n];
 }
 
 // pipe: a pipe, between two descriptors: what's written to ends[1] can be

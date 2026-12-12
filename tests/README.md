@@ -318,7 +318,12 @@ calls themselves, `spawn` and `wait`, and their errors.) Then the programs
 of step 44 ([docs/44-folders.md](../docs/44-folders.md)), `ls`, `mkdir`,
 `rm`, `echo` and `pwd`: folders made, listed sorted, used after `cd`,
 removed, and their errors. (`tests/programs/folders.hob` tests their
-system calls, and `pipe`.)
+system calls, and `pipe`.) Then `sh`, the shell in Hob (step 45,
+[docs/45-sh.md](../docs/45-sh.md)), started from the kernel's shell:
+pipes, files, quotes and mistakes, `cd` and its prompt, Ctrl-C during a
+program, a pipe and at the prompt, a program in the background with `ps`
+and `kill`, `sh` in `sh`, `exit` and Ctrl-D. (`tests/programs/jobs.hob`
+tests the system calls of job control.)
 
 ```bash
 python3 tests/shell.py

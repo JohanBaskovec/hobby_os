@@ -12,22 +12,31 @@
 //                  wait(pid) -> its exit code). false: nobody will, and
 //                  its slot is freed as soon as it's done.
 //
+//         foreground: (step 45) its group gets the keyboard, and Ctrl-C,
+//                  until the caller has waited for all of the group. Only
+//                  if the caller has them, or the group it joins.
+//         group:   (step 45) 0: the caller's group, so Ctrl-C stops them
+//                  both; -1: a group of its own; or a PID: the group of
+//                  that program, one the caller started ("ls | wc": wc
+//                  joins ls's group).
+//
 //     -> its PID, or -error
 //
-// The new program belongs to the caller's group: Ctrl-C stops them both.
 // The caller is its PARENT; if the parent ends first, nobody will wait
 // for it any more: it's freed when it's done (proc.s, proc_exit).
-// (docs/43-spawn.md)
+// (docs/43-spawn.md, docs/45-sh.md)
 
 const TEXT: i64 = 128;                  // a command line, with its 0
-const REQUEST_SIZE: i64 = 40;           // size_of(Spawn)
+const REQUEST_SIZE: i64 = 48;           // size_of(Spawn)
 
 const ERR_NOT_FOUND: i64 = 1;           // Errors, as std.hob knows them:
 const ERR_BAD_NAME: i64 = 2;            // no such file, bad name,
 const ERR_BAD_ADDRESS: i64 = 6;         // memory that isn't the program's,
 const ERR_BAD_FD: i64 = 12;             // a descriptor that isn't open,
 const ERR_NO_MEMORY: i64 = 14;          // not enough memory,
-const ERR_TOO_MANY_PROGRAMS: i64 = 22;  // no free slot in the process table
+const ERR_NO_CHILD: i64 = 21;           // a group that isn't a child's,
+const ERR_TOO_MANY_PROGRAMS: i64 = 22;  // no free slot in the process table,
+const ERR_NOT_FOREGROUND: i64 = 23;     // the caller hasn't the keyboard
 
 // What the program passes: as std.hob's Spawn (the same layout: a slice
 // is its address, then its length).
@@ -37,6 +46,8 @@ struct Spawn {
     input: i64,
     output: i64,
     wait: bool,
+    foreground: bool,
+    group: i64,
 }
 
 // The kernel's functions.
@@ -44,6 +55,10 @@ fn check_user_range(address: i64, length: i64) -> i64;
 fn file_spawn_fds(t: i64, fds: i64, input: i64, output: i64) -> bool;
 fn file_spawn(t: i64, input: i64, output: i64);
 fn proc_group() -> i64;
+fn proc_child_group(pid: i64) -> i64;
+fn proc_is_foreground() -> i64;
+fn proc_foreground() -> i64;
+fn proc_set_foreground(group: i64);
 fn proc_set_group(group: i64);
 fn proc_spawn(name: i64, args: i64, background: i64) -> i64;
 fn root_path(name: i64) -> i64;
@@ -90,6 +105,20 @@ fn spawn_program(t: i64, fds: i64, request: i64) -> i64 {
     line[command.len] = 0;
     line[end] = 0;                      // (If there are no arguments, line
     name: i64 = &line[start] as i64;    // [args] is the 0 at the end.)
+    group: i64 = proc_group();          // Its group: the caller's,
+    if r.group == -1 {
+        group = 0;                      // its own (proc_spawn: its PID),
+    } else if r.group != 0 {
+        group = proc_child_group(r.group);  // or another child's.
+        if group == 0 {
+            return -ERR_NO_CHILD;
+        }
+    }
+    if r.foreground && proc_is_foreground() == 0 {
+        if r.group <= 0 || group != proc_foreground() {     // ("ls | wc": wc
+            return -ERR_NOT_FOREGROUND;                     // joins ls, who
+        }                                                   // has it.)
+    }
     if !file_spawn_fds(t, fds, r.input, r.output) {
         return -ERR_BAD_FD;
     }
@@ -97,7 +126,7 @@ fn spawn_program(t: i64, fds: i64, request: i64) -> i64 {
     if r.wait {
         background = 0;
     }
-    proc_set_group(proc_group());       // The caller's group.
+    proc_set_group(group);
     pid: i64 = proc_spawn(name, &line[args] as i64, background);
     if pid == -1 {                      // Not here: in the root, as the
         in_root: i64 = root_path(name); // shell looks for programs.
@@ -107,6 +136,12 @@ fn spawn_program(t: i64, fds: i64, request: i64) -> i64 {
     }
     proc_set_group(0);                  // Back as the shell expects them.
     file_spawn(t, 0, 0);
+    if pid > 0 && r.foreground {        // The keyboard, before it can run.
+        if group == 0 {
+            group = pid;
+        }
+        proc_set_foreground(group);
+    }
     if pid == -1 {
         return -ERR_NOT_FOUND;
     } else if pid == -2 {

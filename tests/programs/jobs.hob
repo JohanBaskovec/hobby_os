@@ -1,0 +1,97 @@
+// Step 45: what a shell needs. spawn_job (a group, the keyboard), kill,
+// processes. jobs starts copies of itself: "jobs nap" sleeps a while,
+// "jobs code N" exits with code N.
+import "std";
+
+fn result(what: []const u8, r: i64) {
+    print(what);
+    print(": ");
+    print_int(r);
+    print("\n");
+}
+
+// me: our PID, found by our name in the process table.
+fn find(name: []const u8) -> (i64, i64) {
+    table: [16]Process;
+    n: i64 = processes(table[..]);
+    for i: i64 in 0..n {
+        if equal(process_name(&table[i]), name) {
+            return table[i].pid, table[i].parent;
+        }
+    }
+    return -1, -1;
+}
+
+fn main(args: []u8) -> i64 {
+    word: []const u8 = "";
+    rest: []const u8 = "";
+    word, rest = split_word(args);
+    if equal(word, "nap") {
+        sleep(400);
+        return 0;
+    }
+    if equal(word, "code") {
+        n: i64 = 0;
+        ok: bool = false;
+        n, ok = parse_int(rest);
+        return n;
+    }
+
+    // A program in a group of its own, with the keyboard: then it's ours
+    // again.
+    pid: i64 = spawn_job("jobs code 4", STDIN, STDOUT, NEW_GROUP, true, true);
+    result("its own group, the keyboard", (pid > 0) as i64);
+    result("its code", wait(pid));
+    pid = spawn_job("jobs code 5", STDIN, STDOUT, NEW_GROUP, true, true);
+    result("the keyboard is ours again", (pid > 0) as i64);
+    _ = wait(pid);
+
+    // While a group of ours has it, we don't: we can't give it.
+    nap: i64 = spawn_job("jobs nap", STDIN, STDOUT, NEW_GROUP, true, true);
+    result("while it naps, ours", spawn_job("jobs code 0", STDIN, STDOUT, 0, true, true));
+    joined: i64 = spawn_job("jobs code 6", STDIN, STDOUT, nap, true, true);
+    result("but its group can grow (a pipe)", (joined > 0) as i64);
+    result("", wait(joined));
+    result("the nap", wait(nap));
+    pid = spawn_job("jobs code 0", STDIN, STDOUT, 0, true, true);
+    result("back to us", (pid > 0) as i64);
+    _ = wait(pid);
+
+    result("a group that isn't a child's", spawn_job("jobs code 0", STDIN, STDOUT, 999, false, true));
+
+    // processes: us, and our children, whose parent we are.
+    me: i64 = 0;
+    parent: i64 = 0;
+    me, parent = find("jobs");
+    result("we're in the table, started by the shell", (me > 0 && parent == 0) as i64);
+    nap = spawn_job("jobs nap", STDIN, STDOUT, NEW_GROUP, false, true);
+    sleep(50);                          // (It runs, and falls asleep.)
+    table: [16]Process;
+    n: i64 = processes(table[..]);
+    found: i64 = 0;
+    for i: i64 in 0..n {
+        if table[i].pid == nap && table[i].parent == me && table[i].state == SLEEPING
+           && equal(process_name(&table[i]), "jobs") && !table[i].background {
+            found += 1;
+        }
+    }
+    result("the nap: our child, asleep", found);
+    none: [1]Process;
+    result("no room: how many", (processes(none[0..0]) == n) as i64);
+    result("into the kernel", syscall(SYS_PROCESSES, 16, 2, 0, 0));
+    result("a huge count", syscall(SYS_PROCESSES, &none as i64, 1 << 40, 0, 0));
+
+    // kill: our children only.
+    result("kill it", kill(nap));
+    result("its code", wait(nap));
+    result("kill it again", kill(nap));
+    result("kill the shell", kill(0));
+    result("kill ourselves", kill(me));
+    print(error_text(kill(12345)));
+    print("\n");
+
+    // A detached one, in the background: still ours to kill.
+    nap = spawn_job("jobs nap", STDIN, STDOUT, NEW_GROUP, false, false);
+    result("kill a detached one", kill(nap));
+    return 0;
+}

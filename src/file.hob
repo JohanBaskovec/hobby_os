@@ -81,6 +81,7 @@ const ERR_BAD_FD: i64 = 12;             // not open, or not open that way
 const ERR_BROKEN_PIPE: i64 = 13;        // a pipe nobody reads any more
 const ERR_NO_MEMORY: i64 = 14;          // no pages for a pipe
 
+const CTRL_C: i64 = 3;                  // for a program that catches it
 const CTRL_D: i64 = 4;                  // "the end", on the console
 const BACKSPACE: i64 = 127;
 
@@ -642,7 +643,9 @@ fn file_flush_block(f: *File) {
 // terminal does: the program gets nothing until Enter. Meanwhile the line
 // can be edited (Backspace), and it's shown as it's typed. Ctrl-D on an
 // empty line is the end: read returns 0. -> the bytes read, 0, or -1 if
-// the program was killed (Ctrl-C).
+// the program was killed (Ctrl-C). A program that catches Ctrl-C (step 45:
+// a shell, proc.s) isn't killed: the line typed is dropped, and it reads
+// an empty one, "\n".
 fn file_read_console(t: *Files, to: []u8) -> i64 {
     if proc_is_foreground() == 0 {      // In the background: no keyboard.
         return 0;
@@ -673,6 +676,11 @@ fn file_read_line(t: *Files) -> i64 {
         }
         if c == CTRL_D {                // What's there, without a "\n"; or
             return t.line_end;          // nothing at all: the end.
+        } else if c == CTRL_C {         // (Caught: see above.)
+            console_write("^C\n".ptr as i64, 3);
+            t.line[0] = '\n';
+            t.line_end = 1;
+            return 1;
         } else if c == '\r' || c == '\n' {
             t.line[t.line_end] = '\n';
             t.line_end += 1;

@@ -34,7 +34,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "tee", "time",
-                      "ls", "mkdir", "rm", "echo", "pwd")]
+                      "ls", "mkdir", "rm", "echo", "pwd", "sh", "ps")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -309,6 +309,82 @@ def main():
         tool("/ls box", "ls: box: no such file or folder\n[exited with code 1]\n",
              "...all gone")
         tool("/rm", "Usage: rm <file>...\n[exited with code 2]\n", "rm: no file")
+
+        # Step 45: sh, a shell that's a program.
+        run("sh", "", "sh starts: its prompt")
+        tool("hello", "Hello from Hob!\n", "sh: a program")
+        tool("cat hello.txt | grep disk | wc", "1 lines, 10 words, 67 bytes\n", "sh: a pipe of three")
+        tool("count 5 | sort -r | head -2 > s.txt", "", "sh: a pipe into a file")
+        tool("cat < s.txt", "5\n4\n", "sh: < a file")
+        tool("hello >> s.txt", "", "sh: >>")
+        tool("cat s.txt", "5\n4\nHello from Hob!\n", "...at its end")
+        tool("count 10000 | cat | cat | cat | cat | wc", "10000 lines, 10000 words, 48894 bytes\n",
+             "sh: 6 programs, 5 pipes")
+        tool("echo 'a | b'   \"c > d\"", "a | b c > d\n", "sh: quotes")
+        tool("nope", "sh: nope: no such program\n", "sh: no such program")
+        tool("hello | nope", "sh: nope: no such program\n", "sh: no such program, in a pipe")
+        tool("cat < nope", "sh: nope: no such file or folder\n", "sh: < a file that isn't there")
+        tool("grep zzz hello.txt", "[exited with code 1]\n", "sh: an exit code")
+        tool("hello |", "sh: | needs a command on each side\n", "sh: a mistake")
+        tool("hello & x", "sh: & goes at the end of the line\n", "sh: another")
+        tool("echo 'x", "sh: a quote is missing its end\n", "sh: and another")
+        tool("cd nope", "sh: cd: nope: no such file or folder\n", "sh: cd nope")
+        tool("mkdir sub", "", "sh: mkdir, a program")
+        tool("cd sub", "", "sh: cd")
+        check("...the prompt says where", m.prompt == "sh:/sub> ", m.prompt)
+        tool("pwd", "/sub\n", "...and a program starts there")
+        tool("cd", "", "sh: cd, back to the root")
+        check("...the prompt", m.prompt == "sh> ", m.prompt)
+        tool("rm sub", "", "sh: rm")
+
+        m.send("cat\r")                         # Ctrl-C stops the program,
+        m.expect(rb"cat\r\n")                    # not sh.
+        m.send("typed\r")
+        m.expect(rb"typed\r\ntyped\r\n")
+        m.send(CTRL_C)
+        out = m.wait_prompt(0)
+        check("sh: Ctrl-C stops cat, not sh", out == b"^C\r\n[exited with code 255]\r\n"
+              and m.prompt == "sh> ", repr(out))
+        m.send("count 100000000 | cat | wc\r")
+        time.sleep(1)
+        m.send(CTRL_C)
+        out = m.wait_prompt(0)
+        check("sh: Ctrl-C stops a whole pipe", out is not None and b"^C" in out, repr(out))
+        m.send("hel")                           # At the prompt: the line is
+        m.send(CTRL_C)                          # dropped.
+        out = m.wait_prompt(0)
+        check("sh: Ctrl-C at the prompt", out == b"hel^C\r\n" and m.prompt == "sh> ", repr(out))
+        tool("hello", "Hello from Hob!\n", "...and sh goes on")
+
+        out = m.command("nap &")
+        found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")
+        check("sh: in the background", found, repr(out))
+        nap = found.group(1) if found else "0"
+        out = m.command("ps")
+        check("ps: sh, nap, ps, with their parents",
+              re.fullmatch(r"  PID  PARENT  STATE     NAME\n"
+                           r"    0       0  sleeping  shell \(kernel\)\n"
+                           r" +(\d+)       0  sleeping  sh\n"
+                           rf" +{nap} +\1  sleeping  nap  \(background\)\n"
+                           r" +\d+ +\1  running   ps\n", out or ""), repr(out))
+        tool(f"kill {nap}", "", "sh: kill")
+        time.sleep(0.2)
+        out = m.command("ps")
+        check("...it's gone", out is not None and "nap" not in out, repr(out))
+        tool(f"kill {nap}", f"sh: kill: {nap}: not a program of ours\n", "sh: kill it again")
+        tool("kill 0", "sh: kill: 0: not a program of ours\n", "sh: kill the kernel's shell")
+        tool("kill", "Usage: kill <pid>...\n", "sh: kill, no PID")
+
+        tool("sh", "", "sh in sh")
+        tool("exit 7", "[exited with code 7]\n", "...exit 7: the outer one tells")
+        out = m.command("exit")
+        check("exit: back to the kernel's shell", out == "" and m.prompt == "hobby> ", repr(out))
+        tool("sh", "", "sh again")
+        m.send(CTRL_D)
+        out = m.wait_prompt(0)
+        check("Ctrl-D: the end of sh's input", out == b"\r\n" and m.prompt == "hobby> ", repr(out))
+        tool("ps", "  PID  STATE     NAME\n    0  running   shell (kernel)\n",
+             "...nothing left running")
         m.stop()
     finally:
         shutil.rmtree(tmp)

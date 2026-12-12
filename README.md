@@ -140,6 +140,7 @@ Each step has a lesson in `docs/`:
 | 42 | TCP: the handshake, sequence numbers, acknowledgments, windows, sending again; `accept`; HTTP: `get` fetches pages, `serve` is a web server | [docs/42-tcp.md](docs/42-tcp.md) |
 | 43 | Programs start programs: `spawn` and `wait`, parents and orphans; `time`, and a `serve` per connection | [docs/43-spawn.md](docs/43-spawn.md) |
 | 44 | Folders and pipes for programs: `pipe`, `chdir`, `getcwd`, `list`, `mkdir`, `remove`; `ls`, `mkdir`, `rm`, `echo`, `pwd`; a 4 MiB disk | [docs/44-folders.md](docs/44-folders.md) |
+| 45 | `sh`, a shell in Hob: job control (a group of its own, the keyboard, catching Ctrl-C), `kill`, `processes`; `ps` | [docs/45-sh.md](docs/45-sh.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -318,7 +319,7 @@ assembled.
 - [ ] 43-46. The shell, a program like the others:
   - [x] 43. Programs start programs: `spawn` and `wait`
   - [x] 44. The rest of the shell's work as system calls: pipes, folders
-  - [ ] 45. `sh`: a shell in Hob
+  - [x] 45. `sh`: a shell in Hob
   - [ ] 46. Logging in over the network
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

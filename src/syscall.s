@@ -67,9 +67,19 @@
 #   24  mkdir       a0 = path, a1 = its length   0, or < 0
 #   25  remove      a0 = path, a1 = its length   0, or < 0 (a file, or an
 #                                                empty folder)
+#   26  catch_ctrl_c a0 = 1: Ctrl-C doesn't stop  0
+#                   the caller (it reads it as a
+#                   key), 0: it does
+#   27  kill        a0 = PID (a program the      0, or < 0
+#                   caller started)
+#   28  processes   a0 = buffer, a1 = how many   how many processes there
+#                   entries fit there (56 bytes  are (only what fits is
+#                   each)                        copied: proc_entries)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
-# (step 44): what the shell did itself, for a shell that's a program.
+# (step 44): what the shell did itself, for a shell that's a program. 26
+# to 28 (step 45), for that shell: proc.s does them. (Since step 45, a
+# Spawn also says the new program's group, and if it gets the keyboard.)
 # 9 to 11 are in display.s. 12 to 17 (step 35, 41, 42) work on FILE
 # DESCRIPTORS: file.hob does the work. Errors 11 and 12 are theirs: no
 # free descriptor, and a descriptor that isn't open (or not that way). A
@@ -91,10 +101,12 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         26
-.equ SPAWN_SIZE,        40      # std.hob's Spawn
+.equ SYS_COUNT,         29
+.equ SPAWN_SIZE,        48      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
+.equ PS_SIZE,           56      # std.hob's Process (proc_entries)
+.equ PS_MAX,            1024    # More than the process table holds
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
@@ -504,6 +516,35 @@ sys_list:
     addi    sp, sp, 32
     ret
 
+# --- 28: processes(buffer, count) -------------------------------------------
+# proc_entries(buffer, count), once the buffer is checked (count first, as
+# for list).
+sys_processes:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    li      a0, -FS_BAD_ADDRESS
+    li      t0, PS_MAX
+    bgeu    s1, t0, 1f
+    mv      a0, s0
+    li      t0, PS_SIZE
+    mul     a1, s1, t0
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 1f
+    mv      a0, s0
+    mv      a1, s1
+    call    proc_entries
+1:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into name_buf, and
 # put a zero after it for the file system's functions.
@@ -564,7 +605,8 @@ syscall_table:
     .dword sys_open, sys_close, sys_read, sys_write_fd
     .dword sys_socket, sys_accept, sys_spawn, sys_wait
     .dword sys_pipe, sys_chdir, sys_getcwd, sys_list
-    .dword sys_mkdir, sys_remove
+    .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
+    .dword sys_processes
 
 root_path_text: .asciz "/"
 

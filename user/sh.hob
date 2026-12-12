@@ -1,0 +1,420 @@
+// sh: a shell, as a program.
+//
+//     hobby> sh
+//     sh> ls | grep .hob | wc
+//     sh> cd work
+//     sh:/work> count 1000000 > big.txt &
+//     sh:/work> exit
+//     hobby>
+//
+// It does what the kernel's shell does with a line (src/cmdline.hob), but
+// with system calls, as any program could: it opens the files of < and >
+// (open), makes the pipes (pipe), starts the programs (spawn_job) and
+// waits for them (wait). Its own commands are the ones that can't be
+// programs: cd, which changes the shell's own folder; exit; and kill.
+// Everything else is a program: ls, cat, echo, hobc...
+//
+// Each line's programs are a GROUP of their own, which gets the keyboard
+// until they're done: Ctrl-C stops them, not the shell, which catches it
+// (catch_ctrl_c). At the prompt, Ctrl-C drops the line typed so far.
+// (docs/45-sh.md)
+import "std";
+
+const COMMANDS: i64 = 6;                // in a pipe: as many programs as can
+                                        // run besides the shell
+const TEXT: i64 = 128;
+
+struct Command {
+    words: [TEXT]u8,                    // "grep -v x": the name and the
+    words_len: i64,                     // arguments, a space between them
+    input: [TEXT]u8,                    // < a file, if input_len isn't 0
+    input_len: i64,
+    output: [TEXT]u8,                   // > or >> a file
+    output_len: i64,
+    append: bool,                       // >>
+}
+
+struct Line {
+    commands: [COMMANDS]Command,
+    count: i64,
+    background: bool,                   // & at the end
+}
+
+fn main(args: []u8) -> i64 {
+    catch_ctrl_c(true);                 // Ctrl-C stops our programs, not us.
+    input: Input;
+    _ = open_input(&input, "sh", "");   // (The standard input.)
+    l: Line;
+    text: [256]u8;
+    while true {
+        prompt();
+        n: i64 = read_line(&input, text[..]);
+        if n <= 0 {                     // Ctrl-D, or the end of the input.
+            print("\n");
+            return 0;
+        }
+        if text[n - 1] != '\n' && n == text.len {
+            while n == text.len && text[n - 1] != '\n' {    // The rest of it.
+                n = read_line(&input, text[..]);
+            }
+            print_error("sh: that line is too long\n");
+            continue;
+        }
+        line: []const u8 = text[0..n];
+        while line.len > 0 && (line[line.len - 1] == '\n' || line[line.len - 1] == '\r') {
+            line = line[0..line.len - 1];   // (From the network: "\r\n".)
+        }
+        err: []const u8 = parse(&l, line);
+        if err.len > 0 {
+            print_error("sh: ");
+            print_error(err);
+            print_error("\n");
+            continue;
+        }
+        _ = run(&l);
+    }
+    return 0;
+}
+
+// prompt: "sh> " in the root folder, else "sh:/work> ".
+fn prompt() {
+    folder: [TEXT]u8;
+    n: i64 = getcwd(folder[..]);
+    print("sh");
+    if n > 1 && n <= TEXT {
+        print(":");
+        print(folder[0..n]);
+    }
+    print("> ");
+}
+
+// --- Reading a line --------------------------------------------------------------
+
+// parse: cut a line into commands, their words and their files. -> "" if
+// it's right, or what's wrong with it. As cmdline.hob's cl_parse.
+fn parse(l: *Line, text: []const u8) -> []const u8 {
+    for k: i64 in 0..COMMANDS {
+        c: *Command = &l.commands[k];
+        c.words_len = 0;
+        c.input_len = 0;
+        c.output_len = 0;
+        c.append = false;
+    }
+    l.count = 1;
+    l.background = false;
+    c: *Command = &l.commands[0];
+    pending: u8 = 0;                    // '<' or '>': a file name is due
+    i: i64 = 0;
+    while true {
+        while i < text.len && (text[i] == ' ' || text[i] == '\t') {
+            i += 1;
+        }
+        if i == text.len {
+            break;
+        }
+        ch: u8 = text[i];
+        if pending != 0 && special(ch) {
+            return "a file name is missing after < or >";
+        }
+        if ch == '&' {                  // Only at the end.
+            l.background = true;
+            i += 1;
+            while i < text.len && text[i] == ' ' {
+                i += 1;
+            }
+            if i < text.len {
+                return "& goes at the end of the line";
+            }
+        } else if ch == '|' {
+            if c.words_len == 0 {
+                return "| needs a command on each side";
+            }
+            if l.count == COMMANDS {
+                return "too many commands in a pipe (6 at most)";
+            }
+            c = &l.commands[l.count];
+            l.count += 1;
+            i += 1;
+        } else if ch == '<' {
+            pending = '<';
+            i += 1;
+        } else if ch == '>' {
+            pending = '>';
+            i += 1;
+            c.append = i < text.len && text[i] == '>';
+            if c.append {
+                i += 1;
+            }
+        } else {                        // A word: up to a space or a sign,
+            word: [TEXT]u8;             // except between quotes.
+            n: i64 = 0;
+            quote: u8 = 0;              // ' or ": inside quotes
+            while i < text.len {
+                d: u8 = text[i];
+                if quote != 0 && d == quote {
+                    quote = 0;          // The end of the quotes.
+                } else if quote == 0 && (d == '\'' || d == '"') {
+                    quote = d;          // Their start.
+                } else if quote == 0 && (d == ' ' || d == '\t' || special(d)) {
+                    break;              // The end of the word.
+                } else if n < TEXT {
+                    word[n] = d;
+                    n += 1;
+                }
+                i += 1;
+            }
+            if quote != 0 {
+                return "a quote is missing its end";
+            }
+            if pending == '<' {
+                if c.input_len != 0 {
+                    return "one < per command";
+                }
+                c.input_len = put(c.input[..], 0, word[0..n]);
+            } else if pending == '>' {
+                if c.output_len != 0 {
+                    return "one > per command";
+                }
+                c.output_len = put(c.output[..], 0, word[0..n]);
+            } else {                    // A word of the command: after a
+                if c.words_len > 0 {    // space, if it's not the first.
+                    c.words_len = put(c.words[..], c.words_len, " ");
+                }
+                if c.words_len + n >= TEXT {
+                    return "that command is too long";
+                }
+                c.words_len = put(c.words[..], c.words_len, word[0..n]);
+            }
+            pending = 0;
+        }
+    }
+    if pending != 0 {
+        return "a file name is missing after < or >";
+    }
+    if c.words_len == 0 && l.count > 1 {
+        return "| needs a command on each side";
+    }
+    if c.words_len == 0 && (c.input_len > 0 || c.output_len > 0) {
+        return "< and > need a command";
+    }
+    for k: i64 in 0..l.count {          // In a pipe, the first command reads
+        if k > 0 && l.commands[k].input_len > 0 {   // the input, the last
+            return "in a pipe, < goes with the first command";  // writes the
+        }                                                       // output.
+        if k < l.count - 1 && l.commands[k].output_len > 0 {
+            return "in a pipe, > goes with the last command";
+        }
+    }
+    return "";
+}
+
+fn special(c: u8) -> bool {
+    return c == '<' || c == '>' || c == '|' || c == '&';
+}
+
+// put: text at to[at..] (as much as fits) -> where it ends.
+fn put(to: []u8, at: i64, text: []const u8) -> i64 {
+    n: i64 = 0;
+    while n < text.len && at + n < to.len {
+        to[at + n] = text[n];
+        n += 1;
+    }
+    return at + n;
+}
+
+// --- Running it --------------------------------------------------------------------
+
+// run: run a parsed line -> the exit code of its last program.
+fn run(l: *Line) -> i64 {
+    first: *Command = &l.commands[0];
+    if first.words_len == 0 {           // An empty line.
+        return 0;
+    }
+    name: []const u8 = "";
+    rest: []const u8 = "";
+    name, rest = split_word(first.words[0..first.words_len]);
+    if l.count == 1 && !l.background {  // Our own commands.
+        if equal(name, "cd") {
+            return cd(rest);
+        } else if equal(name, "exit") {
+            code: i64 = 0;
+            ok: bool = true;
+            if rest.len > 0 {
+                code, ok = parse_int(rest);
+            }
+            if !ok {
+                print_error("Usage: exit [code]\n");
+                return 2;
+            }
+            exit(code);
+        } else if equal(name, "kill") {
+            return kill_all(rest);
+        }
+    }
+
+    input: i64 = STDIN;                 // The first program's input, and the
+    output: i64 = STDOUT;               // last one's output: ours, or files.
+    if first.input_len > 0 {
+        input = open(first.input[0..first.input_len], OPEN_READ);
+        if input < 0 {
+            return complain(first.input[0..first.input_len], input);
+        }
+    }
+    last: *Command = &l.commands[l.count - 1];
+    if last.output_len > 0 {
+        mode: i64 = OPEN_WRITE;
+        if last.append {
+            mode = OPEN_APPEND;
+        }
+        output = open(last.output[0..last.output_len], mode);
+        if output < 0 {
+            if input != STDIN {
+                _ = close(input);
+            }
+            return complain(last.output[0..last.output_len], output);
+        }
+    }
+
+    // "a | b | c": a pipe between a and b, one between b and c. Each
+    // program gets its ends; we close ours as soon as it has them, or the
+    // reader would never see the end (we would still hold a write end).
+    pids: [COMMANDS]i64;
+    for k: i64 in 0..COMMANDS {
+        pids[k] = 0;
+    }
+    group: i64 = NEW_GROUP;             // The first one's, for the others.
+    from: i64 = input;
+    for k: i64 in 0..l.count {
+        c: *Command = &l.commands[k];
+        to: i64 = output;
+        next: i64 = -1;
+        if k < l.count - 1 {
+            ends: [2]i64;
+            err: i64 = pipe(&ends);
+            if err < 0 {
+                _ = complain("a pipe", err);
+                break;
+            }
+            next = ends[0];
+            to = ends[1];
+        }
+        words: []const u8 = c.words[0..c.words_len];
+        if l.background {               // In the background: nobody waits;
+            pids[k] = spawn_job(words, from, to, NEW_GROUP, false, false);
+        } else {                        // here, the keyboard is theirs.
+            pids[k] = spawn_job(words, from, to, group, true, true);
+        }
+        if pids[k] < 0 {
+            program: []const u8 = "";
+            program, rest = split_word(words);
+            if pids[k] == -1 {
+                print_error("sh: ");
+                print_error(program);
+                print_error(": no such program\n");
+            } else {
+                _ = complain(program, pids[k]);
+            }
+            pids[k] = 0;
+        } else if group == NEW_GROUP {
+            group = pids[k];
+        }
+        if from != input {              // A pipe's read end, this program's.
+            _ = close(from);
+        }
+        if to != output {               // A write end, this program's.
+            _ = close(to);
+        }
+        from = next;
+    }
+    if from != input && from >= 0 {     // (After a pipe that failed.)
+        _ = close(from);
+    }
+    if input != STDIN {
+        _ = close(input);
+    }
+    if output != STDOUT {
+        _ = close(output);
+    }
+
+    if l.background {
+        if group != NEW_GROUP {
+            print("[started in the background: pid");
+            for k: i64 in 0..l.count {
+                if pids[k] != 0 {
+                    print(" ");
+                    print_int(pids[k]);
+                }
+            }
+            print("]\n");
+        }
+        return 0;
+    }
+    code: i64 = 0;                      // Wait for them all. The last one's
+    for k: i64 in 0..l.count {          // code is the line's.
+        if pids[k] != 0 {
+            code = wait(pids[k]);
+        }
+    }
+    if pids[l.count - 1] == 0 {
+        return 1;
+    }
+    if code != 0 {
+        print("[exited with code ");
+        print_int(code);
+        print("]\n");
+    }
+    return code;
+}
+
+// cd: change our folder: the programs we start then start in it.
+fn cd(path: []const u8) -> i64 {
+    if path.len == 0 {
+        path = "/";
+    }
+    err: i64 = chdir(path);
+    if err < 0 {
+        print_error("sh: cd: ");
+        return tell(path, err);
+    }
+    return 0;
+}
+
+// kill_all: "kill 5 6": stop programs we started (in the background).
+fn kill_all(pids: []const u8) -> i64 {
+    if pids.len == 0 {
+        print_error("Usage: kill <pid>...\n");
+        return 2;
+    }
+    code: i64 = 0;
+    while pids.len > 0 {
+        word: []const u8 = "";
+        word, pids = split_word(pids);
+        pid: i64 = 0;
+        ok: bool = false;
+        pid, ok = parse_int(word);
+        err: i64 = -21;
+        if ok {
+            err = kill(pid);
+        }
+        if err < 0 {
+            print_error("sh: kill: ");
+            code = tell(word, err);
+        }
+    }
+    return code;
+}
+
+// complain: "sh: notes.txt: no such file or folder" -> 1
+fn complain(what: []const u8, err: i64) -> i64 {
+    print_error("sh: ");
+    return tell(what, err);
+}
+
+// tell: "notes.txt: no such file or folder" -> 1
+fn tell(what: []const u8, err: i64) -> i64 {
+    print_error(what);
+    print_error(": ");
+    print_error(error_text(err));
+    print_error("\n");
+    return 1;
+}

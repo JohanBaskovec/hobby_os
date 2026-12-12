@@ -79,7 +79,9 @@
 .equ P_FILES,       384         # Its file descriptors (step 35): 8, each
                                 # the address of an open File, or 0
 .equ P_PARENT,      448         # Who started it (step 43): its PID
-.equ PROC_SIZE,     456
+.equ P_CATCH,       456         # 1 = Ctrl-C doesn't stop it: it reads it,
+                                # as a key (step 45: a shell)
+.equ PROC_SIZE,     464
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -106,6 +108,9 @@
 .global proc_wait
 .global proc_wait_child
 .global proc_group
+.global proc_child_group
+.global proc_kill_child
+.global proc_catch_ctrl_c
 .global proc_exit
 .global proc_kill
 .global proc_kill_foreground
@@ -113,12 +118,14 @@
 .global proc_set_group
 .global sleep_unless_killed
 .global proc_is_foreground
+.global proc_foreground
 .global proc_pid
 .global proc_pagetable
 .global proc_files
 .global proc_killed
 .global proc_print_current
 .global proc_list
+.global proc_entries
 .global proc_sbrk
 .global proc_cwd
 .global proc_sleep_ms
@@ -269,6 +276,7 @@ proc_spawn:
     ld      t0, 0(t0)           # or a program: step 43).
     ld      t0, P_PID(t0)
     sd      t0, P_PARENT(s3)
+    sd      zero, P_CATCH(s3)
     mv      t0, s0              # The name: what follows the path's last
     li      t1, '/'             # "/", if any ("src/hello" -> "hello").
     mv      t3, s0              # It was found on the disk, so it fits: 23
@@ -785,12 +793,91 @@ proc_wait_child:
     j       1b
 2:  mv      a0, s0
     call    reap
+    ld      a0, P_GROUP(s0)
+    call    foreground_back
     ld      a0, P_EXIT(s0)
 3:  li      t0, SSTATUS_SIE
     csrs    sstatus, t0
     ld      ra, 8(sp)
     ld      s0, 0(sp)
     addi    sp, sp, 16
+    ret
+
+# foreground_back: the keyboard comes back to the waiter (step 45). A
+# program that spawned a group in the foreground (a shell running "ls |
+# wc") gets the foreground back once it has waited for the whole group.
+#   a0 = the group of the child just reaped
+foreground_back:
+    la      t0, fg_group
+    ld      t1, 0(t0)
+    bne     a0, t1, 3f          # Not the foreground group.
+    la      t1, proc_table
+    li      t2, PROC_SIZE * MAX_PROCS
+    add     t2, t1, t2
+1:  ld      t3, P_STATE(t1)
+    beqz    t3, 2f              # (UNUSED)
+    ld      t3, P_GROUP(t1)
+    beq     t3, a0, 3f          # One left, running or not waited for yet.
+2:  addi    t1, t1, PROC_SIZE
+    bltu    t1, t2, 1b
+    la      t1, current_proc    # None: back to the waiter's group.
+    ld      t1, 0(t1)
+    ld      t1, P_GROUP(t1)
+    sd      t1, 0(t0)
+3:  ret
+
+# proc_child_group: a0 = a PID -> a0 = its group, if it's a child of the
+# running process (and still there); else 0. For spawn.hob: a program
+# joins the group of a program its parent started before (a pipe).
+proc_child_group:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    find_pid
+    beqz    a0, 1f
+    la      t0, current_proc
+    ld      t0, 0(t0)
+    ld      t0, P_PID(t0)
+    ld      t1, P_PARENT(a0)
+    bne     t0, t1, 2f
+    ld      a0, P_GROUP(a0)
+    j       1f
+2:  li      a0, 0
+1:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# proc_kill_child: the kill system call (step 45): stop a program the
+# running program started.
+#   a0 = its PID -> a0 = 0, or -ERR_NO_CHILD (not ours, or gone)
+proc_kill_child:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    call    proc_child_group
+    li      t0, -ERR_NO_CHILD
+    beqz    a0, 1f
+    mv      a0, s0
+    call    proc_kill           # (-1 if it's done already: a zombie.)
+    li      t0, 0
+    beqz    a0, 1f
+    li      t0, -ERR_NO_CHILD
+1:  mv      a0, t0
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# proc_catch_ctrl_c: the catch_ctrl_c system call (step 45).
+#   a0 = 1: Ctrl-C doesn't stop the running process any more; when it
+#   reads the keyboard, it gets the key (file.hob: an empty line). 0: it
+#   does again. -> a0 = 0
+proc_catch_ctrl_c:
+    la      t0, current_proc
+    ld      t0, 0(t0)
+    snez    a0, a0
+    sd      a0, P_CATCH(t0)
+    li      a0, 0
     ret
 
 # proc_group: -> a0 = the running process's group
@@ -867,15 +954,22 @@ proc_set_group:
     sd      a0, 0(t0)
     ret
 
+# proc_foreground: -> a0 = the foreground group, or 0
+proc_foreground:
+    la      t0, fg_group
+    ld      a0, 0(t0)
+    ret
+
 # proc_set_foreground: a0 = a group, or 0 for none
 proc_set_foreground:
     la      t0, fg_group
     sd      a0, 0(t0)
     ret
 
-# proc_kill_foreground: -> a0 = 1 if there was a foreground group to kill
-# (its processes are asked to stop, as proc_kill does). From the Ctrl-C
-# interrupt.
+# proc_kill_foreground: -> a0 = 1 if one of the foreground group was asked
+# to stop (as proc_kill does), 0 if none: then Ctrl-C is a key, for whoever
+# reads the keyboard. From the Ctrl-C interrupt. A process that catches
+# Ctrl-C (P_CATCH: a shell) isn't stopped.
 proc_kill_foreground:
     la      t0, fg_group
     ld      t0, 0(t0)
@@ -890,15 +984,17 @@ proc_kill_foreground:
     beq     t3, t4, 2f
     ld      t4, P_GROUP(t1)
     bne     t4, t0, 2f
+    ld      t4, P_CATCH(t1)
+    bnez    t4, 2f
     li      t4, 1               # One of the group: killed...
     sd      t4, P_KILLED(t1)
+    li      a0, 1
     li      t4, SLEEPING
     bne     t3, t4, 2f
     li      t4, READY           # ...and woken up if it sleeps.
     sd      t4, P_STATE(t1)
 2:  addi    t1, t1, PROC_SIZE
     bltu    t1, t2, 1b
-    li      a0, 1
 3:  ret
 
 # proc_is_foreground: -> a0 = 1 if the running process is in the
@@ -1035,6 +1131,55 @@ proc_list:
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_entries: the processes, for a program (system call 28, step 45): a
+# ps that's a program. proc_list prints; this copies.
+#   a0 = where to copy them (PS_SIZE bytes each), a1 = how many fit there
+#   returns a0 = how many processes there are (only the first a1 copied)
+#
+# A copied entry is std.hob's Process: PID, parent, state (READY,
+# SLEEPING or ZOMBIE), 64 bits each; the name, 24 bytes, zeros after it;
+# then 1 if it's in the background (nobody waits for it), 64 bits.
+# -----------------------------------------------------------------------------
+.equ PS_SIZE,       56
+
+proc_entries:
+    li      a2, 0               # a2 = processes seen
+    la      t0, proc_table
+    li      t1, PROC_SIZE * MAX_PROCS
+    add     t1, t0, t1
+1:  ld      t2, P_STATE(t0)
+    beqz    t2, 4f              # A free slot.
+    addi    a2, a2, 1
+    beqz    a1, 4f              # No room: only counted.
+    ld      t3, P_PID(t0)
+    sd      t3, 0(a0)
+    ld      t3, P_PARENT(t0)
+    sd      t3, 8(a0)
+    sd      t2, 16(a0)
+    li      t4, 0               # The name, then zeros.
+    li      t5, 0               # (t5 = 1 after its 0)
+2:  add     t3, t0, t4
+    lbu     t3, P_NAME(t3)
+    seqz    t6, t3
+    or      t5, t5, t6
+    beqz    t5, 3f
+    li      t3, 0
+3:  add     t6, a0, t4
+    sb      t3, 24(t6)
+    addi    t4, t4, 1
+    li      t6, NAME_SIZE
+    bltu    t4, t6, 2b
+    ld      t3, P_DETACHED(t0)
+    snez    t3, t3
+    sd      t3, 48(a0)
+    addi    a0, a0, PS_SIZE
+    addi    a1, a1, -1
+4:  addi    t0, t0, PROC_SIZE
+    bltu    t0, t1, 1b
+    mv      a0, a2
     ret
 
 # print_dec_padded: a0 = number, a1 = width. Print it right-aligned.

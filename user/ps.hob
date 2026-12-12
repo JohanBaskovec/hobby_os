@@ -1,0 +1,50 @@
+// ps: list the processes.
+//
+//     ps
+//       PID  PARENT  STATE     NAME
+//         0       0  running   shell (kernel)
+//         3       0  sleeping  sh
+//         5       3  running   ps
+//
+// The kernel's shell has a ps of its own, which reads the process table
+// itself. This one asks with the system call processes (step 45), as a
+// shell that's a program must. PARENT: who started it. (docs/45-sh.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    list: [16]Process;                  // (The table has 8 slots.)
+    n: i64 = processes(list[..]);
+    if n > 16 {
+        n = 16;
+    }
+    print("  PID  PARENT  STATE     NAME\n");
+    for i: i64 in 0..n {
+        p: *Process = &list[i];
+        column(p.pid, 5);
+        column(p.parent, 8);
+        print("  ");
+        if p.state == RUNNING {
+            print("running   ");
+        } else if p.state == SLEEPING {
+            print("sleeping  ");
+        } else {
+            print("zombie    ");
+        }
+        print(process_name(p));
+        if p.background {
+            print("  (background)");
+        }
+        print("\n");
+    }
+    return 0;
+}
+
+// column: n, right-aligned in width columns.
+fn column(n: i64, width: i64) {
+    text: [24]u8;
+    len: i64 = format_int(text[..], n);
+    for i: i64 in len..width {
+        print(" ");
+    }
+    print(text[0..len]);
+}

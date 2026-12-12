@@ -31,7 +31,8 @@ HOBC = os.path.join(ROOT, "build", "user", "hobc")
 MKFS = os.path.join(ROOT, "tools", "mkfs.py")
 STD = os.path.join(ROOT, "disk", "std.hob")      # the library, for import "std"
 TIMEOUT = 30            # seconds for one command, at most
-PROMPT = re.compile(rb"hobby(:/[^\r\n>]*)?> ")  # "hobby> ", or "hobby:/src> " in a folder
+PROMPT = re.compile(rb"(hobby|sh)(:/[^\r\n>]*)?> ")   # "hobby> ", or "hobby:/src> "
+                                                    # in a folder; or sh's (step 45)
 
 # The screen and the keyboard, in the slots after the disk's (make screen
 # adds the same).
