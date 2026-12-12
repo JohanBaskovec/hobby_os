@@ -1,0 +1,94 @@
+// udp: send lines in UDP datagrams, and print the answers.
+//
+//     udp 10.0.2.2 7777       each line you type goes to 10.0.2.2, port 7777;
+//                             the answer (if one comes in 2 s) is printed
+//     udp -l 7777             listen on port 7777: print each datagram that
+//                             arrives, and send it back (an "echo server")
+//
+// Ctrl-D ends the first, Ctrl-C the second. (docs/41-udp.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    first: []const u8 = "";
+    second: []const u8 = "";
+    rest: []const u8 = "";
+    first, rest = split_word(args);
+    second, rest = split_word(rest);
+    port: i64 = 0;
+    ok: bool = false;
+    port, ok = parse_int(second);
+    ok = ok && port > 0 && port <= 65535 && rest.len == 0;
+    if equal(first, "-l") && ok {
+        return listen(port);
+    }
+    ip: i64 = 0;
+    ip_ok: bool = false;
+    ip, ip_ok = parse_ip(first);
+    if !ip_ok || !ok {
+        print_error("Usage: udp <address> <port>, or udp -l <port>\n");
+        return 2;
+    }
+    fd: i64 = udp_connect(ip, port);
+    if fd < 0 {
+        return fail(fd);
+    }
+    input: Input;
+    _ = open_input(&input, "udp", "");
+    line: [1400]u8;
+    answer: [1500]u8;
+    while true {
+        n: i64 = read_line(&input, line[..]);
+        if n <= 0 {
+            break;
+        }
+        sent: i64 = write(fd, line[0..n]);
+        if sent < 0 {
+            return fail(sent);
+        }
+        got: i64 = read(fd, answer[..]);
+        if got == -15 {
+            print("(no answer)\n");
+        } else if got < 0 {
+            return fail(got);
+        } else {
+            show(answer[0..got]);
+        }
+    }
+    return close(fd);
+}
+
+// listen: the echo server. It runs until it's stopped (Ctrl-C).
+fn listen(port: i64) -> i64 {
+    fd: i64 = udp_listen(port);
+    if fd < 0 {
+        return fail(fd);
+    }
+    print("Listening on port ");
+    print_int(port);
+    print("\n");
+    buf: [1500]u8;
+    while true {
+        n: i64 = read(fd, buf[..]);
+        if n < 0 {
+            return fail(n);
+        }
+        show(buf[0..n]);
+        _ = write(fd, buf[0..n]);           // Back to its sender.
+    }
+    return 0;
+}
+
+// show: a datagram's text, with a "\n" after it if it has none.
+fn show(text: []const u8) {
+    print(text);
+    if text.len == 0 || text[text.len - 1] != '\n' {
+        print("\n");
+    }
+}
+
+fn fail(err: i64) -> i64 {
+    print_error("udp: ");
+    print_error(error_text(err));
+    print_error("\n");
+    return 1;
+}

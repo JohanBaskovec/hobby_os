@@ -44,10 +44,15 @@
 #                   a2 = its size                or < 0
 #   15  write_fd    a0 = fd, a1 = data,          bytes written, or < 0
 #                   a2 = its length
+#   16  socket      a0 = protocol (17: UDP),     a file descriptor, or < 0
+#                   a1 = IP address (0: listen),
+#                   a2 = port, a3 = local port
 #
-# 9 to 11 are in display.s. 12 to 15 (step 35) work on FILE DESCRIPTORS:
-# file.hob does the work. Errors 11 and 12 are theirs: no free descriptor,
-# and a descriptor that isn't open (or not that way).
+# 9 to 11 are in display.s. 12 to 16 (step 35, 41) work on FILE
+# DESCRIPTORS: file.hob does the work. Errors 11 and 12 are theirs: no
+# free descriptor, and a descriptor that isn't open (or not that way). A
+# socket's descriptor (step 41) is read and written like a file's: read
+# takes a datagram, write sends one. (net.hob)
 #
 # Errors are negative numbers: minus the file system's error codes (see
 # fs.s: -1 for "no such file", ...), and -6 for an address that isn't the
@@ -64,7 +69,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         16
+.equ SYS_COUNT,         17
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
@@ -296,6 +301,27 @@ sys_write_fd:
     addi    sp, sp, 48
     ret
 
+# --- 16: socket(protocol, ip, port, local_port) ------------------------------
+# file_socket(table, fds, protocol, ip, port, local_port). (step 41)
+sys_socket:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      a0, 0(sp)
+    sd      a1, 8(sp)
+    sd      a2, 16(sp)
+    sd      a3, 24(sp)
+    call    proc_files
+    mv      a1, a0
+    la      a0, file_table
+    ld      a2, 0(sp)
+    ld      a3, 8(sp)
+    ld      a4, 16(sp)
+    ld      a5, 24(sp)
+    call    file_socket
+    ld      ra, 40(sp)
+    addi    sp, sp, 48
+    ret
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into name_buf, and
 # put a zero after it for the file system's functions.
@@ -354,6 +380,7 @@ syscall_table:
     .dword sys_write_file, sys_uptime, sys_sbrk, sys_sleep
     .dword sys_getc_timeout, display_take, display_present, display_key
     .dword sys_open, sys_close, sys_read, sys_write_fd
+    .dword sys_socket
 
 .section .bss
 name_buf:   .space NAME_SIZE

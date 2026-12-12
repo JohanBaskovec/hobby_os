@@ -42,10 +42,15 @@
 // 0: the end. When the last reader is gone, writing is pointless: the
 // writer is stopped (Unix sends it the signal SIGPIPE).
 //
+// A SOCKET (step 41) is a File too: one end of a conversation on the
+// network, which net.hob keeps (first: its number there). A datagram per
+// write; read takes the next one that arrived.
+//
 // The kernel never switches to another process in the middle of a system
 // call, except where it sleeps on purpose (waiting for a key, or a pipe):
 // so nothing else touches the table, or the disk, while one of these
-// functions runs. (docs/35-file-descriptors.md, docs/37-pipes.md)
+// functions runs. (docs/35-file-descriptors.md, docs/37-pipes.md,
+// docs/41-udp.md)
 
 const FILE_COUNT: i64 = 32;             // open files, for the whole kernel
 const FD_COUNT: i64 = 8;                // descriptors per process (proc.s)
@@ -58,6 +63,7 @@ const KIND_READ: i64 = 2;               // a file on the disk, to read
 const KIND_WRITE: i64 = 3;              // ... to write
 const KIND_PIPE_READ: i64 = 4;          // a pipe's read end (step 37)
 const KIND_PIPE_WRITE: i64 = 5;         // ... its write end
+const KIND_SOCKET: i64 = 6;             // the network (step 41)
 
 const PAGE: i64 = 4096;
 const PIPE_PAGES: i64 = 4;
@@ -122,6 +128,10 @@ fn page_alloc() -> i64;
 fn page_free(page: i64);
 fn sleep_unless_killed(channel: i64) -> i64;
 fn wakeup(channel: i64);
+fn socket_open(protocol: i64, ip: i64, port: i64, local_port: i64) -> i64;
+fn socket_read(id: i64, buf: i64, length: i64) -> i64;    // (network.s)
+fn socket_write(id: i64, data: i64, length: i64) -> i64;
+fn socket_close(id: i64);
 
 // files_setup: at boot. room: the bytes files.s has for the table.
 fn files_setup(t: *Files, room: i64) -> bool {
@@ -232,6 +242,30 @@ fn file_open_file(t: *Files, path: i64, mode: i64) -> (*File, i64) {
     return f, 0;
 }
 
+// file_socket: system call 16, socket(protocol, ip, port, local_port)
+// (step 41). ip 0: listen on local_port, for datagrams from anyone. Else
+// talk to (ip, port). -> a descriptor, or -error.
+fn file_socket(t: *Files, fds: i64, protocol: i64, ip: i64, port: i64, local: i64) -> i64 {
+    mine: []i64 = (fds as *i64)[0..FD_COUNT];
+    fd: i64 = 0;
+    while fd < FD_COUNT && mine[fd] != 0 {
+        fd += 1;
+    }
+    f: *File = file_free(t);
+    if fd == FD_COUNT || f == 0 as *File {
+        return -ERR_TOO_MANY;
+    }
+    id: i64 = socket_open(protocol, ip, port, local);
+    if id < 0 {
+        return id;
+    }
+    f.kind = KIND_SOCKET;
+    f.refs = 1;
+    f.first = id;
+    mine[fd] = f as i64;
+    return fd;
+}
+
 fn file_free(t: *Files) -> *File {
     for i: i64 in 1..FILE_COUNT {
         if t.files[i].kind == KIND_FREE {
@@ -275,6 +309,9 @@ fn file_release(t: *Files, f: *File) -> i64 {
         result = -fs_update_entry(f.entry_block, f.entry_place, &f.name as i64,
                                   f.first, f.size);
     }
+    if f.kind == KIND_SOCKET {
+        socket_close(f.first);
+    }
     if f.kind == KIND_PIPE_READ || f.kind == KIND_PIPE_WRITE {
         if f.other != 0 {               // Tell the other end: it may be
             other: *File = f.other as *File;    // sleeping, waiting for us.
@@ -308,6 +345,9 @@ fn file_read(t: *Files, fds: i64, fd: i64, buf: i64, n: i64) -> i64 {
     }
     if f.kind == KIND_PIPE_READ {
         return file_read_pipe(f, to);
+    }
+    if f.kind == KIND_SOCKET {
+        return socket_read(f.first, buf, n);
     }
     if f.kind != KIND_READ {
         return -ERR_BAD_FD;
@@ -371,6 +411,9 @@ fn file_put(f: *File, from: []const u8, wait: bool) -> i64 {
     }
     if f.kind == KIND_PIPE_WRITE {
         return file_write_pipe(f, from, wait);
+    }
+    if f.kind == KIND_SOCKET {
+        return socket_write(f.first, from.ptr as i64, n);
     }
     if f.kind != KIND_WRITE {
         return -ERR_BAD_FD;

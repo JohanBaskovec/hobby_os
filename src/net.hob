@@ -1,5 +1,5 @@
 // net.hob - the network, in Hob: Ethernet and ARP (step 39), IP and ICMP
-// (step 40)
+// (step 40), UDP and sockets (step 41)
 //
 // A part of the kernel (hobc -k). The network card (virtio.hob) sends and
 // receives FRAMES: a few bytes of addresses, then up to 1500 bytes of data.
@@ -30,12 +30,14 @@
 //
 // On top of Ethernet, IP (step 40): PACKETS from one IP address to
 // another, which can cross networks, from router to router. Their first
-// use here: ICMP's echo, "ping".
+// use here: ICMP's echo, "ping". Then UDP (step 41): datagrams between
+// PORTS, for programs, through SOCKETS: a socket is what a program's
+// descriptor stands for when it talks to the network (file.hob).
 //
 // Received frames arrive in the card's interrupt (net_interrupt), which
 // answers ARP requests and pings at once. The kernel's other code sends with
 // interrupts off (net_send_frame), so the two never use the card at once.
-// (docs/39-network-card.md, docs/40-ping.md)
+// (docs/39-network-card.md, docs/40-ping.md, docs/41-udp.md)
 
 const ETH_HEADER: i64 = 14;
 const ETH_MAX: i64 = 1514;              // header + 1500 bytes
@@ -52,6 +54,7 @@ const ARP_WAIT: i64 = 1000;             // ms to wait for an answer
 const IP_HEADER: i64 = 20;              // (without options)
 const IP_MAX_DATA: i64 = 1480;          // 1500, less the header
 const IP_ICMP: i64 = 1;                 // protocols, in IP's header
+const IP_UDP: i64 = 17;
 const IP_TTL: i64 = 64;                 // routers a packet may cross
 const BROADCAST_IP: i64 = 0xffffffff;
 
@@ -61,6 +64,23 @@ const PING_DATA: i64 = 56;              // bytes after ICMP's 8 (as Unix)
 const PING_SIZE: i64 = 64;              // ICMP's 8, and 56 bytes
 const PING_ID: i64 = 0x4842;            // "HB": our pings' identifier
 
+const UDP_HEADER: i64 = 8;
+const UDP_MAX_DATA: i64 = 1472;         // IP_MAX_DATA, less UDP's header
+
+const SOCKETS: i64 = 8;
+const SLOTS: i64 = 2;                   // datagrams a socket keeps
+const SLOT_SIZE: i64 = 2048;            // [length][from: IP][port][data]
+const SLOT_DATA: i64 = 24;
+const FIRST_PORT: i64 = 49152;          // our side of a connection: 49152+
+const UDP_WAIT: i64 = 2000;             // ms to wait for an answer
+
+const ERR_BAD_FD: i64 = 12;             // Errors, as in file.hob and
+const ERR_TOO_MANY: i64 = 11;           // std.hob:
+const ERR_NO_MEMORY: i64 = 14;
+const ERR_TIMEOUT: i64 = 15;            // no answer in time
+const ERR_TOO_BIG: i64 = 17;            // more than a packet holds
+const ERR_PORT_TAKEN: i64 = 18;         // another socket has that port
+
 const OUR_IP: i64 = 0x0a00020f;         // 10.0.2.15
 const GATEWAY: i64 = 0x0a000202;        // 10.0.2.2
 const NETMASK: i64 = 0xffffff00;        // 255.255.255.0: 10.0.2.x is here
@@ -68,6 +88,21 @@ const NETMASK: i64 = 0xffffff00;        // 255.255.255.0: 10.0.2.x is here
 struct ArpEntry {
     ip: i64,                            // 0: a free entry
     mac: [6]u8,
+}
+
+// A socket (step 41): one end of a conversation, ours. Connected, it
+// talks to one IP address and port; listening (remote_ip 0), it takes
+// datagrams from anyone, and answers the last one.
+struct Socket {
+    protocol: i64,                      // IP_UDP, or 0: a free socket
+    local_port: i64,
+    remote_ip: i64,                     // 0: listening
+    remote_port: i64,
+    reply_ip: i64,                      // listening: the last datagram's
+    reply_port: i64,                    // sender, whom write answers
+    page: i64,                          // SLOTS datagrams that arrived
+    count: i64,                         // how many are there
+    first: i64,                         // the oldest one's slot
 }
 
 struct Net {
@@ -88,6 +123,8 @@ struct Net {
     pong_time: i64,                     // its number, when (us),
     pong_ttl: i64,                      // its TTL and who sent it
     pong_from: i64,
+    sockets: [SOCKETS]Socket,
+    next_port: i64,                     // for the next connection
 }
 
 // The kernel's functions.
@@ -100,6 +137,11 @@ fn interrupts_off() -> i64;             // (network.s) -> the old state
 fn interrupts_restore(old: i64);
 fn time_ms() -> i64;                    // (network.s) ms since boot
 fn time_us() -> i64;                    // (network.s) microseconds
+fn sleep_until(channel: i64, deadline: i64);    // (proc.s)
+fn wakeup(channel: i64);
+fn proc_killed() -> i64;
+fn page_alloc() -> i64;
+fn page_free(page: i64);
 fn proc_sleep_ms(ms: i64) -> i64;
 fn console_write(text: i64, length: i64);
 fn print_dec(n: i64);
@@ -117,6 +159,7 @@ fn net_setup(n: *Net, room: i64, card: i64) -> bool {
     n.ip = OUR_IP;
     n.gateway = GATEWAY;
     n.netmask = NETMASK;
+    n.next_port = FIRST_PORT;
     return true;
 }
 
@@ -347,6 +390,8 @@ fn ip_receive(n: *Net, from: []const u8, p: []u8) {
     data: []u8 = p[header..total];      // (A frame may be padded.)
     if p[9] as i64 == IP_ICMP {
         icmp_receive(n, from, sender, p[8] as i64, data);
+    } else if p[9] as i64 == IP_UDP {
+        udp_receive(n, sender, data);
     } else {
         n.ignored += 1;
     }
@@ -446,6 +491,198 @@ fn icmp_receive(n: *Net, from: []const u8, sender: i64, ttl: i64, m: []u8) {
     } else {
         n.ignored += 1;
     }
+}
+
+// --- UDP --------------------------------------------------------------------------------
+//
+// User Datagram Protocol: IP, plus PORTS, numbers that say which program
+// a datagram is for (53: a DNS server, 7: echo...), and a checksum of the
+// data too. Nothing more: a datagram may be lost, or arrive twice, or out
+// of order, and nobody says so.
+//
+//     0  from port   2  to port   4  length (header and data)
+//     6  checksum: of a "pseudo-header" (the IPs, 17, the length), the
+//        header and the data. 0: none.
+
+fn udp_receive(n: *Net, sender: i64, d: []u8) {
+    if d.len < UDP_HEADER || net_get16(d, 4) < UDP_HEADER || net_get16(d, 4) > d.len {
+        n.ignored += 1;
+        return;
+    }
+    d = d[0..net_get16(d, 4)];
+    if net_get16(d, 6) != 0 && net_checksum(d, udp_pseudo(sender, n.ip, d.len)) != 0 {
+        n.ignored += 1;                 // Damaged.
+        return;
+    }
+    from_port: i64 = net_get16(d, 0);
+    port: i64 = net_get16(d, 2);
+    for i: i64 in 0..SOCKETS {          // Whose is it?
+        s: *Socket = &n.sockets[i];
+        if s.protocol == IP_UDP && s.local_port == port && (s.remote_ip == 0
+            || s.remote_ip == sender && s.remote_port == from_port) {
+            if s.count == SLOTS {       // Full: lost. That's UDP.
+                n.ignored += 1;
+                return;
+            }
+            slot: []u8 = socket_slot(s, (s.first + s.count) % SLOTS);
+            data: []u8 = d[UDP_HEADER..];
+            *(&slot[0] as *i64) = data.len;
+            *(&slot[8] as *i64) = sender;
+            *(&slot[16] as *i64) = from_port;
+            for k: i64 in 0..data.len {
+                slot[SLOT_DATA + k] = data[k];
+            }
+            s.count += 1;
+            wakeup(s as i64);           // Its reader may be waiting.
+            return;
+        }
+    }
+    n.ignored += 1;                     // Nobody listens on that port.
+}
+
+// udp_pseudo: the sum UDP's checksum starts from: the two IPs, the
+// protocol, the length. (So a datagram delivered to the wrong address,
+// with an intact header, is still caught.)
+fn udp_pseudo(from: i64, to: i64, length: i64) -> i64 {
+    return (from >> 16) + (from & 0xffff) + (to >> 16) + (to & 0xffff) + IP_UDP + length;
+}
+
+// udp_send: a datagram from our port to (to, port). May sleep (ARP).
+fn udp_send(n: *Net, from_port: i64, to: i64, port: i64, data: []const u8) -> bool {
+    d: [IP_MAX_DATA]u8;                 // (UDP_HEADER + UDP_MAX_DATA)
+    datagram: []u8 = d[0..UDP_HEADER + data.len];
+    net_put16(datagram, 0, from_port);
+    net_put16(datagram, 2, port);
+    net_put16(datagram, 4, datagram.len);
+    net_put16(datagram, 6, 0);
+    for i: i64 in 0..data.len {
+        datagram[UDP_HEADER + i] = data[i];
+    }
+    sum: i64 = net_checksum(datagram, udp_pseudo(n.ip, to, datagram.len));
+    if sum == 0 {                       // 0 means "none": 0xffff is the
+        sum = 0xffff;                   // same number, for the checksum.
+    }
+    net_put16(datagram, 6, sum);
+    return ip_send(n, to, IP_UDP, datagram);
+}
+
+// --- Sockets ----------------------------------------------------------------------------
+// What file.hob calls (through network.s) for a descriptor that's a socket.
+
+// net_socket_open: a new socket. ip 0: listening on local_port; else
+// connected to (ip, port), from a port of ours. -> its number, or -error.
+fn net_socket_open(n: *Net, protocol: i64, ip: i64, port: i64, local_port: i64) -> i64 {
+    if protocol != IP_UDP || port < 0 || port > 0xffff || local_port < 0 || local_port > 0xffff
+        || ip == 0 && local_port == 0 || ip != 0 && port == 0 {
+        return -ERR_BAD_FD;
+    }
+    if ip == 0 {
+        for i: i64 in 0..SOCKETS {
+            if n.sockets[i].protocol != 0 && n.sockets[i].local_port == local_port {
+                return -ERR_PORT_TAKEN;
+            }
+        }
+    }
+    for i: i64 in 0..SOCKETS {
+        s: *Socket = &n.sockets[i];
+        if s.protocol == 0 {
+            s.page = page_alloc();
+            if s.page == 0 {
+                return -ERR_NO_MEMORY;
+            }
+            s.protocol = protocol;
+            s.remote_ip = ip;
+            s.remote_port = port;
+            s.local_port = local_port;
+            if ip != 0 {                // A port of ours, for the answers.
+                s.local_port = n.next_port;
+                n.next_port += 1;
+                if n.next_port > 0xffff {
+                    n.next_port = FIRST_PORT;
+                }
+            }
+            s.count = 0;
+            s.first = 0;
+            s.reply_ip = 0;
+            return i;
+        }
+    }
+    return -ERR_TOO_MANY;
+}
+
+// net_socket_read: the next datagram, into buf (cut if it's bigger). If
+// there's none, wait: UDP_WAIT ms for a connected socket (then
+// -ERR_TIMEOUT), for ever for a listening one. -> its length, or -error
+// (-1: the program was killed meanwhile).
+fn net_socket_read(n: *Net, id: i64, buf: i64, length: i64) -> i64 {
+    s: *Socket = &n.sockets[id];
+    deadline: i64 = 0;                  // (In the time counter's units.)
+    if s.remote_ip != 0 {
+        deadline = (time_us() + UDP_WAIT * 1000) * 10;
+    }
+    old: i64 = interrupts_off();        // (A datagram arriving between our
+    while s.count == 0 {                // look and our sleep would be lost.)
+        if proc_killed() != 0 {
+            interrupts_restore(old);
+            return -1;
+        }
+        if deadline != 0 && time_us() * 10 >= deadline {
+            interrupts_restore(old);
+            return -ERR_TIMEOUT;
+        }
+        sleep_until(s as i64, deadline);
+    }
+    slot: []u8 = socket_slot(s, s.first);
+    size: i64 = *(&slot[0] as *i64);
+    s.reply_ip = *(&slot[8] as *i64);
+    s.reply_port = *(&slot[16] as *i64);
+    count: i64 = size;
+    if count > length {
+        count = length;
+    }
+    to: []u8 = (buf as *u8)[0..count];
+    for i: i64 in 0..count {
+        to[i] = slot[SLOT_DATA + i];
+    }
+    s.first = (s.first + 1) % SLOTS;
+    s.count -= 1;
+    interrupts_restore(old);
+    return count;
+}
+
+// net_socket_write: send data, in one datagram: to the other end, or, for
+// a listening socket, to whoever sent the last datagram read. -> its
+// length, or -error.
+fn net_socket_write(n: *Net, id: i64, data: i64, length: i64) -> i64 {
+    s: *Socket = &n.sockets[id];
+    if length > UDP_MAX_DATA {
+        return -ERR_TOO_BIG;
+    }
+    to: i64 = s.remote_ip;
+    port: i64 = s.remote_port;
+    if to == 0 {
+        to = s.reply_ip;
+        port = s.reply_port;
+        if to == 0 {                    // Nobody to answer yet.
+            return -ERR_BAD_FD;
+        }
+    }
+    if !udp_send(n, s.local_port, to, port, (data as *u8)[0..length]) {
+        return -ERR_TIMEOUT;            // (No answer to ARP.)
+    }
+    return length;
+}
+
+fn net_socket_close(n: *Net, id: i64) {
+    s: *Socket = &n.sockets[id];
+    old: i64 = interrupts_off();
+    s.protocol = 0;
+    page_free(s.page);
+    interrupts_restore(old);
+}
+
+fn socket_slot(s: *Socket, i: i64) -> []u8 {
+    return ((s.page + i * SLOT_SIZE) as *u8)[0..SLOT_SIZE];
 }
 
 // --- The shell's commands ----------------------------------------------------------

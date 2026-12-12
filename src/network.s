@@ -6,13 +6,14 @@
 # ARP...) in net.hob. Here: their state, in the .bss; the moments the
 # kernel calls them (at boot, when the PLIC says the card interrupted, the
 # shell's commands); and two things Hob can't do: turn interrupts off, and
-# read the time. (docs/39-network-card.md)
+# read the time. And, since step 41, the sockets' functions, for file.hob.
+# (docs/39-network-card.md, docs/41-udp.md)
 # =============================================================================
 
 .include "riscv.inc"
 
 .equ CARD_ROOM,     40960       # Room for virtio.hob's NetCard
-.equ NET_ROOM,      4096        # Room for net.hob's Net
+.equ NET_ROOM,      8192        # Room for net.hob's Net
 
 .section .text
 .global net_init
@@ -25,6 +26,11 @@
 .global cmd_net
 .global cmd_arp
 .global cmd_ping
+.global socket_open
+.global socket_read
+.global socket_write
+.global socket_close
+.equ ERR_NO_NETWORK, 16
 
 # -----------------------------------------------------------------------------
 # net_init: look for a network card. If there's one, net_irq is its
@@ -120,6 +126,41 @@ cmd_ping:
     bnez    t0, ping_command
     la      a0, msg_no_net
     j       uart_puts
+
+# -----------------------------------------------------------------------------
+# The sockets (step 41), for file.hob: net.hob's functions, with net_state
+# first. Without a network, opening one fails: -ERR_NO_NETWORK.
+#   socket_open(protocol, ip, port, local_port) -> its number, or -error
+#   socket_read(id, buf, length), socket_write(id, data, length)
+#                                               -> bytes, or -error
+#   socket_close(id)
+# -----------------------------------------------------------------------------
+socket_open:
+    la      t0, net_irq
+    ld      t0, 0(t0)
+    beqz    t0, 1f
+    mv      a4, a3
+    mv      a3, a2
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, net_state
+    j       net_socket_open
+1:  li      a0, -ERR_NO_NETWORK
+    ret
+
+socket_read:
+    la      t0, net_socket_read
+    j       1f
+socket_write:
+    la      t0, net_socket_write
+    j       1f
+socket_close:
+    la      t0, net_socket_close
+1:  mv      a3, a2
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, net_state
+    jr      t0
 
 .section .rodata
 msg_no_net:     .asciz "Network: none (QEMU needs -netdev user,id=net0 -device virtio-net-device,netdev=net0)\r\n"

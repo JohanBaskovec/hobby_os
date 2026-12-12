@@ -19,6 +19,7 @@ const SYS_OPEN: i64 = 12;               // (9 to 11: the screen, gfx.hob)
 const SYS_CLOSE: i64 = 13;
 const SYS_READ: i64 = 14;
 const SYS_WRITE_FD: i64 = 15;
+const SYS_SOCKET: i64 = 16;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -29,6 +30,8 @@ const STDERR: i64 = 2;                  // for errors: print_error
 const OPEN_READ: i64 = 0;               // open's modes
 const OPEN_WRITE: i64 = 1;              // a new, empty file
 const OPEN_APPEND: i64 = 2;             // write at its end
+
+const UDP: i64 = 17;                    // socket's protocols (step 41)
 
 // --- The program -------------------------------------------------------------
 
@@ -242,6 +245,18 @@ fn error_text(err: i64) -> []const u8 {
         return "too many open files";
     } else if err == -12 {
         return "not an open file";
+    } else if err == -13 {
+        return "nobody reads the pipe";
+    } else if err == -14 {
+        return "not enough memory";
+    } else if err == -15 {
+        return "no answer";
+    } else if err == -16 {
+        return "no network";
+    } else if err == -17 {
+        return "too big for a packet";
+    } else if err == -18 {
+        return "that port is taken";
     }
     return "error";
 }
@@ -333,4 +348,69 @@ fn uptime() -> i64 {
 // sleep: wait this many milliseconds (other programs run meanwhile).
 fn sleep(ms: i64) {
     _ = syscall(SYS_SLEEP, ms, 0, 0, 0);
+}
+
+// --- The network (step 41) ---------------------------------------------------
+// A socket is a file descriptor that talks to the network. With UDP, each
+// write sends a datagram, and each read takes one (waiting for it):
+//
+//     fd: i64 = udp_connect(0x0a000203, 53);  // 10.0.2.3, port 53
+//     _ = write(fd, question);
+//     n: i64 = read(fd, answer[..]);          // -15: no answer in 2 s
+//     _ = close(fd);
+//
+// An IP address is an i64 here: 10.0.2.3 is 0x0a000203.
+
+// udp_connect: a socket for datagrams to and from (ip, port) -> its
+// descriptor, or an error. Reading it waits 2 seconds at most.
+fn udp_connect(ip: i64, port: i64) -> i64 {
+    return syscall(SYS_SOCKET, UDP, ip, port, 0);
+}
+
+// udp_listen: a socket for datagrams to our port, from anyone. Reading it
+// waits for one, for ever; writing answers the last one read.
+fn udp_listen(port: i64) -> i64 {
+    return syscall(SYS_SOCKET, UDP, 0, 0, port);
+}
+
+// parse_ip: "10.0.2.3" -> 0x0a000203, and true; or 0 and false if text
+// isn't four numbers, 0 to 255, between dots.
+fn parse_ip(text: []const u8) -> (i64, bool) {
+    ip: i64 = 0;
+    parts: i64 = 0;
+    start: i64 = 0;
+    for i: i64 in 0..text.len + 1 {
+        if i == text.len || text[i] == '.' {
+            n: i64, ok: bool = parse_int(text[start..i]);
+            if !ok || i - start > 3 || n > 255 {
+                return 0, false;
+            }
+            ip = ip << 8 | n;
+            parts += 1;
+            start = i + 1;
+        }
+    }
+    if parts != 4 {
+        return 0, false;
+    }
+    return ip, true;
+}
+
+// format_ip: write ip as "10.0.2.3" at the start of to (15 bytes are always
+// enough) -> how many bytes that took.
+fn format_ip(to: []u8, ip: i64) -> i64 {
+    n: i64 = 0;
+    for i: i64 in 0..4 {
+        if i > 0 {
+            to[n] = '.';
+            n += 1;
+        }
+        n += format_int(to[n..], ip >> (24 - 8 * i) & 255);
+    }
+    return n;
+}
+
+fn print_ip(ip: i64) {
+    buf: [15]u8;
+    print(buf[..format_ip(buf[..], ip)]);
 }

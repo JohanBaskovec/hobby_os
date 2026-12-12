@@ -77,7 +77,7 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 #    the disk too, and so does user/edit.s, the editor of step 9, before it
 #    was written in Hob.
 HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
-              cat grep head sort tee
+              cat grep head sort tee host udp
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -108,14 +108,17 @@ QEMU       := qemu-system-riscv64
 # -global ...    : use modern virtio (version 2) rather than the legacy one
 # -netdev/-device: a network card (step 39), in the fourth virtio slot,
 #                  on QEMU's "user mode" network: we're 10.0.2.15, behind a
-#                  router at 10.0.2.2 that leads to this computer
+#                  router at 10.0.2.2 that leads to this computer. NETDEV
+#                  can forward a port of this computer to hobby_os (step 41):
+#   make run NETDEV=user,id=net0,hostfwd=udp:127.0.0.1:5555-:7
 MEM        ?= 128M
+NETDEV     ?= user,id=net0
 BOOT       ?= $(LOADER)
 MACHINE    := -machine virt -bios default -m $(MEM) -kernel $(BOOT) \
               -global virtio-mmio.force-legacy=false \
               -drive file=$(DISK),if=none,format=raw,id=disk0 \
               -device virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0 \
-              -netdev user,id=net0 \
+              -netdev $(NETDEV) \
               -device virtio-net-device,netdev=net0,bus=virtio-mmio-bus.3
 # QEMU_EXTRA: more options, for "make run" and "make screen". For example,
 # to record the network's frames (step 39):
