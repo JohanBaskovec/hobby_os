@@ -32,6 +32,7 @@
 # If the top bit is 0, it was an exception; the rest is the exception number.
 .equ CAUSE_BREAKPOINT,  3       # Exception: the ebreak instruction
 .equ CAUSE_USER_ECALL,  8       # Exception: ecall from user mode (a system call)
+.equ IRQ_S_SOFTWARE,    1       # Interrupt: supervisor software (an IPI)
 .equ IRQ_S_TIMER,       5       # Interrupt: supervisor timer
 .equ IRQ_S_EXTERNAL,    9       # Interrupt: supervisor external (a device)
 

@@ -137,8 +137,9 @@ def main():
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
         screen = m.screen_text()
         shown = "\n".join(screen)
-        first = serial.index("hobby_os 0.11 - booted on hart 0") if \
-            "hobby_os 0.11 - booted on hart 0" in serial else 0
+        banner = [i for i, l in enumerate(serial)
+                  if l.startswith("hobby_os 0.11 - booted on hart ")]
+        first = banner[0] if banner else 0     # (Any hart: step 47.)
         check("the boot messages, printed before the screen was set up",
               screen[1:len(serial) - first] == serial[first:-1]
               and "Screen: 1024 x 768 pixels (virtio-gpu)" in screen, shown)

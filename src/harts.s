@@ -1,5 +1,6 @@
 # =============================================================================
-# harts.s - the other processor cores ("harts"), and spinlocks (step 47)
+# harts.s - the other processor cores ("harts"), spinlocks (step 47), and
+# the kernel's big lock (step 48)
 # =============================================================================
 #
 # QEMU's board can have several harts (-smp 4: four). OpenSBI starts the
@@ -10,14 +11,9 @@
 # A hart that starts has nothing but its registers: no stack, virtual memory
 # off, no trap handler. hart_entry gives it all that: its own stack (two
 # harts can't share one: each pushes and pops at its own pace), the
-# kernel's page table, stvec. And tp, the address of its record (hart.inc):
-# how the code knows which hart runs it.
-#
-# Then it PARKS: it waits, with wfi, for a job. Another hart gives it one by
-# writing it in its record and sending it a software interrupt (an IPI,
-# "inter-processor interrupt"), through the firmware too. For now, that's
-# all the other harts do: run a job now and then. Programs and the kernel
-# still run on the boot hart alone (steps 48-49 change that).
+# kernel's page table, stvec, its timer. And tp, the address of its record
+# (hart.inc): how the code knows which hart runs it. Then it runs its
+# SCHEDULER (proc.s), as the boot hart does: every hart runs programs.
 #
 # SPINLOCKS. When two harts change the same variable at the same time, the
 # result can be wrong. "counter = counter + 1" is three instructions, ld,
@@ -32,6 +28,14 @@
 # it was 1, someone holds it: try again ("spin"). The single-hart kernel
 # could do without: turning interrupts off was enough to be alone. Not any
 # more: interrupts are per hart, the other harts keep running.
+#
+# THE BIG KERNEL LOCK (step 48). The kernel was written for one hart: its
+# process table, its files, its disk driver, its network all assume that
+# nobody else touches them meanwhile. Rather than a lock for each, there is
+# ONE, for the whole kernel: a hart holds it whenever it runs kernel code.
+# It takes it when it comes from user mode (trap.s), and gives it back when
+# it returns there, or when it has nothing to run (proc.s). Programs run in
+# parallel, on every hart; the kernel, one hart at a time, as before.
 # =============================================================================
 
 .include "riscv.inc"
@@ -48,13 +52,19 @@
 .global harts_start
 .global harts_run
 .global harts_list
+.global harts_nudge
+.global hart_wait
+.global kernel_lock
+.global kernel_unlock
 .global spin_lock
 .global spin_unlock
 .global cmd_race
 .global harts
+.global idle_harts
 
 # -----------------------------------------------------------------------------
-# harts_boot: make the running hart the boot hart: its record, in tp.
+# harts_boot: make the running hart the boot hart: its record, in tp. From
+# now on, it runs kernel code: it holds the kernel lock.
 #   a0 = its id
 # -----------------------------------------------------------------------------
 harts_boot:
@@ -65,11 +75,18 @@ harts_boot:
     sd      a0, H_ID(tp)
     li      t0, HART_BOOT
     sd      t0, H_STATE(tp)
+    rdtime  t0
+    sd      t0, H_START(tp)
+    li      t0, SIE_SSIE        # Another hart's nudge wakes it up (wfi).
+    csrs    sie, t0
+    la      t0, big_lock
+    li      t1, 1
+    sd      t1, 0(t0)           # The kernel lock: ours, nobody else runs.
     ret
 
 # -----------------------------------------------------------------------------
-# harts_start: start every other hart the board has, and wait until they are
-# parked. Prints how many harts there are.
+# harts_start: give the boot hart a scheduler, start every other hart the
+# board has, and wait until they are there. Prints how many harts there are.
 # -----------------------------------------------------------------------------
 harts_start:
     addi    sp, sp, -48
@@ -77,6 +94,18 @@ harts_start:
     sd      s0, 32(sp)
     sd      s1, 24(sp)
     sd      s2, 16(sp)
+
+    # The boot hart's scheduler: its own stack, and a context to switch to
+    # (proc.s, schedule), as if it had called context_switch from the top of
+    # hart_scheduler. The code running now is process 0's, on the boot stack.
+    call    page_alloc
+    beqz    a0, .Lno_memory
+    li      t0, PAGE_SIZE
+    add     a0, a0, t0
+    sd      a0, H_STACK(tp)
+    sd      a0, HC_SP(tp)
+    la      t0, hart_scheduler
+    sd      t0, HC_RA(tp)
 
     li      s0, 0               # s0 = the hart id
     la      s1, harts           # s1 = its record
@@ -112,8 +141,8 @@ harts_start:
     blt     s0, t0, 1b
 
     rdtime  s2                  # Wait until none of them is STARTING any
-    li      t0, START_WAIT      # more, 1 s at most.
-    add     s2, s2, t0
+    li      t0, START_WAIT      # more, 1 s at most. (They wait for the
+    add     s2, s2, t0          # kernel lock then: we hold it.)
 3:  rdtime  t0
     bgeu    t0, s2, 5f
     la      t0, harts
@@ -125,20 +154,16 @@ harts_start:
     addi    t0, t0, HART_SIZE
     bltu    t0, t1, 4b
 
-5:  la      a0, msg_harts       # "Harts: 4 (3 parked, waiting for work)"
+5:  la      a0, msg_harts       # "Harts: 4, each runs programs"
     call    uart_puts
     call    harts_count
-    mv      s0, a1
+    mv      s0, a0
     call    print_dec
-    beqz    s0, 6f
-    la      a0, msg_harts_open
-    call    uart_puts
-    mv      a0, s0
-    call    print_dec
-    la      a0, msg_harts_parked
-    call    uart_puts
-6:  la      a0, msg_newline
-    call    uart_puts
+    la      a0, msg_harts_one
+    li      t0, 1
+    beq     s0, t0, 6f
+    la      a0, msg_harts_each
+6:  call    uart_puts
 
     ld      ra, 40(sp)
     ld      s0, 32(sp)
@@ -147,23 +172,21 @@ harts_start:
     addi    sp, sp, 48
     ret
 
-# harts_count: a0 = the harts that run (booted or parked), a1 = the parked
-# ones.
+.Lno_memory:
+    la      a0, msg_no_memory
+    j       panic
+
+# harts_count: a0 = the harts that run (the boot one and the started ones).
 harts_count:
     li      a0, 0
-    li      a1, 0
     la      t0, harts
     li      t1, MAX_HARTS * HART_SIZE
     add     t1, t0, t1
 1:  ld      t2, H_STATE(t0)
-    li      t3, HART_PARKED
-    bne     t2, t3, 2f
-    addi    a1, a1, 1
+    li      t3, HART_STARTED
+    bltu    t2, t3, 2f
     addi    a0, a0, 1
-2:  li      t3, HART_BOOT
-    bne     t2, t3, 3f
-    addi    a0, a0, 1
-3:  addi    t0, t0, HART_SIZE
+2:  addi    t0, t0, HART_SIZE
     bltu    t0, t1, 1b
     ret
 
@@ -185,30 +208,87 @@ hart_entry:
     or      t0, t0, t1
     csrw    satp, t0
     sfence.vma zero, zero
-    la      t0, trap_entry      # the trap handler (a bug in a job: a panic),
+    la      t0, trap_entry      # the trap handler,
     csrw    stvec, t0
     csrw    sscratch, zero
     li      t0, SSTATUS_SUM
     csrs    sstatus, t0
-    li      t0, SIE_SSIE        # and only one kind of interrupt: another
-    csrw    sie, t0             # hart's nudge. (SIE, the master switch, is
-                                # off: it only ends a wfi, see below.)
+    li      t0, SIE_SSIE        # another hart's nudge,
+    csrw    sie, t0
+    call    timer_init          # and our own timer, for our programs' turns.
+    rdtime  t0
+    sd      t0, H_START(tp)
     fence   rw, rw
-    li      t0, HART_PARKED     # We're here.
+    li      t0, HART_STARTED    # We're here.
     sd      t0, H_STATE(tp)
+    call    kernel_lock         # Then, like any hart that runs the kernel:
+    j       hart_scheduler      # the lock, and the scheduler (proc.s).
 
-    # Parked: wait for a job. wfi ends when an interrupt is pending, even
-    # with the master switch off: then no trap, we just go on. We clear the
-    # pending bit BEFORE looking at the job: a nudge that comes after that
-    # stays pending, and the next wfi doesn't wait.
-park:
+# -----------------------------------------------------------------------------
+# kernel_lock: take the big kernel lock, waiting as long as another hart
+# holds it. Interrupts must be off: an interrupt handler runs kernel code,
+# and needs the lock that we don't have yet.
+#
+# While it waits, a hart still does one thing: a job harts_run gave it.
+# The hart that gave it holds the lock and waits for the job to be done.
+# kernel_unlock: give it back.
+# -----------------------------------------------------------------------------
+kernel_lock:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    la      t0, big_lock
+    li      t1, 1
+    amoswap.d.aq t1, t1, (t0)   # Free? Then it's ours at once.
+    beqz    t1, 3f
+    rdtime  s0                  # Taken: we wait. From when?
+1:  call    hart_job            # A job from the holder?
+    la      t0, big_lock
+    ld      t1, 0(t0)           # Wait until it looks free...
+    bnez    t1, 1b
+    li      t1, 1
+    amoswap.d.aq t1, t1, (t0)   # ...and try again.
+    bnez    t1, 1b
+    rdtime  t0                  # Ours. Count the time we waited.
+    sub     t0, t0, s0
+    ld      t1, H_WAITED(tp)
+    add     t1, t1, t0
+    sd      t1, H_WAITED(tp)
+3:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+kernel_unlock:
+    la      t0, big_lock
+    amoswap.d.rl zero, zero, (t0)
+    ret
+
+# -----------------------------------------------------------------------------
+# hart_wait: wait for something to do, with wfi: a hart with no process to
+# run, without the kernel lock (proc.s). Returns when an interrupt is
+# pending (its timer's tick, another hart's nudge: a process may be ready),
+# or after running a job.
+#
+# wfi ends when an interrupt is pending, even with the master switch off:
+# then no trap, we just go on. We clear the nudge BEFORE looking at the
+# job: a nudge that comes after that stays pending, and wfi doesn't wait.
+# -----------------------------------------------------------------------------
+hart_wait:
     li      t0, SIP_SSIP
     csrc    sip, t0
     ld      t0, H_JOB(tp)
-    bnez    t0, 1f
+    bnez    t0, hart_job
     wfi
-    j       park
-1:  fence   r, r                # The job, then its argument (see harts_run).
+    ret
+
+# hart_job: run this hart's job, if it has one.
+hart_job:
+    ld      t0, H_JOB(tp)
+    beqz    t0, 1f
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    fence   r, r                # The job, then its argument (harts_run).
     ld      a0, H_ARG(tp)
     jalr    t0                  # Run it.
     ld      t0, H_JOBS(tp)
@@ -216,11 +296,41 @@ park:
     sd      t0, H_JOBS(tp)
     fence   rw, rw              # Everything it wrote, before saying "done".
     sd      zero, H_JOB(tp)
-    j       park
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+1:  ret
 
 # -----------------------------------------------------------------------------
-# harts_run: run a function on every hart at once: the parked ones and this
-# one. Returns when they have all finished.
+# harts_nudge: wake the idle harts up (an IPI to each: a software
+# interrupt), so that they look for a process to run. Called with the
+# kernel lock, when a process gets ready (proc.s). Changes no register but
+# t0 and t1: wakeup's callers don't expect more.
+# -----------------------------------------------------------------------------
+harts_nudge:
+    la      t0, idle_harts
+    ld      t0, 0(t0)
+    beqz    t0, 1f              # Nobody idle: nobody to wake.
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      a0, 32(sp)
+    sd      a1, 24(sp)
+    sd      a6, 16(sp)
+    sd      a7, 8(sp)
+    mv      a0, t0              # The mask: bit N = hart N.
+    li      a1, 0
+    call    sbi_send_ipi
+    ld      ra, 40(sp)
+    ld      a0, 32(sp)
+    ld      a1, 24(sp)
+    ld      a6, 16(sp)
+    ld      a7, 8(sp)
+    addi    sp, sp, 48
+1:  ret
+
+# -----------------------------------------------------------------------------
+# harts_run: run a function on this hart and on every idle one, at once.
+# Returns when they have all finished. Called with the kernel lock: the
+# idle harts wait for it, and do the job meanwhile (kernel_lock, hart_wait).
 #   a0 = the function (it receives a0 = the argument), a1 = the argument
 # -----------------------------------------------------------------------------
 harts_run:
@@ -231,18 +341,16 @@ harts_run:
     mv      s0, a0
     mv      s1, a1
 
-    li      a0, 0               # a0 = the mask of harts to nudge
+    la      t0, idle_harts
+    ld      a0, 0(t0)           # a0 = the mask of harts to nudge
     la      t0, harts
     li      t1, 0               # t1 = the hart id
-1:  ld      t2, H_STATE(t0)
-    li      t3, HART_PARKED
-    bne     t2, t3, 2f
+1:  srl     t2, a0, t1
+    andi    t2, t2, 1
+    beqz    t2, 2f
     sd      s1, H_ARG(t0)       # Its argument first, then the job: a hart
     fence   w, w                # that sees the job sees the argument too.
     sd      s0, H_JOB(t0)
-    li      t2, 1
-    sll     t2, t2, t1
-    or      a0, a0, t2
 2:  addi    t0, t0, HART_SIZE
     addi    t1, t1, 1
     li      t2, MAX_HARTS
@@ -269,6 +377,18 @@ harts_run:
     ld      s1, 8(sp)
     addi    sp, sp, 32
     ret
+
+# harts_free: a0 = the harts harts_run would use: this one and the idle ones.
+harts_free:
+    la      t0, idle_harts
+    ld      t0, 0(t0)
+    li      a0, 1
+1:  beqz    t0, 2f
+    andi    t1, t0, 1
+    add     a0, a0, t1
+    srli    t0, t0, 1
+    j       1b
+2:  ret
 
 # -----------------------------------------------------------------------------
 # spin_lock: take a lock, waiting as long as another hart holds it.
@@ -297,8 +417,10 @@ spin_unlock:
     amoswap.d.rl zero, zero, (a0)
     ret
 
+
 # -----------------------------------------------------------------------------
-# harts_list: the shell's "harts": every hart, and what it does.
+# harts_list: the shell's "harts": every hart, and what it runs. (With the
+# kernel lock: the others can't switch meanwhile.)
 # -----------------------------------------------------------------------------
 harts_list:
     addi    sp, sp, -32
@@ -309,30 +431,21 @@ harts_list:
     li      t0, MAX_HARTS * HART_SIZE
     add     s1, s0, t0
 1:  ld      t0, H_STATE(s0)
-    beqz    t0, 4f
+    li      t1, HART_STARTED
+    bltu    t0, t1, 4f          # Absent, or didn't start.
     la      a0, msg_hart
     call    uart_puts
     ld      a0, H_ID(s0)
     call    print_dec
-    ld      t0, H_STATE(s0)
-    la      a0, msg_state_boot
-    li      t1, HART_BOOT
-    beq     t0, t1, 2f
-    la      a0, msg_state_starting
-    li      t1, HART_STARTING
-    beq     t0, t1, 2f
-    la      a0, msg_state_parked
-2:  call    uart_puts
-    ld      t0, H_STATE(s0)
-    li      t1, HART_PARKED
-    bne     t0, t1, 3f
-    ld      a0, H_JOBS(s0)
-    call    print_dec
-    la      a0, msg_jobs
+    la      a0, msg_colon
     call    uart_puts
-3:  ld      t0, H_ID(s0)        # The one running this.
-    ld      t1, H_ID(tp)
-    bne     t0, t1, 5f
+    ld      a0, H_PROC(s0)
+    beqz    a0, 2f
+    call    proc_print_slot     # "spin (pid 3)"
+    j       3f
+2:  la      a0, msg_idle
+    call    uart_puts
+3:  bne     s0, tp, 5f          # The one running this.
     la      a0, msg_here
     call    uart_puts
 5:  la      a0, msg_newline
@@ -351,7 +464,8 @@ harts_list:
 #   - plainly: ld, addi, sd. Additions get lost;
 #   - inside a spinlock: none are lost;
 #   - with amoadd.d, which adds in one atomic step: none either.
-# With a single hart, nothing is lost in any way.
+# With a single hart, nothing is lost in any way. (The harts that run
+# programs meanwhile don't take part: only this one and the idle ones.)
 #   a0 = the arguments
 # -----------------------------------------------------------------------------
 cmd_race:
@@ -368,11 +482,14 @@ cmd_race:
     bnez    a1, .Lrace_usage
     beqz    a0, .Lrace_usage
     mv      s0, a0
-1:  call    harts_count
+1:  call    harts_free
     mv      s1, a0              # s1 = the harts
     call    print_dec
     la      a0, msg_race_1      # "4 harts, each adds 1 to a counter 100000
-    call    uart_puts           # times: it should reach 400000."
+    li      t0, 1               # times: it should reach 400000."
+    bne     s1, t0, 3f
+    la      a0, msg_race_1_one  # (Or "1 hart adds 1 to...")
+3:  call    uart_puts
     mv      a0, s0
     call    print_dec
     la      a0, msg_race_2
@@ -485,15 +602,15 @@ race_atomic:
 
 .section .rodata
 msg_harts:          .asciz "Harts: "
-msg_harts_open:     .asciz " ("
-msg_harts_parked:   .asciz " parked, waiting for work)"
+msg_harts_one:      .asciz "\r\n"
+msg_harts_each:     .asciz ", each runs programs\r\n"
+msg_no_memory:      .asciz "no memory for the boot hart's scheduler"
 msg_hart:           .asciz "hart "
-msg_state_boot:     .asciz ": booted, runs the kernel"
-msg_state_starting: .asciz ": didn't start"
-msg_state_parked:   .asciz ": parked, "
-msg_jobs:           .asciz " jobs done"
+msg_colon:          .asciz ": "
+msg_idle:           .asciz "idle"
 msg_here:           .asciz " (this one)"
 msg_race_1:         .asciz " harts, each adds 1 to a counter "
+msg_race_1_one:     .asciz " hart adds 1 to a counter "
 msg_race_2:         .asciz " times: it should reach "
 msg_race_3:         .asciz ".\r\n"
 msg_race_plain:     .asciz "  without a lock:   "
@@ -511,3 +628,5 @@ msg_newline:        .asciz "\r\n"
 harts:          .space MAX_HARTS * HART_SIZE
 race_counter:   .dword 0
 race_lock:      .dword 0
+big_lock:       .dword 0        # The kernel lock: 1 = a hart runs the kernel
+idle_harts:     .dword 0        # Bit N = hart N has nothing to run (proc.s)

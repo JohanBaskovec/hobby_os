@@ -143,6 +143,7 @@ Each step has a lesson in `docs/`:
 | 45 | `sh`, a shell in Hob: job control (a group of its own, the keyboard, catching Ctrl-C), `kill`, `processes`; `ps` | [docs/45-sh.md](docs/45-sh.md) |
 | 46 | Logging in over the network: `remote` and `login` start `sh` on a connection; a program's error output; a broken connection stops its writer | [docs/46-remote.md](docs/46-remote.md) |
 | 47 | Waking the other harts (SBI's HSM), a stack and `tp` for each, parked until an IPI; atomic instructions in `asm`; spinlocks; `harts`, `race` | [docs/47-harts.md](docs/47-harts.md) |
+| 48 | Programs on every hart: a scheduler per hart, the big kernel lock, idle harts nudged; `make test` on 4 harts | [docs/48-big-lock.md](docs/48-big-lock.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -237,7 +238,11 @@ take turns, switched by the timer 100 times per second, so a program that
 never stops computing can't keep the processor. Kernel code, though, runs
 until it chooses to sleep: two pieces of kernel code never interleave, so
 the file system and the drivers need no locks. That's how Linux worked
-until 2003; it's simple and plenty fast with one core.
+until 2003; it's simple and plenty fast with one core. With several cores
+(step 48), programs run in parallel, one per core, but the kernel is still
+one core at a time: a core holds the **big kernel lock** while it runs
+kernel code. Linux did the same from 1996, and took its big lock apart
+piece by piece until 2011.
 
 **The compiler and the kernel are built from seeds.** hobc is written in
 Hob, so building it takes a Hob compiler: `seed/hobc`, kept in the
@@ -328,7 +333,7 @@ assembled.
   - [x] 46. Logging in over the network
 - [ ] 47-49. Several harts (processor cores):
   - [x] 47. Waking the other harts; atomic instructions and spinlocks
-  - [ ] 48. Programs on every hart: one big lock for the kernel
+  - [x] 48. Programs on every hart: one big lock for the kernel
   - [ ] 49. Programs in parallel, measured
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

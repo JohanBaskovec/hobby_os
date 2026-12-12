@@ -17,10 +17,11 @@
 #   0x7ffc0000 - 0x7fffffff   the stack, 64 pages (R W U); the top 128 bytes
 #                             hold the arguments typed after its name
 #
-# TAKING TURNS. There is one processor, so only one process runs at a time.
+# TAKING TURNS. Each hart (processor core) runs one process at a time.
 # The others wait, either READY (they could run, it's not their turn) or
 # SLEEPING (waiting for something: a key, a moment in time, a program to
-# finish). schedule() picks the next READY process and switches to it:
+# finish). Each hart's scheduler picks the next READY process that no
+# other hart runs, and switches to it:
 #
 #   - when the running one goes to sleep (it has nothing to do);
 #   - at each timer tick, if it's a program running in user mode: it has
@@ -28,14 +29,17 @@
 #     keep the processor, even if it never calls the kernel.
 #
 # The KERNEL itself is never preempted: kernel code (the shell, a system
-# call) runs until it chooses to sleep. So two pieces of kernel code never
-# run "at the same time", and the disk driver and the file system don't
-# need any protection against that. Simple, at the price of a little
-# reactivity (old Linux versions did the same).
+# call) runs until it chooses to sleep. And since step 48, a hart runs
+# kernel code only while it holds the BIG KERNEL LOCK (harts.s): one hart
+# at a time. So two pieces of kernel code never run "at the same time", and
+# the disk driver and the file system don't need any protection against
+# that. Simple, at the price of a little reactivity, and of harts waiting
+# for each other at the kernel's door (old Linux versions did the same).
 # =============================================================================
 
 .include "riscv.inc"
 .include "trap.inc"
+.include "hart.inc"
 
 .equ PAGE_SIZE,     4096
 .equ PTE_R,         1 << 1      # (Same values as in vm.s.)
@@ -81,7 +85,9 @@
 .equ P_PARENT,      448         # Who started it (step 43): its PID
 .equ P_CATCH,       456         # 1 = Ctrl-C doesn't stop it: it reads it,
                                 # as a key (step 45: a shell)
-.equ PROC_SIZE,     464
+.equ P_HART,        464         # The hart running it (its record), or 0
+                                # (step 48)
+.equ PROC_SIZE,     472
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -134,6 +140,8 @@
 .global sleep
 .global sleep_until
 .global wakeup
+.global hart_scheduler
+.global proc_print_slot
 
 # -----------------------------------------------------------------------------
 # proc_init: make the code running now (the boot code, soon the shell) the
@@ -158,8 +166,8 @@ proc_init:
     addi    t1, t1, 1
     addi    t2, t2, 1
     bnez    t3, 1b
-    la      t1, current_proc
-    sd      t0, 0(t1)
+    sd      t0, H_PROC(tp)      # It runs on this hart (the boot hart).
+    sd      tp, P_HART(t0)
     la      t1, next_pid
     li      t2, 1
     sd      t2, 0(t1)
@@ -272,8 +280,8 @@ proc_spawn:
     sd      zero, P_CHAN(s3)
     sd      zero, P_EXIT(s3)
     sd      s2, P_DETACHED(s3)
-    la      t0, current_proc    # Its parent: whoever starts it (the shell,
-    ld      t0, 0(t0)           # or a program: step 43).
+    ld      t0, H_PROC(tp)      # Its parent: whoever starts it (the shell,
+                                # or a program: step 43).
     ld      t0, P_PID(t0)
     sd      t0, P_PARENT(s3)
     sd      zero, P_CATCH(s3)
@@ -325,8 +333,7 @@ proc_spawn:
     addi    t2, t2, -1
     j       10b
 11: sb      zero, 0(t0)
-    la      t0, current_proc    # Back to our own page table.
-    ld      t0, 0(t0)
+    ld      t0, H_PROC(tp)      # Back to our own page table.
     ld      t0, P_SATP(t0)
     csrw    satp, t0
     sfence.vma zero, zero
@@ -377,6 +384,7 @@ proc_spawn:
 14: sd      t0, P_GROUP(s3)
     li      t0, READY
     sd      t0, P_STATE(s3)
+    call    harts_nudge         # An idle hart can start it (step 48).
     j       .Lspawn_return
 
 .Lspawn_free_all:               # Out of memory halfway: undo it all.
@@ -454,35 +462,71 @@ context_switch:
     ret
 
 # -----------------------------------------------------------------------------
-# schedule: give the processor to the next READY process, in turn ("round
-# robin"). Returns when it's the caller's turn again.
-#
-# If nobody is READY, it waits for an interrupt (which may wake someone up).
-# Called with interrupts off, and returns with interrupts off.
-#
-# It also does some cleaning: background processes that finished (zombies
-# nobody will wait for) get their kernel stack freed. Not the running one:
-# we may be on its stack right now!
+# schedule: give the hart to its scheduler, which picks the next process
+# (hart_scheduler, below). Returns when it's the caller's turn again: maybe
+# on another hart (step 48)! tp then names that one: context_switch doesn't
+# touch tp, which belongs to the hart, not to the process.
+# Called with the kernel lock and interrupts off, and returns the same way.
 # -----------------------------------------------------------------------------
 schedule:
-    addi    sp, sp, -48
-    sd      ra, 40(sp)
-    sd      s0, 32(sp)
-    sd      s1, 24(sp)
-    sd      s2, 16(sp)
-    sd      s3, 8(sp)
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
     li      t0, SSTATUS_SIE
     csrc    sstatus, t0
+    ld      a0, H_PROC(tp)
+    addi    a0, a0, P_CONTEXT
+    addi    a1, tp, H_CONTEXT
+    call    context_switch
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
 
-    la      t0, current_proc
-    ld      s0, 0(t0)           # s0 = the current process
-    la      t0, proc_table
-    sub     t1, s0, t0
-    li      t2, PROC_SIZE
-    divu    s1, t1, t2          # s1 = its slot number
+# -----------------------------------------------------------------------------
+# hart_scheduler: what each hart runs between two processes, on its own
+# stack (step 48). It gives the hart to the next READY process that no hart
+# runs yet, in turn ("round robin"), and gets it back when that process
+# calls schedule. Never returns.
+#
+# Until step 47, schedule switched straight from one process to the next,
+# on the stack of the one leaving. With several harts, that stack may be in
+# use again before we're off it: the process we leave is READY, another
+# hart could pick it and run on it. So a process gives its hart to the
+# hart's scheduler, which marks it free to run elsewhere (P_HART = 0) only
+# once it's off its stack. And all that with the kernel lock held: from
+# the process's schedule to the next process, the lock passes along.
+#
+# If nobody can run, the hart is IDLE: it lets go of the kernel lock (so
+# that the others can work), waits for an interrupt, takes the lock back,
+# lets the interrupt be handled, and looks again.
+#
+# It also does some cleaning: background processes that finished (zombies
+# nobody will wait for) get their kernel stack freed, once no hart runs on
+# it.
+# -----------------------------------------------------------------------------
+hart_scheduler:
+.Lsched_back:
+    ld      s0, H_PROC(tp)      # A process just gave us the hart back?
+    beqz    s0, .Lsched_scan
+    sd      zero, P_HART(s0)    # It's off its stack: free to run anywhere.
+    sd      zero, H_PROC(tp)
+    rdtime  t0                  # Count the time it had us.
+    ld      t1, H_START(tp)
+    sub     t0, t0, t1
+    ld      t1, H_BUSY(tp)
+    add     t1, t1, t0
+    sd      t1, H_BUSY(tp)
+    la      t0, kernel_pagetable    # Back to the kernel's page table: its
+    ld      t0, 0(t0)               # own may be freed while we're idle
+    srli    t0, t0, 12              # (when it ends, on another hart).
+    li      t1, SATP_SV39
+    or      t0, t0, t1
+    csrw    satp, t0
+    sfence.vma zero, zero
 
 .Lsched_scan:
     rdtime  s3                  # s3 = now
+    la      t0, sched_last
+    ld      s1, 0(t0)           # s1 = the slot given a turn last, by any hart
     li      s2, 1               # Look at slots s1+1, s1+2, ... wrapping
 1:  li      t0, MAX_PROCS       # around, ending with s1 itself.
     bgt     s2, t0, .Lsched_idle
@@ -496,7 +540,8 @@ schedule:
 
     li      t3, ZOMBIE          # A finished background process?
     bne     t2, t3, 2f
-    beq     a0, s0, 4f
+    ld      t3, P_HART(a0)      # (Still on its stack? Not yet.)
+    bnez    t3, 4f
     ld      t3, P_DETACHED(a0)
     beqz    t3, 4f
     call    reap                # Free its kernel stack and its slot.
@@ -510,40 +555,59 @@ schedule:
     li      t2, READY           # Wake it up.
     sd      t2, P_STATE(a0)
 
-3:  li      t3, READY
-    beq     t2, t3, .Lsched_found
+3:  li      t3, READY           # Ready, and no hart runs it?
+    bne     t2, t3, 4f
+    ld      t3, P_HART(a0)
+    beqz    t3, .Lsched_found
 4:  addi    s2, s2, 1
     j       1b
 
 .Lsched_idle:
-    # Nobody can run. Wait for an interrupt: wfi wakes up when one is
-    # pending, even with interrupts off. Then we turn them on for a moment,
-    # to let the trap handler deal with it, and look again.
-    wfi
+    # Nobody to run. Say we're idle (harts_nudge will wake us when someone
+    # gets ready), let go of the lock, and wait (hart_wait, harts.s). Then
+    # take the lock back, turn interrupts on for a moment, to let the trap
+    # handler deal with the one that woke us, and look again.
+    ld      t0, H_ID(tp)
+    li      t1, 1
+    sll     s4, t1, t0          # s4 = our bit
+    la      t0, idle_harts
+    ld      t1, 0(t0)
+    or      t1, t1, s4
+    sd      t1, 0(t0)
+    call    kernel_unlock
+    call    hart_wait
+    call    kernel_lock
+    la      t0, idle_harts
+    ld      t1, 0(t0)
+    not     t2, s4
+    and     t1, t1, t2
+    sd      t1, 0(t0)
     li      t0, SSTATUS_SIE
     csrs    sstatus, t0
     csrc    sstatus, t0
     j       .Lsched_scan
 
 .Lsched_found:
-    beq     a0, s0, .Lsched_done    # Our own turn again: nothing to switch.
-    la      t0, current_proc
-    sd      a0, 0(t0)
+    la      t0, proc_table      # Its turn: remember its slot, for the next
+    sub     t1, a0, t0          # scan, on any hart.
+    li      t2, PROC_SIZE
+    divu    t1, t1, t2
+    la      t0, sched_last
+    sd      t1, 0(t0)
+    sd      a0, H_PROC(tp)      # It's ours.
+    sd      tp, P_HART(a0)
+    ld      t0, H_TURNS(tp)
+    addi    t0, t0, 1
+    sd      t0, H_TURNS(tp)
+    rdtime  t0
+    sd      t0, H_START(tp)
     ld      t0, P_SATP(a0)      # Its page table. The kernel is mapped in
     csrw    satp, t0            # all of them, so we keep running.
     sfence.vma zero, zero
     addi    a1, a0, P_CONTEXT
-    addi    a0, s0, P_CONTEXT
-    call    context_switch      # Returns when someone switches back to us.
-
-.Lsched_done:
-    ld      ra, 40(sp)
-    ld      s0, 32(sp)
-    ld      s1, 24(sp)
-    ld      s2, 16(sp)
-    ld      s3, 8(sp)
-    addi    sp, sp, 48
-    ret
+    addi    a0, tp, H_CONTEXT
+    call    context_switch      # Returns when it calls schedule.
+    j       .Lsched_back
 
 # reap: a0 = a zombie's slot. Free its kernel stack and the slot.
 reap:
@@ -568,6 +632,7 @@ reap:
 yield:
     addi    sp, sp, -16
     sd      ra, 8(sp)
+    call    harts_nudge         # An idle hart could take us (step 48).
     call    schedule            # We stay READY: we'll get another turn.
     ld      ra, 8(sp)
     addi    sp, sp, 16
@@ -591,8 +656,7 @@ sleep_until:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     sd      s0, 0(sp)
-    la      t0, current_proc
-    ld      s0, 0(t0)
+    ld      s0, H_PROC(tp)
     sd      a0, P_CHAN(s0)
     sd      a1, P_WAKE(s0)
     li      t0, SLEEPING
@@ -608,9 +672,14 @@ sleep_until:
 # -----------------------------------------------------------------------------
 # wakeup: make every process sleeping on a channel READY.
 #   a0 = the channel
-# Safe to call from an interrupt handler: it just changes states.
+# Safe to call from an interrupt handler: it just changes states (and
+# nudges the idle harts, step 48).
 # -----------------------------------------------------------------------------
 wakeup:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    li      s0, 0               # s0 = 1 if we woke someone up
     la      t0, proc_table
     li      t1, PROC_SIZE * MAX_PROCS
     add     t1, t0, t1
@@ -621,8 +690,14 @@ wakeup:
     bne     t2, a0, 2f
     li      t2, READY
     sd      t2, P_STATE(t0)
+    li      s0, 1
 2:  addi    t0, t0, PROC_SIZE
     bltu    t0, t1, 1b
+    beqz    s0, 3f              # Someone to run: an idle hart could
+    call    harts_nudge         # (step 48).
+3:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
     ret
 
 # -----------------------------------------------------------------------------
@@ -636,8 +711,7 @@ proc_sleep_ms:
     sd      ra, 24(sp)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
-    la      t0, current_proc
-    ld      s0, 0(t0)
+    ld      s0, H_PROC(tp)
     li      t0, 10000           # 10000 time counts = 1 millisecond.
     mul     a0, a0, t0
     rdtime  t0
@@ -671,8 +745,8 @@ proc_exit:
     csrc    sstatus, t0
     mv      s0, a0              # s0 = exit code, all 64 bits (Unix keeps
                                 # only 8: 0-255). No need to save s
-    la      t0, current_proc    # registers: we never return.
-    ld      s1, 0(t0)           # s1 = the process
+    ld      s1, H_PROC(tp)      # registers: we never return.
+                                # s1 = the process
 
     la      t0, kernel_pagetable    # Back to the kernel's page table, so we
     ld      t0, 0(t0)               # aren't using the one we're freeing.
@@ -773,8 +847,7 @@ proc_wait_child:
     mv      s0, a0
     li      a0, -ERR_NO_CHILD
     beqz    s0, 3f
-    la      t0, current_proc
-    ld      t0, 0(t0)
+    ld      t0, H_PROC(tp)
     ld      t1, P_PID(t0)
     ld      t2, P_PARENT(s0)
     bne     t1, t2, 3f          # Someone else's.
@@ -788,8 +861,7 @@ proc_wait_child:
     bnez    t1, 3f
     mv      a0, s0              # The channel: the child's slot.
     call    sleep
-    la      t0, current_proc
-    ld      t0, 0(t0)
+    ld      t0, H_PROC(tp)
     j       1b
 2:  mv      a0, s0
     call    reap
@@ -820,8 +892,7 @@ foreground_back:
     beq     t3, a0, 3f          # One left, running or not waited for yet.
 2:  addi    t1, t1, PROC_SIZE
     bltu    t1, t2, 1b
-    la      t1, current_proc    # None: back to the waiter's group.
-    ld      t1, 0(t1)
+    ld      t1, H_PROC(tp)      # None: back to the waiter's group.
     ld      t1, P_GROUP(t1)
     sd      t1, 0(t0)
 3:  ret
@@ -834,8 +905,7 @@ proc_child_group:
     sd      ra, 8(sp)
     call    find_pid
     beqz    a0, 1f
-    la      t0, current_proc
-    ld      t0, 0(t0)
+    ld      t0, H_PROC(tp)
     ld      t0, P_PID(t0)
     ld      t1, P_PARENT(a0)
     bne     t0, t1, 2f
@@ -873,8 +943,7 @@ proc_kill_child:
 #   reads the keyboard, it gets the key (file.hob: an empty line). 0: it
 #   does again. -> a0 = 0
 proc_catch_ctrl_c:
-    la      t0, current_proc
-    ld      t0, 0(t0)
+    ld      t0, H_PROC(tp)
     snez    a0, a0
     sd      a0, P_CATCH(t0)
     li      a0, 0
@@ -882,8 +951,7 @@ proc_catch_ctrl_c:
 
 # proc_group: -> a0 = the running process's group
 proc_group:
-    la      t0, current_proc
-    ld      t0, 0(t0)
+    ld      t0, H_PROC(tp)
     ld      a0, P_GROUP(t0)
     ret
 
@@ -1002,8 +1070,7 @@ proc_kill_foreground:
 proc_is_foreground:
     la      t0, fg_group
     ld      t0, 0(t0)
-    la      t1, current_proc
-    ld      t1, 0(t1)
+    ld      t1, H_PROC(tp)
     ld      t1, P_GROUP(t1)
     li      a0, 0
     bne     t0, t1, 1f
@@ -1040,40 +1107,38 @@ sleep_unless_killed:
 
 # proc_pid: -> a0 = the running process's PID (for display.s, step 33)
 proc_pid:
-    la      t0, current_proc
-    ld      t0, 0(t0)
+    ld      t0, H_PROC(tp)
     ld      a0, P_PID(t0)
     ret
 
 # proc_pagetable: -> a0 = the running process's root page table
 proc_pagetable:
-    la      t0, current_proc
-    ld      t0, 0(t0)
+    ld      t0, H_PROC(tp)
     ld      a0, P_PAGETABLE(t0)
     ret
 
 # proc_files: -> a0 = the address of the running process's 8 file
 # descriptors (for file.hob, step 35)
 proc_files:
-    la      t0, current_proc
-    ld      a0, 0(t0)
+    ld      a0, H_PROC(tp)
     addi    a0, a0, P_FILES
     ret
 
 # proc_killed: -> a0 = 1 if the running process has been killed
 proc_killed:
-    la      t0, current_proc
-    ld      t0, 0(t0)
+    ld      t0, H_PROC(tp)
     ld      a0, P_KILLED(t0)
     ret
 
 # proc_print_current: print "name (pid N)" for the running process
+# proc_print_slot: the same for the process at a0
 proc_print_current:
+    ld      a0, H_PROC(tp)
+proc_print_slot:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     sd      s0, 0(sp)
-    la      t0, current_proc
-    ld      s0, 0(t0)
+    mv      s0, a0
     addi    a0, s0, P_NAME
     call    uart_puts
     la      a0, msg_pid_open
@@ -1107,12 +1172,17 @@ proc_list:
     call    print_dec_padded
     la      a0, msg_two_spaces
     call    uart_puts
-    ld      t0, P_STATE(s0)     # State. The one running "ps" is the shell.
-    la      t1, current_proc
-    ld      t1, 0(t1)
-    la      a0, state_running
-    beq     t1, s0, 3f
-    la      t1, state_names
+    ld      t0, P_STATE(s0)     # State. On a hart: "hart 2".
+    ld      t1, P_HART(s0)
+    beqz    t1, 5f
+    la      a0, msg_on_hart
+    call    uart_puts
+    ld      t1, P_HART(s0)
+    ld      a0, H_ID(t1)        # (One digit: 0 to 7.)
+    call    print_dec
+    la      a0, msg_four_spaces # 10 columns in all, as the others.
+    j       3f
+5:  la      t1, state_names
     slli    t0, t0, 3
     add     t1, t1, t0
     ld      a0, 0(t1)
@@ -1215,8 +1285,7 @@ print_dec_padded:
 # "cd" changes it (fs_chdir). A program starts in its parent's (the shell's).
 # -----------------------------------------------------------------------------
 proc_cwd:
-    la      a0, current_proc
-    ld      a0, 0(a0)
+    ld      a0, H_PROC(tp)
     addi    a0, a0, P_CWD
     ret
 
@@ -1233,8 +1302,7 @@ proc_sbrk:
     sd      s1, 24(sp)
     sd      s2, 16(sp)
     sd      s3, 8(sp)
-    la      t0, current_proc
-    ld      s3, 0(t0)           # s3 = the process
+    ld      s3, H_PROC(tp)      # s3 = the process
     ld      s0, P_BRK(s3)       # s0 = old end
     add     s1, s0, a0          # s1 = new end
     bltu    s1, s0, .Lsbrk_fail # Wrapped around (or a negative size).
@@ -1283,8 +1351,7 @@ check_user_range:
     bltu    t0, a0, 1f          # Wrapped around: certainly not OK.
     li      t1, USER_BASE
     bltu    a0, t1, 1f
-    la      t2, current_proc    # Inside the program and its heap?
-    ld      t2, 0(t2)
+    ld      t2, H_PROC(tp)      # Inside the program and its heap?
     ld      t2, P_BRK(t2)
     bleu    t0, t2, 2f
     li      t1, STACK_BOTTOM    # Inside the stack?
@@ -1306,7 +1373,8 @@ msg_ps_header:  .asciz "  PID  STATE     NAME\r\n"
 msg_two_spaces: .asciz "  "
 msg_background: .asciz "  (background)"
 msg_newline:    .asciz "\r\n"
-state_running:  .asciz "running   "
+msg_on_hart:    .asciz "hart "
+msg_four_spaces:.asciz "    "
 state_unused:   .asciz "unused    "
 state_ready:    .asciz "ready     "
 state_sleeping: .asciz "sleeping  "
@@ -1317,7 +1385,7 @@ state_names:    .dword state_unused, state_ready, state_sleeping, state_zombie
 .section .bss
 .balign 8
 proc_table:     .space PROC_SIZE * MAX_PROCS
-current_proc:   .dword 0        # The running process's slot
+sched_last:     .dword 0        # The slot that got the last turn
 next_pid:       .dword 0        # PID for the next process
 fg_group:       .dword 0        # The foreground group, 0 if none
 spawn_group:    .dword 0        # For proc_spawn: see proc_set_group

@@ -73,6 +73,9 @@ gap_end: i64;
 top_line: i64;                  // the first line on the screen
 left_col: i64;                  // the first column on the screen
 modified: bool;                 // true if there are unsaved changes
+typed: [32]i64;                 // keys typed before the size answer came,
+typed_len: i64;                 // for read_key (see get_window_size)
+typed_next: i64;
 quit_confirm: bool;             // true right after a first Ctrl-Q
 message: []const u8;            // the message line's text
 screen: Out;                    // the screen being built
@@ -89,10 +92,15 @@ fn main(args: []u8) -> i64 {
     }
     filename = name;
     // In the background, there's no keyboard (getc_timeout says -1 at
-    // once), and drawing a screen over the shell's would be a mess.
-    if getc_timeout(0) == -1 {
+    // once), and drawing a screen over the shell's would be a mess. (A key
+    // typed already: keep it, see get_window_size.)
+    first: i64 = getc_timeout(0);
+    if first == -1 {
         print("edit: can't run in the background\n");
         return 1;
+    } else if first >= 0 && first != KEY_ESC {
+        typed[0] = first;
+        typed_len = 1;
     }
     get_window_size();
     screen.bytes = alloc((screen_rows + 2) * (screen_cols + 16) + 256);
@@ -115,11 +123,21 @@ fn main(args: []u8) -> i64 {
 // stops it at its last row and column), then send ESC [ 6 n: "where is the
 // cursor?". The terminal answers by "typing" ESC [ rows ; cols R. If it
 // doesn't answer within a second, we assume 24 x 80.
+//
+// Keys typed quickly after "edit" can come before the answer (since step
+// 48, the editor may start on another hart while they're being typed):
+// they're kept, and read_key gives them first.
 fn get_window_size() {
     screen_rows = 24;
     screen_cols = 80;
     print("\x1b[999;999H\x1b[6n");
-    if getc_timeout(1000) == KEY_ESC && getc_timeout(100) == '[' {
+    c: i64 = getc_timeout(1000);
+    while c >= 0 && c != KEY_ESC && typed_len < typed.len {
+        typed[typed_len] = c;
+        typed_len += 1;
+        c = getc_timeout(1000);
+    }
+    if c == KEY_ESC && getc_timeout(100) == '[' {
         rows: i64, after_rows: i64 = read_number();
         cols: i64, after_cols: i64 = read_number();
         if after_rows == ';' && after_cols == 'R' {
@@ -302,6 +320,10 @@ fn line_start(line: i64) -> i64 {
 // after an ESC: the rest of a sequence arrives at once, a human doesn't type
 // that fast.
 fn read_key() -> i64 {
+    if typed_next < typed_len {         // Typed ahead (get_window_size).
+        typed_next += 1;
+        return typed[typed_next - 1];
+    }
     c: i64 = getc();
     if c != KEY_ESC {
         return c;

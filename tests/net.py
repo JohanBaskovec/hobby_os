@@ -575,7 +575,7 @@ def user_remote(m, port):
             break
         time.sleep(0.5)
     check("we go away during spin: spin, sh and login stop",
-          re.fullmatch(r"  PID  STATE     NAME\n    0  running   shell \(kernel\)\n"
+          re.fullmatch(r"  PID  STATE     NAME\n    0  hart \d    shell \(kernel\)\n"
                        r" +\d+  sleeping  remote  \(background\)\n", out or ""), out)
 
     three = socket.create_connection(("127.0.0.1", port), timeout=10)

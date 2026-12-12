@@ -272,8 +272,9 @@ def main():
         m.send(CTRL_C)
         out = m.wait_prompt(0)
         check("time cat, Ctrl-C: both stop (one group)", out is not None, repr(out))
-        tool("ps", "  PID  STATE     NAME\n    0  running   shell (kernel)\n",
-             "...nothing left running")
+        out = m.command("ps")         # (Step 48: "hart 2", the hart running it.)
+        check("...nothing left running", re.fullmatch(
+            r"  PID  STATE     NAME\n    0  hart \d    shell \(kernel\)\n", out or ""), repr(out))
 
         # Step 44: folders, from programs. The kernel's shell has an ls, a
         # mkdir, an rm and an echo of its own: "/ls" is the program.
@@ -383,8 +384,9 @@ def main():
         m.send(CTRL_D)
         out = m.wait_prompt(0)
         check("Ctrl-D: the end of sh's input", out == b"\r\n" and m.prompt == "hobby> ", repr(out))
-        tool("ps", "  PID  STATE     NAME\n    0  running   shell (kernel)\n",
-             "...nothing left running")
+        out = m.command("ps")         # (Step 48: "hart 2", the hart running it.)
+        check("...nothing left running", re.fullmatch(
+            r"  PID  STATE     NAME\n    0  hart \d    shell \(kernel\)\n", out or ""), repr(out))
         m.stop()
     finally:
         shutil.rmtree(tmp)

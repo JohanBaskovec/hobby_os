@@ -39,6 +39,7 @@
 # =============================================================================
 
 .include "riscv.inc"
+.include "hart.inc"
 
 .equ VIRTIO0,           0x10001000
 
@@ -291,8 +292,11 @@ disk_request:
     lhu     t0, Q_USED + 2(t3)  # Device's count of finished requests
     lhu     t2, 0(t1)           # Our count of finished requests
     bne     t0, t2, 3f
+    ld      t6, H_STATE(tp)     # The disk's interrupt goes to the boot hart
+    li      t4, HART_BOOT       # only (plic.s). Another hart would sleep
+    bne     t6, t4, 4f          # until its next tick: it looks again at once.
     wfi
-    csrs    sstatus, t5
+4:  csrs    sstatus, t5
     j       2b
 3:  csrs    sstatus, t5
     addi    t2, t2, 1

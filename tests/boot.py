@@ -95,7 +95,8 @@ def main():
         text = (m.boot_text or "").replace("\r\n", "\n")
         size = os.path.getsize(KERNEL)
         check("loads the kernel",
-              f"Loading kernel ({size} bytes)\n" in text and "booted on hart 0" in text,
+              f"Loading kernel ({size} bytes)\n" in text and
+              re.search(r"booted on hart \d", text),
               text)
         out = m.command("ls")
         check("and the kernel works", out is not None and "hello.txt" in out, out or "")
@@ -126,7 +127,8 @@ def main():
               out)
         out = m.command("reboot") or ""
         check("reboot: the new kernel runs",
-              "hobby_os boot loader" in out and "(rebuilt) - booted on hart 0" in out
+              "hobby_os boot loader" in out and
+              re.search(r"\(rebuilt\) - booted on hart \d", out)
               and "RAM: 128 MiB" in out, out)
         m.stop()
 

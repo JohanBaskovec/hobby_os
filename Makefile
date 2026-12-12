@@ -40,7 +40,8 @@ BUILD  := build
 # compiler (the first one was assembled by GNU's tools, until step 25). Every
 # build runs on it: HOBBY_KERNEL tells tools/machine.py which kernel to boot.
 SEED_KERNEL := seed/kernel
-ON_SEED     := HOBBY_KERNEL=$(SEED_KERNEL)
+ON_SEED     := HOBBY_KERNEL=$(SEED_KERNEL) HOBBY_SMP=
+# (HOBBY_SMP= : one hart for the seed, which knows no other; see below.)
 
 # The kernel, a flat binary, assembled by asm inside hobby_os. Its files,
 # in order, are listed in src/kernel.args: asm's arguments (asm
@@ -264,17 +265,20 @@ kernel-out:
 # (tests/boot.py), the file system's folders (tests/fs.py), the screen
 # (tests/screen.py), open files (tests/files.py), the shell's command
 # line (tests/shell.py), the network (tests/net.py) and the harts
-# (tests/harts.py).
+# (tests/harts.py). All of them on 4 harts (step 48): programs spread over
+# them, the kernel lock between them. TEST_SMP=1 for one.
+TEST_SMP   ?= 4
+ON_TEST    := HOBBY_SMP=$(TEST_SMP)
 test: $(KERNEL) $(LOADER) $(USER_BINS)
-	python3 tests/run.py $(TESTS)
-	python3 tests/asm.py $(TESTS)
-	python3 tests/boot.py
-	python3 tests/fs.py
-	python3 tests/screen.py
-	python3 tests/files.py
-	python3 tests/shell.py
-	python3 tests/net.py
-	python3 tests/harts.py
+	$(ON_TEST) python3 tests/run.py $(TESTS)
+	$(ON_TEST) python3 tests/asm.py $(TESTS)
+	$(ON_TEST) python3 tests/boot.py
+	$(ON_TEST) python3 tests/fs.py
+	$(ON_TEST) python3 tests/screen.py
+	$(ON_TEST) python3 tests/files.py
+	$(ON_TEST) python3 tests/shell.py
+	$(ON_TEST) python3 tests/net.py
+	$(ON_TEST) python3 tests/harts.py
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)

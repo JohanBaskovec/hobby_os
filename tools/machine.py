@@ -13,6 +13,12 @@ It boots build/kernel, the kernel hobby_os assembled (step 26), or the one
 named by the environment variable HOBBY_KERNEL: make builds everything on
 the seed kernel, with HOBBY_KERNEL=seed/kernel. Or, by hand,
     HOBBY_KERNEL=seed/kernel python3 tests/run.py
+
+It has one hart (processor core), or as many as the environment variable
+HOBBY_SMP says (QEMU's -smp, step 48): the tests run on 4 harts with
+    HOBBY_SMP=4 make test
+(A test that asks for -smp itself gets what it asks for. The seed kernel
+expects one hart: leave it out of the build.)
 """
 
 import json
@@ -30,6 +36,7 @@ KERNEL = os.environ.get("HOBBY_KERNEL", os.path.join(ROOT, "build", "kernel"))
 HOBC = os.path.join(ROOT, "build", "user", "hobc")
 MKFS = os.path.join(ROOT, "tools", "mkfs.py")
 STD = os.path.join(ROOT, "disk", "std.hob")      # the library, for import "std"
+SMP = os.environ.get("HOBBY_SMP")
 TIMEOUT = 30            # seconds for one command, at most
 PROMPT = re.compile(rb"(hobby|sh)(:/[^\r\n>]*)?> ")   # "hobby> ", or "hobby:/src> "
                                                     # in a folder; or sh's (step 45)
@@ -92,6 +99,7 @@ class Machine:
              "-device", "virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0",
              "-netdev", netdev,
              "-device", "virtio-net-device,netdev=net0,bus=virtio-mmio-bus.3",
+             *(["-smp", SMP] if SMP and "-smp" not in qemu_args else []),
              *qemu_args],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL)

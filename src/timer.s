@@ -11,9 +11,14 @@
 # Since step 8, each tick is also a chance to switch to another program (see
 # the trap handler): 100 times per second is fast enough that programs seem
 # to run at the same time, and slow enough that switching costs little.
+#
+# Since step 48, each hart has its own timer, for the turns of its own
+# programs: each sets its own comparator, and keeps its own deadline (in its
+# record, hart.inc). Only the boot hart counts the ticks.
 # =============================================================================
 
 .include "riscv.inc"
+.include "hart.inc"
 
 .equ TIMER_HZ,      10000000    # The time counter ticks 10 million times a second.
 .equ INTERVAL,      TIMER_HZ / TICK_HZ
@@ -25,7 +30,7 @@
 
 # -----------------------------------------------------------------------------
 # timer_init: schedule the first tick and enable timer
-# interrupts.
+# interrupts, for the hart running it.
 # -----------------------------------------------------------------------------
 timer_init:
     addi    sp, sp, -16
@@ -34,8 +39,7 @@ timer_init:
     rdtime  t0                  # t0 = the current value of the time counter
     li      t1, INTERVAL
     add     a0, t0, t1          # a0 = now + one tick
-    la      t2, next_deadline
-    sd      a0, 0(t2)
+    sd      a0, H_DEADLINE(tp)
     call    sbi_set_timer
 
     li      t0, SIE_STIE        # Allow timer interrupts. (They still need the
@@ -55,24 +59,25 @@ timer_handle_interrupt:
     # Schedule the next tick exactly one interval after the previous deadline
     # (not one interval after "now", which would slowly drift). Setting a new
     # deadline also clears the pending interrupt.
-    la      t0, next_deadline
-    ld      a0, 0(t0)
+    ld      a0, H_DEADLINE(tp)
     li      t1, INTERVAL
     add     a0, a0, t1
-    sd      a0, 0(t0)
+    sd      a0, H_DEADLINE(tp)
     call    sbi_set_timer
 
-    # ticks = ticks + 1
+    # ticks = ticks + 1, on the boot hart: one count for the machine.
+    ld      t0, H_STATE(tp)
+    li      t1, HART_BOOT
+    bne     t0, t1, 1f
     la      t0, ticks
     ld      t1, 0(t0)
     addi    t1, t1, 1
     sd      t1, 0(t0)
 
-    ld      ra, 8(sp)
+1:  ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
 
 .section .bss
 .balign 8
-next_deadline:  .dword 0        # When the next tick is due
 ticks:          .dword 0        # Number of ticks (1/100 s) since timer_init

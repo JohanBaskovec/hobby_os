@@ -21,10 +21,10 @@ fn main(args: []u8) -> i64 {
     }
 
     pid: i64 = spawn("spawning child 7", STDIN, STDOUT);
-    print("spawned: ");
-    print_int((pid > 0) as i64);
-    print("\n");
-    code: i64 = wait(pid);              // (The child runs meanwhile.)
+    code: i64 = wait(pid);              // (The child runs meanwhile. On
+    print("spawned: ");                 // another hart, maybe (step 48):
+    print_int((pid > 0) as i64);        // we print once it's done, so that
+    print("\n");                        // our lines don't get mixed.)
     print("its code: ");
     print_int(code);
     print("\n");

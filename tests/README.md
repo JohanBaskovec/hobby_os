@@ -5,7 +5,10 @@ make test
 ```
 
 `make test` boots hobby_os in QEMU and, in its shell, compiles and runs
-each test, as you would by hand. It checks that the output is exactly what
+each test, as you would by hand. Since step 48, every test machine has 4
+harts (processor cores): the programs spread over them, the kernel lock
+between them. `make test TEST_SMP=1` runs them on one, and
+`HOBBY_SMP=2 python3 tests/shell.py` one suite on two (`tools/machine.py`). It checks that the output is exactly what
 was expected. It runs several QEMUs at once and takes a few seconds. Then
 it tests the assembler, asm (see [below](#the-assembler)), the boot
 loader (see [further](#the-boot-loader)), the file system's folders (see
@@ -372,15 +375,18 @@ python3 tests/net.py
 
 ## The harts
 
-[`harts.py`](harts.py) tests the other processor cores (step 47,
-[docs/47-harts.md](../docs/47-harts.md)). It boots hobby_os with 1, 2, 4
-and 8 harts (QEMU's `-smp`), then 4 through the boot loader, and checks
-the boot message (how many harts, how many parked), `harts` (which one
-booted and runs the shell, the others parked, the jobs each has done),
-and `race`: plain additions may get lost (with one hart, never), with the
-spinlock and with `amoadd.d` none is. Then `evil 5`, which writes
-nonsense into `tp`: the program gets its value back, and the kernel keeps
-its own. Then a program, a pipe and the disk. Last, it boots 8 harts until
+[`harts.py`](harts.py) tests the other processor cores (steps 47 and 48,
+[docs/47-harts.md](../docs/47-harts.md),
+[docs/48-big-lock.md](../docs/48-big-lock.md)). It boots hobby_os with 1,
+2, 4 and 8 harts (QEMU's `-smp`), then 4 through the boot loader, and
+checks the boot message (how many harts), `harts` (one line per hart, the
+shell on one of them, the others idle), and `race`: plain additions may
+get lost (with one hart, never), with the spinlock and with `amoadd.d`
+none is. Then `evil 5`, which writes nonsense into `tp`: the program gets
+its value back, and the kernel keeps its own. Then programs on every hart
+at once: with spins started (3 at most), `ps` shows each on its own hart,
+`race` only gets the harts left, a program still runs, and `kill` stops
+them. Then a program, a pipe and the disk. Last, it boots 8 harts until
 the firmware starts the kernel on another hart than 0, and reads the disk
 from there: the PLIC must send the disk's interrupts to that hart.
 

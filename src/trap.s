@@ -126,7 +126,14 @@ trap_entry:
     csrr    t0, sstatus         # program, later) would overwrite them.
     sd      t0, F_SSTATUS(sp)
 
-    csrr    a0, scause          # Read the control registers that describe
+    # From user mode, this hart is about to run kernel code: it needs the
+    # kernel lock (step 48, harts.s). Interrupts are off: the CPU turned
+    # them off for the trap. (From the kernel, the hart holds it already:
+    # kernel code always does.)
+    andi    t0, t0, SSTATUS_SPP
+    bnez    t0, 4f
+    call    kernel_lock
+4:  csrr    a0, scause          # Read the control registers that describe
     csrr    a1, sepc            # the trap, and pass them as arguments, with
     csrr    a2, stval           # the address of the frame.
     mv      a3, sp
@@ -137,8 +144,17 @@ trap_entry:
 # Also used to START a program, from a frame built by proc_spawn.
 # -----------------------------------------------------------------------------
 trap_return:
-    # sstatus first: the saved value has SIE = 0 (the CPU cleared it when the
-    # trap arrived), so this turns interrupts off for the rest of the way.
+    # Back to user mode: give the kernel lock back (step 48). Interrupts
+    # off first: an interrupt now would run kernel code without the lock.
+    li      t0, SSTATUS_SIE
+    csrc    sstatus, t0
+    ld      t0, F_SSTATUS(sp)
+    andi    t0, t0, SSTATUS_SPP
+    bnez    t0, 5f
+    call    kernel_unlock       # (Changes t0 only. ra is in the frame.)
+5:
+    # sstatus: the saved value has SIE = 0 (the CPU cleared it when the
+    # trap arrived), so interrupts stay off for the rest of the way.
     ld      t0, F_SSTATUS(sp)
     csrw    sstatus, t0
     ld      t1, F_SEPC(sp)
@@ -258,7 +274,16 @@ trap_handler:
     beq     t0, t1, .Ltimer
     li      t1, IRQ_S_EXTERNAL
     beq     t0, t1, .Lexternal
+    li      t1, IRQ_S_SOFTWARE
+    beq     t0, t1, .Lsoftware
     j       .Lpanic
+
+.Lsoftware:
+    # Another hart's nudge (step 48): a process got ready. Clear it: the
+    # scheduler looks anyway, when this hart gets to it.
+    li      t0, SIP_SSIP
+    csrc    sip, t0
+    j       .Ldone
 
 .Ltimer:
     call    timer_handle_interrupt
