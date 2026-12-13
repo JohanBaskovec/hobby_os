@@ -1,2 +1,2 @@
-maybe_to_sure.hob:4:13: error: expected *P, found ?*P
+maybe_to_sure.hob:4:13: error: this pointer can be null (?*P): check it first (if p != null { ... }) or convert it (p as *T)
 [exited with code 1]

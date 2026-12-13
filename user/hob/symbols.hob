@@ -154,7 +154,7 @@ fn sym_init() {
 // sym_add_global: a new global name -> its entry (all its other fields at
 // 0). A name declared twice is an error, reported at the current token.
 fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
-    old: *Global = find_global(name);
+    old: ?*Global = find_global(name);
     if old != null {                // Declared twice: in this file, or another?
         if old.file != lex_file && old.file >= 0 {
             msg_len = 0;            // "...already declared in std.hob"
@@ -194,7 +194,7 @@ fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
 }
 
 // find_global: -> the entry of the global of that name, or null
-fn find_global(name: []const u8) -> *Global {
+fn find_global(name: []const u8) -> ?*Global {
     n: i64 = global_slots[text_slot_global(name)];
     if n == 0 {
         return null;
@@ -217,12 +217,12 @@ fn text_slot_global(name: []const u8) -> i64 {
 
 // find_name: what a name is: .local (and its entry), or the global's kind
 // (and its entry), or .none if the name isn't declared.
-fn find_name(name: []const u8) -> (Sym, *Local, *Global) {
-    l: *Local = find_local(name);
+fn find_name(name: []const u8) -> (Sym, ?*Local, ?*Global) {
+    l: ?*Local = find_local(name);
     if l != null {
         return Sym.local, l, null;
     }
-    g: *Global = find_global(name);
+    g: ?*Global = find_global(name);
     if g != null {
         return g.kind, null, g;
     }
@@ -236,15 +236,12 @@ fn find_name(name: []const u8) -> (Sym, *Local, *Global) {
 // must work even if your program has a global called name. Inside
 // read_file, name is its parameter; everywhere else, your global.
 fn name_taken(name: []const u8) -> bool {
-    kind: Sym = Sym.none;
-    l: *Local = null;
-    g: *Global = null;
-    kind, l, g = find_name(name);
-    if kind == Sym.none {
-        return false;
-    }
-    if kind == Sym.local {
+    if find_local(name) != null {
         return true;
+    }
+    g: ?*Global = find_global(name);
+    if g == null {
+        return false;
     }
     return g.file == -1 || g.file == lex_file;
 }
@@ -269,7 +266,7 @@ fn field_add(name: []const u8, type: i64, offset: i64) -> i64 {
 }
 
 // find_field: a structure's field of that name -> its entry, or null
-fn find_field(s: *Global, name: []const u8) -> *Field {
+fn find_field(s: *Global, name: []const u8) -> ?*Field {
     for i: i64 in s.first..s.first + s.nfields {
         if equal(fields[i].name, name) {
             return &fields[i];
@@ -305,7 +302,7 @@ fn method_name(s: *Global, name: []const u8) -> []const u8 {
 
 // find_method: the method of that name of s (a structure, a union or an
 // enumeration) -> its entry, or null
-fn find_method(s: *Global, name: []const u8) -> *Global {
+fn find_method(s: *Global, name: []const u8) -> ?*Global {
     key: []const u8 = method_name(s, name);
     if key.len == 0 {
         return null;
@@ -314,7 +311,7 @@ fn find_method(s: *Global, name: []const u8) -> *Global {
 }
 
 // find_local: -> the entry of the local of that name, or null
-fn find_local(name: []const u8) -> *Local {
+fn find_local(name: []const u8) -> ?*Local {
     for i: i64 in 0..locals_count {
         if equal(locals[i].name, name) && (i < hide_from || i >= hide_to) {
             return &locals[i];

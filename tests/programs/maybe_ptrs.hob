@@ -46,6 +46,16 @@ fn small(p: ?*Node) -> bool {
     return p == null || p.value < 10;
 }
 
+// Given a *Node, a ?*Node is known not to be null: after the if, n isn't
+// null either way.
+fn or_spare(p: ?*Node, spare: *Node) -> i64 {
+    n: ?*Node = p;
+    if n == null {
+        n = spare;
+    }
+    return n.value;
+}
+
 // A function that never returns.
 fn stop(code: i64) -> ! {
     print("stopping\n");
@@ -90,6 +100,10 @@ fn main() -> i64 {
     if !big(null) { print("null-not-big "); }
     if small(null) { print("null-small "); }
     if !small(&c) { print("not-small"); }
+    print("\n");
+    print_int(or_spare(&b, &c));
+    print(" ");
+    print_int(or_spare(null, &c));
     print("\n");
     // A conversion to *Node is checked when it runs.
     sure: *Node = list as *Node;

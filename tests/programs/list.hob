@@ -4,11 +4,11 @@ import "std";
 // itself, but it can point to one of its kind.
 struct Node {
     value: i64,
-    next: *Node,
+    next: ?*Node,                       // (null at the end)
 }
 
 struct List {
-    first: *Node,
+    first: ?*Node,
     count: i64,
 }
 
@@ -30,7 +30,7 @@ fn main() -> i64 {
     for i: i64 in 1..6 {
         push(&list, i * i);
     }
-    n: *Node = list.first;
+    n: ?*Node = list.first;
     while n != null {
         print_int(n.value);
         print_char(' ');
@@ -39,10 +39,11 @@ fn main() -> i64 {
     print_char('\n');
     print_int(list.count);
     print_char('\n');
-    n = list.first.next.next;
-    print_int(n.value);                 // 9
+    third: *Node = ((list.first as *Node).next as *Node).next as *Node;
+    print_int(third.value);             // 9
     print_char('\n');
     n = null;
-    print_int(n.value);                 // null: a panic
+    third = n as *Node;                 // null: a panic
+    print_int(third.value);
     return 0;
 }

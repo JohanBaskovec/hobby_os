@@ -1,0 +1,5 @@
+// 0 as *T would be a null *T.
+fn main() -> i64 {
+    p: *i64 = 0 as *i64;
+    return 0;
+}

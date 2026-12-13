@@ -1,0 +1,6 @@
+// A ?*T isn't a *T argument until checked.
+fn get(p: *i64) -> i64 { return *p; }
+fn main() -> i64 {
+    p: ?*i64 = null;
+    return get(p);
+}

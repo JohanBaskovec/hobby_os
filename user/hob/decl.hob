@@ -114,7 +114,7 @@ fn decl_pass() {
     if kernel_part {                        // (A part of the kernel doesn't:
         return;                             // the kernel calls its functions.)
     }
-    m: *Global = find_global("main");       // A program needs main.
+    m: ?*Global = find_global("main");      // A program needs main.
     if m == null || m.kind != Sym.function {
         lex_select(0);                      // (Reported at the end of the
         lex_next();                         // main file, where it could go.)
@@ -288,7 +288,7 @@ fn decl_layout() {
 // -> 0 if it was laid out before, 1 if it is now, 2 if it waits
 fn layout_struct(report: bool) -> i64 {
     lex_next();                             // (struct)
-    g: *Global = find_global(tok.text);
+    g: *Global = find_global(tok.text) as *Global;  // (It's there: decl_first.)
     lex_next();                             // (name)
     if g.done {
         skip_block();                       // Done in an earlier round.
@@ -384,7 +384,7 @@ fn layout_struct(report: bool) -> i64 {
 // layout_struct: -> 0 if done before, 1 if done now, 2 if it waits
 fn layout_union(report: bool) -> i64 {
     lex_next();                             // (union)
-    g: *Global = find_global(tok.text);
+    g: *Global = find_global(tok.text) as *Global;  // (It's there: decl_first.)
     lex_next();                             // (name)
     if g.done {
         skip_block();
@@ -537,7 +537,7 @@ fn decl_function() {
     if tok.kind != T_NAME {
         tok_error("expected the function's name after fn");
     }
-    owner: *Global = null;                  // A method's type (step 64)
+    owner: ?*Global = null;                 // A method's type (step 64)
     name: []const u8 = tok.text;
     if lex_peek() == T_DOT {                // fn Type.name: a method.
         owner, name = method_decl();
@@ -634,12 +634,9 @@ fn decl_function() {
 
 // method_decl: fn Type.name (step 64), the current token being Type. Skip
 // to name. -> Type's entry, and the method's name: "Type.name"
-fn method_decl() -> (*Global, []const u8) {
-    kind: Sym = Sym.none;
-    l: *Local = null;
-    owner: *Global = null;
-    kind, l, owner = find_name(tok.text);
-    if kind != Sym.structure && kind != Sym.enumeration {
+fn method_decl() -> (?*Global, []const u8) {
+    owner: ?*Global = find_global(tok.text);
+    if owner == null || owner.kind != Sym.structure && owner.kind != Sym.enumeration {
         tok_error("a method belongs to a structure, a union or an enumeration: fn Point.name(p: *Point, ...)");
     }
     type_name: []const u8 = tok.text;
@@ -668,7 +665,7 @@ fn method_decl() -> (*Global, []const u8) {
     return owner, name;
 }
 
-fn bad_main() {
+fn bad_main() -> ! {
     tok_error("main must be: fn main(args: []u8) -> i64, or fn main() -> i64");
 }
 
@@ -926,7 +923,7 @@ fn scan_body() {
 
 // is_struct_name: is it a structure's name?
 fn is_struct_name(name: []const u8) -> bool {
-    g: *Global = find_global(name);
+    g: ?*Global = find_global(name);
     return g != null && g.kind == Sym.structure;
 }
 
@@ -950,7 +947,7 @@ fn is_constant(kind: i64, text: []const u8) -> bool {
     if kind != T_NAME {
         return false;
     }
-    g: *Global = find_global(text);
+    g: ?*Global = find_global(text);
     return g != null && g.kind == Sym.constant;
 }
 
@@ -1226,7 +1223,7 @@ fn parse_init(type: i64, offset: i64) {
         }
         expect(T_RBRACE, err_rbrace_init);
     } else if kind == TypeKind.function && tok.kind == T_NAME {
-        g: *Global = find_global(tok.text); // A function: its address, at
+        g: ?*Global = find_global(tok.text);    // A function: its address, at
         if g == null || g.kind != Sym.function {    // the end (step 63).
             tok_error("expected a function's name, or null");
         }
@@ -1300,7 +1297,7 @@ fn count_values() -> i64 {
     return n;
 }
 
-fn expected_braces() {
+fn expected_braces() -> ! {
     tok_error(err_expected_braces);
 }
 

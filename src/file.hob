@@ -192,10 +192,10 @@ fn file_spawn(t: *Files, input: i64, output: i64) {
 // and error (until step 46, its 2 was always the caller's 2). -> false if
 // one of them isn't open.
 fn file_spawn_fds(t: *Files, fds: i64, input: i64, output: i64, error: i64) -> bool {
-    f_in: *File = file_get(fds, input);
-    f_out: *File = file_get(fds, output);
-    f_err: *File = file_get(fds, error);
-    if f_in == 0 as *File || f_out == 0 as *File || f_err == 0 as *File {
+    f_in: ?*File = file_get(fds, input);
+    f_out: ?*File = file_get(fds, output);
+    f_err: ?*File = file_get(fds, error);
+    if f_in == null || f_out == null || f_err == null {
         return false;
     }
     for i: i64 in 0..FD_COUNT {
@@ -225,21 +225,21 @@ fn file_open(t: *Files, fds: i64, path: i64, mode: i64) -> i64 {
     if fd == FD_COUNT {
         return -ERR_TOO_MANY;
     }
-    f: *File = try file_open_file(t, path, mode);  // (step 59)
+    f: ?*File = try file_open_file(t, path, mode); // (step 59)
     mine[fd] = f as i64;
     return fd;
 }
 
 // file_open_file: open a file, without a descriptor: the shell does, for
 // "wc < notes.txt" (step 36). -> the File (refs 1: the caller's), and 0;
-// or an error (negative).
-fn file_open_file(t: *Files, path: i64, mode: i64) -> (*File, i64) {
+// or null and an error (negative).
+fn file_open_file(t: *Files, path: i64, mode: i64) -> (?*File, i64) {
     if mode < MODE_READ || mode > MODE_APPEND {
-        return 0 as *File, -ERR_BAD_FD;
+        return null, -ERR_BAD_FD;
     }
-    f: *File = file_free(t);
-    if f == 0 as *File {
-        return f, -ERR_TOO_MANY;
+    f: ?*File = file_free(t);
+    if f == null {
+        return null, -ERR_TOO_MANY;
     }
     f.kind = KIND_READ;                 // Taken: we may sleep (the disk), and
     fs_lock();                          // file_free mustn't give it again.
@@ -251,7 +251,7 @@ fn file_open_file(t: *Files, path: i64, mode: i64) -> (*File, i64) {
     if err != 0 {
         fs_unlock();
         f.kind = KIND_FREE;
-        return 0 as *File, -err;
+        return null, -err;
     }
     f.refs = 1;
     f.size = size;
@@ -284,7 +284,7 @@ fn file_open_file(t: *Files, path: i64, mode: i64) -> (*File, i64) {
 // (step 41). ip 0: listen on local_port, for datagrams from anyone. Else
 // talk to (ip, port). -> a descriptor, or -error.
 fn file_socket(t: *Files, fds: i64, protocol: i64, ip: i64, port: i64, local: i64) -> i64 {
-    if file_free_fd(fds) < 0 || file_free(t) == 0 as *File {
+    if file_free_fd(fds) < 0 || file_free(t) == null {
         return -ERR_TOO_MANY;
     }
     return file_add_socket(t, fds, socket_open(protocol, ip, port, local));
@@ -293,11 +293,11 @@ fn file_socket(t: *Files, fds: i64, protocol: i64, ip: i64, port: i64, local: i6
 // file_accept: system call 17, accept(fd) (step 42): wait for a
 // connection to a listening TCP socket. -> a descriptor for it, or -error.
 fn file_accept(t: *Files, fds: i64, fd: i64) -> i64 {
-    f: *File = file_get(fds, fd);
-    if f == 0 as *File || f.kind != KIND_SOCKET {
+    f: ?*File = file_get(fds, fd);
+    if f == null || f.kind != KIND_SOCKET {
         return -ERR_BAD_FD;
     }
-    if file_free_fd(fds) < 0 || file_free(t) == 0 as *File {
+    if file_free_fd(fds) < 0 || file_free(t) == null {
         return -ERR_TOO_MANY;
     }
     return file_add_socket(t, fds, socket_accept(f.first));
@@ -311,8 +311,8 @@ fn file_add_socket(t: *Files, fds: i64, id: i64) -> i64 {
         return id;
     }
     fd: i64 = file_free_fd(fds);
-    f: *File = file_free(t);
-    if fd < 0 || f == 0 as *File {
+    f: ?*File = file_free(t);
+    if fd < 0 || f == null {
         socket_close(id);
         return -ERR_TOO_MANY;
     }
@@ -334,27 +334,27 @@ fn file_free_fd(fds: i64) -> i64 {
     return -1;
 }
 
-fn file_free(t: *Files) -> *File {
+fn file_free(t: *Files) -> ?*File {
     for i: i64 in 1..FILE_COUNT {
         if t.files[i].kind == KIND_FREE {
             return &t.files[i];
         }
     }
-    return 0 as *File;
+    return null;
 }
 
-// file_get: the File behind a descriptor, or 0.
-fn file_get(fds: i64, fd: i64) -> *File {
+// file_get: the File behind a descriptor, or null.
+fn file_get(fds: i64, fd: i64) -> ?*File {
     if fd < 0 || fd >= FD_COUNT {
-        return 0 as *File;
+        return null;
     }
-    return ((fds as *i64)[0..FD_COUNT][fd]) as *File;
+    return ((fds as *i64)[0..FD_COUNT][fd]) as ?*File;
 }
 
 // file_close: system call 13, close(fd). -> 0, or -error.
 fn file_close(t: *Files, fds: i64, fd: i64) -> i64 {
-    f: *File = file_get(fds, fd);
-    if f == 0 as *File {
+    f: ?*File = file_get(fds, fd);
+    if f == null {
         return -ERR_BAD_FD;
     }
     (fds as *i64)[0..FD_COUNT][fd] = 0;
@@ -402,8 +402,8 @@ fn file_release(t: *Files, f: *File) -> i64 {
 // program's buf (syscall.s checked it's the program's). -> the number of
 // bytes read, 0 at the end, or -error.
 fn file_read(t: *Files, fds: i64, fd: i64, buf: i64, n: i64) -> i64 {
-    f: *File = file_get(fds, fd);
-    if f == 0 as *File {
+    f: ?*File = file_get(fds, fd);
+    if f == null {
         return -ERR_BAD_FD;
     }
     if n <= 0 {
@@ -457,8 +457,8 @@ fn file_read_disk(f: *File, to: []u8) -> i64 {
 // file_write: system call 15, write(fd, data, n). -> n (or fewer, if the
 // disk is full), or -error.
 fn file_write(t: *Files, fds: i64, fd: i64, data: i64, n: i64) -> i64 {
-    f: *File = file_get(fds, fd);
-    if f == 0 as *File {
+    f: ?*File = file_get(fds, fd);
+    if f == null {
         return -ERR_BAD_FD;
     }
     if n <= 0 {
@@ -547,18 +547,17 @@ fn file_put_disk(f: *File, from: []const u8) -> i64 {
 }
 
 // file_pipe: a new pipe. -> its read end and its write end (refs 1 each:
-// the caller's), and 0; or an error.
-fn file_pipe(t: *Files) -> (*File, *File, i64) {
-    none: *File = 0 as *File;
-    r: *File = file_free(t);
-    if r == none {
-        return none, none, -ERR_TOO_MANY;
+// the caller's), and 0; or nulls and an error.
+fn file_pipe(t: *Files) -> (?*File, ?*File, i64) {
+    r: ?*File = file_free(t);
+    if r == null {
+        return null, null, -ERR_TOO_MANY;
     }
     r.kind = KIND_PIPE_READ;            // (Taken: file_free won't give it
-    w: *File = file_free(t);            // again.)
-    if w == none {
+    w: ?*File = file_free(t);           // again.)
+    if w == null {
         r.kind = KIND_FREE;
-        return none, none, -ERR_TOO_MANY;
+        return null, null, -ERR_TOO_MANY;
     }
     for i: i64 in 0..PIPE_PAGES {
         r.pages[i] = page_alloc();
@@ -567,7 +566,7 @@ fn file_pipe(t: *Files) -> (*File, *File, i64) {
                 page_free(r.pages[j]);
             }
             r.kind = KIND_FREE;
-            return none, none, -ERR_NO_MEMORY;
+            return null, null, -ERR_NO_MEMORY;
         }
     }
     r.refs = 1;
@@ -595,7 +594,7 @@ fn file_pipe_fds(t: *Files, fds: i64, ends: i64) -> i64 {
     if a < 0 || b >= FD_COUNT {
         return -ERR_TOO_MANY;
     }
-    r: *File, w: *File = try file_pipe(t);
+    r: ?*File, w: ?*File = try file_pipe(t);
     mine[a] = r as i64;
     mine[b] = w as i64;
     out: []i64 = (ends as *i64)[0..2];

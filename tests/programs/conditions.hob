@@ -162,7 +162,7 @@ fn bools(x: bool, y: bool, z: bool) -> i64 {
 }
 
 // Pointers: unsigned, against null.
-fn pointers(p: *i64) -> i64 {
+fn pointers(p: ?*i64) -> i64 {
     m: i64 = 0;
     if p == null { m |= 1; }
     if p != null && *p > 3 { m |= 2; }

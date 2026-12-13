@@ -1,4 +1,6 @@
+// A *T can't be given null (step 66), but memory never set holds 0: a
+// global without a value. Using it is a panic.
+p: *i64;
 fn main() -> i64 {
-    p: *i64 = null;
     return *p;
 }

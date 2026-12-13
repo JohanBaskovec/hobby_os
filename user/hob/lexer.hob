@@ -605,18 +605,18 @@ fn read_escape(pos: i64) -> (i64, i64) {
 // --- Errors ------------------------------------------------------------------
 
 // lex_error: report an error at a position in the source, and stop.
-fn lex_error(message: []const u8, pos: i64) {
+fn lex_error(message: []const u8, pos: i64) -> ! {
     report_error(message, lex_line, pos - lex_line_start + 1);
 }
 
 // tok_error: report an error about the current token, and stop.
-fn tok_error(message: []const u8) {
+fn tok_error(message: []const u8) -> ! {
     report_error(message, tok.line, tok.col);
 }
 
 // report_error: print "file:line:column: error: message", and exit with
 // code 1.
-fn report_error(message: []const u8, line: i64, col: i64) {
+fn report_error(message: []const u8, line: i64, col: i64) -> ! {
     print(lex_name);
     print_char(':');
     print_int(line);

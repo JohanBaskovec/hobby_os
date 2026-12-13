@@ -13,7 +13,7 @@ fn swap(a: *i64, b: *i64) {
     *b = t;
 }
 fn set_through(pp: **i64, v: i64) { **pp = v; }
-fn first_null(p: *u8, q: *u8) -> *u8 {
+fn first_null(p: ?*u8, q: *u8) -> *u8 {
     if p == null { return q; }
     return p;
 }
@@ -46,7 +46,7 @@ fn main() -> i64 {
     q: *i64 = addr as *i64;
     show(*q);                           // 42
     // null
-    n: *u8 = null;
+    n: ?*u8 = null;
     if n == null { print_char('N'); }
     if p != null { print_char('P'); }
     sp();
@@ -55,7 +55,7 @@ fn main() -> i64 {
     show(((p + 3) as i64) - (p as i64)); // 24
     show((((b + 3) - 1) as i64) - (b as i64)); // 2
     print_char('\n');
-    // finally: a null pointer read panics
-    *n = 1;
+    // finally: a null pointer, converted, panics
+    *(n as *u8) = 1;
     return 0;
 }

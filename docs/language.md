@@ -107,7 +107,7 @@ redesigned. Here is what we keep from it, and how.
 | `switch` falls through, `if (x = 0)` | Assignment is a statement; `switch` without fall-through | core / step 56 |
 | Cleanup with `goto fail` | `defer` | step 58 |
 | Errors via `errno` or "return -1 and hope" | Multiple return values; `try` to pass an error on | core / step 59 |
-| Null pointers anywhere | Pointers that can't be null, as a separate type | later |
+| Null pointers anywhere | Pointers that can't be null; `?*T` for one that can | step 66 |
 | `gets`, `strtok`... | Our own small library, taking slices | core |
 
 Several of these make the **compiler simpler**, not just the language
@@ -176,7 +176,8 @@ fn add(a: i64, b: i64) -> i64 {  // a function
 | `i8` `i16` `i32` `i64` | signed integers of 8, 16, 32, 64 bits |
 | `u8` `u16` `u32` `u64` | unsigned integers |
 | `bool` | `true` or `false` |
-| `*T` | pointer to a `T` (can be `null`) |
+| `*T` | pointer to a `T`: never `null` (since step 66) |
+| `?*T` | pointer to a `T` that can be `null`: checked before it's followed |
 | `[N]T` | array of N elements of type T (N is a constant) |
 | `[]T` | slice: pointer + length, 16 bytes |
 | `[]const T` | read-only slice: its elements can be read, not changed |
@@ -320,7 +321,6 @@ x: i64 = 5;
 p: *i64 = &x;         // address of x
 *p = 6;               // x is now 6
 q: *i64 = p + 1;      // the next i64 in memory (8 bytes further)
-if p != null { ... }
 ```
 
 Pointers are the **raw, unchecked** tool: arithmetic, conversion to and from
@@ -328,8 +328,37 @@ integers (`p as u64`), conversion between pointer types (`p as *u8`). Slices
 are the safe tool, and the one to use for buffers. The kernel's code needs
 pointers (device registers are at fixed addresses); most programs shouldn't.
 
-**What Hob checks:** using a null pointer (`*p`, `p.x`) stops the program
-with `panic: null pointer, line N`. That costs one instruction per use.
+**`*T` is never null; `?*T` can be (step 66).** `null` (or `0 as *T`)
+can't be a `*T`, and a `?*T` can't be followed (`*p`, `p.x`, `p.m()`)
+until the code has checked it:
+
+```
+next: ?*Node = n.next;
+if next != null {
+    print_int(next.value);          // next is a *Node in here
+}
+```
+
+A local `?*T` is known not to be null (it **narrows** to a `*T`):
+
+- in `if p != null { here }`, and the `else` of `if p == null`;
+- after `if p == null { return; }` (or `break`, `continue`, a call to a
+  function that never returns, `-> !`), and after `if p == null { p =
+  &x; }`;
+- in `while p != null { here }`;
+- on the right of `p != null && ...` and `p == null || ...`;
+- after it's given a `*T`: `p = &x;`, `p: ?*T = &x;`.
+
+Until it's given a `?*T` again, or `&p` is taken, or (in a loop) the loop
+assigns it. Only local variables and parameters narrow: copy a field or
+a global into a local first. `p as *T` converts without a test of the
+code's own: it's checked when the program runs (a panic if `p` is null).
+A `*T` converts to a `?*T` by itself.
+
+**What Hob checks when the program runs:** a `*T` can still be 0 where
+memory was never set (a global without a value, fresh memory from
+`alloc`). Using one stops the program with `panic: null pointer, line N`.
+That costs one instruction per use.
 
 **What it can't check**, as in C (or in Rust's `unsafe` code): a pointer
 moved past its object by arithmetic, a pointer made from an integer, or a
@@ -504,7 +533,10 @@ _: i64, rem: i64 = divmod(9, 4);    // _ throws a value away
   memory, a slot of the caller's frame: the arguments' address in `t1`,
   the results' in `t2`. At most 16 parameters and 16 results. A function in
   assembly (in the kernel) takes and gives 8 registers' worth at most.
-- A function without `->` returns nothing.
+- A function without `->` returns nothing. One with `-> !` never returns
+  (step 66): it ends with a loop or a call to another such function
+  (`exit`, an error that stops the compiler), and a call to it ends a
+  branch, like a `return`.
 - **Results can't be dropped silently.** `read_file(name);` alone would
   throw away the error code without anyone noticing: it's a compile error.
   To drop the results on purpose, say so: `_ = read_file(name);`.
@@ -525,9 +557,10 @@ builtins: [_]Builtin = { { "cd", cd }, { "kill", kill_all } };
 ```
 
 A function type is written `fn(T, ...) -> R` (`-> (R, S)` for several
-results, nothing for none). Any value of that type can be called: a
-variable, `ops[i](x)`, `cmd.run(args)`, `pick(c)(a, b)`. It can be
-`null`, and compared with `==` and `!=`; calling a `null` one is a panic.
+results, nothing for none; not `-> !`). Any value of that type can be
+called: a variable, `ops[i](x)`, `cmd.run(args)`, `pick(c)(a, b)`. It can
+be `null`, and compared with `==` and `!=`; calling a `null` one is a
+panic.
 Functions are values in globals' values too, for tables. A function in
 assembly (in the kernel) can't be one.
 
@@ -545,8 +578,8 @@ p.move_by(1, 2);                    // Point.move_by(&p, 1, 2)
 A method is a function named `Type.name`, for a structure, a union or an
 enumeration. Its first parameter is the receiver: a `Type` or a `*Type`
 (an enumeration: a `Type`). `x.name(a, b)` passes `x`, or its address if
-the method takes a pointer; `x` can also be a pointer to a `Type` (not
-null). A method can't have a field's name. `Type.name` is the method as a
+the method takes a pointer; `x` can also be a pointer to a `Type` (a
+`?*Type` once checked). A method can't have a field's name. `Type.name` is the method as a
 plain function: called, or taken as a value.
 
 ### Statements
@@ -720,8 +753,6 @@ for a moment, then exit, and the kernel takes everything back.
 
 Once the compiler compiles itself, in roughly this order:
 
-- **Non-null pointers**: `*T` can't be null, and `?*T` can, with a check
-  required before use.
 - **Namespaces**: `import "io";` then `io.print(...)`.
 - **Floating point**: `f32` and `f64`, literals like `3.14`, and `as` to
   convert to and from integers (never implicitly). What it takes:

@@ -155,7 +155,7 @@ fn parse_type() -> i64 {
             return t;
         }
     }
-    g: *Global = find_global(tok.text);     // A structure's name, or an
+    g: ?*Global = find_global(tok.text);    // A structure's name, or an
     if g == null || g.kind != Sym.structure && g.kind != Sym.enumeration {
         bad_type();                         // enumeration's?
     }
@@ -163,7 +163,7 @@ fn parse_type() -> i64 {
     return g.type;
 }
 
-fn bad_type() {
+fn bad_type() -> ! {
     tok_error("expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T, []T, or a structure's or an enumeration's name");
 }
 
@@ -227,6 +227,11 @@ fn maybe_to(t: i64) -> i64 {
 // is_maybe: ?*T?
 fn is_maybe(t: i64) -> bool {
     return is_pointer(t) && type_entry(t).count == 1;
+}
+
+// is_sure_pointer: a *T, not a ?*T?
+fn is_sure_pointer(t: i64) -> bool {
+    return is_pointer(t) && !is_maybe(t);
 }
 
 // sure_type: ?*T -> *T (anything else: itself)
@@ -592,7 +597,8 @@ fn emit_store(t: i64, rs: i64, base: i64, offset: i64) {
 //   - a number (a literal) to an integer type, if it fits: 200 in a u8 yes,
 //     300 no. For the 64-bit types, any 64-bit number fits:
 //     0xffff_ffff_ffff_ffff is -1 in an i64, the largest u64 in a u64.
-//   - null to any pointer type
+//   - null to a ?*T, or a function type (step 66)
+//   - a *T to a ?*T (step 66)
 //   - []T to []const T: it only loses the right to change the elements
 // Everything else needs an "as". Returns only if it's fine.
 fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
@@ -609,13 +615,20 @@ fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
         return;
     }
     if from == TY_NULL {
+        if is_pointer(to) && !is_maybe(to) {    // (Step 66.)
+            type_error("null can't be a ", to, ": only a ?*T can be null", 0, line, col);
+            return;
+        }
         if !is_nullable(to) {
             mismatch(from, to, line, col);
         }
         return;
     }
-    if is_pointer(from) && is_maybe(to) && pointee(from) == pointee(to) {
-        return;                             // *T -> ?*T (step 66)
+    if is_pointer(from) && is_pointer(to) && pointee(from) == pointee(to) {
+        if is_maybe(from) && !is_maybe(to) {    // ?*T -> *T: no (step 66)
+            type_error("this pointer can be null (", from, "): check it first (if p != null { ... }) or convert it (p as *T)", 0, line, col);
+        }
+        return;                             // *T -> ?*T: yes
     }
     if type_kind(from) != TypeKind.slice || type_kind(to) != TypeKind.const_slice
             || elem_type(from) != elem_type(to) {
@@ -623,8 +636,14 @@ fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
     }
 }
 
+// result_fits: can a function's result of type from go in a variable of
+// type to (a, b = f();)? The same type, or a *T in a ?*T (step 66).
+fn result_fits(from: i64, to: i64) -> bool {
+    return from == to || is_pointer(from) && is_maybe(to) && pointee(from) == pointee(to);
+}
+
 // mismatch: "expected u8, found i64"
-fn mismatch(from: i64, to: i64, line: i64, col: i64) {
+fn mismatch(from: i64, to: i64, line: i64, col: i64) -> ! {
     type_error("expected ", to, ", found ", from, line, col);
 }
 
@@ -641,7 +660,7 @@ msg_len: i64;
 // type_error: report an error made of up to four parts: a text, a type, a
 // text, a type (an empty text or a type 0 if absent). For example
 // ("expected ", u8, ", found ", i64): "expected u8, found i64".
-fn type_error(a: []const u8, t1: i64, b: []const u8, t2: i64, line: i64, col: i64) {
+fn type_error(a: []const u8, t1: i64, b: []const u8, t2: i64, line: i64, col: i64) -> ! {
     msg_len = 0;
     append_text(a);
     append_type(t1);

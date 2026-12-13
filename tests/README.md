@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 416 tests...
-416/416 passed
+Running 435 tests...
+435/435 passed
 python3 tests/asm.py
 Running 62 assembler tests...
 62/62 passed
@@ -143,6 +143,13 @@ test step 64's methods
 `errors/outside_many_args` and `errors/try_many_results` test step 65's
 arguments and results past `a7`
 ([docs/65-many-args.md](../docs/65-many-args.md)).
+`programs/maybe_ptrs.hob`, `programs/maybe_as_null.hob`,
+`errors/maybe_*`, `errors/null_to_sure`, `errors/null_returned`,
+`errors/zero_as_pointer`, `errors/never_*` and `tokens/tok_question` test
+step 66's pointers that can't be null
+([docs/66-non-null-pointers.md](../docs/66-non-null-pointers.md));
+`programs/panic_null.hob` and `programs/method_null.hob` the null check
+that stays, for memory never set.
 
 ## When a test fails
 

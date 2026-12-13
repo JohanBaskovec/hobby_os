@@ -195,12 +195,12 @@ fn either(a: i64, flag: bool) -> i64 {
 }
 
 // bool and pointer locals.
-fn flags(p: *P) -> i64 {
+fn flags(p: ?*P) -> i64 {
     found: bool = false;
     done: bool = p == null;
     n: i64 = 0;
     while !done {
-        n += p.x;
+        n += (p as *P).x;           // (Not null: done would be true.)
         if n > 20 {
             found = true;
         }

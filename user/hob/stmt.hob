@@ -165,15 +165,16 @@ ret_slot: i64;                      // where t2 is kept: the address for a
                                     // structure the function gives
 fn compile_function() {
     lex_next();                             // (fn)
-    g: *Global = null;                      // Its entry, from the first pass.
+    found: ?*Global = null;                 // Its entry, from the first pass.
     if lex_peek() == T_DOT {                // A method: Type.name (step 64).
-        owner: *Global = find_global(tok.text);
+        owner: *Global = find_global(tok.text) as *Global;
         lex_next();                         // (Type)
         lex_next();                         // (.)
-        g = find_method(owner, tok.text);
+        found = find_method(owner, tok.text);
     } else {
-        g = find_global(tok.text);
+        found = find_global(tok.text);
     }
+    g: *Global = found as *Global;          // (There: decl_pass put it.)
     if g.value == OUTSIDE {                 // The kernel's (fn name(...);):
         while tok.kind != T_SEMICOLON {     // no code here.
             lex_next();
@@ -338,6 +339,16 @@ fn emit_epilogue() {
 //
 // Its variables exist only inside it: at the }, scope_leave forgets them.
 fn compile_block() {
+    compile_block_watch(no_locals, no_flags);
+}
+
+no_locals: []*Local;                // (empty)
+no_flags: []bool;
+
+// compile_block_watch: compile_block, and say which of these locals are
+// known not to be null at its end (sure[i]). The end of if p == null
+// { p = &x; } knows p isn't null (step 66).
+fn compile_block_watch(watch: []*Local, sure: []bool) {
     expect(T_LBRACE, "expected {");
     count: i64 = 0;
     used: i64 = 0;
@@ -348,6 +359,9 @@ fn compile_block() {
     defers_leave(block_depth);              // Its defers, at its end.
     block_depth -= 1;
     expect(T_RBRACE, err_rbrace);
+    for i: i64 in 0..watch.len {
+        sure[i] = !is_maybe(watch[i].type);
+    }
     narrow_back(mark);
     scope_leave(count, used);
 }
@@ -410,13 +424,16 @@ fn compile_if() {
     false_n: i64 = copy_known(when_false[..], known_false[..known_false_n]);
     mark: i64 = narrowed_count;
     narrow_all(when_true[..true_n]);
-    compile_block();
+    sure: [MAX_KNOWN]bool;                  // if p == null { p = &x; }
+    compile_block_watch(when_false[..false_n], sure[..false_n]);
     narrow_back(mark);
     then_leaves: bool = ends_in_jump();     // (Can't go on after it?)
     if tok.kind != T_ELSE {
         patch_false(to_else);               // No else: false jumps to here.
-        if then_leaves {
-            narrow_all(when_false[..false_n]);
+        for i: i64 in 0..false_n {          // p isn't null after it: when
+            if then_leaves || sure[i] {     // it was, the block left, or
+                narrow(when_false[i]);      // made it not null.
+            }
         }
         return;
     }
@@ -533,7 +550,7 @@ fn compile_for() {
     btype, constant, value = compile_expr();
     check_implicit(btype, value, type, line, col);
     for_depth += 1;                         // (for loops inside each other)
-    end: *Local = null;                     // A constant in an immediate: no
+    end: ?*Local = null;                    // A constant in an immediate: no
     if !constant || !imm_fits(value) {      // hidden variable.
         materialize(constant, value);       // The hidden end variable: its
         if for_depth >= FOR_DEPTH_MAX {     // name is dots, one per loop
@@ -788,7 +805,7 @@ fn compile_switch(is_match: bool) {
     if type == TY_NUMBER {
         type = TY_I64;
     }
-    u: *Global = null;                      // match: the union
+    u: ?*Global = null;                     // match: the union
     subject: i64 = 0;                       // ...and where its address is kept
     if is_match {
         if !is_union(type) {
@@ -835,7 +852,7 @@ fn compile_switch(is_match: bool) {
             }
             arm: i64 = arms_count;
             arms_count += 1;
-            bound: *Field = null;           // match: case .circle(c)
+            bound: ?*Field = null;          // match: case .circle(c)
             bound_name: []const u8 = "";
             values: i64 = 0;
             while true {                    // Its values: 1, 2...
@@ -843,7 +860,7 @@ fn compile_switch(is_match: bool) {
                 vcol: i64 = tok.col;
                 v: i64 = 0;
                 if is_match {               // .variant, (name)
-                    f: *Field = variant_case(u);
+                    f: *Field = variant_case(u as *Global);
                     v = f.offset;
                     if tok.kind == T_LPAREN {
                         if values != 0 || lex_peek() != T_NAME {
@@ -890,7 +907,7 @@ fn compile_switch(is_match: bool) {
                 count: i64 = 0;             // own scope.
                 used: i64 = 0;
                 count, used = scope_enter();
-                bind_variant(bound_name, bound, subject, u.value);
+                bind_variant(bound_name, bound as *Field, subject, (u as *Global).value);
                 compile_block();
                 scope_leave(count, used);
             } else {
@@ -914,8 +931,8 @@ fn compile_switch(is_match: bool) {
         check_cases(enum_entry(type), type, first_case, line, col);
     }
     if is_match && else_start < 0 {         // Every variant? (No else: the
-        check_cases(u, type, first_case, line, col);    // panic below
-    }                                       // catches a bad tag.)
+        check_cases(u as *Global, type, first_case, line, col); // panic
+    }                                       // below catches a bad tag.)
 
     patch_to_here(to_choose);               // choose:
     defaults: i64 = choose_case(x, first_case, else_start);
@@ -944,7 +961,7 @@ fn variant_case(u: *Global) -> *Field {
     if tok.kind != T_NAME {
         tok_error("expected a variant's name after the .");
     }
-    f: *Field = find_field(u, tok.text);
+    f: ?*Field = find_field(u, tok.text);
     if f == null {
         type_error("", u.type, " has no variant with this name", 0, tok.line, tok.col);
     }
@@ -1522,6 +1539,14 @@ fn is_error_type(t: i64) -> bool {
     return is_signed(t) || t == make_type(TypeKind.const_slice, TY_U8, 0);
 }
 
+// try_function: the function try calls, through a value or by its name.
+fn try_function(through: bool) -> *Global {
+    if through {
+        return value_call();
+    }
+    return find_function();
+}
+
 // compile_try_call: try f(...), the current token being try. n: how many
 // values are taken from it (1 in an expression); types: theirs, to check (or
 // none). -> the function.
@@ -1534,13 +1559,9 @@ fn compile_try_call(n: i64, types: []i64) -> *Global {
     lex_next();                             // (try)
     at_line: i64 = tok.line;                // (The call's position, for
     at_col: i64 = tok.col;                  // errors.)
-    g: *Global = null;
     through: bool = !is_function_name();    // x.method(...), f(...) with f a
-    if through {                            // value: its results are known
-        g = value_call();                   // after it (steps 63, 64).
-    } else {
-        g = find_function();
-    }
+    g: *Global = try_function(through);     // value: its results are known
+                                            // after it (steps 63, 64).
     if g.results == 0 || !is_error_type(g.rtypes[g.results - 1]) {
         report_error("try needs a function whose last result is an error: a signed integer (negative) or a []const u8 (not empty)", at_line, at_col);
     }
@@ -1561,7 +1582,7 @@ fn compile_try_call(n: i64, types: []i64) -> *Global {
         report_error(msg_text(), at_line, at_col);
     }
     for i: i64 in 0..n {                    // Their types, as expected?
-        if types.len != 0 && types[i] != 0 && types[i] != g.rtypes[i] {
+        if types.len != 0 && types[i] != 0 && !result_fits(g.rtypes[i], types[i]) {
             type_error("this function's results have other types: expected ", types[i],
                 ", found ", g.rtypes[i], at_line, at_col);
         }
@@ -1639,6 +1660,7 @@ fn compile_name_statement() {
 // on the right is an error, not a read of something undefined.
 fn compile_declaration() {
     count: i64 = 0;                         // how many names
+    sure: bool = false;                     // given a *T (step 66)
     while true {
         if count >= MAX_NAMES {
             tok_error(err_too_many_names);
@@ -1702,6 +1724,7 @@ fn compile_declaration() {
         if tok.kind == T_ASSIGN {           // = e, or nothing.
             lex_next();
             compile_expr_to(type);          // (Of the variable's type.)
+            sure = is_sure_pointer(expr_type);  // p: ?*T = &x: not null
         } else {
             emit_li(A0, 0);                 // No value: 0...
             if is_slice(type) {             // ...and for a slice, a length
@@ -1718,6 +1741,9 @@ fn compile_declaration() {
         if decl_names[i].len != 0 {         // takes two). (_: nothing to
             l: *Local = local_add(decl_names[i], decl_types[i]);    // store.)
             _ = emit_store_var(l, null, result_reg(decl_types[i], reg));
+            if sure {
+                narrow(l);
+            }
         }
         reg += type_words(decl_types[i]);
     }
@@ -1829,14 +1855,13 @@ fn check_results(g: *Global, n: i64, types: []i64, line: i64, col: i64) {
         report_error("this function doesn't give that many results", line, col);
     }
     for i: i64 in 0..n {                    // Each result's type, as expected?
-        if types[i] != 0 && types[i] != g.rtypes[i] {
+        if types[i] != 0 && !result_fits(g.rtypes[i], types[i]) {
             type_error("this function's results have other types: expected ", types[i],
                 ", found ", g.rtypes[i], line, col);
         }
     }
 }
 
-// find_function: the current token must be a function's name -> its entry
 // is_function_name: is the current token a function's name (or a built-in
 // one's)? Not a variable holding one (step 63).
 fn is_function_name() -> bool {
@@ -1844,8 +1869,8 @@ fn is_function_name() -> bool {
         return false;
     }
     kind: Sym = Sym.none;
-    l: *Local = null;
-    g: *Global = null;
+    l: ?*Local = null;
+    g: ?*Global = null;
     kind, l, g = find_name(tok.text);
     return kind == Sym.function || kind == Sym.builtin;
 }
@@ -1866,18 +1891,15 @@ fn value_call() -> *Global {
     return value_call_sig;
 }
 
+// find_function: the current token must be a function's name -> its entry
 fn find_function() -> *Global {
-    if tok.kind != T_NAME {
-        tok_error(err_not_function);
+    if tok.kind == T_NAME && find_local(tok.text) == null {
+        g: ?*Global = find_global(tok.text);
+        if g != null && (g.kind == Sym.function || g.kind == Sym.builtin) {
+            return g;
+        }
     }
-    kind: Sym = Sym.none;
-    l: *Local = null;
-    g: *Global = null;
-    kind, l, g = find_name(tok.text);
-    if kind != Sym.function && kind != Sym.builtin {
-        tok_error(err_not_function);
-    }
-    return g;
+    tok_error(err_not_function);
 }
 
 // compile_call_statement: f(x);  - f must return nothing. Dropping results
@@ -1923,8 +1945,8 @@ fn compile_assign() {
     // A name: a variable (not a constant, not a function: say so). But
     // Type.method(...) and f(x).method(...) are calls (step 64).
     if tok.kind == T_NAME && !is_type_dot() && !(is_function_name() && lex_peek() == T_LPAREN) {
-        l: *Local = null;
-        g: *Global = null;
+        l: ?*Local = null;
+        g: ?*Global = null;
         l, g = find_variable();
     }
     e: Expr;
@@ -1946,9 +1968,11 @@ fn compile_assign() {
         report_error("this is in a []const: it can't be changed", line, col);
     }
     type: i64 = e.type;
-    if e.place == Place.variable && e.local != null {   // (A local known not
-        type = e.local.wide;                // to be null: what it can be
-    }                                       // given is its declared type.)
+    local: ?*Local = e.local;
+    sure: bool = false;                     // given a *T (step 66)
+    if e.place == Place.variable && local != null { // (A local known not to
+        type = local.wide;                  // be null: what it can be given
+    }                                       // is its declared type.)
     if tok.kind == T_ASSIGN {               // place = e. Not a whole array.
         if is_array(type) {
             tok_error("an array can't be assigned whole: copy its elements (or put it in a structure, which can be)");
@@ -1967,6 +1991,7 @@ fn compile_assign() {
             tmp_push(A0);                   // (keep the address)
         }
         compile_expr_to(type);
+        sure = is_sure_pointer(expr_type);
     } else {
         if tok.kind < T_PLUS_ASSIGN || tok.kind > T_SHR_ASSIGN {
             tok_error("expected = or an op= (+=, -=...)");
@@ -1987,8 +2012,11 @@ fn compile_assign() {
     }
     if e.place == Place.variable {          // Store.
         _ = emit_store_var(e.local, e.global, A0);
-        if e.local != null {                // (It may be null again: step
-            unnarrow(e.local);              // 66.)
+        if local != null {                  // It may be null again, or (a
+            unnarrow(local);                // *T) it's known not to be
+            if sure {                       // (step 66).
+                narrow(local);
+            }
         }
     } else {
         address: i64 = tmp_pop(T1);         // The address, back.
@@ -2030,18 +2058,18 @@ fn compile_discard() {
 // name, followed by a dot? (Type.method: step 64.)
 fn is_type_dot() -> bool {
     kind: Sym = Sym.none;
-    l: *Local = null;
-    g: *Global = null;
+    l: ?*Local = null;
+    g: ?*Global = null;
     kind, l, g = find_name(tok.text);
     return (kind == Sym.structure || kind == Sym.enumeration) && lex_peek() == T_DOT;
 }
 
 // find_variable: the current token must be a variable's name -> its entry:
 // a local, or a global
-fn find_variable() -> (*Local, *Global) {
+fn find_variable() -> (?*Local, ?*Global) {
     kind: Sym = Sym.none;
-    l: *Local = null;
-    g: *Global = null;
+    l: ?*Local = null;
+    g: ?*Global = null;
     kind, l, g = find_name(tok.text);
     switch kind {
         case .local, .global { }
@@ -2062,8 +2090,8 @@ fn find_variable() -> (*Local, *Global) {
 
 // compile_multi_assign: q, r = f();   (_ for a value to throw away)
 fn compile_multi_assign() {
-    multi_locals: [MAX_NAMES]*Local;
-    multi_globals: [MAX_NAMES]*Global;
+    multi_locals: [MAX_NAMES]?*Local;
+    multi_globals: [MAX_NAMES]?*Global;
     skip: [MAX_NAMES]bool;
     count: i64 = 0;
     while true {
@@ -2072,8 +2100,8 @@ fn compile_multi_assign() {
         }
         skip[count] = is_underscore();
         if !skip[count] {
-            l: *Local = null;
-            g: *Global = null;
+            l: ?*Local = null;
+            g: ?*Global = null;
             l, g = find_variable();
             multi_locals[count] = l;
             multi_globals[count] = g;
@@ -2088,11 +2116,7 @@ fn compile_multi_assign() {
     for i: i64 in 0..count {                // Their types (0 for _).
         decl_types[i] = 0;
         if !skip[i] {
-            if multi_locals[i] != null {
-                decl_types[i] = multi_locals[i].wide;
-            } else {
-                decl_types[i] = multi_globals[i].type;
-            }
+            decl_types[i] = var_type(multi_locals[i], multi_globals[i]);
         }
     }
     expect(T_ASSIGN, err_multi_value);
@@ -2102,8 +2126,9 @@ fn compile_multi_assign() {
         if !skip[i] {                       // (Past a7: from memory.)
             from: i64 = result_reg(cur_results.rtypes[i], reg);
             _ = emit_store_var(multi_locals[i], multi_globals[i], from);
-            if multi_locals[i] != null {
-                unnarrow(multi_locals[i]);
+            l: ?*Local = multi_locals[i];
+            if l != null {
+                unnarrow(l);                // (Step 66.)
             }
         }
         reg += type_words(cur_results.rtypes[i]);   // (Its words: from the
@@ -2214,7 +2239,7 @@ far_branch: bool;                   // a branch didn't reach: compile again
 // compile_cmp records each test of a local against null (null_test...);
 // the conditions put together what they say (known_true, known_false).
 
-const MAX_NARROW: i64 = 64;         // narrow()s in effect at once (more:
+const MAX_NARROW: i64 = 256;        // narrow()s in effect at once (more:
                                     // ignored, the pointer stays ?*T)
 const MAX_KNOWN: i64 = 8;           // in what one condition says
 narrowed: [MAX_NARROW]*Local;
@@ -2342,7 +2367,7 @@ fn unnarrow_in_loop() {
 // unnarrow_name: the local of that name, if known not to be null, may be
 // null.
 fn unnarrow_name(name: []const u8) {
-    l: *Local = find_local(name);
+    l: ?*Local = find_local(name);
     if l != null {
         unnarrow(l);
     }
@@ -2425,22 +2450,23 @@ fn cond_and() -> (i64, i64, i64) {
     mark: i64 = narrowed_count;
     true_n: i64 = 0;
     when_true: [MAX_KNOWN]*Local;
-    when_false: *Local = null;
+    when_false: ?*Local = null;
     while true {
         type: i64 = 0;
         constant: bool = false;
         value: i64 = 0;
         null_test = null;
         type, constant, value = compile_cmp();
-        if null_test != null && null_test_at == code_pos {  // p != null...
+        tested: ?*Local = null_test;
+        if tested != null && null_test_at == code_pos {     // p != null...
             if null_test_ne {
                 if true_n < MAX_KNOWN {
-                    when_true[true_n] = null_test;
+                    when_true[true_n] = tested;
                     true_n += 1;
                 }
-                narrow(null_test);          // (For the next sides.)
+                narrow(tested);             // (For the next sides.)
             } else if leaves == 0 {         // p == null
-                when_false = null_test;
+                when_false = tested;
             }
         }
         leaves += 1;

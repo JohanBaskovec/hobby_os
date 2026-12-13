@@ -88,8 +88,8 @@ struct Expr {
     constant: bool,
     value: i64,
     place: Place,           // .value...
-    local: *Local,          // a .variable: the local variable...
-    global: *Global,        // ...or the global one
+    local: ?*Local,         // a .variable: the local variable...
+    global: ?*Global,       // ...or the global one
 }
 
 // A side of a binary operation (finish_binop).
@@ -134,7 +134,11 @@ fn compile_expr_to(type: i64) {
     t, constant, value = compile_expr();
     check_implicit(t, value, type, line, col);
     materialize(constant, value);
+    expr_type = t;
 }
+
+expr_type: i64;                     // compile_expr_to's expression's own
+                                    // type: a *T, for a ?*T? (step 66)
 
 // materialize: a constant's code is emitted now: li a0, value. (Otherwise
 // it's already emitted.)
@@ -244,8 +248,9 @@ fn logical_chain(op: i64) -> (i64, bool, i64) {
 // chain_narrow: after a side of && (||): if it was p != null (p == null),
 // p isn't null in the next sides (step 66).
 fn chain_narrow(op: i64) {
-    if null_test != null && null_test_at == code_pos && null_test_ne == (op == T_ANDAND) {
-        narrow(null_test);
+    t: ?*Local = null_test;
+    if t != null && null_test_at == code_pos && null_test_ne == (op == T_ANDAND) {
+        narrow(t);
     }
 }
 
@@ -276,7 +281,7 @@ fn is_comparison(kind: i64) -> bool {
 }
 
 fn compile_cmp() -> (i64, bool, i64) {
-    tested: *Local = null;                  // p == null, p != null: p (step
+    tested: ?*Local = null;                 // p == null, p != null: p (step
     if tok.kind == T_NAME && (lex_peek() == T_EQ || lex_peek() == T_NE) {  // 66)
         tested = find_local(tok.text);
     }
@@ -361,7 +366,7 @@ fn compile_cmp() -> (i64, bool, i64) {
     return TY_BOOL, result_const, result;
 }
 
-null_test: *Local;                  // the last comparison of a local with
+null_test: ?*Local;                 // the last comparison of a local with
 null_test_ne: bool;                 // null: which one, != or ==, and where
 null_test_at: i64;                  // its code ends
 
@@ -401,7 +406,7 @@ fn emit_compare_imm(op: Cmp, value: i64, unsigned: bool, src: i64) {
     }
 }
 
-fn cant_compare(type: i64, line: i64, col: i64) {
+fn cant_compare(type: i64, line: i64, col: i64) -> ! {
     type_error("this comparison doesn't work on ", type, "", 0, line, col);
 }
 
@@ -472,7 +477,7 @@ fn unify(ltype: i64, lvalue: i64, rtype: i64, rvalue: i64, line: i64, col: i64) 
 }
 
 // mismatched: "mismatched types: i64 and u8"
-fn mismatched(ltype: i64, rtype: i64, line: i64, col: i64) {
+fn mismatched(ltype: i64, rtype: i64, line: i64, col: i64) -> ! {
     type_error("mismatched types: ", ltype, " and ", rtype, line, col);
 }
 
@@ -891,6 +896,9 @@ fn compile_as() -> (i64, bool, i64) {
                         && type != TY_NUMBER && !is_pointer(type) {
                     cant_convert(type, to, line, col);
                 }
+                if !is_maybe(to) && (type == TY_NULL || constant && value == 0) {
+                    type_error("null can't be a ", to, ": only a ?*T can be null", 0, line, col);
+                }                           // (0 as *T, null as *T: step 66.)
                 if is_maybe(type) && !is_maybe(to) {    // ?*T as *U: checked
                     emit_check(A0, line, rt_null_offset);   // (step 66).
                 }
@@ -910,7 +918,7 @@ fn not_maybe(type: i64, line: i64, col: i64) {
 }
 
 // cant_convert: "can't convert bool to *u8"
-fn cant_convert(from: i64, to: i64, line: i64, col: i64) {
+fn cant_convert(from: i64, to: i64, line: i64, col: i64) -> ! {
     type_error("can't convert ", from, " to ", to, line, col);
 }
 
@@ -998,9 +1006,10 @@ fn compile_unary_any(e: *Expr) {
         if e.place == Place.const_address {
             report_error("this is in a []const: it can't be changed, so it has no pointer", line, col);
         }
-        if e.place == Place.variable && e.local != null {
-            e.type = e.local.wide;          // &p: p may be changed through
-            unnarrow(e.local);              // it: a ?*T again (step 66)
+        l: ?*Local = e.local;
+        if e.place == Place.variable && l != null {
+            e.type = l.wide;                // &p: p may be changed through
+            unnarrow(l);                    // it: a ?*T again (step 66)
         }
         to_address(e);
         set_expr(e, pointer_to(e.type), false, 0, Place.value);
@@ -1208,18 +1217,14 @@ fn compile_method(e: *Expr, any: bool) -> bool {
         type = pointee(type);
         through = true;
     }
-    owner: *Global = null;
-    if is_struct(type) {
-        owner = struct_entry(type);
-        if !owner.is_union && find_field(owner, tok.text) != null {
-            return false;                   // A field (cmd.run(x): a field
-        }                                   // holding a function).
-    } else if is_enum(type) {
-        owner = enum_entry(type);
-    } else {
+    if !is_struct(type) && !is_enum(type) {
         return false;
     }
-    m: *Global = find_method(owner, tok.text);
+    owner: *Global = struct_entry(type);    // (An enumeration's: the same.)
+    if is_struct(type) && !owner.is_union && find_field(owner, tok.text) != null {
+        return false;                       // A field (cmd.run(x): a field
+    }                                       // holding a function).
+    m: ?*Global = find_method(owner, tok.text);
     if m == null {
         return false;
     }
@@ -1635,12 +1640,13 @@ fn compile_field(e: *Expr, any: bool) {
     if !is_len && !equal(tok.text, "ptr") {
         tok_error("a slice or an array has two fields: .len and .ptr");
     }
-    if is_slice_kind && place == Place.variable && e.local != null && e.local.reg != 0 {
+    sl: ?*Local = e.local;
+    if is_slice_kind && place == Place.variable && sl != null && sl.reg != 0 {
         if is_len {                         // A slice in registers: s.len is
-            emit_i(ADDI, A0, e.local.reg2, 0);  // mv a0, s3; s.ptr is mv a0,
-            set_expr(e, TY_I64, false, 0, Place.value);     // s2.
+            emit_i(ADDI, A0, sl.reg2, 0);   // mv a0, s3; s.ptr is mv a0, s2.
+            set_expr(e, TY_I64, false, 0, Place.value);
         } else {
-            emit_i(ADDI, A0, e.local.reg, 0);
+            emit_i(ADDI, A0, sl.reg, 0);
             set_expr(e, pointer_to(elem_type(type)), false, 0, Place.value);
         }
     } else if is_slice_kind {
@@ -1669,7 +1675,7 @@ fn compile_field(e: *Expr, any: bool) {
 // structure's address in a0: the field is a place at that address + its
 // offset.
 fn struct_field(e: *Expr, type: i64, place: Place) {
-    f: *Field = find_field(struct_entry(type), tok.text);
+    f: ?*Field = find_field(struct_entry(type), tok.text);
     if f == null {                          // "Point has no field with this name"
         type_error("", type, " has no field with this name", 0, tok.line, tok.col);
     }
@@ -1733,11 +1739,23 @@ fn compile_primary(e: *Expr) {
 //   size_of(T)           a constant too: the type's size
 //   a function           a call, which must give exactly one value
 fn compile_name(e: *Expr) {
-    kind: Sym = Sym.none;
-    l: *Local = null;
-    g: *Global = null;
-    kind, l, g = find_name(tok.text);
-    if const_mode && kind != Sym.constant && kind != Sym.enumeration && kind != Sym.none
+    l: ?*Local = find_local(tok.text);
+    if l != null {                          // A local variable: a place.
+        if const_mode {
+            type_error(tok.text, 0, " isn't a constant: its value is only known when the program runs", 0, tok.line, tok.col);
+        }
+        lex_next();
+        set_expr(e, l.type, false, 0, Place.variable);
+        e.local = l;
+        e.global = null;
+        return;
+    }
+    g: ?*Global = find_global(tok.text);
+    if g == null {
+        tok_error("unknown name");
+    }
+    kind: Sym = g.kind;
+    if const_mode && kind != Sym.constant && kind != Sym.enumeration
             && (kind != Sym.builtin || g.value != BUILTIN_SIZE_OF) {
         if kind == Sym.function || kind == Sym.builtin {    // (A call, a
             type_error(tok.text, 0, " is a function: a constant can't call one", 0, tok.line, tok.col);
@@ -1745,7 +1763,7 @@ fn compile_name(e: *Expr) {
         type_error(tok.text, 0, " isn't a constant: its value is only known when the program runs", 0, tok.line, tok.col);
     }
     switch kind {
-        case .none { tok_error("unknown name"); }
+        case .none { tok_error("unknown name"); }   // (Not in globals.)
         case .constant {                    // A constant.
             if g.size != 0 {                // (Its value isn't known yet:
                 const_resolve(g);           // read it now. Step 61.)
@@ -1787,9 +1805,12 @@ fn compile_name(e: *Expr) {
             if lex_peek() == T_DOT {        // Type.name:
                 lex_next();                 // (Type)
                 lex_next();                 // (.)
-                if tok.kind == T_NAME && find_method(g, tok.text) != null {
-                    method_ref(e, find_method(g, tok.text));    // a method
-                    return;                                     // (step 64)
+                if tok.kind == T_NAME {
+                    m: ?*Global = find_method(g, tok.text);
+                    if m != null {
+                        method_ref(e, m);   // a method (step 64)
+                        return;
+                    }
                 }
                 if !g.is_union {
                     type_error("", g.type, " has no method with this name", 0, tok.line, tok.col);
@@ -1807,21 +1828,20 @@ fn compile_name(e: *Expr) {
         case .enumeration {                 // An enumeration's value:
             lex_next();                     // Color.red, a constant.
             expect(T_DOT, err_enum_dot);
-            if tok.kind == T_NAME && find_method(g, tok.text) != null {
-                method_ref(e, find_method(g, tok.text));    // Color.name:
-                return;                                     // a method.
+            if tok.kind == T_NAME {
+                m: ?*Global = find_method(g, tok.text);
+                if m != null {
+                    method_ref(e, m);       // Color.name: a method.
+                    return;
+                }
             }
             value: i64 = enum_value(g);
             set_expr(e, g.type, true, value, Place.value);
         }
-        case .local, .global {              // A variable: a place.
+        case .local, .global {              // A global variable: a place.
             lex_next();
-            if l != null {
-                set_expr(e, l.type, false, 0, Place.variable);
-            } else {
-                set_expr(e, g.type, false, 0, Place.variable);
-            }
-            e.local = l;
+            set_expr(e, g.type, false, 0, Place.variable);
+            e.local = null;
             e.global = g;
         }
     }
@@ -1855,7 +1875,7 @@ fn compile_literal(g: *Global) {
         if tok.kind != T_NAME {
             tok_error("expected a field's name: Name { field: value, ... }");
         }
-        f: *Field = find_field(g, tok.text);
+        f: ?*Field = find_field(g, tok.text);
         if f == null {
             type_error("", type, " has no field with this name", 0, tok.line, tok.col);
         }
@@ -1928,7 +1948,7 @@ fn compile_variant(g: *Global) {
     if tok.kind != T_NAME {
         tok_error("expected one of the union's variants after the .");
     }
-    f: *Field = find_field(g, tok.text);
+    f: ?*Field = find_field(g, tok.text);
     if f == null {
         type_error("", g.type, " has no variant with this name", 0, tok.line, tok.col);
     }
@@ -2012,7 +2032,7 @@ fn enum_value(g: *Global) -> i64 {
     if tok.kind != T_NAME {
         tok_error("expected the name of one of the enumeration's values");
     }
-    f: *Field = find_field(g, tok.text);
+    f: ?*Field = find_field(g, tok.text);
     if f == null {                          // "Color has no value with this
         type_error("", g.type, " has no value with this name", 0, tok.line, tok.col);
     }                                       // name"
@@ -2312,15 +2332,25 @@ fn resolve_calls() {
 //
 // The load or store fits the type: lb for an i8, lbu for a u8, sw for a
 // u32... (access_at).
-fn emit_load_var(l: *Local, g: *Global) -> i64 {
+fn emit_load_var(l: ?*Local, g: ?*Global) -> i64 {
     return var_access(l, g, Access.load, 0);
 }
 
-fn emit_store_var(l: *Local, g: *Global, reg: i64) -> i64 {
+fn emit_store_var(l: ?*Local, g: ?*Global, reg: i64) -> i64 {
     return var_access(l, g, Access.store, reg);
 }
 
-fn var_access(l: *Local, g: *Global, mode: Access, reg: i64) -> i64 {
+// var_type: a variable's declared type: a local's (its wide one, ?*T where
+// it's known not to be null: step 66), or a global's.
+fn var_type(l: ?*Local, g: ?*Global) -> i64 {
+    if l != null {
+        return l.wide;
+    }
+    return (g as *Global).type;
+}
+
+// (l or g: the other one is null.)
+fn var_access(l: ?*Local, g: ?*Global, mode: Access, reg: i64) -> i64 {
     if l != null && l.reg != 0 {            // A local in registers (decl.hob
         if mode == Access.load {            // chose it): just moves.
             if l.reg2 != 0 {                // (A slice: mv a1, s2, first,
@@ -2344,20 +2374,22 @@ fn var_access(l: *Local, g: *Global, mode: Access, reg: i64) -> i64 {
         type = l.type;
         offset = l.offset;
         base = S0;
-    } else if g.bss {                       // In the bss: base gp.
-        type = g.type;
-        offset = g.value;
-        base = GP;
-    } else {                                // In the data: base t1, after an
-        type = g.type;                      // auipc.
-        distance: i64 = g.value - code_pos;
-        hi: i64 = (distance + 0x800) >> 12;
-        offset = distance - (hi << 12);     // lo
-        emit_u(AUIPC, T1, hi);
-        base = T1;
-        if offset > 2039 {                  // lo + 8 must fit too: if it
-            emit_i(ADDI, T1, T1, offset);   // doesn't, addi t1, t1, lo first.
-            offset = 0;
+    } else {
+        v: *Global = g as *Global;          // (Not a local: a global.)
+        type = v.type;
+        if v.bss {                          // In the bss: base gp.
+            offset = v.value;
+            base = GP;
+        } else {                            // In the data: base t1, after
+            distance: i64 = v.value - code_pos;     // an auipc.
+            hi: i64 = (distance + 0x800) >> 12;
+            offset = distance - (hi << 12);     // lo
+            emit_u(AUIPC, T1, hi);
+            base = T1;
+            if offset > 2039 {              // lo + 8 must fit too: if it
+                emit_i(ADDI, T1, T1, offset);   // doesn't, addi t1, t1, lo
+                offset = 0;                 // first.
+            }
         }
     }
     if base != T1 && (offset < -2048 || offset > 2039) {

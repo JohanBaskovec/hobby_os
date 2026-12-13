@@ -50,8 +50,9 @@ const TCP: i64 = 6;                     // (step 42)
 // --- The program -------------------------------------------------------------
 
 // exit: stop the program now, with this exit code.
-fn exit(code: i64) {
+fn exit(code: i64) -> ! {
     _ = syscall(SYS_EXIT, code, 0, 0, 0);
+    while true {}                       // (It never comes back: step 66.)
 }
 
 // --- Writing to the screen ---------------------------------------------------

@@ -1,2 +1,2 @@
-pointer_types.hob:3:14: error: expected *u8, found *i64
+pointer_types.hob:4:14: error: expected *u8, found *i64
 [exited with code 1]

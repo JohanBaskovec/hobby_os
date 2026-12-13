@@ -1,0 +1,2 @@
+maybe_argument.hob:5:16: error: this pointer can be null (?*i64): check it first (if p != null { ... }) or convert it (p as *T)
+[exited with code 1]

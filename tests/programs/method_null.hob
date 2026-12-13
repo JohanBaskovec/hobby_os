@@ -1,6 +1,7 @@
 import "std";
 // A method taking a copy, called through a null pointer: a panic where
 // it's called. (One taking a pointer gets it as it is: its own p.x checks.)
+// A *T can't be given null (step 66): this one is a global never set.
 struct Point {
     x: i64,
     y: i64,
@@ -8,10 +9,11 @@ struct Point {
 fn Point.sum(p: Point) -> i64 {
     return p.x + p.y;
 }
+nowhere: *Point;
+
 fn main() -> i64 {
     print("before\n");
-    p: *Point = null;
-    print_int(p.sum());
+    print_int(nowhere.sum());
     print("after\n");
     return 0;
 }
