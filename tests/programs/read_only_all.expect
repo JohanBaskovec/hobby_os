@@ -1,0 +1,4 @@
+the code starts at 0
+
+*** read_only_all (pid N) killed: write to read-only code at ..., address 0x0000000040000004 ***
+[exited with code 255]

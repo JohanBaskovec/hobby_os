@@ -154,10 +154,12 @@ def board(tmp, harts, loader=False):
                   sorted(on) == sorted(pids + ["0"]) and len(set(on.values())) == spins + 1, out)
             free = harts - spins
             expected = f"{free} harts, each adds" if free > 1 else "1 hart adds"
-            for _ in range(3):          # (Since step 74, a spin can sleep for
+            for _ in range(10):         # (Since step 74, a spin can sleep for
                 out = m.command("race 1000") or ""  # a moment, reading a
                 if out.startswith(expected):        # page of its file: its
-                    break                           # hart is idle then.)
+                    break                           # hart is idle then. Or
+                time.sleep(0.3)                     # printing its dot, on a
+                                                    # busy computer.)
             check(f"  race: {free} hart{'s' if free > 1 else ''}, the others are busy",
                   out.startswith(expected), out)
             out = m.command("hello")

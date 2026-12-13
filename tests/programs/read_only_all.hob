@@ -1,0 +1,13 @@
+// Read-only code (step 88), a program without data: all of it is code,
+// the header too. (Its first page: the header, the runtime, the code.)
+import "std";
+
+fn main() -> i64 {
+    header: []u32 = (0x40000000 as *u32)[0..4];
+    print("the code starts at ");
+    print_int(header[2] as i64);            // 0: everything.
+    print("\n");
+    header[1] = 0;                          // "HOB!": no.
+    print("still here?\n");
+    return 0;
+}

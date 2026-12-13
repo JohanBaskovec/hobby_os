@@ -21,8 +21,11 @@
 //
 // The program it writes:
 //
-//   [ runtime ][ data: the globals' values ][ the functions' code ][ strings ]
-//   ^ the start: the runtime calls main, then exits with its result
+//   [ header ][ data: the globals' values ][ runtime ][ the functions' code ][ strings ]
+//   ^ the start: a jump to the runtime, which calls main, then exits
+//                                          ^ a new page, if there's data:
+//                                            from here on, the kernel maps
+//                                            it read-only (step 88)
 //
 // The parts (user/hob/):
 //   lexer.hob    the source, cut into tokens
@@ -88,8 +91,9 @@ fn main(args: []u8) -> i64 {
         return no_memory();
     }
 
-    emit_runtime();                         // The runtime first: it's where
-                                            // the program starts.
+    if kernel_part {                        // A part of the kernel: its
+        emit_runtime();                     // runtime first. (A program's
+    }                                       // comes after its data: below.)
     types_init();                           // No types made yet.
     sym_init();                             // The built-in names.
     decl_first();                           // Pass 1: imports, constants,
@@ -98,15 +102,17 @@ fn main(args: []u8) -> i64 {
     mark_used();                            // (Which are used: step 83.)
     decl_consts();                          // globals... constants' values.
 
-    while code_pos < data_start {           // The runtime ends on a multiple
-        emit_word(0);                       // of 4: pad it to the data's start
-    }                                       // (a multiple of 8).
-    emit_bytes(data_buf[..data_size]);      // The globals' values, as pass 1
-                                            // wrote them.
-    if !kernel_part {                       // The runtime must know the bss's
-        put_word(rt_bss_size_offset, bss_size);         // size. (A part of
-        put_word(rt_bss_size_offset + 4, bss_size >> 32);   // the kernel
-    }                                       // has no bss, nor this word.)
+    if kernel_part {
+        while code_pos < data_start {       // The runtime ends on a multiple
+            emit_word(0);                   // of 4: pad it to the data's start
+        }                                   // (a multiple of 8). It has no
+    } else {                                // data, nor bss.
+        data_header();                      // The header, the globals'
+        emit_runtime();                     // values (step 88), then the
+        patch_j(0, rt_start);               // runtime: the header's jump.
+        put_word(rt_bss_size_offset, bss_size);     // The runtime must know
+        put_word(rt_bss_size_offset + 4, bss_size >> 32);   // the bss's size.
+    }
 
     compile_program();                      // Pass 2: the code.
     errors_stop();                          // (Errors noted: no program.)

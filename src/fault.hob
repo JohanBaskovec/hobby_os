@@ -60,8 +60,13 @@
 // Step 87: fork. The child gets ALL of the parent's pages that way
 // (fork_pages): its heap's and its stack's too, written or not. COW, in
 // both. The first to write one gets a copy; the last one has it alone.
+//
+// Step 88: read-only code. hobc's programs start with a header that says
+// where their code starts (read_header); from there on, the file's pages
+// are mapped R X, never W, not even COW. A store there kills the program
+// (FAULT_READ_ONLY), and every copy of the program shares them for good.
 // (docs/73-stacks-that-grow.md, docs/74-programs-on-demand.md,
-// docs/75-copy-on-write.md, docs/87-fork.md)
+// docs/75-copy-on-write.md, docs/87-fork.md, docs/88-read-only-code.md)
 
 const PAGE: i64 = 4096;
 const BLOCK: i64 = 512;                 // a block of the disk
@@ -92,6 +97,9 @@ const FAULT_FIXED: i64 = 0;             // the page is there now: go on
 const FAULT_BAD: i64 = 1;               // a mistake: stop the program
 const FAULT_STACK_OVERFLOW: i64 = 2;    // the stack is too big
 const FAULT_NO_MEMORY: i64 = 3;         // a page, but none is free
+const FAULT_READ_ONLY: i64 = 4;         // a write to the code (step 88)
+
+const HEADER_MAGIC: i64 = 0x21424f48;   // "HOB!": hobc's header (step 88)
 
 static_assert(STACK_MAX % PAGE == 0, "the stack is whole pages");
 static_assert(PAGE % BLOCK == 0, "a page is whole blocks");
@@ -99,6 +107,8 @@ static_assert(PAGE % BLOCK == 0, "a page is whole blocks");
 // The kernel's functions.
 fn proc_pagetable() -> i64;             // (proc.s)
 fn proc_exe() -> (i64, i64);            // its file: first block, size
+fn proc_code() -> i64;                  // where its code starts (step 88)
+fn proc_set_code(address: i64);
 fn proc_slot(slot: i64) -> (i64, i64, i64);     // a running program's page
                                         // table (0: none), file, size
 fn vm_walk(root: i64, address: i64, create: i64) -> i64;    // (vm.s)
@@ -115,11 +125,15 @@ fn disk_read(block: i64, buf: i64);     // (disk.s)
 // page_fault: trap_handler's question, for a program's page fault: can we
 // make that address work? cause: scause, address: stval.
 fn page_fault(cause: i64, address: i64) -> i64 {
-    if cause == CAUSE_STORE_PAGE_FAULT && address >= USER_BASE && address < USER_TOP
-            && cow(proc_pagetable(), address) {
-        return cow_copy(address);       // A write to a shared page (75): of
-    }                                   // the file, or anywhere since fork
-    if address >= USER_BASE && address < file_end() {   // (step 87).
+    if cause == CAUSE_STORE_PAGE_FAULT && address >= USER_BASE && address < USER_TOP {
+        if cow(proc_pagetable(), address) {
+            return cow_copy(address);   // A write to a shared page (75): of
+        }                               // the file, or anywhere since fork
+        if code(proc_pagetable(), address) {    // (step 87). Or to the
+            return FAULT_READ_ONLY;     // code: no (step 88).
+        }
+    }
+    if address >= USER_BASE && address < file_end() {
         return file_page(address);      // Its file: code, or its data.
     }
     if cause != CAUSE_LOAD_PAGE_FAULT && cause != CAUSE_STORE_PAGE_FAULT {
@@ -168,7 +182,8 @@ fn file_end() -> i64 {
 
 // file_page: the page of the program's file at that address: another
 // copy's, if one has it, unwritten (step 75); else read from the disk
-// (step 74). Mapped without W, marked COW: a write copies it.
+// (step 74). Mapped without W, marked COW: a write copies it. Unless it's
+// code (step 88): then not COW either. Never written, by anyone.
 fn file_page(address: i64) -> i64 {
     root: i64 = proc_pagetable();
     page: i64 = address & ~(PAGE - 1);
@@ -194,10 +209,45 @@ fn file_page(address: i64) -> i64 {
         }
         return FAULT_NO_MEMORY;
     }
-    *(entry as *i64) = (memory >> 12) << 10 | PTE_R | PTE_X | PTE_U | PTE_COW
-                        | PTE_V | PTE_A | PTE_D;
+    if page == USER_BASE {              // The first page: the header, if
+        read_header(memory);            // hobc wrote one.
+    }
+    rights: i64 = PTE_R | PTE_X | PTE_U | PTE_V | PTE_A | PTE_D;
+    if proc_code() == 0 || page < proc_code() {
+        rights |= PTE_COW;              // Data, perhaps: copy on write.
+    }
+    *(entry as *i64) = (memory >> 12) << 10 | rights;
     vm_flush();
     return FAULT_FIXED;
+}
+
+// read_header: the program's first page, in memory. If it starts with
+// hobc's header (step 88: data.hob), it says where the code starts: from
+// that page on, the file is code and constants, mapped read-only. The
+// first page is always the first one the program touches: its first
+// instruction is there. (A program without the header, written in
+// assembly, or by an older hobc: all of it is COW, as before.)
+fn read_header(memory: i64) {
+    if *((memory + 4) as *u32) as i64 == HEADER_MAGIC {
+        start: i64 = *((memory + 8) as *u32) as i64;
+        if start % PAGE == 0 {
+            proc_set_code(USER_BASE + start);
+        }
+    }
+}
+
+// code: is the page at that address code (step 88)? Mapped, not W, not
+// COW: a page of the file that nobody may write.
+fn code(root: i64, address: i64) -> bool {
+    entry: i64 = vm_walk(root, address & ~(PAGE - 1), 0);
+    return entry != 0 && (*(entry as *i64) & (PTE_V | PTE_W | PTE_COW)) == PTE_V;
+}
+
+// unwritten: is the page at that address mapped, and the same as in the
+// file? COW or code: neither has been written. (Except in a program that
+// forked, or was forked: see shared_page.)
+fn unwritten(root: i64, address: i64) -> bool {
+    return cow(root, address) || code(root, address);
 }
 
 // cow: is the page at that address a page of the file, not written yet?
@@ -224,7 +274,7 @@ fn shared_page(root: i64, page: i64) -> i64 {
         other_size: i64 = 0;
         other, other_first, other_size = proc_slot(slot);
         if other != 0 && other != root && other_first == first && other_size == size
-                && cow(other, page) {
+                && unwritten(other, page) {
             entry: i64 = vm_walk(other, page, 0);
             return (*(entry as *i64) >> 10) << 12;
         }
@@ -301,7 +351,9 @@ fn fork_pages(parent: i64, child: i64) -> bool {
             for j: i64 in 0..512 {
                 e: *i64 = (bottom + 8 * j) as *i64;
                 if (*e & PTE_V) != 0 && (*e & PTE_U) != 0 && (*e & PTE_SHARED) == 0 {
-                    *e = (*e & ~PTE_W) | PTE_COW;
+                    if (*e & PTE_W) != 0 {      // (Code stays code: step 88.)
+                        *e = (*e & ~PTE_W) | PTE_COW;
+                    }
                     into: i64 = vm_walk(child, USER_BASE + (i << 21) + (j << 12), 1);
                     if into == 0 {
                         vm_flush();
@@ -318,7 +370,8 @@ fn fork_pages(parent: i64, child: i64) -> bool {
 
 // page_shared: for vm_free_user (vm.s), freeing an ended program's pages:
 // does a running program have that page of memory, at that address? Then
-// it isn't freed. (The ended one is in no slot any more.)
+// it isn't freed. (The ended one is in no slot any more.) Asked for every
+// page without W: COW, or code (step 88).
 fn page_shared(page: i64, memory: i64) -> bool {
     return sharers(0, page, memory) > 0;
 }
@@ -391,6 +444,9 @@ fn user_range_write(address: i64, length: i64) -> bool {
         if cow(root, page) && cow_copy(page) != FAULT_FIXED {
             return false;
         }
+        if code(root, page) {           // read(fd, a string): no (step 88).
+            return false;
+        }
         page += PAGE;
     }
     return true;
@@ -441,7 +497,8 @@ fn user_memory(root: i64) -> i64 {
                 e: i64 = *((bottom + 8 * j) as *i64);
                 if (e & PTE_V) != 0 && (e & PTE_U) != 0 && (e & PTE_SHARED) == 0 {
                     copies: i64 = 1;
-                    if (e & PTE_COW) != 0 {     // Perhaps shared.
+                    if (e & PTE_W) == 0 {       // Perhaps shared: COW, or
+                                                // code (step 88).
                         page: i64 = USER_BASE + (i << 21) + (j << 12);
                         copies += sharers(root, page, (e >> 10) << 12);
                     }

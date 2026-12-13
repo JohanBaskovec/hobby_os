@@ -1712,6 +1712,8 @@ fn compile_index(e: *Expr) {
     col: i64 = tok.col;
     read_only: bool = e.place == Place.const_address;
     to_value(e);                            // a's value
+    materialize(e.constant, e.value);       // (A constant: a pointer, as
+                                            // (0x40000000 as *u32). Step 88.)
     kind: TypeKind = type_kind(type);       // an array, a slice or a pointer
     if kind != TypeKind.pointer && kind != TypeKind.array && kind != TypeKind.slice
             && kind != TypeKind.const_slice {

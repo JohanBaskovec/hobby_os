@@ -1,0 +1,11 @@
+the code starts at: 4096
+a string is in the code's part
+count: 6
+
+*** read_only (pid N) killed: write to read-only code at ..., address 0x0000000040001000 ***
+code: 255
+read into a string: bad memory address
+string: 0
+
+*** read_only (pid N) killed: write to read-only code at ..., address 0x0000000040001000 ***
+fork: 255

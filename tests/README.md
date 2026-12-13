@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 517 tests...
-517/517 passed
+Running 519 tests...
+519/519 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -254,6 +254,10 @@ a float), a pipe between them, a grandchild, 200 children each writing
 1 MiB (a page lost each time would show), a new copy of the program
 that mustn't get the pages the parent wrote, and forks until no slot is
 left.
+`programs/read_only` and `programs/read_only_all` test step 88
+([docs/88-read-only-code.md](../docs/88-read-only-code.md)): the header
+hobc writes, with and without data; stores to the code, from the program
+and from a forked child, kill it; `read` into a string is refused.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -105,7 +105,9 @@
                                 # (fault.hob reads its pages there)
 .equ P_FORKED,      760         # 1: it forked, or was forked (step 87):
                                 # its COW pages aren't all its file's
-.equ PROC_SIZE,     768
+.equ P_CODE,        768         # Where its code starts (step 88): from
+                                # there on, its file is read-only. 0: none
+.equ PROC_SIZE,     776
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -152,6 +154,8 @@
 .global exe_keeps
 .global proc_kept
 .global proc_slot
+.global proc_code
+.global proc_set_code
 .global check_user_write
 .global proc_files
 .global proc_killed
@@ -259,6 +263,7 @@ locked_spawn:
     sd      a2, P_EXE_SIZE(s3)
     sd      zero, P_EXE_KEPT(s3)
     sd      zero, P_FORKED(s3)
+    sd      zero, P_CODE(s3)    # (Its first page will say: fault.hob.)
 
     # --- 3. A kernel stack, and a root table copied from the kernel's ---
     call    page_alloc
@@ -523,6 +528,8 @@ locked_fork:
     sd      t0, P_EXE_SIZE(s1)
     ld      t0, P_EXE_KEPT(s0)
     sd      t0, P_EXE_KEPT(s1)
+    ld      t0, P_CODE(s0)      # where its code starts (step 88),
+    sd      t0, P_CODE(s1)
     ld      t0, P_GROUP(s0)     # its group: Ctrl-C stops both,
     sd      t0, P_GROUP(s1)
     ld      t0, P_CATCH(s0)     # and whether Ctrl-C is a key.
@@ -1460,6 +1467,18 @@ proc_exe:
     ld      t0, H_PROC(tp)
     ld      a0, P_EXE(t0)
     ld      a1, P_EXE_SIZE(t0)
+    ret
+
+# proc_code: -> a0 = where the running program's code starts (step 88:
+# fault.hob), or 0. proc_set_code: a0 = that address.
+proc_code:
+    ld      t0, H_PROC(tp)
+    ld      a0, P_CODE(t0)
+    ret
+
+proc_set_code:
+    ld      t0, H_PROC(tp)
+    sd      a0, P_CODE(t0)
     ret
 
 # exe_keeps: a0 = the first block of a chain the file system is about to

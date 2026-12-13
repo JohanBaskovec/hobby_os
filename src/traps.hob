@@ -33,6 +33,7 @@ const INTERRUPT: i64 = 1 << 63;         // scause's top bit: an interrupt
 const FAULT_FIXED: i64 = 0;             // page_fault's answers (fault.hob)
 const FAULT_STACK_OVERFLOW: i64 = 2;
 const FAULT_NO_MEMORY: i64 = 3;
+const FAULT_READ_ONLY: i64 = 4;
 
 // A trap frame, as trap_entry fills it. trap.inc's offsets (F_SEPC,
 // FRAME_SIZE...) are this structure's, from traps.inc (step 69).
@@ -110,6 +111,8 @@ fn trap_handler(cause: i64, pc: i64, value: i64, f: *TrapFrame) {
 //   *** hello (pid 3) killed: load page fault at 0x40000a2c, address 0x0 ***
 // Or (step 73) its stack grew too big, or there was no page left for it:
 //   *** deep (pid 3) killed: stack overflow at 0x40000a2c, address 0x7f7ffff8 ***
+// Or (step 88) it wrote to its code, or to a string:
+//   *** poke (pid 3) killed: write to read-only code at 0x40001a2c, address 0x40001b10 ***
 fn crash(cause: i64, pc: i64, value: i64, why: i64) {
     say("\r\n*** ");
     proc_print_current();
@@ -118,6 +121,8 @@ fn crash(cause: i64, pc: i64, value: i64, why: i64) {
         say("stack overflow");
     } else if why == FAULT_NO_MEMORY {
         say("out of memory");
+    } else if why == FAULT_READ_ONLY {
+        say("write to read-only code");
     } else {
         uart_puts(exception_name(cause));
     }

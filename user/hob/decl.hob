@@ -90,10 +90,13 @@ fn decl_first() {
 
 // decl_pass: the functions and globals of every file.
 fn decl_pass() {
-    data_start = (rt_size + 7) & -8;        // The globals' data starts after
-    for file: i64 in 0..files_count {       // the runtime, at a multiple of 8
-        lex_select(file);                   // (ld and sd want their 8 bytes
-        lex_next();                         // aligned). The functions first:
+    data_start = HEADER_SIZE;               // The globals' data starts after
+    if kernel_part {                        // the header (step 88; a part of
+        data_start = (rt_size + 7) & -8;    // the kernel: the runtime), at a
+    }                                       // multiple of 8 (ld and sd want
+    for file: i64 in 0..files_count {       // their 8 bytes aligned). The
+        lex_select(file);                   // functions first:
+        lex_next();
         while tok.kind != T_EOF {           // a global's value can be one
             switch tok.kind {               // (step 63).
                 case T_FN { decl_function(); }

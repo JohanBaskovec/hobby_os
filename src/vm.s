@@ -269,7 +269,8 @@ vm_flush:
 # (addresses 0x40000000 to 0x7fffffff). We free everything below entry 1:
 # the pages marked U, the level 0 tables, the level 1 table. Then the root.
 # Except (step 75) a page of the program's file that another copy of it
-# has too: fault.hob's page_shared says so.
+# has too: fault.hob's page_shared says so. (Since step 88, a page without
+# W is asked about: COW, or code.)
 # -----------------------------------------------------------------------------
 vm_free_user:
     addi    sp, sp, -64
@@ -309,9 +310,10 @@ vm_free_user:
     bnez    t1, 1f
     srli    t1, t0, 10
     slli    s5, t1, 12          # s5 = the page
-    andi    t1, t0, PTE_COW     # A page of the program's file, unwritten
-    beqz    t1, 2f              # (step 75)? Another copy of the program may
-                                # have it: then it stays.
+    andi    t1, t0, PTE_W       # A page nobody may write: of the program's
+    bnez    t1, 2f              # file, unwritten (step 75), its code (step
+                                # 88), or shared since fork (step 87)?
+                                # Another program may have it: then it stays.
     slli    a0, s2, 21          # Its address: 0x40000000 + 2 MiB * the
     slli    t0, s4, 12          # level 1 index + 4 KiB * the level 0 one.
     add     a0, a0, t0

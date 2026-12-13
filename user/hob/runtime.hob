@@ -1,10 +1,11 @@
 // runtime.hob - the code the compiler puts at the start of every Hob program.
 //
 // This code is NOT run by the compiler: emit_runtime writes its
-// instructions into the program, at its start:
+// instructions into the program, before its own code:
 //
-//   [ the runtime ][ the program's own code ... ]
-//   ^ 0x40000000: where the kernel loads programs and starts them
+//   [ header ][ data ][ the runtime ][ the program's own code ... ]
+//   ^ 0x40000000: where the kernel loads programs and starts them. The
+//     header's first instruction jumps to the runtime (step 88: hobc.hob)
 //
 // It does what the language promises around the program's own code:
 //   - start: get memory for the globals without a value (the bss, see
@@ -108,15 +109,15 @@ fn emit_runtime() {
     code_pos = rt_start;
     outside_count = 0;              // (Forget pass 1's call of hob_panic.)
     runtime_code();                 // pass 2: the right jumps
-    rt_size = rt_labels[L_END];
-    rt_div_zero_offset = rt_labels[L_DIV_ZERO];
-    rt_no_return_offset = rt_labels[L_NO_RETURN];
-    rt_null_offset = rt_labels[L_NULL];
-    rt_index_offset = rt_labels[L_INDEX];
-    rt_slice_offset = rt_labels[L_SLICE];
-    rt_switch_offset = rt_labels[L_SWITCH];
-    rt_call_main_offset = rt_labels[L_CALL_MAIN];
-    rt_bss_size_offset = rt_labels[L_BSS_SIZE];
+    rt_size = rt_labels[L_END];     // Positions in the program (since
+    rt_div_zero_offset = rt_start + rt_labels[L_DIV_ZERO];  // step 88,
+    rt_no_return_offset = rt_start + rt_labels[L_NO_RETURN];    // the
+    rt_null_offset = rt_start + rt_labels[L_NULL];  // runtime starts after
+    rt_index_offset = rt_start + rt_labels[L_INDEX];    // the data).
+    rt_slice_offset = rt_start + rt_labels[L_SLICE];
+    rt_switch_offset = rt_start + rt_labels[L_SWITCH];
+    rt_call_main_offset = rt_start + rt_labels[L_CALL_MAIN];
+    rt_bss_size_offset = rt_start + rt_labels[L_BSS_SIZE];
     rt_trace_offset = rt_labels[L_TRACE_TABLE];
 }
 

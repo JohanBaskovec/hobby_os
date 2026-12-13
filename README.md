@@ -193,6 +193,7 @@ Each step has a lesson in `docs/`:
 | 85 | `poll`: wait until one of several descriptors can be read (a pipe, a socket, the keyboard, whose line is edited while poll waits); `wakeup` wakes every poller, which looks again. nc becomes one loop | [docs/85-poll.md](docs/85-poll.md) |
 | 86 | TCP's half-close: `shutdown(fd)` sends FIN and keeps reading until the other end's; a socket its program still holds isn't freed under it. nc tells the other end when your input ends | [docs/86-half-close.md](docs/86-half-close.md) |
 | 87 | `fork()`: a copy of the running program, its memory shared copy on write (heap and stack too, now), its registers, its descriptors; the child gets 0, the parent its PID | [docs/87-fork.md](docs/87-fork.md) |
+| 88 | Read-only code: hobc's programs start with a header, their data apart, their code from a page boundary on; the kernel maps it R X, never W, and a store there kills the program. (And a hobc bug: a slice of a constant pointer) | [docs/88-read-only-code.md](docs/88-read-only-code.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -483,7 +484,7 @@ assembled.
   - [x] 85. `poll`: waiting for several descriptors at once
   - [x] 86. TCP half-close: `shutdown`
   - [x] 87. `fork`
-  - [ ] 88. Read-only code
+  - [x] 88. Read-only code
   - [ ] 89. A chat server
   - [ ] 90. `uniq`, `sort -k`, `wc -l`
 

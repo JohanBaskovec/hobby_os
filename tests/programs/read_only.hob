@@ -1,0 +1,51 @@
+// Read-only code (step 88). This program has data (count, below): its
+// first page is the header and the data, its code starts at the next
+// page, 0x40001000, with the runtime. Each case is a copy of the program,
+// spawned: "read_only code" and the others.
+import "std";
+
+count: i64 = 5;                             // A global with a value: data.
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print(": ");
+    print_int(n);
+    print("\n");
+}
+
+fn main(args: []u8) -> i64 {
+    header: []u32 = (0x40000000 as *u32)[0..4];      // The header (data.hob, hobc).
+    if equal(args, "code") {
+        *(0x40001000 as *u32) = 0;          // The runtime's first word.
+        print("still here?\n");
+        return 0;
+    }
+    if equal(args, "string") {              // A string is code's: constant.
+        s: []const u8 = "constant";
+        writable: []u8 = (s.ptr as *u8)[0..s.len];
+        n: i64 = read(STDIN, writable);     // The kernel won't write there
+        print("read into a string: ");      // either: an error, not a
+        print(error_text(n));               // crash. (writable[0] = 'C'
+        print("\n");                        // would be one: as "code".)
+        return 0;
+    }
+    if equal(args, "fork") {                // A forked child's code is
+        pid: i64 = fork();                  // read-only too.
+        if pid == 0 {
+            *(0x40001000 as *u32) = 0;
+            return 0;
+        }
+        return wait(pid);
+    }
+    show("the code starts at", header[2] as i64);
+    s: []const u8 = "constant";
+    if s.ptr as i64 >= 0x40001000 {
+        print("a string is in the code's part\n");
+    }
+    count += 1;                             // The data: ours, writable.
+    show("count", count);
+    show("code", wait(spawn("read_only code", STDIN, STDOUT)));
+    show("string", wait(spawn("read_only string", STDIN, STDOUT)));
+    show("fork", wait(spawn("read_only fork", STDIN, STDOUT)));
+    return 0;
+}

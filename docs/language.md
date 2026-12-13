@@ -152,7 +152,9 @@ fn add(a: i64, b: i64) -> i64 {  // a function
   for an array, a list of them in braces:
   `stores: [4]i64 = { SB, SH, SW, SD };`. The compiler writes these values
   straight into the program file, so tables cost nothing when the program
-  starts. Missing elements are zero: `{ 1, 2 }` for a `[5]i64` gives
+  starts. (Since step 88, they're on pages of their own, apart from the
+  code, which is read-only: a program with any pays for up to 4 KiB of
+  zeros in its file.) Missing elements are zero: `{ 1, 2 }` for a `[5]i64` gives
   `1, 2, 0, 0, 0`. Too many is an error. With `[_]`, the length is the
   number of values: `primes: [_]i64 = { 2, 3, 5 };` is a `[3]i64`.
 - **A constant's value is a calculation too** (step 61):
