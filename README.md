@@ -237,6 +237,7 @@ that step's commit (`git checkout main` to come back):
 | 65 | `git checkout 569b992` |
 | 66 | `git checkout adedc86` |
 | 67 | `git checkout 97f4f96` |
+| 68 | `git checkout a8827ff` |
 
 ## Design decisions (and why)
 
