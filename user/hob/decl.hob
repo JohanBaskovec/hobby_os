@@ -651,6 +651,8 @@ fn decl_import() {
 // and its length): 8 registers' worth at most. The results come back the
 // same way.
 fn decl_function() {
+    fn_at: LexState;                        // (Where it starts: a generic's
+    lex_save(&fn_at);                       // is read again. Step 78.)
     lex_next();                             // (fn)
     if tok.kind != T_NAME {
         tok_error("expected the function's name after fn");
@@ -660,9 +662,16 @@ fn decl_function() {
     if lex_peek() == T_DOT {                // fn Type.name: a method.
         owner, name = method_decl();
     }
+    if instance_name.len != 0 {             // An instance of a generic:
+        name = instance_name;               // max[i64] (step 78).
+    } else if owner == null && lex_peek() == T_LBRACKET {
+        decl_generic(&fn_at, name);         // fn max[T](...): generic.
+        return;
+    }
     g: *Global = sym_add_global(Sym.function, name);
     g.value = -1;                           // (Not compiled yet.)
     lex_next();
+    skip_type_params();
     expect(T_LPAREN, "expected ( after the function's name");
     first_line: i64 = tok.line;             // (A method's first parameter:
     first_col: i64 = tok.col;               // checked below.)
@@ -748,6 +757,214 @@ fn decl_function() {
     }
     scan_body();                            // The body: skipped, counting.
     choose_registers(g);
+}
+
+// --- Generic functions (step 78) ----------------------------------------------
+//
+//   fn max[T](a: T, b: T) -> T {
+//       if a > b {
+//           return a;
+//       }
+//       return b;
+//   }
+//
+//   max[i64](x, 7)          T is i64: said
+//   max(1.5, y)             T is f64: found from the arguments
+//
+// A generic function isn't compiled where it's declared: T isn't a type
+// yet, and the code for an i64 isn't the code for an f64 (ld or fld? add
+// or fadd.d? a > b signed or not?). Each use with types gets a copy of its
+// own, an INSTANCE, "max[i64]": a function like any other, compiled from
+// the same text, with T standing for i64. C++ and Rust do the same (it's
+// called monomorphization); the price is a copy of the code for each set
+// of types.
+//
+// The first pass records the generic (where it starts, its type
+// parameters) and its parameters' types, with each T a type of its own,
+// TypeKind.param: what a call's arguments are matched against. A call
+// makes the instance's entry at once (decl_function reads the function
+// again, with the bindings: T is i64), so the call can be compiled; its
+// body is compiled at the end (compile_instances, in stmt.hob).
+
+const MAX_GENERICS: i64 = 64;
+const MAX_TYPE_PARAMS: i64 = 4;
+const MAX_INSTANCES: i64 = 256;
+
+struct Generic {
+    global: *Global,
+    file: i64,              // where it is: its file...
+    at: LexState,           // ...and its fn
+    names: [MAX_TYPE_PARAMS][]const u8,     // T, U...
+    count: i64,
+}
+
+generics: [MAX_GENERICS]Generic;
+generics_count: i64;
+
+struct Instance {
+    generic: i64,           // its generic, in generics
+    types: [MAX_TYPE_PARAMS]i64,    // the types its T, U... stand for
+    global: *Global,        // its entry: a function, max[i64]
+    use_file: i64,          // where it was first used (for its errors)
+    use_line: i64,
+}
+
+instances: [MAX_INSTANCES]Instance;
+instances_count: i64;
+
+// The type parameters in force, and the types they stand for: parse_type
+// reads T as bound.types[0].
+struct Bindings {
+    names: [MAX_TYPE_PARAMS][]const u8,
+    types: [MAX_TYPE_PARAMS]i64,
+    count: i64,
+}
+
+bound: Bindings;
+instance_name: []const u8;          // decl_function: an instance's name
+
+// decl_generic: fn name[T, U](params) -> results { ... }, the current
+// token being name. at: where its fn is.
+fn decl_generic(at: *LexState, name: []const u8) {
+    if kernel_part {
+        tok_error("a part of the kernel has no generic functions (the assembly calls functions by their names)");
+    }
+    g: *Global = sym_add_global(Sym.generic, name);
+    if generics_count >= MAX_GENERICS {
+        tok_error("too many generic functions (64 at most)");
+    }
+    k: i64 = generics_count;
+    generics_count += 1;
+    gen: *Generic = &generics[k];
+    gen.global = g;
+    gen.file = lex_file;
+    gen.at = *at;
+    g.value = k;
+    lex_next();                             // (name)
+    lex_next();                             // ([)
+    count: i64 = 0;
+    while true {
+        if tok.kind != T_NAME {
+            tok_error("expected a type parameter's name: fn name[T](...)");
+        }
+        if count >= MAX_TYPE_PARAMS {
+            tok_error("4 type parameters at most");
+        }
+        for i: i64 in 0..count {
+            if equal(gen.names[i], tok.text) {
+                tok_error("this type parameter is already named");
+            }
+        }
+        gen.names[count] = tok.text;
+        count += 1;
+        lex_next();
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    expect(T_RBRACKET, "expected , or ] after a type parameter");
+    gen.count = count;
+    saved: Bindings = bound;                // The parameters' types, with
+    bound.count = count;                    // each T a type of its own.
+    for i: i64 in 0..count {
+        bound.names[i] = gen.names[i];
+        bound.types[i] = make_type(TypeKind.param, k, i);
+    }
+    expect(T_LPAREN, "expected ( after the type parameters");
+    n: i64 = 0;
+    while tok.kind != T_RPAREN {
+        expect(T_NAME, "expected a parameter: name: type");
+        expect(T_COLON, "expected a parameter: name: type");
+        if n >= MAX_PARAMS {
+            tok_error("too many parameters: 16 at most (use a structure)");
+        }
+        g.ptypes[n] = parse_type();
+        n += 1;
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    g.params = n;
+    bound = saved;
+    skip_function();                        // The rest: its results, its
+}                                           // body.
+
+// skip_type_params: [T, U], after an instance's name: read already.
+fn skip_type_params() {
+    if tok.kind != T_LBRACKET {
+        return;
+    }
+    while tok.kind != T_RBRACKET {
+        lex_next();
+    }
+    lex_next();
+}
+
+// bind: generic k's type parameters stand for these types, from now on.
+fn bind(k: i64, targs: []i64) {
+    gen: *Generic = &generics[k];
+    bound.count = gen.count;
+    for i: i64 in 0..gen.count {
+        bound.names[i] = gen.names[i];
+        bound.types[i] = targs[i];
+    }
+}
+
+// generic_instance: generic k, for these types -> its instance's entry:
+// made now, if it's the first use with these types.
+fn generic_instance(k: i64, targs: []i64) -> *Global {
+    for i: i64 in 0..instances_count {
+        inst: *Instance = &instances[i];
+        same: bool = inst.generic == k;
+        for j: i64 in 0..targs.len {
+            same = same && inst.types[j] == targs[j];
+        }
+        if same {
+            return inst.global;
+        }
+    }
+    if instances_count >= MAX_INSTANCES {
+        tok_error("too many instances of generic functions (256 at most)");
+    }
+    gen: *Generic = &generics[k];
+    msg_len = 0;                            // Its name: max[i64, u8].
+    append_text(gen.global.name);
+    append_text("[");
+    for i: i64 in 0..targs.len {
+        if i != 0 {
+            append_text(", ");
+        }
+        append_type(targs[i]);
+    }
+    append_text("]");
+    name: []u8 = alloc(msg_len);
+    copy(name, msg_text());
+    use_line: i64 = tok.line;
+    here: LexState;                         // Read the generic again, as
+    lex_save(&here);                        // the first pass reads a
+    file: i64 = lex_file;                   // function, T being types[0]...
+    saved: Bindings = bound;                // (This may be inside another
+    bind(k, targs);                         // instance: its own T, back
+    lex_select(gen.file);                   // after.)
+    lex_restore(&gen.at);
+    instance_name = name;
+    decl_function();
+    instance_name = "";
+    bound = saved;
+    lex_select(file);                       // Back to where we were.
+    lex_restore(&here);
+    inst: *Instance = &instances[instances_count];
+    instances_count += 1;
+    inst.generic = k;
+    inst.use_file = file;
+    inst.use_line = use_line;
+    for j: i64 in 0..targs.len {
+        inst.types[j] = targs[j];
+    }
+    inst.global = find_in_file(name, gen.file) as *Global;
+    return inst.global;
 }
 
 // method_decl: fn Type.name (step 64), the current token being Type. Skip

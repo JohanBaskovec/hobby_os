@@ -618,6 +618,33 @@ the method takes a pointer; `x` can also be a pointer to a `Type` (a
 `?*Type` once checked). A method can't have a field's name. `Type.name` is the method as a
 plain function: called, or taken as a value.
 
+#### Generic functions (step 78)
+
+```
+fn max[T](a: T, b: T) -> T {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn sort[T](xs: []T, less: fn(T, T) -> bool) { ... }
+
+max[i64](x, 7)                      // the types said
+max(1.5, y)                         // or found from the arguments: f64
+sort(words[..], longer)             // T = []const u8
+f: fn(i64, i64) -> i64 = max[i64];  // an instance, as a value
+```
+
+A function with type parameters, `[T, U]` (4 at most), after its name.
+Each use with types gets its own copy, compiled for them: `max[i64]`,
+`max[f64]`, an *instance*. Its body is checked for each: `max` on a
+structure is an error there, "(in max[Point], used at ...)". The types
+are found from the arguments' types, matched with the parameters' (`[]T`
+and a `[]u8`: `T` is `u8`; a number alone: `i64`); a type no argument
+tells must be said: `size[u8]()`. Not methods, not in a part of the
+kernel. Structures with type parameters (`List[T]`) aren't there yet.
+
 ### Statements
 
 ```
@@ -885,6 +912,9 @@ Once the compiler compiles itself, in roughly this order:
   - **Division by zero** follows IEEE 754, as the processor does:
     infinity, or NaN.
   - `f32` came in step 77 ([docs/77-f32.md](77-f32.md)).
+- **Generics** (done: step 78, generic functions; see
+  [docs/78-generics.md](78-generics.md)): one copy per set of types, the
+  types found from the arguments. Generic structures are still to come.
 - For the kernel: a way to read and write control registers (done: step
   70, `csr_read`...), and to write trap entry code (the handler is Hob
   since step 70; the entry itself stays assembly: see

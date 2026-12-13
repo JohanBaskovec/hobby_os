@@ -107,6 +107,39 @@ fn compile_program() {
             }
         }
     }
+    compile_instances();
+}
+
+compiling: ?*Global;                // compile_function: an instance's entry
+
+// compile_instances: the generic functions' instances (step 78), each with
+// its types. Compiling one may make others: the loop reaches them too.
+fn compile_instances() {
+    i: i64 = 0;
+    while i < instances_count {
+        inst: *Instance = &instances[i];
+        gen: *Generic = &generics[inst.generic];
+        bind(inst.generic, inst.types[..gen.count]);
+        lex_select(gen.file);
+        lex_restore(&gen.at);
+        compiling = inst.global;
+        msg_len = 0;                        // Its errors: which instance,
+        append_text("(in ");                // and where it's used.
+        append_text(inst.global.name);
+        append_text(", used at ");
+        append_text(lex_file_name(inst.use_file));
+        append_text(":");
+        append_number(inst.use_line);
+        append_text(")");
+        note: []u8 = alloc(msg_len);
+        copy(note, msg_text());
+        error_note = note;
+        compile_function_twice();
+        error_note = "";
+        compiling = null;
+        bound.count = 0;
+        i += 1;
+    }
 }
 
 // compile_function_twice: compile a function with short branches (they
@@ -179,6 +212,8 @@ fn compile_function() {
     found: ?*Global = null;                 // Its entry, from the first pass.
     if is_test {
         found = test_globals[test_at(tok.line, tok.col)];
+    } else if compiling != null {           // An instance (step 78).
+        found = compiling;
     } else if lex_peek() == T_DOT {         // A method: Type.name (step 64).
         owner: *Global = find_global(tok.text) as *Global;
         lex_next();                         // (Type)
@@ -188,6 +223,10 @@ fn compile_function() {
         found = find_global(tok.text);
     }
     g: *Global = found as *Global;          // (There: decl_pass put it.)
+    if g.kind == Sym.generic {              // Generic: its instances are
+        skip_function();                    // compiled at the end (78).
+        return;
+    }
     if g.value == OUTSIDE {                 // The kernel's (fn name(...);):
         while tok.kind != T_SEMICOLON {     // no code here.
             lex_next();
@@ -213,6 +252,7 @@ fn compile_function() {
     defer_loops = -1;
     fresh_end = -1;                         // (No new structure yet: 60.)
     lex_next();                             // (name)
+    skip_type_params();                     // ([T]: an instance's. Step 78.)
     locals_reset();                         // Which locals go in registers:
     for i: i64 in g.regs_first..g.regs_first + g.regs_count {   // the first
         reg_assign(reg_pool[i], reg_pool_words[i]);             // pass chose
@@ -1663,6 +1703,13 @@ fn compile_name_statement() {
         case T_COLON { compile_declaration(); }
         case T_COMMA { compile_multi_assign(); }
         case T_LPAREN { compile_call_statement(); }
+        case T_LBRACKET {                   // f[i64](x); (step 78), or
+            if is_function_name() {         // a[i] = x;
+                compile_call_statement();
+            } else {
+                compile_assign();
+            }
+        }
         else { compile_assign(); }
     }
 }
@@ -1892,7 +1939,7 @@ fn is_function_name() -> bool {
     l: ?*Local = null;
     g: ?*Global = null;
     kind, l, g = tok_name();
-    return kind == Sym.function || kind == Sym.builtin;
+    return kind == Sym.function || kind == Sym.builtin || kind == Sym.generic;
 }
 
 // value_call: compile what must be a call through a function's value, any
@@ -1918,6 +1965,9 @@ fn find_function() -> *Global {
         if g != null && (g.kind == Sym.function || g.kind == Sym.builtin) {
             return g;
         }
+        if g != null && g.kind == Sym.generic {     // Its instance, for
+            return use_generic(g);                  // these types (78).
+        }
     }
     tok_error(err_not_function);
 }
@@ -1929,7 +1979,11 @@ fn compile_call_statement() {
         compile_assign();                   // call through it (step 63).
         return;
     }
+    said: bool = lex_peek() == T_LBRACKET;  // f[i64](x): step 78
     g: *Global = find_function();
+    if said && g.results != 0 {
+        tok_error("this call's results would be dropped: say so with _ = f(...);");
+    }
     if g.results != 0 && g.kind == Sym.function {   // f(x).method(); maybe
         compile_assign();                           // (step 64).
         return;
@@ -2101,7 +2155,7 @@ fn find_variable() -> (?*Local, ?*Global) {
         case .enumeration {
             tok_error("this is an enumeration's name, a type: it can't be assigned");
         }
-        case .function, .builtin {
+        case .function, .builtin, .generic {
             tok_error("this is a function: it can't be assigned (a call is f(...);)");
         }
     }

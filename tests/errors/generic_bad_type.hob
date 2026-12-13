@@ -1,0 +1,16 @@
+struct Point {
+    x: i64,
+    y: i64,
+}
+fn max[T](a: T, b: T) -> T {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+fn main() -> i64 {
+    p: Point;
+    q: Point;
+    r: Point = max(p, q);
+    return 0;
+}

@@ -1066,6 +1066,19 @@ fn errors_stop() {
 //           n = n.next;
 //               ^
 fn show_error(message: []const u8, line: i64, col: i64) {
+    show_error_at(message, line, col);
+    if error_note.len != 0 {                // "(in max[Point], used at...)"
+        print("    ");
+        print(error_note);
+        print_char('\n');
+    }
+}
+
+// error_note: a line after each error, if not empty: where the code being
+// compiled comes from (an instance of a generic function, step 78).
+error_note: []const u8;
+
+fn show_error_at(message: []const u8, line: i64, col: i64) {
     print(lex_name);
     print_char(':');
     print_int(line);

@@ -1,0 +1,6 @@
+fn same[T](x: T) -> T {
+    return x;
+}
+fn main() -> i64 {
+    return same[i64, u8](1);
+}

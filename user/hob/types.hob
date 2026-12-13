@@ -63,7 +63,7 @@ const TY_FIRST_MADE: i64 = 16;
 const ARRAY_MAX: i64 = 1073741824;  // the biggest array or structure: 1 GiB
 
 // The kinds of types: basic (i64, bool...), or made of another type.
-enum TypeKind { basic, pointer, array, slice, const_slice, structure, enumeration, function }
+enum TypeKind { basic, pointer, array, slice, const_slice, structure, enumeration, function, param }
 
 const MAX_TYPES: i64 = 256;
 
@@ -150,6 +150,14 @@ fn parse_type() -> i64 {
     }
     if tok.kind != T_NAME {
         bad_type();
+    }
+    if tok.in_file == 0 {                   // A generic's T (step 78): the
+        for i: i64 in 0..bound.count {      // type it stands for, here.
+            if equal(tok.text, bound.names[i]) {
+                lex_next();
+                return bound.types[i];
+            }
+        }
     }
     for t: i64 in TY_I8..TY_BOOL + 1 {      // A basic type's name?
         if equal(tok.text, type_names[t]) {
@@ -533,6 +541,7 @@ fn type_size(t: i64) -> i64 {
         case .structure { return (e.elem as *Global).size; }
         case .array { return e.count * type_size(e.elem); }
         case .enumeration { return type_size(e.count); }    // its integer's
+        case .param { return 8; }           // (A generic's T: step 78.)
         case .slice, .const_slice { return 16; }    // pointer, length
         case .basic { }
     }
@@ -739,6 +748,10 @@ fn append_type(t: i64) {
         switch type_kind(t) {
             case .structure, .enumeration { // Its name.
                 append_text(struct_entry(t).name);
+                return;
+            }
+            case .param {                   // A generic's T (step 78).
+                append_text(generics[type_entry(t).elem].names[type_entry(t).count]);
                 return;
             }
             case .function {                // fn(i64, u8) -> bool

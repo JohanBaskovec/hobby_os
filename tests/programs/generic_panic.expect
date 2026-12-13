@@ -1,0 +1,5 @@
+2 1 103
+panic: index 7 out of bounds (length 7), line 3
+  at at[u8], lib_generic.hob:3
+  at main, generic_panic.hob:14
+[exited with code 255]

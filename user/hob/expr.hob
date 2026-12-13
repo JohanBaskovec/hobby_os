@@ -2019,9 +2019,13 @@ fn compile_name(e: *Expr) {
         e.global = null;
         return;
     }
-    g: ?*Global = tok_global();
-    if g == null {
+    found: ?*Global = tok_global();
+    if found == null {
         unknown_name();
+    }
+    g: *Global = found;
+    if g.kind == Sym.generic {              // max[i64], max(...): its copy
+        g = use_generic(g);                 // for those types (step 78).
     }
     kind: Sym = g.kind;
     if const_mode && kind != Sym.constant && kind != Sym.enumeration
@@ -2033,7 +2037,8 @@ fn compile_name(e: *Expr) {
         type_error(tok.text, 0, " isn't a constant: its value is only known when the program runs", 0, tok.line, tok.col);
     }
     switch kind {
-        case .none { unknown_name(); }      // (Not in globals.)
+        case .none, .generic { unknown_name(); }    // (Not in globals.
+                                            // A generic: an instance now.)
         case .constant {                    // A constant.
             if g.size != 0 {                // (Its value isn't known yet:
                 const_resolve(g);           // read it now. Step 61.)
@@ -2975,6 +2980,159 @@ fn check_stack() {
 // const SSTATUS: i64 = 0x100. A program can read the counters (cycle,
 // time, instret: 0xc00-0xc02); the others are the kernel's, and touching
 // one from a program is an illegal instruction: the kernel stops it.
+// --- Using a generic function (step 78) -----------------------------------
+//
+// max[i64](a, b): the types are said. max(a, b): they're found from the
+// arguments. The arguments are compiled once just for their types, then
+// that code is forgotten: everything is put back as it was (the code, the
+// lexer, the lists the code adds to), and the call is compiled for real,
+// with the instance. Each argument's type is matched against the
+// parameter's: a: T and an i64 give T = i64; xs: []T and a []u8, T = u8;
+// less: fn(T, T) -> bool and a function of two f64s, T = f64. A number
+// (7) gives i64, if nothing else said what T is.
+
+// use_generic: the current token is a generic function's name -> the
+// instance for its types. The token: the name, or the ] of name[types],
+// so that the next one is a call's (.
+fn use_generic(g: *Global) -> *Global {
+    k: i64 = g.value;
+    count: i64 = generics[k].count;
+    targs: [MAX_TYPE_PARAMS]i64;
+    if lex_peek() == T_LBRACKET {           // max[i64]: said.
+        lex_next();                         // (name)
+        lex_next();                         // ([)
+        for i: i64 in 0..count {
+            if i != 0 {
+                expect(T_COMMA, "expected , and the next type: one for each type parameter");
+            }
+            targs[i] = parse_type();
+        }
+        if tok.kind != T_RBRACKET {
+            tok_error("expected ]: one type for each type parameter");
+        }
+        return generic_instance(k, targs[..count]);
+    }
+    if lex_peek() != T_LPAREN {
+        tok_error("a generic function needs its types: name[i64], or a call, where they're found from the arguments");
+    }
+    infer_types(g, targs[..count]);
+    return generic_instance(k, targs[..count]);
+}
+
+// infer_types: the types of generic g's call, found from its arguments,
+// into targs (the current token: g's name, and still after).
+fn infer_types(g: *Global, targs: []i64) {
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    here: LexState;                         // Everything the arguments'
+    lex_save(&here);                        // code may change, to put it
+    old_code: i64 = code_pos;               // back after.
+    old_labels: i64 = label_pos;
+    old_fixups: i64 = fixups_count;
+    old_pool: i64 = pool_size;
+    old_calls: i64 = calls_count;
+    old_sites: i64 = sites_count;
+    old_outside: i64 = outside_count;
+    old_depth: i64 = tmp_depth;
+    old_used: i64 = frame_used;
+    actual: [MAX_PARAMS]i64;
+    n: i64 = 0;
+    lex_next();                             // (name)
+    lex_next();                             // (()
+    while tok.kind != T_RPAREN && n < MAX_PARAMS {
+        t: i64 = 0;
+        c: bool = false;
+        v: i64 = 0;
+        t, c, v = compile_expr();
+        actual[n] = t;
+        n += 1;
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    lex_restore(&here);                     // Forget it all.
+    code_pos = old_code;
+    label_pos = old_labels;
+    fixups_count = old_fixups;
+    pool_size = old_pool;
+    calls_count = old_calls;
+    sites_count = old_sites;
+    outside_count = old_outside;
+    tmp_depth = old_depth;
+    frame_used = old_used;
+    for i: i64 in 0..targs.len {
+        targs[i] = 0;
+    }
+    if n > g.params {
+        n = g.params;
+    }
+    for i: i64 in 0..n {                    // What the arguments say...
+        match_type(g.ptypes[i], actual[i], targs, false);
+    }
+    for i: i64 in 0..n {                    // ...then numbers: i64.
+        match_type(g.ptypes[i], actual[i], targs, true);
+    }
+    for i: i64 in 0..targs.len {
+        if targs[i] == 0 {
+            msg_len = 0;                    // "can't tell what T is..."
+            append_text("can't tell what ");
+            append_text(generics[g.value].names[i]);
+            append_text(" is from the arguments: say it, ");
+            append_text(g.name);
+            append_text("[i64](...)");
+            report_error(msg_text(), line, col);
+        }
+    }
+}
+
+// match_type: a parameter's type p, with its Ts (TypeKind.param), and an
+// argument's, a: what the Ts are, into targs (unless known already).
+// numbers: may a number (7) make one i64?
+fn match_type(p: i64, a: i64, targs: []i64, numbers: bool) {
+    if p < TY_FIRST_MADE || a == 0 {
+        return;
+    }
+    kind: TypeKind = type_kind(p);
+    if kind == TypeKind.param {             // T: it's a.
+        i: i64 = type_entry(p).count;
+        if targs[i] != 0 || a == TY_NULL {
+            return;
+        }
+        if a == TY_NUMBER {
+            if numbers {
+                targs[i] = TY_I64;
+            }
+            return;
+        }
+        targs[i] = a;
+        return;
+    }
+    if a < TY_FIRST_MADE {
+        return;
+    }
+    akind: TypeKind = type_kind(a);
+    if kind == TypeKind.pointer && akind == TypeKind.pointer
+            || kind == TypeKind.array && akind == TypeKind.array
+            || (kind == TypeKind.slice || kind == TypeKind.const_slice)
+               && (akind == TypeKind.slice || akind == TypeKind.const_slice) {
+        match_type(elem_type(p), elem_type(a), targs, numbers);
+        return;
+    }
+    if kind == TypeKind.function && akind == TypeKind.function {
+        ps: *Global = func_sig(p);
+        as_: *Global = func_sig(a);
+        if ps.params == as_.params && ps.results == as_.results {
+            for i: i64 in 0..ps.params {
+                match_type(ps.ptypes[i], as_.ptypes[i], targs, numbers);
+            }
+            for i: i64 in 0..ps.results {
+                match_type(ps.rtypes[i], as_.rtypes[i], targs, numbers);
+            }
+        }
+    }
+}
+
 // unknown_name: the current token's name isn't declared.
 fn unknown_name() -> ! {
     if equal(tok.text, "expect") {          // (Step 71.)

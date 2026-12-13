@@ -1,0 +1,5 @@
+generic_bad_type.hob:6:10: error: this comparison doesn't work on Point
+    if a > b {
+         ^
+    (in max[Point], used at generic_bad_type.hob:14)
+[exited with code 1]

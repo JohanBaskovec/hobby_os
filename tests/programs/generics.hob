@@ -1,0 +1,157 @@
+// Generic functions (step 78): written once, for any type. Each use with
+// types gets its own copy, compiled for them: max[i64], max[f64]...
+import "std";
+import "math";
+
+fn max[T](a: T, b: T) -> T {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn swap[T](a: *T, b: *T) {
+    t: T = *a;
+    *a = *b;
+    *b = t;
+}
+
+fn reverse[T](xs: []T) {
+    for i: i64 in 0..xs.len / 2 {
+        swap(&xs[i], &xs[xs.len - 1 - i]);  // T from the slice: a generic
+    }                                       // calling a generic
+}
+
+// Insertion sort, with the order given: any type.
+fn sort[T](xs: []T, less: fn(T, T) -> bool) {
+    for i: i64 in 1..xs.len {
+        x: T = xs[i];
+        j: i64 = i;
+        while j > 0 && less(x, xs[j - 1]) {
+            xs[j] = xs[j - 1];
+            j -= 1;
+        }
+        xs[j] = x;
+    }
+}
+
+fn find[T](xs: []T, x: T) -> i64 {
+    for i: i64 in 0..xs.len {
+        if xs[i] == x {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Two type parameters, and a result made of one.
+fn pick[A, B](first: bool, a: A, b: B) -> (A, B) {
+    if first {
+        return a, b;
+    }
+    return a, b;
+}
+
+fn biggest[T](xs: []T) -> T {           // calls max[T]: T known here
+    best: T = xs[0];
+    for x: T in xs {
+        best = max[T](best, x);
+    }
+    return best;
+}
+
+fn size[T]() -> i64 {                   // Nothing to find T from: say it.
+    return size_of(T);
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+fn by_x(a: Point, b: Point) -> bool {
+    return a.x < b.x;
+}
+
+fn less_i64(a: i64, b: i64) -> bool {
+    return a < b;
+}
+
+fn longer(a: []const u8, b: []const u8) -> bool {
+    return a.len > b.len;
+}
+
+nums: [6]i64 = { 5, 2, 9, 1, 7, 3 };
+words: [4][]const u8 = { "a", "three", "hob", "four" };
+pts: [3]Point = { { 3, 0 }, { 1, 1 }, { 2, 2 } };
+
+fn main() -> i64 {
+    print_int(max(3, 7));               // T = i64 (numbers)
+    print(" ");
+    c: u8 = 200;
+    print_int(max(c, 100) as i64);      // T = u8: 200, not -56
+    print(" ");
+    print_int(max[i64](-5, -2));        // said
+    print(" ");
+    print_float(max(1.5, 0.25), 2);     // T = f64
+    print("\n");
+
+    a: i64 = 1;
+    b: i64 = 2;
+    swap(&a, &b);
+    print_int(a);
+    print_int(b);
+    s: []const u8 = "left";
+    t: []const u8 = "right";
+    swap[[]const u8](&s, &t);
+    print(" ");
+    print(s);
+    print(" ");
+    print(t);
+    print("\n");
+
+    sort(nums[..], less_i64);
+    for n: i64 in nums {
+        print_int(n);
+        print(" ");
+    }
+    reverse(nums[..]);
+    for n: i64 in nums {
+        print_int(n);
+        print(" ");
+    }
+    print_int(find(nums[..], 7));
+    print_int(find(nums[..], 4));
+    print("\n");
+
+    sort(words[..], longer);            // T = []const u8
+    for w: []const u8 in words {
+        print(w);
+        print(" ");
+    }
+    print_int(biggest(nums[..]));
+    print("\n");
+
+    sort(pts[..], by_x);                // T = Point: structures, copied
+    for p: Point in pts {
+        print_int(p.x);
+        print_int(p.y);
+        print(" ");
+    }
+    x: i64 = 0;
+    y: bool = false;
+    x, y = pick(true, 42, true);        // A = i64, B = bool
+    print_int(x);
+    if y {
+        print(" yes");
+    }
+    print("\n");
+    print_int(size[u8]());
+    print_int(size[Point]());
+    print_int(size[[4]i64]());
+    print("\n");
+    f: fn(i64, i64) -> i64 = max[i64];  // An instance as a value.
+    print_int(f(10, 20));
+    print("\n");
+    return 0;
+}

@@ -1,0 +1,4 @@
+generic_no_types.hob:5:25: error: a generic function needs its types: name[i64], or a call, where they're found from the arguments
+    f: fn(i64) -> i64 = same;
+                        ^
+[exited with code 1]

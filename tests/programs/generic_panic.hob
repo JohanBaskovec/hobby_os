@@ -1,0 +1,16 @@
+// A generic function from another file, by its file's name (step 76),
+// then a panic in one of its instances: the trace names it, at[u8].
+import "std";
+import "lib_generic";
+
+fn main() -> i64 {
+    text: []const u8 = "generic";
+    print_int(lib_generic.count(text, 'e'));
+    print(" ");
+    print_int(count[u8](text, 'g') as i64);
+    print(" ");
+    print_int(at(text, 0) as i64);
+    print("\n");
+    print_int(at(text, 7) as i64);
+    return 0;
+}

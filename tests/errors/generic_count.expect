@@ -1,0 +1,4 @@
+generic_count.hob:5:20: error: expected ]: one type for each type parameter
+    return same[i64, u8](1);
+                   ^
+[exited with code 1]

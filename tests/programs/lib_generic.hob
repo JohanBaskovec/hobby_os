@@ -1,0 +1,14 @@
+// For generic_panic.hob (step 78): a generic function in another file.
+fn at[T](xs: []const T, i: i64) -> T {
+    return xs[i];                       // Out of range: a panic, in at[u8].
+}
+
+fn count[T](xs: []const T, x: T) -> i64 {
+    n: i64 = 0;
+    for y: T in xs {
+        if y == x {
+            n += 1;
+        }
+    }
+    return n;
+}

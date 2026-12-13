@@ -1,0 +1,4 @@
+generic_cant_tell.hob:5:12: error: can't tell what T is from the arguments: say it, size[i64](...)
+    return size();
+           ^
+[exited with code 1]

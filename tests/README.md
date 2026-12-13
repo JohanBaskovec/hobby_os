@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 487 tests...
-487/487 passed
+Running 493 tests...
+493/493 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -204,6 +204,14 @@ and `errors/new_name_qualified` are the mistakes.
 ([docs/77-f32.md](../docs/77-f32.md)): each result's bits, conversions,
 constants rounded to f32 by the compiler; `errors/f32_too_big` and
 `errors/f32_from_f64` are the mistakes.
+`programs/generics` tests step 78's generic functions
+([docs/78-generics.md](../docs/78-generics.md)): `max`, `swap`,
+`reverse`, `sort` with a comparator (on numbers, strings and
+structures), two type parameters, a generic calling a generic, an
+instance as a value; `programs/generic_panic` uses one from another
+file (`lib_generic.hob`), and panics in it: the trace says `at[u8]`.
+`errors/generic_*` are the mistakes: a type nothing tells, a structure
+compared (the error says which instance), no types, too many.
 
 ## When a test fails
 
