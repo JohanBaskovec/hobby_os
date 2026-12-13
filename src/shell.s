@@ -893,6 +893,8 @@ commands:
     .dword name_rm,       usage_rm,       desc_rm,       cmd_rm
     .dword name_sector,   usage_sector,   desc_sector,   cmd_sector
     .dword name_cache,    name_cache,     desc_cache,    cmd_cache
+    .dword name_check,    name_check,     desc_check,    fs_check
+    .dword name_powercut, usage_powercut, desc_powercut, cmd_powercut
     .dword name_ps,       name_ps,        desc_ps,       cmd_ps
     .dword name_net,      name_net,       desc_net,      cmd_net
     .dword name_arp,      usage_arp,      desc_arp,      cmd_arp
@@ -944,6 +946,11 @@ name_translate: .asciz "translate"
 usage_translate:.asciz "translate <addr>"
 desc_translate: .asciz "show how an address is translated"
 name_ps:        .asciz "ps"
+name_check:     .asciz "check"
+desc_check:     .asciz "check the file system: is anything broken?"
+name_powercut:  .asciz "powercut"
+usage_powercut: .asciz "powercut [n]"
+desc_powercut:  .asciz "the power goes out after n more disk writes"
 name_cache:     .asciz "cache"
 desc_cache:     .asciz "the block cache: how full it is, its hits and misses"
 name_net:       .asciz "net"

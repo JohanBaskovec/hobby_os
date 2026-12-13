@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader, the file system, the block cache, the disk that sleeps, the screen, the keyboard, open files, the shell, the network and the harts
+# Tests for the Hob compiler, the assembler, the boot loader, the file system, the block cache, the disk that sleeps, power cuts, the screen, the keyboard, open files, the shell, the network and the harts
 
 ```bash
 make test
@@ -38,6 +38,11 @@ all passed
 python3 tests/sleeps.py
 -- 1 hart: the disk and a program that computes
 ok     bench cmp big1 big2: the same
+...
+all passed
+python3 tests/crash.py
+-- check and powercut
+ok     check on a new disk: 3 files, no problems
 ...
 all passed
 python3 tests/screen.py
@@ -299,6 +304,26 @@ lock too: a disk read or write without it stops the kernel.
 
 ```bash
 python3 tests/sleeps.py
+```
+
+## Power cuts
+
+[`crash.py`](crash.py) tests step 53
+([docs/53-pulling-the-plug.md](../docs/53-pulling-the-plug.md)): the
+shell's `powercut n` lets n more writes reach the disk, then stops the
+machine, and `check` says what that broke. It counts the writes of four
+changes to the file system (`write` a new file, `mkdir`, `rm`, `write`
+over a file), then cuts the power after each of them in turn: 168 cuts, 3
+machines at a time, each followed by a boot, `check` and `ls`. Each one
+must leave what the order of the writes predicts, damage included: an
+entry pointing to blocks the FAT says are free (a cut after write 2 of
+`write` and `mkdir`), lost blocks (after write 1 of `rm`), no file at all
+(in the middle of replacing one). Then the damage spreading to the next
+file written, and `check` on disks broken on purpose, one way at a time.
+About 30 seconds.
+
+```bash
+python3 tests/crash.py
 ```
 
 ## The screen and the keyboard

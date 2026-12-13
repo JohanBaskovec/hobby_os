@@ -118,6 +118,8 @@
 .global fs_unlock
 .global fs_locked
 .global fs_owner
+.global fs_check                # The shell's "check" (step 53)
+.global fs_layout
 
 # -----------------------------------------------------------------------------
 # THE FILE SYSTEM'S LOCK (step 51)
@@ -255,6 +257,26 @@ fs_open_entry:
 fs_update_entry:
     la      t6, locked_update_entry
     j       fs_locked
+fs_check:                       # check.hob reads the whole file system:
+    la      t6, check_command   # nothing may change meanwhile.
+    j       fs_locked
+
+# fs_layout: for check.hob. -> a0 = the number of blocks (0 if there's no
+# file system), a1 = the first block for contents, a2 = the root's first
+# block, a3 = how many blocks the root has
+fs_layout:
+    la      t0, fs_ready
+    ld      a0, 0(t0)
+    beqz    a0, 1f
+    la      t0, fs_block_count
+    ld      a0, 0(t0)
+    la      t0, fs_data_start
+    ld      a1, 0(t0)
+    la      t0, fs_dir_start
+    ld      a2, 0(t0)
+    la      t0, fs_dir_blocks
+    ld      a3, 0(t0)
+1:  ret
 
 # -----------------------------------------------------------------------------
 # transfer_blocks: read or write several consecutive blocks.
@@ -1366,8 +1388,11 @@ locked_delete:
 #   returns a0 = FS_OK or an error code
 #
 # The order of the writes matters: first the contents, then the entry and
-# the FAT. If the machine stopped halfway, the disk would still be
-# consistent: the new blocks wouldn't be marked as used.
+# the FAT. Stopped before the entry, the disk is still consistent: the new
+# blocks aren't marked as used. But stopped between the entry and the FAT
+# (32 blocks), the entry points to blocks the FAT says are free, which the
+# next file to be written gets too. Step 53 pulls the plug there ("powercut",
+# "check": docs/53-pulling-the-plug.md).
 # -----------------------------------------------------------------------------
 locked_write:
     addi    sp, sp, -80

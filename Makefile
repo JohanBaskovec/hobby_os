@@ -263,10 +263,10 @@ kernel-out:
 # The compiler's tests: see tests/run.py. TESTS="ptrs fib" runs only these.
 # Then the assembler's: see tests/asm.py. Then the boot loader's
 # (tests/boot.py), the file system's folders (tests/fs.py), the block
-# cache (tests/cache.py), the disk that sleeps (tests/sleeps.py), the screen
-# (tests/screen.py), open files (tests/files.py), the shell's command
-# line (tests/shell.py), the network (tests/net.py) and the harts
-# (tests/harts.py). All of them on 4 harts (step 48): programs spread over
+# cache (tests/cache.py), the disk that sleeps (tests/sleeps.py), power
+# cuts (tests/crash.py), the screen (tests/screen.py), open files
+# (tests/files.py), the shell's command line (tests/shell.py), the network
+# (tests/net.py) and the harts (tests/harts.py). All of them on 4 harts (step 48): programs spread over
 # them, the kernel lock between them. TEST_SMP=1 for one.
 TEST_SMP   ?= 4
 ON_TEST    := HOBBY_SMP=$(TEST_SMP)
@@ -277,6 +277,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 	$(ON_TEST) python3 tests/fs.py
 	$(ON_TEST) python3 tests/cache.py
 	$(ON_TEST) python3 tests/sleeps.py
+	$(ON_TEST) python3 tests/crash.py
 	$(ON_TEST) python3 tests/screen.py
 	$(ON_TEST) python3 tests/files.py
 	$(ON_TEST) python3 tests/shell.py

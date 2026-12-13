@@ -1,0 +1,309 @@
+// check.hob - the shell's "check": is the file system whole? (step 53)
+//
+// A part of the kernel, in Hob (hobc -k). It reads the whole file system,
+// from the root down, and checks that what the folders say agrees with the
+// FAT:
+//
+//   - each file's chain: blocks for file contents, each one marked used
+//     in the FAT, ending with 0xFFFF; as many blocks as its size needs;
+//   - each folder's chain, the same way, then what the folder holds;
+//   - no block in two chains (or twice in one: a loop);
+//   - no block marked used in the FAT that no file or folder has (LOST:
+//     never free again).
+//
+// Each problem gets a line, the first 20 of them at least:
+//
+//     check: notes.txt: block 230 is free in the FAT, but in its chain
+//     check: 3 blocks used, in no file (lost): 231 232 233
+//     check: 12 files, 3 folders, 6893 blocks free
+//     check: 2 problems
+//
+// It only reads. Repairing is another matter: which of two files sharing a
+// block is the right one? Step 54 makes sure there's nothing to repair.
+//
+// It runs with the file system's lock held (fs.s, fs_check): nothing
+// changes while it reads. It needs memory to remember the blocks it saw:
+// a page from the page allocator, given back at the end.
+// (docs/53-pulling-the-plug.md)
+
+const SECTOR: i64 = 512;
+const ENTRIES: i64 = 16;                // entries in a folder's block
+const ENTRY: i64 = 32;                  // bytes in an entry
+const NAME: i64 = 24;                   // bytes for its name, with its 0
+const FAT_END: i64 = 0xFFFF;
+const T_FILE: i64 = 0;
+const T_FOLDER: i64 = 1;
+const MAX_BLOCKS: i64 = 8192;           // fs.s: a FAT of 32 blocks at most
+const MAX_FOLDERS: i64 = 256;           // folders waiting to be read
+const SHOWN: i64 = 20;                  // problems shown at most
+const LOST_SHOWN: i64 = 8;              // lost blocks shown at most
+
+// The work: one page (size_of(Work) is under 4096).
+struct Work {
+    seen: [1024]u8,                     // a bit per block: in a chain already?
+    buf: [512]u8,                       // a block of a folder
+    folders: [256]i64,                  // folders to read: their first blocks
+    waiting: i64,                       // how many
+    blocks: i64,                        // the file system's layout
+    data_start: i64,
+    files: i64,                         // what we found
+    folder_count: i64,
+    problems: i64,
+}
+
+// The kernel's functions.
+fn fs_layout() -> (i64, i64, i64, i64); // blocks, data start, root start, root blocks
+fn disk_read(block: i64, buf: i64);
+fn fat_get(block: i64) -> i64;
+fn page_alloc() -> i64;
+fn page_free(page: i64);
+fn console_write(text: i64, length: i64);
+fn print_dec(n: i64);
+
+// check_command: the shell's "check" (with the lock: fs_check).
+fn check_command(args: i64) -> i64 {
+    blocks: i64 = 0;
+    data_start: i64 = 0;
+    root: i64 = 0;
+    root_blocks: i64 = 0;
+    blocks, data_start, root, root_blocks = fs_layout();
+    if blocks == 0 {
+        check_print("check: there's no file system\n");
+        return 0;
+    }
+    if blocks > MAX_BLOCKS {
+        check_print("check: the disk is too big\n");
+        return 0;
+    }
+    page: i64 = page_alloc();           // (Zeros: nothing seen yet.)
+    if page == 0 {
+        check_print("check: no memory\n");
+        return 0;
+    }
+    w: *Work = page as *Work;
+    w.blocks = blocks;
+    w.data_start = data_start;
+
+    for b: i64 in root..root + root_blocks {    // The root: blocks in a row,
+        check_folder_block(w, b);               // not a chain.
+    }
+    while w.waiting > 0 {               // Then each folder found, and the
+        w.waiting -= 1;                 // folders found in those...
+        check_folder(w, w.folders[w.waiting]);
+    }
+    check_lost(w);
+
+    free: i64 = 0;
+    for b: i64 in data_start..blocks {
+        if fat_get(b) == 0 {
+            free += 1;
+        }
+    }
+    check_print("check: ");
+    check_count(w.files, " file", " files");
+    check_print(", ");
+    check_count(w.folder_count, " folder", " folders");
+    check_print(", ");
+    check_count(free, " block free\n", " blocks free\n");
+    if w.problems == 0 {
+        check_print("check: no problems\n");
+    } else {
+        check_print("check: ");
+        check_count(w.problems, " problem\n", " problems\n");
+    }
+    page_free(page);
+    return 0;
+}
+
+// check_folder: read a folder's blocks, along its chain (checked already).
+fn check_folder(w: *Work, first: i64) {
+    b: i64 = first;
+    while b != FAT_END {
+        check_folder_block(w, b);
+        b = fat_get(b);
+    }
+}
+
+// check_folder_block: check the entries of one block of a folder.
+fn check_folder_block(w: *Work, block: i64) {
+    disk_read(block, &w.buf as i64);
+    for i: i64 in 0..ENTRIES {
+        e: i64 = &w.buf as i64 + i * ENTRY;
+        if *(e as *u8) != 0 {           // (A name: the entry is used.)
+            check_entry(w, e);
+        }
+    }
+}
+
+// check_entry: check a file's or a folder's entry, and its chain.
+fn check_entry(w: *Work, e: i64) {
+    length: i64 = 0;                    // Its name's length: a 0 before the
+    while length < NAME && *((e + length) as *u8) != 0 {  // 24th byte.
+        length += 1;
+    }
+    if length == NAME {
+        length = NAME - 1;
+        if check_problem(w, e, length) {
+            check_print("a name without an end\n");
+        }
+    }
+    first: i64 = (*((e + 24) as *u16)) as i64;
+    kind: i64 = (*((e + 26) as *u8)) as i64;
+    size: i64 = (*((e + 28) as *u32)) as i64;
+
+    if kind == T_FOLDER {
+        w.folder_count += 1;
+        if first == 0 {
+            if check_problem(w, e, length) {
+                check_print("a folder without a block\n");
+            }
+            return;
+        }
+        count: i64 = 0;
+        whole: bool = false;
+        count, whole = check_chain(w, e, length, first);
+        if !whole {
+            return;                     // (Not read: its chain is wrong.)
+        }
+        if w.waiting == MAX_FOLDERS {
+            if check_problem(w, e, length) {
+                check_print("too many folders: not checked\n");
+            }
+            return;
+        }
+        w.folders[w.waiting] = first;
+        w.waiting += 1;
+        return;
+    }
+    if kind != T_FILE {
+        if check_problem(w, e, length) {
+            check_print("type ");
+            print_dec(kind);
+            check_print(", neither a file nor a folder\n");
+        }
+        return;
+    }
+    w.files += 1;
+    count: i64 = 0;
+    whole: bool = true;
+    if first != 0 {                     // (An empty file has no block.)
+        count, whole = check_chain(w, e, length, first);
+    }
+    needed: i64 = (size + SECTOR - 1) / SECTOR;
+    if whole && count != needed {
+        if check_problem(w, e, length) {
+            print_dec(size);
+            check_print(" bytes need ");
+            print_dec(needed);
+            check_print(" blocks, its chain has ");
+            print_dec(count);
+            check_print("\n");
+        }
+    }
+}
+
+// check_chain: follow a chain from its first block, marking each block
+// seen. -> how many blocks, and whether it's whole (each block a data
+// block, used, nobody else's, up to 0xFFFF).
+fn check_chain(w: *Work, e: i64, length: i64, first: i64) -> (i64, bool) {
+    b: i64 = first;
+    count: i64 = 0;
+    while b != FAT_END {
+        if b < w.data_start || b >= w.blocks {
+            if check_problem(w, e, length) {
+                check_print("block ");
+                print_dec(b);
+                check_print(" isn't a block for contents\n");
+            }
+            return count, false;
+        }
+        if check_seen(w, b) {
+            if check_problem(w, e, length) {
+                check_print("block ");
+                print_dec(b);
+                check_print(" is in another chain too (or twice in this one)\n");
+            }
+            return count, false;
+        }
+        check_mark(w, b);
+        count += 1;
+        next: i64 = fat_get(b);
+        if next == 0 {
+            if check_problem(w, e, length) {
+                check_print("block ");
+                print_dec(b);
+                check_print(" is free in the FAT, but in its chain\n");
+            }
+            return count, false;
+        }
+        b = next;
+    }
+    return count, true;
+}
+
+// check_lost: the blocks marked used in the FAT that no chain went through.
+fn check_lost(w: *Work) {
+    lost: i64 = 0;
+    for b: i64 in w.data_start..w.blocks {
+        if fat_get(b) != 0 && !check_seen(w, b) {
+            lost += 1;
+        }
+    }
+    if lost == 0 {
+        return;
+    }
+    w.problems += 1;
+    if w.problems > SHOWN {
+        return;
+    }
+    check_print("check: ");
+    check_count(lost, " block used, in no file (lost):",
+                " blocks used, in no file (lost):");
+    shown: i64 = 0;
+    for b: i64 in w.data_start..w.blocks {
+        if shown < LOST_SHOWN && fat_get(b) != 0 && !check_seen(w, b) {
+            check_print(" ");
+            print_dec(b);
+            shown += 1;
+        }
+    }
+    if lost > shown {
+        check_print("...");
+    }
+    check_print("\n");
+}
+
+// check_problem: one more problem, about an entry. -> true if it's to be
+// shown: then "check: name: " is printed, and the caller says the rest.
+fn check_problem(w: *Work, e: i64, length: i64) -> bool {
+    w.problems += 1;
+    if w.problems > SHOWN {
+        return false;
+    }
+    check_print("check: ");
+    console_write(e, length);
+    check_print(": ");
+    return true;
+}
+
+fn check_seen(w: *Work, b: i64) -> bool {
+    return ((w.seen[b / 8] as i64 >> (b % 8)) & 1) != 0;
+}
+
+fn check_mark(w: *Work, b: i64) {
+    w.seen[b / 8] = (w.seen[b / 8] as i64 | (1 << (b % 8))) as u8;
+}
+
+// check_count: "1 file", "2 files".
+fn check_count(n: i64, one: []const u8, more: []const u8) {
+    print_dec(n);
+    if n == 1 {
+        check_print(one);
+    } else {
+        check_print(more);
+    }
+}
+
+fn check_print(text: []const u8) {
+    console_write(text.ptr as i64, text.len);
+}

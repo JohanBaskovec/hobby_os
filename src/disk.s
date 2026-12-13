@@ -43,6 +43,12 @@
 # Since step 50, disk_read and disk_write go through the block cache
 # (cache.hob): a sector read once stays in memory. disk_device_read and
 # disk_device_write are the device itself.
+#
+# Since step 53, the shell's "powercut n" lets n more writes reach the
+# disk, then cuts the power: the next write never happens, and the machine
+# stops there, as if unplugged. What the file system wrote until then is
+# on the disk; what it meant to write after, isn't. "check" (check.hob),
+# after a reboot, says what that broke. (docs/53-pulling-the-plug.md)
 # =============================================================================
 
 .include "riscv.inc"
@@ -105,6 +111,7 @@
 .global disk_device_read
 .global disk_device_write
 .global cmd_cache
+.global cmd_powercut
 .global disk_handle_interrupt
 .global disk_present
 .global disk_sectors
@@ -259,6 +266,49 @@ cmd_cache:
     j       cache_command
 
 # -----------------------------------------------------------------------------
+# powercut [n]: the shell's command. With n: the power goes out after n
+# more writes to the disk (0: at the next one). Without: is one coming?
+#   a0 = the rest of the command line
+# -----------------------------------------------------------------------------
+cmd_powercut:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    lbu     t0, 0(a0)
+    beqz    t0, 2f
+    call    parse_dec
+    bnez    a1, 4f
+    addi    t1, a0, 1           # n writes, then the cut: n + 1 to go.
+    la      t0, powercut
+    sd      t1, 0(t0)
+2:  la      t0, powercut        # "powercut: off", or "powercut: after 3
+    ld      s0, 0(t0)           # more disk writes"
+    la      a0, msg_powercut_off
+    beqz    s0, 3f
+    la      a0, msg_powercut_1
+    call    uart_puts
+    addi    a0, s0, -1
+    call    print_dec
+    la      a0, msg_powercut_2
+3:  call    uart_puts
+    j       5f
+4:  la      a0, msg_powercut_usage
+    call    uart_puts
+5:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# power_out: the power cut. Say so, and stop the machine: the firmware
+# powers it off (QEMU quits), in the middle of whatever was going on.
+power_out:
+    la      a0, msg_power_out
+    call    uart_puts
+    call    sbi_shutdown
+1:  wfi                         # (If the firmware can't: stop here.)
+    j       1b
+
+# -----------------------------------------------------------------------------
 # disk_device_read / disk_device_write: transfer one 512-byte sector, with
 # the device.
 #   a0 = sector number, a1 = address of a 512-byte buffer
@@ -268,7 +318,13 @@ disk_device_read:
     li      a2, BLK_T_IN
     j       disk_request
 disk_device_write:
-    li      a2, BLK_T_OUT
+    la      t0, powercut        # A power cut on the way (step 53)? It counts
+    ld      t1, 0(t0)           # the writes left, + 1: 0 = none.
+    beqz    t1, 1f
+    addi    t1, t1, -1
+    sd      t1, 0(t0)
+    beqz    t1, power_out       # This one never reaches the disk.
+1:  li      a2, BLK_T_OUT
     # Fall through.
 
 # disk_request: a0 = sector, a1 = buffer, a2 = BLK_T_IN or BLK_T_OUT
@@ -411,12 +467,18 @@ msg_no_disk_panic:  .asciz "disk: there is no disk"
 msg_io_error:       .asciz "disk: the device reported an error"
 msg_no_lock:        .asciz "disk: used without the file system's lock (fs_lock)"
 msg_cache_size:     .asciz "disk: CACHE_BYTES isn't size_of(Cache) (cache.hob)"
+msg_powercut_off:   .asciz "powercut: off\r\n"
+msg_powercut_1:     .asciz "powercut: after "
+msg_powercut_2:     .asciz " more disk writes\r\n"
+msg_powercut_usage: .asciz "Usage: powercut [n]: the power goes out after n more disk writes\r\n"
+msg_power_out:      .asciz "\r\n[powercut: the power is out]\r\n"
 
 .section .bss
 .balign 8
 queue:          .dword 0        # Address of the page holding our queue
 disk_present:   .dword 0        # 1 if a disk was found and set up
 disk_sectors:   .dword 0        # Disk size in 512-byte sectors
+powercut:       .dword 0        # Disk writes before the power cut, + 1 (step 53)
 disk_sleeps:    .dword 0        # 1 once the scheduler runs: a process
                                 # waiting for the disk sleeps (kernel.s)
 request_header: .space 16       # type (32 bits), reserved (32), sector (64)
