@@ -36,6 +36,9 @@
 # so we can pass our addresses as they are.
 #
 # We handle one request at a time, so we always use descriptors 0, 1, 2.
+# (Since step 51, the process waiting for one sleeps, and another may run:
+# the file system's lock, which every user of the disk holds, keeps it
+# from sending a second request meanwhile.)
 #
 # Since step 50, disk_read and disk_write go through the block cache
 # (cache.hob): a sector read once stays in memory. disk_device_read and
@@ -105,6 +108,7 @@
 .global disk_handle_interrupt
 .global disk_present
 .global disk_sectors
+.global disk_sleeps
 
 # -----------------------------------------------------------------------------
 # disk_init: find the virtio disk and set it up.
@@ -227,16 +231,27 @@ disk_init:
 # goes to the disk at once, and to the cache.
 #   a0 = sector number, a1 = address of a 512-byte buffer
 # -----------------------------------------------------------------------------
+#
+# Since step 51, the caller must hold the file system's lock (fs.s): two
+# processes must not use the disk, or the cache, at once. (Before the
+# scheduler starts, only one process runs: no need.)
+# -----------------------------------------------------------------------------
 disk_read:
-    mv      a2, a1
-    mv      a1, a0
-    la      a0, block_cache
-    j       cache_read
+    la      t2, cache_read
+    j       1f
 disk_write:
-    mv      a2, a1
+    la      t2, cache_write
+1:  la      t0, disk_sleeps
+    ld      t0, 0(t0)
+    beqz    t0, 2f
+    la      t0, fs_owner        # Do we hold the lock?
+    ld      t0, 0(t0)
+    ld      t1, H_PROC(tp)
+    bne     t0, t1, .Lno_lock_panic
+2:  mv      a2, a1
     mv      a1, a0
     la      a0, block_cache
-    j       cache_write
+    jr      t2
 
 # cmd_cache: the shell's "cache" (cache.hob prints).
 cmd_cache:
@@ -258,6 +273,8 @@ disk_device_write:
 
 # disk_request: a0 = sector, a1 = buffer, a2 = BLK_T_IN or BLK_T_OUT
 disk_request:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
     la      t0, disk_present
     ld      t0, 0(t0)
     beqz    t0, .Lno_disk_panic
@@ -320,15 +337,30 @@ disk_request:
 
     # Wait until the device moves the used ring's idx. Same pattern as
     # console_getc: interrupts off while checking, so that the completion
-    # interrupt can't slip in between the check and the wfi.
-    li      t5, SSTATUS_SIE
-    la      t1, last_used
-2:  csrc    sstatus, t5
+    # interrupt can't slip in between the check and the sleep.
+    #
+    # Since step 51 the process SLEEPS: other processes run meanwhile, and
+    # other harts take the kernel lock (sleep gives it up). The disk's
+    # interrupt wakes us up (disk_handle_interrupt). Until the scheduler
+    # starts (disk_sleeps = 0: disk_init, fs_init), nobody else could run:
+    # we wait as we did until step 50, with wfi on the boot hart, which
+    # takes the disk's interrupt, and by looking again and again on another.
+2:  li      t5, SSTATUS_SIE
+    csrc    sstatus, t5
     fence   rw, rw
+    la      t3, queue
+    ld      t3, 0(t3)
+    la      t1, last_used
     lhu     t0, Q_USED + 2(t3)  # Device's count of finished requests
     lhu     t2, 0(t1)           # Our count of finished requests
     bne     t0, t2, 3f
-    ld      t6, H_STATE(tp)     # The disk's interrupt goes to the boot hart
+    la      t6, disk_sleeps
+    ld      t6, 0(t6)
+    beqz    t6, 5f
+    la      a0, last_used       # The channel: what the interrupt changes.
+    call    sleep
+    j       2b
+5:  ld      t6, H_STATE(tp)     # The disk's interrupt goes to the boot hart
     li      t4, HART_BOOT       # only (plic.s). Another hart would sleep
     bne     t6, t4, 4f          # until its next tick: it looks again at once.
     wfi
@@ -341,6 +373,8 @@ disk_request:
     la      t0, request_status
     lbu     t0, 0(t0)
     bnez    t0, .Lio_error_panic
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
     ret
 
 .Lno_disk_panic:
@@ -352,17 +386,21 @@ disk_request:
 .Lio_error_panic:
     la      a0, msg_io_error
     j       panic
+.Lno_lock_panic:
+    la      a0, msg_no_lock
+    j       panic
 
 # -----------------------------------------------------------------------------
 # disk_handle_interrupt: called (through the PLIC) when the disk interrupts.
-# All we need to do is acknowledge it; disk_request notices the completion
-# by itself, in the used ring.
+# Acknowledge it, and wake up the process waiting for its request (step
+# 51): it finds the completion by itself, in the used ring.
 # -----------------------------------------------------------------------------
 disk_handle_interrupt:
     li      t0, VIRTIO0
     lw      t1, VIO_INT_STATUS(t0)
     sw      t1, VIO_INT_ACK(t0)
-    ret
+    la      a0, last_used
+    j       wakeup              # (It returns to our caller.)
 
 .section .rodata
 msg_disk:           .asciz "Disk: "
@@ -371,6 +409,7 @@ msg_no_disk:        .asciz "Disk: none found\r\n"
 msg_setup_failed:   .asciz "Disk: found, but setting it up failed\r\n"
 msg_no_disk_panic:  .asciz "disk: there is no disk"
 msg_io_error:       .asciz "disk: the device reported an error"
+msg_no_lock:        .asciz "disk: used without the file system's lock (fs_lock)"
 msg_cache_size:     .asciz "disk: CACHE_BYTES isn't size_of(Cache) (cache.hob)"
 
 .section .bss
@@ -378,6 +417,8 @@ msg_cache_size:     .asciz "disk: CACHE_BYTES isn't size_of(Cache) (cache.hob)"
 queue:          .dword 0        # Address of the page holding our queue
 disk_present:   .dword 0        # 1 if a disk was found and set up
 disk_sectors:   .dword 0        # Disk size in 512-byte sectors
+disk_sleeps:    .dword 0        # 1 once the scheduler runs: a process
+                                # waiting for the disk sleeps (kernel.s)
 request_header: .space 16       # type (32 bits), reserved (32), sector (64)
 last_used:      .half 0         # How many completions we've seen
 request_status: .byte 0         # Written by the device: 0 = success

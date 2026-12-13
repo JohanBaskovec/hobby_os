@@ -577,7 +577,10 @@ cmd_write:
 .equ SECTOR_SIZE,       512
 .equ DUMP_PER_LINE,     16
 
-cmd_sector:
+cmd_sector:                     # With the file system's lock (step 51):
+    la      t6, locked_sector   # it reads the disk itself.
+    j       fs_locked
+locked_sector:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)

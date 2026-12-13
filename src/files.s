@@ -18,11 +18,14 @@
 
 .equ FILES_ROOM,    24576       # Room for file.hob's Files structure
 
+.include "hart.inc"
+
 .section .text
 .global files_init
 .global files_exit
 .global file_table
 .global shell_capture
+.global capture_proc
 .global capture_set
 .global capture_putc
 
@@ -53,9 +56,13 @@ files_exit:
     ret
 
 # capture_set: a0 = the File to capture uart_putc into, or 0 to stop.
+# Only what the process calling it prints is captured (step 51).
 capture_set:
     la      t0, shell_capture
     sd      a0, 0(t0)
+    ld      t1, H_PROC(tp)
+    la      t0, capture_proc
+    sd      t1, 0(t0)
     ret
 
 # -----------------------------------------------------------------------------
@@ -109,4 +116,5 @@ msg_room:   .asciz "files.s: FILES_ROOM is too small for file.hob's table"
 .section .bss
 .balign 8
 shell_capture: .dword 0         # The File uart_putc writes into, or 0
+capture_proc:  .dword 0         # ...for what this process prints
 file_table: .space FILES_ROOM

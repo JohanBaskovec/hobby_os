@@ -16,6 +16,8 @@
 .equ LSR_TX_IDLE,   0x20        # LSR bit 5: ready to accept a byte to send
 .equ IER_RX,        0x01        # IER bit 0: interrupt when a byte is received
 
+.include "hart.inc"
+
 .section .text
 .global uart_init
 .global uart_putc
@@ -41,8 +43,14 @@ uart_init:
 uart_putc:
     la      t0, shell_capture   # Step 36: the shell's command prints into a
     ld      t0, 0(t0)           # file ("ls > list.txt"), not here.
-    bnez    t0, capture_putc
-    li      t0, UART_BASE
+    beqz    t0, 2f
+    ld      t0, H_DEVICE(tp)    # Only what the shell prints (step 51:
+    bnez    t0, 2f              # another process may print meanwhile,
+    la      t0, capture_proc    # while the command sleeps, waiting for
+    ld      t0, 0(t0)           # the disk), and not a device's driver
+    ld      t1, H_PROC(tp)      # (Ctrl-C's "^C": writing to a file may
+    beq     t0, t1, capture_putc    # sleep, not an interrupt handler).
+2:  li      t0, UART_BASE
 1:  lbu     t1, UART_LSR(t0)    # "1:" is a numeric label. "1b" below means
     andi    t1, t1, LSR_TX_IDLE # "the nearest label 1 going backwards".
     beqz    t1, 1b              # Wait until the UART is ready...

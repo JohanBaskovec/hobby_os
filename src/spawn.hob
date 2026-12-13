@@ -64,6 +64,8 @@ fn proc_set_foreground(group: i64);
 fn proc_set_group(group: i64);
 fn proc_spawn(name: i64, args: i64, background: i64) -> i64;
 fn root_path(name: i64) -> i64;
+fn fs_lock();
+fn fs_unlock();
 
 // spawn_program: system call 18. t: the file table, fds: the caller's
 // descriptors, request: the address of its Spawn (syscall.s checked that
@@ -121,7 +123,15 @@ fn spawn_program(t: i64, fds: i64, request: i64) -> i64 {
             return -ERR_NOT_FOREGROUND;                     // joins ls, who
         }                                                   // has it.)
     }
+    // What the new process gets is set aside for proc_spawn in the kernel's
+    // memory: its descriptors (t.spawn), its group, its name in the root
+    // (root_path). proc_spawn may sleep, reading the file: so from here
+    // until it's all set back, we hold the file system's lock (step 51),
+    // which proc_spawn takes anyway. Another spawn waits for it before it
+    // sets anything aside, and doesn't replace ours.
+    fs_lock();
     if !file_spawn_fds(t, fds, r.input, r.output, r.error) {
+        fs_unlock();
         return -ERR_BAD_FD;
     }
     background: i64 = 2;                // 2: nobody waits, nobody's told.
@@ -138,6 +148,7 @@ fn spawn_program(t: i64, fds: i64, request: i64) -> i64 {
     }
     proc_set_group(0);                  // Back as the shell expects them.
     file_spawn(t, 0, 0);
+    fs_unlock();
     if pid > 0 && r.foreground {        // The keyboard, before it can run.
         if group == 0 {
             group = pid;

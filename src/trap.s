@@ -20,6 +20,7 @@
 
 .include "riscv.inc"
 .include "trap.inc"
+.include "hart.inc"
 
 .section .text
 .global trap_entry
@@ -298,7 +299,22 @@ trap_handler:
     j       .Ldone
 
 .Lexternal:
+    # A device. If its driver woke a process up (the disk finished its
+    # request, a key came) while a program was running, and no hart is
+    # idle to take it (wakeup says, in H_WOKE), let that process run now
+    # (step 51), instead of at the program's next tick, up to 10 ms later:
+    # for a program reading the disk, 10 ms per sector!
+    sd      zero, H_WOKE(tp)
+    li      t0, 1               # (What a driver prints goes to the
+    sd      t0, H_DEVICE(tp)    # terminal: uart.s.)
     call    plic_handle_interrupt
+    sd      zero, H_DEVICE(tp)
+    ld      t0, H_WOKE(tp)
+    beqz    t0, .Ldone
+    ld      t0, F_SSTATUS(s3)
+    andi    t0, t0, SSTATUS_SPP
+    bnez    t0, .Ldone          # Kernel code: never switched away from.
+    call    yield
     j       .Ldone
 
 .Lbreakpoint:

@@ -31,6 +31,11 @@
 .equ HC_SP,         H_CONTEXT + 8
 .equ H_UP,          208         # When it started (time counter, step 49).
                                 # (H_CONTEXT holds 112 bytes: up to 208.)
+.equ H_WOKE,        216         # 1: wakeup made a process READY, and no
+                                # hart was idle to take it, during the
+                                # device interrupt being handled (step 51;
+                                # trap.s)
+.equ H_DEVICE,      224         # 1: handling a device's interrupt (uart.s)
 
 .equ HART_ABSENT,   0           # No such hart (or it didn't start)
 .equ HART_STARTING, 1           # Asked to start: hasn't said it's there yet

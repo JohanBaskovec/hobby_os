@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader, the file system, the block cache, the screen, the keyboard, open files, the shell, the network and the harts
+# Tests for the Hob compiler, the assembler, the boot loader, the file system, the block cache, the disk that sleeps, the screen, the keyboard, open files, the shell, the network and the harts
 
 ```bash
 make test
@@ -33,6 +33,11 @@ All the file system tests passed
 python3 tests/cache.py
 -- the cache
 ok     cache: its three lines
+...
+all passed
+python3 tests/sleeps.py
+-- 1 hart: the disk and a program that computes
+ok     bench cmp big1 big2: the same
 ...
 all passed
 python3 tests/screen.py
@@ -276,6 +281,24 @@ the cache full, twice.
 
 ```bash
 python3 tests/cache.py
+```
+
+## The disk that sleeps
+
+[`sleeps.py`](sleeps.py) tests step 51
+([docs/51-disk-sleeps.md](../docs/51-disk-sleeps.md)): a process waiting
+for the disk sleeps, and the file system has a lock of its own. On one
+hart, a program reading the disk leaves the hart idle while the disk works
+(`bench`'s busy column under 70%; until step 50, 99%), and with `burn`
+computing beside it, `cmp` takes less than 3 times as long as alone (a
+woken process runs at once, not at the next tick). On four harts, three
+`cp` and a `cmp` use the disk at once, and the copies are right, in
+hobby_os and in `disk.img`; a `cp` killed in the middle gives the lock
+back; `cat big1 | wc` doesn't stop for good. Every other test checks the
+lock too: a disk read or write without it stops the kernel.
+
+```bash
+python3 tests/sleeps.py
 ```
 
 ## The screen and the keyboard

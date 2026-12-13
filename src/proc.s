@@ -35,6 +35,9 @@
 # the disk driver and the file system don't need any protection against
 # that. Simple, at the price of a little reactivity, and of harts waiting
 # for each other at the kernel's door (old Linux versions did the same).
+# (Except where it sleeps: since step 51 a process sleeps while the disk
+# works, so the file system has a lock of its own, which it keeps while it
+# sleeps: fs_lock, fs.s.)
 # =============================================================================
 
 .include "riscv.inc"
@@ -182,8 +185,17 @@ proc_init:
 #        (2: the same as 1, but its end isn't announced: step 43)
 #   returns a0 = its PID, or -1 if there's no such file, -2 if there isn't
 #   enough memory, -3 if the process table is full
+#
+# All of it with the file system's lock held (step 51): reading the file,
+# it may sleep, waiting for the disk. Its slot stays UNUSED until the end,
+# so another proc_spawn, meanwhile, would pick the same: it waits for the
+# lock first.
 # -----------------------------------------------------------------------------
 proc_spawn:
+    la      t6, locked_spawn
+    j       fs_locked
+
+locked_spawn:
     addi    sp, sp, -80
     sd      ra, 72(sp)
     sd      s0, 64(sp)
@@ -474,11 +486,18 @@ schedule:
     sd      ra, 8(sp)
     li      t0, SSTATUS_SIE
     csrc    sstatus, t0
+    csrr    t0, satp            # The page table we use now (see below).
+    sd      t0, 0(sp)
     ld      a0, H_PROC(tp)
     addi    a0, a0, P_CONTEXT
     addi    a1, tp, H_CONTEXT
     call    context_switch
-    ld      ra, 8(sp)
+    ld      t0, 0(sp)           # Back to the page table we used. The hart
+    csrr    t1, satp            # that runs us now gave us our own, P_SATP:
+    beq     t0, t1, 1f          # proc_spawn may have been using the new
+    csrw    satp, t0            # program's, loading it (step 51: it can
+    sfence.vma zero, zero       # sleep in the middle, waiting for the disk).
+1:  ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
 
@@ -710,8 +729,12 @@ wakeup:
     li      s0, 1
 2:  addi    t0, t0, PROC_SIZE
     bltu    t0, t1, 1b
-    beqz    s0, 3f              # Someone to run: an idle hart could
-    call    harts_nudge         # (step 48).
+    beqz    s0, 3f              # Someone to run: an idle hart can take
+    la      t0, idle_harts      # it (step 48). If none is idle: this one,
+    ld      t0, 0(t0)           # now (step 51: trap.s, .Lexternal).
+    bnez    t0, 4f
+    sd      s0, H_WOKE(tp)
+4:  call    harts_nudge
 3:  ld      ra, 8(sp)
     ld      s0, 0(sp)
     addi    sp, sp, 16

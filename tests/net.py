@@ -547,10 +547,12 @@ def user_remote(m, port):
         check(f"remote sh: {line}: {name}", out == expected + "sh> ", out)
     s.sendall(b"ps\n")
     out = receive(s, b"sh> ")
+    # (sh may still be running: ps can start on another hart before sh is
+    # waiting for it.)
     check("remote sh: ps: remote, then login, then sh, then ps", re.search(
         r" +(\d+)       0  sleeping  remote  \(background\)\n"
         r" +(\d+) +\1  sleeping  login  \(background\)\n"
-        r" +(\d+) +\2  sleeping  sh\n"
+        r" +(\d+) +\2  (?:sleeping|running )  sh\n"
         r" +\d+ +\3  running   ps\nsh> $", out), out)
 
     two = socket.create_connection(("127.0.0.1", port), timeout=10)     # Another

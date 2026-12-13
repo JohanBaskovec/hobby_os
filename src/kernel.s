@@ -152,6 +152,9 @@ _start:
 
     # --- 7b. The other harts (step 47) -------------------------------------------
     call    harts_start         # They start, and wait for work.
+    li      t0, 1               # Every hart has a scheduler now: a process
+    la      t1, disk_sleeps     # waiting for the disk can sleep (step 51).
+    sd      t0, 0(t1)
 
     # --- 8. Hand over to the shell ---------------------------------------------
     call    shell_run           # Never returns.

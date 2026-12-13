@@ -45,9 +45,15 @@
 # after every change. Folders are read from the disk when needed, a block at
 # a time (into fs_dirbuf).
 #
+# Since step 51 the file system has a lock of its own, which a process
+# keeps while it sleeps, waiting for the disk: see fs_lock below.
+#
 # Numbers on this disk are little-endian, like RISC-V (unlike the device
 # tree), so plain lhu/lwu instructions read them.
 # =============================================================================
+
+.include "riscv.inc"
+.include "hart.inc"
 
 .equ BLOCK_SIZE,        512
 .equ FAT_END,           0xFFFF
@@ -108,6 +114,147 @@
 .global fat_get
 .global fat_set
 .global is_data_block
+.global fs_lock                 # The file system's lock (step 51)
+.global fs_unlock
+.global fs_locked
+.global fs_owner
+
+# -----------------------------------------------------------------------------
+# THE FILE SYSTEM'S LOCK (step 51)
+#
+# Until step 50, a process waiting for the disk kept the big kernel lock:
+# nothing else ran in the kernel meanwhile, so nobody could find the file
+# system half-way through a change (a block taken in the FAT, but not yet
+# in the file's chain; a folder block read into fs_dirbuf, not yet used).
+# Now it SLEEPS while the disk works (disk.s), and the other harts take the
+# kernel lock and go on. The file system needs a lock of its own: one that
+# its holder keeps while it sleeps, a SLEEP LOCK. Whoever wants it while
+# another process has it sleeps too, until fs_unlock wakes them.
+#
+#   fs_owner   the process slot that holds it, or 0
+#   fs_depth   how many times it took it: a function that holds it may
+#              call another that takes it (fs_open_entry calls fs_write;
+#              "ls > list.txt" writes to a file while fs_list runs). Only
+#              the last fs_unlock lets go.
+#
+# The two variables need no protection of their own: they're only touched
+# with the kernel lock held, and nobody sleeps between looking at them and
+# changing them.
+#
+# Every way into the file system takes it: each public function below
+# (fs_read is locked_read, called with the lock: fs_locked), file.hob's
+# open files, proc_spawn loading a program, the shell's "sector". And
+# disk_read and disk_write check it's held (disk.s): a way forgotten
+# stops the kernel, at once, instead of corrupting the disk now and then.
+# -----------------------------------------------------------------------------
+fs_lock:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    li      t0, SSTATUS_SIE     # Interrupts off (sleep wants them off), and
+    csrrc   s1, sstatus, t0     # s1: were they on?
+    ld      s0, H_PROC(tp)      # s0 = us
+1:  la      t0, fs_owner
+    ld      t1, 0(t0)
+    beq     t1, s0, 3f          # Ours already: one level deeper.
+    beqz    t1, 2f              # Free: ours.
+    la      a0, fs_owner        # Someone else's: wait for fs_unlock, then
+    call    sleep               # look again (another waiter may have been
+    j       1b                  # quicker).
+2:  sd      s0, 0(t0)
+3:  la      t0, fs_depth
+    ld      t1, 0(t0)
+    addi    t1, t1, 1
+    sd      t1, 0(t0)
+    andi    s1, s1, SSTATUS_SIE # Interrupts as they were.
+    csrs    sstatus, s1
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# fs_unlock: one level less. At the last one, the lock is free: wake up
+# whoever waits for it.
+fs_unlock:
+    la      t0, fs_depth
+    ld      t1, 0(t0)
+    addi    t1, t1, -1
+    sd      t1, 0(t0)
+    bnez    t1, 1f
+    la      a0, fs_owner
+    sd      zero, 0(a0)
+    j       wakeup              # (It returns to our caller.)
+1:  ret
+
+# -----------------------------------------------------------------------------
+# fs_locked: call a function with the lock held: take it, call, let it go.
+#   t6 = the function; a0-a4 = its arguments
+#   returns what it returns, in a0-a4
+# The public functions are made of it: fs_read is "la t6, locked_read; j
+# fs_locked". proc_spawn and the shell's "sector" use it too.
+# -----------------------------------------------------------------------------
+fs_locked:
+    addi    sp, sp, -64
+    sd      ra, 56(sp)
+    sd      s0, 48(sp)
+    mv      s0, t6
+    sd      a0, 0(sp)
+    sd      a1, 8(sp)
+    sd      a2, 16(sp)
+    sd      a3, 24(sp)
+    sd      a4, 32(sp)
+    call    fs_lock
+    ld      a0, 0(sp)
+    ld      a1, 8(sp)
+    ld      a2, 16(sp)
+    ld      a3, 24(sp)
+    ld      a4, 32(sp)
+    jalr    s0
+    sd      a0, 0(sp)
+    sd      a1, 8(sp)
+    sd      a2, 16(sp)
+    sd      a3, 24(sp)
+    sd      a4, 32(sp)
+    call    fs_unlock
+    ld      a0, 0(sp)
+    ld      a1, 8(sp)
+    ld      a2, 16(sp)
+    ld      a3, 24(sp)
+    ld      a4, 32(sp)
+    ld      ra, 56(sp)
+    ld      s0, 48(sp)
+    addi    sp, sp, 64
+    ret
+
+fs_list:
+    la      t6, locked_list
+    j       fs_locked
+fs_entries:
+    la      t6, locked_entries
+    j       fs_locked
+fs_read:
+    la      t6, locked_read
+    j       fs_locked
+fs_write:
+    la      t6, locked_write
+    j       fs_locked
+fs_delete:
+    la      t6, locked_delete
+    j       fs_locked
+fs_mkdir:
+    la      t6, locked_mkdir
+    j       fs_locked
+fs_chdir:
+    la      t6, locked_chdir
+    j       fs_locked
+fs_open_entry:
+    la      t6, locked_open_entry
+    j       fs_locked
+fs_update_entry:
+    la      t6, locked_update_entry
+    j       fs_locked
 
 # -----------------------------------------------------------------------------
 # transfer_blocks: read or write several consecutive blocks.
@@ -776,7 +923,7 @@ check_ready:
 # print just its line.)
 #   a0 = the path
 # -----------------------------------------------------------------------------
-fs_list:
+locked_list:
     addi    sp, sp, -48
     sd      ra, 40(sp)
     sd      s0, 32(sp)
@@ -915,7 +1062,7 @@ print_entry:
 # -----------------------------------------------------------------------------
 .equ LIST_SIZE,         40
 
-fs_entries:
+locked_entries:
     addi    sp, sp, -64
     sd      ra, 56(sp)
     sd      s0, 48(sp)
@@ -1001,7 +1148,7 @@ entries_put:
 # Returning the full size lets a caller ask "how big is it?" with a maximum
 # of 0, make room, then call again.
 # -----------------------------------------------------------------------------
-fs_read:
+locked_read:
     addi    sp, sp, -48
     sd      ra, 40(sp)
     sd      s0, 32(sp)
@@ -1076,7 +1223,7 @@ fs_read:
 # that the name there is still the same (the file may have been deleted
 # while it was open: then the entry may be someone else's).
 # -----------------------------------------------------------------------------
-fs_open_entry:
+locked_open_entry:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
@@ -1123,7 +1270,7 @@ fs_open_entry:
 #   returns a0 = FS_OK, or FS_NOT_FOUND if the entry isn't that file's any
 #   more
 # -----------------------------------------------------------------------------
-fs_update_entry:
+locked_update_entry:
     addi    sp, sp, -48
     sd      ra, 40(sp)
     sd      s0, 32(sp)
@@ -1175,7 +1322,7 @@ fs_update_entry:
 #   a0 = the path
 #   returns a0 = FS_OK or an error code
 # -----------------------------------------------------------------------------
-fs_delete:
+locked_delete:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
@@ -1222,7 +1369,7 @@ fs_delete:
 # the FAT. If the machine stopped halfway, the disk would still be
 # consistent: the new blocks wouldn't be marked as used.
 # -----------------------------------------------------------------------------
-fs_write:
+locked_write:
     addi    sp, sp, -80
     sd      ra, 72(sp)
     sd      s0, 64(sp)
@@ -1333,7 +1480,7 @@ fs_write:
 #   a0 = the path
 #   returns a0 = FS_OK or an error code
 # -----------------------------------------------------------------------------
-fs_mkdir:
+locked_mkdir:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
@@ -1394,7 +1541,7 @@ fs_mkdir:
 #   a0 = the path
 #   returns a0 = FS_OK or an error code
 # -----------------------------------------------------------------------------
-fs_chdir:
+locked_chdir:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     sd      s0, 0(sp)
@@ -1478,6 +1625,8 @@ fs_root_entry:                          # The root's made-up entry:
 .section .bss
 .balign 8
 fs_ready:       .dword 0        # 1 once a HobbyFS disk has been loaded
+fs_owner:       .dword 0        # The lock's holder (a process slot), or 0
+fs_depth:       .dword 0        # How many times it took it
 fs_block_count: .dword 0        # Copied from the superblock
 fs_fat_start:   .dword 0
 fs_fat_blocks:  .dword 0

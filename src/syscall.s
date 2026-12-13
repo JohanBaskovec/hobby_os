@@ -115,6 +115,8 @@
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
+.equ NAME_FRAME,        NAME_SIZE + 32  # Stack frames with room for a name
+.equ NAME_FRAME_16,     NAME_SIZE + 16  # (copy_name)
 
 .section .text
 .global syscall_handle
@@ -178,13 +180,14 @@ sys_getc:
 
 # --- 3: read_file(name, name_length, buffer, size) ---------------------------
 sys_read_file:
-    addi    sp, sp, -32
-    sd      ra, 24(sp)
-    sd      s1, 8(sp)
-    sd      s2, 0(sp)
+    addi    sp, sp, -NAME_FRAME
+    sd      ra, NAME_SIZE + 24(sp)
+    sd      s1, NAME_SIZE + 8(sp)
+    sd      s2, NAME_SIZE + 0(sp)
     mv      s1, a2              # s1 = buffer
     mv      s2, a3              # s2 = size
-    call    copy_name           # The name goes into name_buf.
+    mv      a2, sp              # The name goes on our stack (copy_name).
+    call    copy_name
     bnez    a0, 1f              # (An error: return it.)
     mv      a0, s1
     mv      a1, s2
@@ -192,24 +195,25 @@ sys_read_file:
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f
-    la      a0, name_buf
+    mv      a0, sp
     mv      a1, s1
     mv      a2, s2
     call    fs_read
-1:  ld      ra, 24(sp)
-    ld      s1, 8(sp)
-    ld      s2, 0(sp)
-    addi    sp, sp, 32
+1:  ld      ra, NAME_SIZE + 24(sp)
+    ld      s1, NAME_SIZE + 8(sp)
+    ld      s2, NAME_SIZE + 0(sp)
+    addi    sp, sp, NAME_FRAME
     ret
 
 # --- 4: write_file(name, name_length, data, length) --------------------------
 sys_write_file:
-    addi    sp, sp, -32
-    sd      ra, 24(sp)
-    sd      s1, 8(sp)
-    sd      s2, 0(sp)
+    addi    sp, sp, -NAME_FRAME
+    sd      ra, NAME_SIZE + 24(sp)
+    sd      s1, NAME_SIZE + 8(sp)
+    sd      s2, NAME_SIZE + 0(sp)
     mv      s1, a2              # s1 = data
     mv      s2, a3              # s2 = length
+    mv      a2, sp
     call    copy_name
     bnez    a0, 1f
     mv      a0, s1
@@ -218,15 +222,15 @@ sys_write_file:
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f
-    la      a0, name_buf
+    mv      a0, sp
     mv      a1, s1
     mv      a2, s2
     call    fs_write            # Returns an error code, 0 = OK...
     neg     a0, a0              # ...that we make negative.
-1:  ld      ra, 24(sp)
-    ld      s1, 8(sp)
-    ld      s2, 0(sp)
-    addi    sp, sp, 32
+1:  ld      ra, NAME_SIZE + 24(sp)
+    ld      s1, NAME_SIZE + 8(sp)
+    ld      s2, NAME_SIZE + 0(sp)
+    addi    sp, sp, NAME_FRAME
     ret
 
 # --- 5: uptime() -------------------------------------------------------------
@@ -271,21 +275,22 @@ sys_getc_timeout:
 
 # --- 12: open(name, name_length, mode) ---------------------------------------
 sys_open:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    sd      s0, 0(sp)
+    addi    sp, sp, -NAME_FRAME_16
+    sd      ra, NAME_SIZE + 8(sp)
+    sd      s0, NAME_SIZE + 0(sp)
     mv      s0, a2              # s0 = mode
+    mv      a2, sp
     call    copy_name
     bnez    a0, 1f
     call    proc_files          # file_open(table, fds, name, mode)
     mv      a1, a0
     la      a0, file_table
-    la      a2, name_buf
+    mv      a2, sp
     mv      a3, s0
     call    file_open
-1:  ld      ra, 8(sp)
-    ld      s0, 0(sp)
-    addi    sp, sp, 16
+1:  ld      ra, NAME_SIZE + 8(sp)
+    ld      s0, NAME_SIZE + 0(sp)
+    addi    sp, sp, NAME_FRAME_16
     ret
 
 # --- 13: close(fd) ------------------------------------------------------------
@@ -440,18 +445,19 @@ sys_mkdir:
 sys_remove:
     la      a2, fs_delete
 path_call:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    sd      s0, 0(sp)
+    addi    sp, sp, -NAME_FRAME_16
+    sd      ra, NAME_SIZE + 8(sp)
+    sd      s0, NAME_SIZE + 0(sp)
     mv      s0, a2              # s0 = the function
+    mv      a2, sp
     call    copy_name
     bnez    a0, 1f
-    la      a0, name_buf
+    mv      a0, sp
     jalr    s0
     neg     a0, a0
-1:  ld      ra, 8(sp)
-    ld      s0, 0(sp)
-    addi    sp, sp, 16
+1:  ld      ra, NAME_SIZE + 8(sp)
+    ld      s0, NAME_SIZE + 0(sp)
+    addi    sp, sp, NAME_FRAME_16
     ret
 
 # --- 22: getcwd(buffer, size) ---------------------------------------------------
@@ -493,12 +499,13 @@ sys_getcwd:
 # entries of LIST_SIZE bytes. (count is checked first, so that count *
 # LIST_SIZE can't wrap around.)
 sys_list:
-    addi    sp, sp, -32
-    sd      ra, 24(sp)
-    sd      s1, 8(sp)
-    sd      s2, 0(sp)
+    addi    sp, sp, -NAME_FRAME
+    sd      ra, NAME_SIZE + 24(sp)
+    sd      s1, NAME_SIZE + 8(sp)
+    sd      s2, NAME_SIZE + 0(sp)
     mv      s1, a2              # s1 = buffer
     mv      s2, a3              # s2 = count
+    mv      a2, sp
     call    copy_name
     bnez    a0, 1f
     li      a0, -FS_BAD_ADDRESS
@@ -511,14 +518,14 @@ sys_list:
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f
-    la      a0, name_buf
+    mv      a0, sp
     mv      a1, s1
     mv      a2, s2
     call    fs_entries
-1:  ld      ra, 24(sp)
-    ld      s1, 8(sp)
-    ld      s2, 0(sp)
-    addi    sp, sp, 32
+1:  ld      ra, NAME_SIZE + 24(sp)
+    ld      s1, NAME_SIZE + 8(sp)
+    ld      s2, NAME_SIZE + 0(sp)
+    addi    sp, sp, NAME_FRAME
     ret
 
 # --- 28: processes(buffer, count) -------------------------------------------
@@ -579,9 +586,10 @@ sys_harts:
     ret
 
 # -----------------------------------------------------------------------------
-# copy_name: copy a file name from the program's memory into name_buf, and
-# put a zero after it for the file system's functions.
-#   a0 = the name's address, in the program's memory, a1 = its length
+# copy_name: copy a file name from the program's memory into the kernel,
+# and put a zero after it for the file system's functions.
+#   a0 = the name's address, in the program's memory, a1 = its length,
+#   a2 = where to copy it: NAME_SIZE bytes, on the caller's stack
 #   returns a0 = 0, or -FS_BAD_NAME (too long, or contains a zero byte),
 #           or -FS_BAD_ADDRESS (not all in the program's memory)
 #
@@ -590,21 +598,29 @@ sys_harts:
 # ever see kernel memory.
 #
 # The length is checked FIRST: a huge length could wrap around in the range
-# check's addition, and a name can't be longer than name_buf anyway. A zero
+# check's addition, and a name can't be longer than NAME_SIZE anyway. A zero
 # byte inside the name is refused too: "a\0b" would quietly open "a".
+#
+# Until step 51 the copy went to one place, name_buf, for every process:
+# a system call ran from start to end without another running meanwhile.
+# Now it may sleep (for the disk, for the file system's lock), and another
+# process's name would replace ours. So each one keeps its own: on its
+# kernel stack.
 # -----------------------------------------------------------------------------
 copy_name:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
+    sd      s2, 0(sp)
     mv      s0, a0              # s0 = source
     mv      s1, a1              # s1 = length
+    mv      s2, a2              # s2 = destination
     li      t0, NAME_SIZE       # Unsigned: a "negative" length is huge,
     bgeu    s1, t0, .Lname_bad  # so this refuses it too.
     call    check_user_range    # a0, a1 are still the address and length.
     beqz    a0, .Lname_bad_address
-    la      t2, name_buf
+    mv      t2, s2
     li      t3, 0               # t3 = index
 1:  beq     t3, s1, 2f
     add     t0, s0, t3
@@ -626,6 +642,7 @@ copy_name:
 3:  ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
+    ld      s2, 0(sp)
     addi    sp, sp, 32
     ret
 
@@ -643,5 +660,3 @@ syscall_table:
 
 root_path_text: .asciz "/"
 
-.section .bss
-name_buf:   .space NAME_SIZE
