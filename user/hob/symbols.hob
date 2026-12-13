@@ -51,8 +51,9 @@ const BUILTIN_CSR_SET: i64 = -5;    // is in the instruction
 const BUILTIN_CSR_CLEAR: i64 = -6;
 const BUILTIN_EXPECT: i64 = -7;     // expect(condition), in tests (step 71)
 
-const MAX_GLOBALS: i64 = 1024;
-const GLOBAL_SLOTS: i64 = 2048;     // twice as many: at most half full
+const MAX_GLOBALS: i64 = 2048;      // (1024 until step 78: hobc's own
+const GLOBAL_SLOTS: i64 = 4096;     // names came close) twice as many: at
+                                    // most half full
 const MAX_LOCALS: i64 = 128;
 const MAX_FIELDS: i64 = 1024;       // the fields of every structure, together
 const MAX_FRAME: i64 = 1 << 20;     // A function's variables can take 1 MiB,
@@ -212,7 +213,7 @@ fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
         tok_error("this name is built in: it can't be declared");
     }
     if globals_count >= MAX_GLOBALS {
-        tok_error("too many functions, constants and globals (1024 at most)");
+        tok_error("too many functions, constants and globals (2048 at most)");
     }
     g: *Global = &globals[globals_count];
     slot: i64 = text_slot_global(name);
