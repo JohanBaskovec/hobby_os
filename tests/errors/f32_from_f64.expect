@@ -1,0 +1,10 @@
+f32_from_f64.hob:3:14: error: expected f32, found f64
+    x: f32 = d;
+             ^
+f32_from_f64.hob:4:14: error: expected f32, found a number: write it with a point (2.0), or convert it (n as f32)
+    y: f32 = 2;
+             ^
+f32_from_f64.hob:5:16: error: an f32 has + - * / only: no %, &, |, ^
+    z: f32 = x % 2.0;
+               ^
+[exited with code 1]

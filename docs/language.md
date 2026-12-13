@@ -182,6 +182,7 @@ fn add(a: i64, b: i64) -> i64 {  // a function
 | `u8` `u16` `u32` `u64` | unsigned integers |
 | `bool` | `true` or `false` |
 | `f64` | a 64-bit floating-point number (step 72) |
+| `f32` | a 32-bit floating-point number (step 77) |
 | `*T` | pointer to a `T`: never `null` (since step 66) |
 | `?*T` | pointer to a `T` that can be `null`: checked before it's followed |
 | `[N]T` | array of N elements of type T (N is a constant) |
@@ -257,6 +258,12 @@ then, fractions were integers scaled by a fixed factor: `12.5` stored as
 - An `f64` can be a field, an element, a global, a parameter or a
   result, like an `i64`. Not in a `switch`, a `for` range, nor in a part of
   the kernel (`hobc -k`): the floating-point registers are the programs'.
+- **`f32`** (step 77) is IEEE 754's binary32, in 4 bytes: 24 bits of
+  precision (about 7 digits), up to 3.4e38. It does what an `f64` does,
+  between two `f32`s. A constant `f64` (a literal, a constant's name)
+  becomes the nearest `f32` where one is expected: `x: f32 = 0.1;`,
+  `x * 2.0`. A variable needs `as`: `d as f32` (the nearest), `x as f64`
+  (exact).
 - `disk/math.hob` (`import "math"`) prints them and has a few functions:
   see [The standard library](#the-standard-library).
 
@@ -877,7 +884,7 @@ Once the compiler compiles itself, in roughly this order:
     read exactly, with big integers.
   - **Division by zero** follows IEEE 754, as the processor does:
     infinity, or NaN.
-  - Still to come: `f32`.
+  - `f32` came in step 77 ([docs/77-f32.md](77-f32.md)).
 - For the kernel: a way to read and write control registers (done: step
   70, `csr_read`...), and to write trap entry code (the handler is Hob
   since step 70; the entry itself stays assembly: see

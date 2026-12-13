@@ -180,6 +180,7 @@ Each step has a lesson in `docs/`:
 | 74 | Programs read from the disk as they run: a page of the file at its first touch; a file replaced while its program runs keeps its old blocks until the program ends; `check` counts them | [docs/74-programs-on-demand.md](docs/74-programs-on-demand.md) |
 | 75 | Copies of a program share their file's pages, marked COW: a write copies the page; `check_user_write` for the kernel's writes; `ps` counts a shared page's share | [docs/75-copy-on-write.md](docs/75-copy-on-write.md) |
 | 76 | Namespaces: each file has its own names, `io.print` is io.hob's; a plain name is the file's own, or the only file's that has it; the lexer reads `io.print` as one name | [docs/76-namespaces.md](docs/76-namespaces.md) |
+| 77 | `f32`: floats in 4 bytes, with the f64's instructions in their `.s` form; `as` between the floats; a constant f64 becomes the nearest f32 where one is expected, rounded with integers | [docs/77-f32.md](docs/77-f32.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -447,7 +448,7 @@ assembled.
   - [x] 75. Copies of a program share their pages: copy on write
 - [ ] 76-80. Hob grows again
   - [x] 76. Namespaces: `io.print`
-  - [ ] 77. `f32`
+  - [x] 77. `f32`
   - [ ] 78. Generics
   - [ ] 79. Network programs
   - [ ] 80. A program rewritten with the new features

@@ -155,6 +155,10 @@ const FCVT_L_D: i64 = 0xc2201053;   // fcvt.l.d rd, fs, rtz: to an i64,
 const FCVT_LU_D: i64 = 0xc2301053;  // toward zero (rm = 1); to a u64
 const FMV_X_D: i64 = 0xe2000053;    // fmv.x.d rd, fs: the bits, unchanged
 const FMV_D_X: i64 = 0xf2000053;    // fmv.d.x fd, rs
+const FCVT_S_D: i64 = 0x40107053;   // fcvt.s.d fd, fs: an f64 to the nearest
+const FCVT_D_S: i64 = 0x42000053;   // f32; fcvt.d.s: exact (step 77)
+// The same operations on f32s (step 77): bit 25 is 0 instead of 1 (the
+// "fmt" field: 00 single, 01 double). fop gives an f32's.
 const FT0: i64 = 0;                 // the f registers used: f0, f1
 const FT1: i64 = 1;
 

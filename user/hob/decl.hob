@@ -1363,6 +1363,7 @@ fn parse_init(type: i64, offset: i64) {
         value_type: i64 = 0;                // A constant.
         value: i64 = 0;
         value_type, value = const_expr();
+        value_type, value = implicit_f32(value_type, value, type, line, col);
         check_implicit(value_type, value, type, line, col);
         data_write(offset, value, type_size(type));
     }
@@ -1441,6 +1442,7 @@ fn const_value_for(g: *Global) -> i64 {
     type: i64 = 0;
     value: i64 = 0;
     type, value = const_expr();
+    type, value = implicit_f32(type, value, g.type, line, col);   // (77)
     check_implicit(type, value, g.type, line, col);
     return value;
 }

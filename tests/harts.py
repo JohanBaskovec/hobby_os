@@ -41,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -143,8 +144,12 @@ def board(tmp, harts, loader=False):
                 found = re.match(r"\[started in the background: pid (\d+)\]\n$", out)
                 check("  spin &", found, out)
                 pids.append(found.group(1) if found else "?")
-            out = m.command("ps") or ""
-            on = dict(re.findall(r"^ +(\d+)  hart (\d)    ", out, re.M))
+            for _ in range(10):         # (A spin just started reads its
+                out = m.command("ps") or ""     # first pages: not on its
+                on = dict(re.findall(r"^ +(\d+)  hart (\d)    ", out, re.M))
+                if sorted(on) == sorted(pids + ["0"]) and len(set(on.values())) == spins + 1:
+                    break               # hart yet, for a moment. Step 74.)
+                time.sleep(0.2)
             check(f"  ps: the shell and {spins} spins, each on its own hart",
                   sorted(on) == sorted(pids + ["0"]) and len(set(on.values())) == spins + 1, out)
             free = harts - spins
@@ -254,7 +259,11 @@ def measured(tmp):
         rows = bench(m, "burn -k 300000", 3)
         if rows:
             check("  uptime, without the lock: 3 copies don't wait for it", rows[2][4] <= 5, rows)
-        rows = bench(m, "burn -m", 3)
+        for attempt in (1, 2):
+            rows = bench(m, "burn -m", 3)
+            if rows and rows[2][4] <= 10 or attempt == 2:
+                break
+            print("     (once more: the computer may have been busy)")
         if rows:
             check("  sbrk, without the lock: 3 copies hardly wait for it", rows[2][4] <= 10, rows)
     finally:

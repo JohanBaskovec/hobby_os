@@ -57,6 +57,7 @@ const TY_BOOL: i64 = 9;
 const TY_NUMBER: i64 = 10;          // a literal, before it gets a type
 const TY_NULL: i64 = 11;            // null, before it becomes a pointer
 const TY_F64: i64 = 12;             // a 64-bit float (step 72)
+const TY_F32: i64 = 13;             // a 32-bit float (step 77)
 const TY_FIRST_MADE: i64 = 16;
 
 const ARRAY_MAX: i64 = 1073741824;  // the biggest array or structure: 1 GiB
@@ -78,12 +79,12 @@ struct TypeEntry {
 types: [MAX_TYPES]TypeEntry;
 types_count: i64;
 
-type_names: [13][]const u8 = {
+type_names: [14][]const u8 = {
     "", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "bool",
-    "a number", "null", "f64",
+    "a number", "null", "f64", "f32",
 };
-//                         -  i8 i16 i32 i64 u8 u16 u32 u64 bool number null f64
-basic_sizes: [13]u8 = { 0, 1, 2,  4,  8,  1, 2,  4,  8,  1,   8,     8,   8 };
+//                         -  i8 i16 i32 i64 u8 u16 u32 u64 bool number null f64 f32
+basic_sizes: [14]u8 = { 0, 1, 2,  4,  8,  1, 2,  4,  8,  1,   8,     8,   8,  4 };
 
 loads_signed: [4]i64 = { LB, LH, LW, LD };       // 1, 2, 4, 8 bytes
 loads_unsigned: [4]i64 = { LBU, LHU, LWU, LD };
@@ -160,6 +161,11 @@ fn parse_type() -> i64 {
         no_float_in_kernel();
         lex_next();
         return TY_F64;
+    }
+    if equal(tok.text, "f32") {             // (Step 77.)
+        no_float_in_kernel();
+        lex_next();
+        return TY_F32;
     }
     g: ?*Global = tok_global();             // A structure's name, or an
     if g == null || g.kind != Sym.structure && g.kind != Sym.enumeration {
@@ -501,6 +507,11 @@ fn no_float_in_kernel() {
     }
 }
 
+// is_float: f64 or f32 (step 77)
+fn is_float(t: i64) -> bool {
+    return t == TY_F64 || t == TY_F32;
+}
+
 // is_int: i8 ... u64
 fn is_int(t: i64) -> bool {
     return t >= TY_I8 && t <= TY_U64;
@@ -661,6 +672,10 @@ fn result_fits(from: i64, to: i64) -> bool {
 fn mismatch(from: i64, to: i64, line: i64, col: i64) {
     if to == TY_F64 && from == TY_NUMBER {  // (Step 72.)
         note_error("expected f64, found a number: write it with a point (2.0), or convert it (n as f64)", line, col);
+        return;
+    }
+    if to == TY_F32 && from == TY_NUMBER {  // (Step 77.)
+        note_error("expected f32, found a number: write it with a point (2.0), or convert it (n as f32)", line, col);
         return;
     }
     type_note("expected ", to, ", found ", from, line, col);

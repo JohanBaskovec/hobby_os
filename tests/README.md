@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 484 tests...
-484/484 passed
+Running 487 tests...
+487/487 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -200,6 +200,10 @@ their pages (`ps`).
 same names: `lib_left.name`, each file's own inside it, std's `print`
 hidden by the program's; `errors/ambiguous_name`, `errors/not_in_file`
 and `errors/new_name_qualified` are the mistakes.
+`programs/float32` tests step 77's `f32`
+([docs/77-f32.md](../docs/77-f32.md)): each result's bits, conversions,
+constants rounded to f32 by the compiler; `errors/f32_too_big` and
+`errors/f32_from_f64` are the mistakes.
 
 ## When a test fails
 
