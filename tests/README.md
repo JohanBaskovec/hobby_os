@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 515 tests...
-515/515 passed
+Running 516 tests...
+516/516 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -244,6 +244,10 @@ float temporaries deeper than four and across a call, and the built-in
 written by another program (the test itself, run as `poll_pipe late`)
 while it waits, bad descriptors and a file. `tests/net.py` tests nc, now
 built on `poll`, and a line left half typed when nc ends.
+`programs/shutdown_bad` tests step 86
+([docs/86-half-close.md](../docs/86-half-close.md)): `shutdown` of what
+isn't a TCP connection; `tests/net.py` checks that nc's input ending
+reaches the other end (FIN), whose answer nc still prints.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

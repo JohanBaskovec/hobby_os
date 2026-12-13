@@ -1,0 +1,14 @@
+// shutdown (step 86) is for a TCP connection: anything else is an error.
+import "std";
+
+fn main() -> i64 {
+    ends: [2]i64;
+    _ = pipe(&ends);
+    print(error_text(shutdown(STDOUT)));
+    print("\n");
+    print(error_text(shutdown(ends[1])));
+    print("\n");
+    print(error_text(shutdown(7)));
+    print("\n");
+    return 0;
+}

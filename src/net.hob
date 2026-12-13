@@ -104,6 +104,7 @@ const ERR_TOO_BIG: i64 = 17;            // more than a packet holds
 const ERR_PORT_TAKEN: i64 = 18;         // another socket has that port
 const ERR_REFUSED: i64 = 19;            // nobody listens there
 const ERR_RESET: i64 = 20;              // the connection broke
+const ERR_SHUT: i64 = 24;               // we said we were done (step 86)
 
 const OUR_IP: i64 = 0x0a00020f;         // 10.0.2.15
 const GATEWAY: i64 = 0x0a000202;        // 10.0.2.2
@@ -822,7 +823,7 @@ fn tcp_segment(n: *Net, s: *Socket, h: *TcpHead, mss: i64, data: []u8) {
         if s.state == Tcp.fin_wait_1 {
             s.state = Tcp.fin_wait_2;
         } else if s.state == Tcp.closing || s.state == Tcp.last_ack {
-            s.protocol = 0;             // Over: the socket is free.
+            tcp_over(s);                // Over.
             return;
         }
     }
@@ -850,8 +851,27 @@ fn tcp_segment(n: *Net, s: *Socket, h: *TcpHead, mss: i64, data: []u8) {
     // was lost), that's the same as last time: they'll send it again.
     _ = tcp_output(n, s, TCP_ACK, s.snd_nxt, none);
     if done {
-        s.protocol = 0;                 // (We skip TIME_WAIT: docs/42.)
+        tcp_over(s);                    // (We skip TIME_WAIT: docs/42.)
     }
+}
+
+// tcp_over: both ends are done. If its program closed it, the socket is
+// free; if not (it shut its side, step 86, and still reads), it's closed:
+// read says 0, and close frees it.
+fn tcp_over(s: *Socket) {
+    if s.orphan {
+        s.protocol = 0;
+        return;
+    }
+    s.state = Tcp.closed;
+    wakeup(s as i64);
+}
+
+// tcp_receiving: can more still arrive? While they haven't sent FIN: an
+// established connection, or one whose sending half we shut (step 86).
+fn tcp_receiving(s: *Socket) -> bool {
+    return s.state == Tcp.established || s.state == Tcp.fin_wait_1
+        || s.state == Tcp.fin_wait_2;
 }
 
 // tcp_store: data that arrived, into the socket's buffer: as much as
@@ -1101,7 +1121,7 @@ fn net_socket_ready(n: *Net, id: i64) -> i64 {
         return 0;
     }
     if s.protocol == IP_TCP {
-        return (s.count != 0 || s.state != Tcp.established) as i64;
+        return (s.count != 0 || !tcp_receiving(s)) as i64;
     }
     return (s.count != 0) as i64;       // (UDP: a datagram.)
 }
@@ -1178,7 +1198,7 @@ fn udp_read(s: *Socket, to: []u8) -> i64 {
 }
 
 fn tcp_read(n: *Net, s: *Socket, to: []u8) -> i64 {
-    while s.count == 0 && s.state == Tcp.established {
+    while s.count == 0 && tcp_receiving(s) {
         if proc_killed() != 0 {
             return -1;
         }
@@ -1241,6 +1261,10 @@ fn net_socket_write(n: *Net, id: i64, data: i64, length: i64) -> i64 {
 // in time, send them again, from the first one, waiting twice as long
 // each time. (Interrupts off.)
 fn tcp_write(n: *Net, s: *Socket, data: []const u8) -> i64 {
+    if s.state == Tcp.fin_wait_1 || s.state == Tcp.fin_wait_2
+        || s.state == Tcp.closing || s.state == Tcp.last_ack {
+        return -ERR_SHUT;               // (shutdown: step 86.)
+    }
     if s.state != Tcp.established && s.state != Tcp.close_wait {
         return -ERR_RESET;
     }
@@ -1307,14 +1331,11 @@ fn net_socket_close(n: *Net, id: i64) {
     s: *Socket = &n.sockets[id];
     old: i64 = interrupts_off();
     s.orphan = true;
-    if s.protocol == IP_TCP && s.state == Tcp.established {
-        _ = tcp_output(n, s, TCP_FIN | TCP_ACK, s.snd_nxt, n.segment[0..0]);
-        s.snd_nxt = seq_add(s.snd_nxt, 1);
-        s.state = Tcp.fin_wait_1;
-    } else if s.protocol == IP_TCP && s.state == Tcp.close_wait {
-        _ = tcp_output(n, s, TCP_FIN | TCP_ACK, s.snd_nxt, n.segment[0..0]);
-        s.snd_nxt = seq_add(s.snd_nxt, 1);
-        s.state = Tcp.last_ack;
+    if s.protocol == IP_TCP && (s.state == Tcp.established || s.state == Tcp.close_wait) {
+        tcp_fin(n, s);
+    } else if s.protocol == IP_TCP && (s.state == Tcp.fin_wait_1 || s.state == Tcp.fin_wait_2
+        || s.state == Tcp.closing || s.state == Tcp.last_ack) {
+        // (FIN sent already: shutdown, step 86. It ends as if closed.)
     } else {
         if s.protocol == IP_TCP && s.state == Tcp.listen {
             for i: i64 in 0..SOCKETS {  // Connections not accepted: reset.
@@ -1328,6 +1349,38 @@ fn net_socket_close(n: *Net, id: i64) {
         s.protocol = 0;
     }
     interrupts_restore(old);
+}
+
+// tcp_fin: our side is done: FIN. ESTABLISHED -> FIN_WAIT_1 (they may
+// still send), CLOSE_WAIT -> LAST_ACK (they're done too).
+fn tcp_fin(n: *Net, s: *Socket) {
+    _ = tcp_output(n, s, TCP_FIN | TCP_ACK, s.snd_nxt, n.segment[0..0]);
+    s.snd_nxt = seq_add(s.snd_nxt, 1);
+    if s.state == Tcp.established {
+        s.state = Tcp.fin_wait_1;
+    } else {
+        s.state = Tcp.last_ack;
+    }
+}
+
+// net_socket_shutdown: shutdown(fd), step 86: we have nothing more to
+// send. FIN goes out, as with close, but the program keeps its socket,
+// and reads what the other end still sends, until its FIN. Writing is an
+// error now (-ERR_SHUT). A second shutdown does nothing. -> 0, or -error
+// (UDP has no connection to half-close).
+fn net_socket_shutdown(n: *Net, id: i64) -> i64 {
+    s: *Socket = &n.sockets[id];
+    if s.protocol != IP_TCP || s.state == Tcp.listen {
+        return -ERR_BAD_FD;
+    }
+    old: i64 = interrupts_off();
+    defer interrupts_restore(old);
+    if s.state == Tcp.established || s.state == Tcp.close_wait {
+        tcp_fin(n, s);
+    } else if s.reset {
+        return -ERR_RESET;
+    }
+    return 0;
 }
 
 // socket_new: a free socket, cleared (interrupts off). If there's none,

@@ -526,8 +526,9 @@ def user_nc(m, talk):
         try:
             while True:
                 chunk = c.recv(4096)
-                if not chunk:
-                    break
+                if not chunk:           # Their FIN (step 86): they're done,
+                    c.sendall(b"BYE, YOU'RE DONE\n")    # but still read.
+                    return
                 got += chunk
                 while b"\n" in got:
                     line, got = got.split(b"\n", 1)
@@ -568,8 +569,16 @@ def user_nc(m, talk):
           and rest is not None and out is not None and b"ok\r\nok\r\n" in out
           and b"abc" not in out, (first, second, rest, out))
     out = m.command(f"nc 10.0.2.2 {shouter} < lines.txt")
-    check("...from a file: its end isn't the connection's, nc prints until the other "
-          "end closes", out == "HELLO\nUDP\nBYE\n", out)
+    check("...from a file: at its end, nc says it's done (shutdown: FIN), and prints "
+          "until the other end closes", out == "HELLO\nUDP\nBYE, YOU'RE DONE\n", out)
+    m.send(f"nc 10.0.2.2 {shouter}\r")
+    m.send("hi\r")
+    shown = m.expect(rb"HI\r\n")
+    m.send("\x04")                          # Ctrl-D: the same, typed.
+    rest = m.wait_prompt(0)
+    check("...Ctrl-D: the other end is told, and its answer printed",
+          shown is not None and rest is not None and b"BYE, YOU'RE DONE\r\n" in rest
+          and b"exited" not in rest, (shown, rest))
     out = m.command(f"nc 10.0.2.2 {free_port(socket.SOCK_STREAM)}")
     check("...where nobody listens: connection refused",
           out == "nc: 10.0.2.2: connection refused\n[exited with code 1]\n", out)

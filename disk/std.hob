@@ -34,6 +34,7 @@ const SYS_KILL: i64 = 27;
 const SYS_PROCESSES: i64 = 28;
 const SYS_HARTS: i64 = 29;
 const SYS_POLL: i64 = 30;
+const SYS_SHUTDOWN: i64 = 31;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -269,6 +270,7 @@ fn error_text(err: i64) -> []const u8 {
         case -21 { return "not a program of ours"; }
         case -22 { return "too many programs running"; }
         case -23 { return "not in the foreground"; }
+        case -24 { return "shut down for writing"; }
     }
     return "error";
 }
@@ -612,6 +614,13 @@ fn tcp_listen(port: i64) -> i64 {
 // descriptor for it, or an error.
 fn accept(fd: i64) -> i64 {
     return syscall(SYS_ACCEPT, fd, 0, 0, 0);
+}
+
+// shutdown: we have nothing more to send on this TCP connection: the other
+// end is told (FIN), and reads its end; we can still read what it sends,
+// until it closes too. Then close as usual. -> 0, or an error. (Step 86.)
+fn shutdown(fd: i64) -> i64 {
+    return syscall(SYS_SHUTDOWN, fd, 0, 0, 0);
 }
 
 // parse_ip: "10.0.2.3" -> 0x0a000203, and true; or 0 and false if text

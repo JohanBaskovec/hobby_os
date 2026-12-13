@@ -150,6 +150,7 @@ fn socket_write(id: i64, data: i64, length: i64) -> i64;
 fn socket_close(id: i64);
 fn socket_accept(id: i64) -> i64;
 fn socket_ready(id: i64) -> i64;        // (network.s, step 85)
+fn socket_shutdown(id: i64) -> i64;     // (step 86)
 fn console_getc_timeout(ms: i64) -> i64;
 fn console_pending() -> i64;            // (console.s)
 fn proc_pid() -> i64;
@@ -779,6 +780,17 @@ fn file_line_key(t: *Files, c: i64) {
         t.line_end += 1;
         console_write(&t.line[t.line_end - 1] as i64, 1);
     }                                   // (Other keys: ignored.)
+}
+
+// file_shutdown: system call 31, shutdown(fd) (step 86): a TCP
+// connection's sending half is done (net.hob sends FIN), its receiving
+// half goes on. -> 0, or -error: only a TCP socket has halves.
+fn file_shutdown(fds: i64, fd: i64) -> i64 {
+    f: ?*File = file_get(fds, fd);
+    if f == null || f.kind != KIND_SOCKET {
+        return -ERR_BAD_FD;
+    }
+    return socket_shutdown(f.first);
 }
 
 // --- poll (step 85) ----------------------------------------------------------

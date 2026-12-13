@@ -82,6 +82,8 @@
 #                   each), a1 = how many (1-8),  be read without waiting, 0
 #                   a2 = milliseconds (-1: for   if the time ran out, or < 0
 #                   ever, 0: just look)          (file_poll, step 85)
+#   31  shutdown    a0 = a TCP socket's fd       0, or < 0: FIN, but the
+#                                                socket still reads (86)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -109,7 +111,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         31
+.equ SYS_COUNT,         32
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -659,6 +661,21 @@ sys_harts:
     addi    sp, sp, 32
     ret
 
+# --- 31: shutdown(fd) ----------------------------------------------------------
+# file_shutdown(our descriptors, fd) (step 86).
+sys_shutdown:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    call    proc_files
+    mv      a1, s0
+    call    file_shutdown
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
 # --- 30: poll(fds, count, ms) ---------------------------------------------------
 # file_poll(table, our descriptors, fds, count, ms), once the list is
 # checked: 1 to 8 descriptors of 8 bytes (step 85).
@@ -766,7 +783,7 @@ syscall_table:
     .dword sys_socket, sys_accept, sys_spawn, sys_wait
     .dword sys_pipe, sys_chdir, sys_getcwd, sys_list
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
-    .dword sys_processes, sys_harts, sys_poll
+    .dword sys_processes, sys_harts, sys_poll, sys_shutdown
 
 root_path_text: .asciz "/"
 

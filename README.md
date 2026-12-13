@@ -191,6 +191,7 @@ Each step has a lesson in `docs/`:
 | 83 | Unused code left out: hobc walks the calls from `main` and keeps only the functions it reaches (hello: 11,911 bytes, now 1,381) | [docs/83-unused-code.md](docs/83-unused-code.md) |
 | 84 | Floats in float registers: a float variable in `fs1`-`fs11`, operands read where they are, results waiting in `ft2`-`ft5`; `sqrt` built in (`fsqrt.d`). The Mandelbrot loop: 68 instructions a round, now 23 | [docs/84-float-registers.md](docs/84-float-registers.md) |
 | 85 | `poll`: wait until one of several descriptors can be read (a pipe, a socket, the keyboard, whose line is edited while poll waits); `wakeup` wakes every poller, which looks again. nc becomes one loop | [docs/85-poll.md](docs/85-poll.md) |
+| 86 | TCP's half-close: `shutdown(fd)` sends FIN and keeps reading until the other end's; a socket its program still holds isn't freed under it. nc tells the other end when your input ends | [docs/86-half-close.md](docs/86-half-close.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -477,7 +478,7 @@ assembled.
   - [x] 83. Unused code left out
   - [x] 84. Floats kept in float registers, and `sqrt`
   - [x] 85. `poll`: waiting for several descriptors at once
-  - [ ] 86. TCP half-close: `shutdown`
+  - [x] 86. TCP half-close: `shutdown`
   - [ ] 87. `fork`
   - [ ] 88. Read-only code
   - [ ] 89. A chat server

@@ -5,8 +5,9 @@
 //     nc -l 7000              listen on port 7000: wait for a connection
 //
 // What you type goes to the other end, a line at a time; what it sends is
-// printed. Ctrl-D: you have nothing more to say, but nc still prints until
-// the other end closes. Ctrl-C stops it. With a file as its input:
+// printed. Ctrl-D: you have nothing more to say. The other end is told
+// (step 86), and nc still prints until it closes. Ctrl-C stops it. With a
+// file as its input:
 //
 //     nc example.com 80 < request.txt         a hand-written HTTP request
 //
@@ -64,8 +65,9 @@ fn main(args: []u8) -> i64 {
         if ready & 2 != 0 {             // A line typed (or read): send it.
             n: i64 = read(STDIN, buf[..]);
             if n <= 0 {                 // Nothing more to say: stop
-                count = 1;              // watching our input. (The other
-            } else {                    // end isn't told: step 86.)
+                count = 1;              // watching our input, and tell the
+                _ = shutdown(fd);       // other end (step 86). We still
+            } else {                    // read what it sends.
                 sent: i64 = write(fd, buf[0..n]);
                 if sent < 0 {
                     code = fail("the connection", error_text(sent));
