@@ -258,7 +258,8 @@ fn sym_new(kind: Sym, name: []const u8, file: i64) -> *Global {
 
 // find_global: -> the entry of the global of that name, or null: the
 // current file's, or a built-in, or else the only other file's that has
-// it. (null too if several have it: tok_global tells.)
+// it. (null too if several have it: tok_global tells.) Another file's
+// private name, _helper, isn't seen (step 82).
 fn find_global(name: []const u8) -> ?*Global {
     n: i64 = global_slots[text_slot_global(name)];
     other: ?*Global = null;
@@ -268,8 +269,10 @@ fn find_global(name: []const u8) -> ?*Global {
         if g.file == lex_file || g.file == -1 {
             return g;
         }
-        other = g;
-        others += 1;
+        if !is_private(g.name) || sees_private(g.file) {
+            other = g;
+            others += 1;
+        }
         n = g.same;
     }
     if others != 1 {
@@ -304,12 +307,18 @@ fn tok_global() -> ?*Global {
             append_text(" has no such name");
             tok_error(msg_text());
         }
+        if is_private(g.name) && !sees_private(g.file) {    // io._helper
+            private_error(g);
+        }
         return g;
     }
     g: ?*Global = find_global(tok.text);
     n: i64 = global_slots[text_slot_global(tok.text)];
     if g == null && n != 0 {        // Several files have it: which one?
         first: *Global = &globals[n - 1];
+        if is_private(first.name) { // (Or other files' own: step 82.)
+            private_error(first);
+        }
         second: *Global = &globals[first.same - 1];
         msg_len = 0;                // "...declared in a.hob and in b.hob:
         append_text("this name is declared in ");   // say which: a.name
@@ -329,12 +338,82 @@ fn tok_global() -> ?*Global {
     return g;
 }
 
+// --- Private names (step 82) -------------------------------------------------
+//
+// A name that starts with _ is its file's own: _helper, _count, _Node.
+// Other files don't see it: two files can each have a _helper, and a
+// plain _helper is always this file's. io._helper is an error.
+
+fn is_private(name: []const u8) -> bool {
+    return name.len > 1 && name[0] == '_';
+}
+
+// sees_private: can the current file use the private names of that file?
+// Its own, yes. And the tests' runner (step 71), which hobc writes as a
+// file of its own, calls the main file's tests, _test_1...: it counts as
+// the main file.
+fn sees_private(file: i64) -> bool {
+    return file == lex_file || file == 0 && lex_file == runner_file;
+}
+
+runner_file: i64 = -1;              // the runner's file (hobc -t), or -1
+
+// private_error: the current token names g, another file's own.
+fn private_error(g: *Global) -> ! {
+    msg_len = 0;
+    append_text(g.name);
+    append_text(" is ");
+    append_text(lex_file_name(g.file));
+    append_text("'s own: a name that starts with _ is only for its file");
+    tok_error(msg_text());
+}
+
+// --- import ... as (step 82) --------------------------------------------------
+//
+//   import "lexer" as lx;          then lx.read_token(), in this file
+//
+// An alias is the file's: another file's lx is its own business.
+
+const MAX_ALIASES: i64 = 32;
+
+struct Alias {
+    file: i64,              // the file that says it...
+    name: []const u8,       // ...this name...
+    target: i64,            // ...for this file
+}
+
+aliases: [MAX_ALIASES]Alias;
+aliases_count: i64;
+
+// add_alias: in the current file, name stands for file target.
+fn add_alias(name: []const u8, target: i64) {
+    for i: i64 in 0..aliases_count {
+        if aliases[i].file == lex_file && equal(aliases[i].name, name) {
+            tok_error("this name stands for another file already: import \"...\" as another name");
+        }
+    }
+    if aliases_count >= MAX_ALIASES {
+        tok_error("too many import ... as (32 at most)");
+    }
+    a: *Alias = &aliases[aliases_count];
+    aliases_count += 1;
+    a.file = lex_file;
+    a.name = name;
+    a.target = target;
+}
+
 // qualify: lex_qualify, for the compiler (step 76): is name, before a dot,
-// a file's name (io.print)? -> the file's number + 1, or 0. A variable or a
-// global of that name wins: p.x is a field, even with a p.hob.
+// a file's name (io.print), or a name an import ... as gave one in this
+// file (step 82)? -> the file's number + 1, or 0. A variable or a global
+// of that name wins: p.x is a field, even with a p.hob.
 fn qualify(name: []const u8) -> i64 {
     if find_local(name) != null || global_slots[text_slot_global(name)] != 0 {
         return 0;
+    }
+    for i: i64 in 0..aliases_count {
+        if aliases[i].file == lex_file && equal(aliases[i].name, name) {
+            return aliases[i].target + 1;
+        }
     }
     return lex_namespace(name) + 1;
 }
@@ -444,12 +523,14 @@ fn find_method(s: *Global, name: []const u8) -> ?*Global {
         return null;
     }
     m: ?*Global = find_in_file(key, s.file);    // (Most often in the
-    if m != null {                              // type's file. Step 76.)
-        return m;
+    if m == null {                              // type's file. Step 76.)
+        m = find_global(key);
     }
-    m = find_global(key);
     if m == null && s.instance != 0 {           // List[i64].push: made from
-        return generic_method(s, name);         // List[T].push (step 81).
+        m = generic_method(s, name);            // List[T].push (step 81).
+    }
+    if m != null && is_private(name) && !sees_private(m.file) {
+        private_error(m);                       // p._norm(): step 82.
     }
     return m;
 }

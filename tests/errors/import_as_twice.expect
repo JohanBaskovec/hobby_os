@@ -1,0 +1,4 @@
+import_as_twice.hob:3:23: error: this name stands for another file already: import "..." as another name
+import "lib_right" as side;
+                      ^
+[exited with code 1]

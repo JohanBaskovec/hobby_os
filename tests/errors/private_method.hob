@@ -1,0 +1,9 @@
+import "std";
+import "lib_private";
+
+fn main() -> i64 {
+    c: Counter;
+    c.add(2);
+    c._bump();                          // lib_private.hob's own method
+    return c.n;
+}

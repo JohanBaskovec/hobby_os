@@ -1,0 +1,4 @@
+private_dot.hob:5:24: error: _helper is lib_private.hob's own: a name that starts with _ is only for its file
+    return lib_private._helper(1);      // still its own
+                       ^
+[exited with code 1]

@@ -1,0 +1,6 @@
+import "std";
+import "lib_private";
+
+fn main() -> i64 {
+    return lib_private._helper(1);      // still its own
+}

@@ -561,7 +561,8 @@ fn add_runner() {
         n = put_text(text, n, ");\n");
     }
     n = put_text(text, n, "    return test_end();\n}\n");
-    if lex_add_source("(tests)", text[..n]) < 0 {
+    runner_file = lex_add_source("(tests)", text[..n]);
+    if runner_file < 0 {
         tok_error("too many files (16 at most), or not enough memory, for the tests' runner");
     }
 }
@@ -662,8 +663,20 @@ fn decl_import() {
             type_error("can't read ", 0, name, 0, tok.line, tok.col);
         }
     }
+    target: i64 = lex_find_file(name);      // (Its number.)
+    if target < 0 {
+        target = lex_find_file(in_root);
+    }
     lex_next();                             // (the string)
-    expect(T_SEMICOLON, "expected ;");
+    if tok.kind == T_AS {                   // import "lexer" as lx;
+        lex_next();                         // (step 82)
+        if tok.kind != T_NAME || tok.in_file != 0 {
+            tok_error("expected a name after as: import \"lexer\" as lx;");
+        }
+        add_alias(tok.text, target);
+        lex_next();
+    }
+    expect(T_SEMICOLON, "expected ; (or as and a name: import \"lexer\" as lx;)");
 }
 
 // decl_function: fn name(a: T, b: T) -> T { ... }

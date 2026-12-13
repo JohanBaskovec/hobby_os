@@ -1,0 +1,21 @@
+// import ... as (step 82): a file's name, shorter, or two files with the
+// same names told apart by names of our choice.
+import "std";
+import "lib_left" as l;
+import "lib_right" as r;
+import "lib_private" as p;
+
+fn main() -> i64 {
+    print(l.name());
+    print(" ");
+    print(r.name());
+    print(" ");
+    print_int(p.scaled(3));
+    print(" ");
+    print_int(lib_left.only_left());    // Its own name works too.
+    print(" ");
+    a: l.Point = l.Point { x: 1, y: 2 };
+    print_int(a.sum() + l.SIDE);
+    print("\n");
+    return 0;
+}

@@ -170,6 +170,12 @@ fn add(a: i64, b: i64) -> i64 {  // a function
   of *another* file: a library's `fn f(name: ...)` keeps working in a
   program with a global called `name`. A program's `main` is its main
   file's.
+- **A name that starts with `_` is its file's own** (step 82): `fn
+  _helper()`, `_count: i64`, `struct _Node`, a method `fn Point._norm`.
+  Other files don't see it, and can't say `io._helper`; two files can
+  each have their own `_helper`.
+- **`import "lexer" as lx;`** (step 82): in this file, `lx.read_token()`
+  is lexer.hob's. The file's own name works too.
 - Comments start with `//` and go to the end of the line. There are no
   `/* */` comments.
 - Statements end with `;`.
@@ -928,7 +934,8 @@ Once the compiler compiles itself, in roughly this order:
   [docs/76-namespaces.md](76-namespaces.md)): `import "io";` then
   `io.print(...)`. Each file has its own names; a plain name that several
   other files have is an error. A file sees every file's names, not only
-  those it imports, and there's no `import ... as`.
+  those it imports. Step 82 added private names (`_helper`) and `import
+  ... as` (see [docs/82-private-names.md](82-private-names.md)).
 - **Floating point** (done: step 72, `f64`; see
   [docs/72-floats.md](72-floats.md)). How it went, against the plan:
   - **The kernel** turns the floating-point unit on (the `FS` field of

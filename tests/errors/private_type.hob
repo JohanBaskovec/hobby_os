@@ -1,0 +1,7 @@
+import "std";
+import "lib_private";
+
+fn main() -> i64 {
+    b: _Box;                            // lib_private.hob's own type
+    return 0;
+}

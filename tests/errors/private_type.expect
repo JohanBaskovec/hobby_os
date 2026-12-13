@@ -1,0 +1,4 @@
+private_type.hob:5:8: error: _Box is lib_private.hob's own: a name that starts with _ is only for its file
+    b: _Box;                            // lib_private.hob's own type
+       ^
+[exited with code 1]

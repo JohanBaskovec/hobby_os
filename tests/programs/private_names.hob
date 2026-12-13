@@ -1,0 +1,22 @@
+// Private names (step 82): lib_private.hob's _helper is its own; this
+// file has a _helper of its own too, and there's no clash.
+import "std";
+import "lib_private";
+
+fn _helper(x: i64) -> i64 {
+    return x + 1;
+}
+
+fn main() -> i64 {
+    print_int(scaled(4));               // lib_private's: 40
+    print(" ");
+    print_int(_helper(4));              // ours: 5
+    print(" ");
+    print_int(lib_private.scaled(1) + scaled_calls());  // 10 + 2
+    print(" ");
+    c: Counter;
+    c.add(3);                           // (Through _bump: its file's.)
+    print_int(c.n);
+    print("\n");
+    return 0;
+}

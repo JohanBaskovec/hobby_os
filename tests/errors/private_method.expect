@@ -1,0 +1,4 @@
+private_method.hob:7:7: error: Counter._bump is lib_private.hob's own: a name that starts with _ is only for its file
+    c._bump();                          // lib_private.hob's own method
+      ^
+[exited with code 1]

@@ -1,0 +1,4 @@
+import_as_name.hob:2:21: error: expected a name after as: import "lexer" as lx;
+import "lib_left" as;
+                    ^
+[exited with code 1]

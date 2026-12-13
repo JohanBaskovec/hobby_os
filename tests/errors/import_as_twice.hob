@@ -1,0 +1,7 @@
+import "std";
+import "lib_left" as side;
+import "lib_right" as side;
+
+fn main() -> i64 {
+    return 0;
+}

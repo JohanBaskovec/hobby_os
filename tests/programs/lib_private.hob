@@ -1,0 +1,38 @@
+// For private_names.hob (step 82): names that start with _ are this
+// file's own.
+import "std";
+
+const _SCALE: i64 = 10;
+_calls: i64;
+
+struct _Box {
+    value: i64,
+}
+
+fn _helper(x: i64) -> i64 {             // Only this file can call it.
+    _calls += 1;
+    b: _Box = _Box { value: x * _SCALE };
+    return b.value;
+}
+
+fn scaled(x: i64) -> i64 {              // Anyone can.
+    return _helper(x);
+}
+
+fn scaled_calls() -> i64 {
+    return _calls;
+}
+
+struct Counter {                        // A type anyone can use...
+    n: i64,
+}
+
+fn Counter._bump(c: *Counter) {         // ...with a method only this
+    c.n += 1;                           // file can call...
+}
+
+fn Counter.add(c: *Counter, times: i64) {   // ...and one anyone can.
+    for i: i64 in 0..times {
+        c._bump();
+    }
+}
