@@ -597,6 +597,7 @@ fn decl_function() {
     }
     expect(T_RPAREN, "expected ) after the parameters");
     g.results = skip_results(g.rtypes[..]); // The results, and their types.
+    g.never = results_never;                // (-> !: step 66.)
 
     if equal(g.name, "main") {              // main: fn main() -> i64, or
         if g.results != 1 || g.rtypes[0] != TY_I64 {    // fn main(args: []u8)
@@ -682,12 +683,22 @@ fn no_array_here(type: i64) {
 
 // skip_results: after the parameters: nothing, -> T, or -> (T, T, ...).
 // Their types go into types. -> how many
+//
+// -> ! (step 66): the function never returns (results_never).
+results_never: bool;
+
 fn skip_results(types: []i64) -> i64 {
     count: i64 = 0;
+    results_never = false;
     if tok.kind != T_ARROW {
         return 0;
     }
     lex_next();
+    if tok.kind == T_BANG {
+        lex_next();
+        results_never = true;
+        return 0;
+    }
     if tok.kind != T_LPAREN {
         return one_result(types);           // One result.
     }

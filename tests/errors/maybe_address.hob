@@ -1,0 +1,11 @@
+// &p: p may be changed through the pointer, so it's not known any more.
+struct P { x: i64 }
+fn get(p: ?*P) -> i64 {
+    if p != null {
+        pp: *?*P = &p;
+        *pp = null;
+        return p.x;
+    }
+    return 0;
+}
+fn main() -> i64 { return 0; }

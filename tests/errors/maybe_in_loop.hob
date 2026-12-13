@@ -1,0 +1,14 @@
+// Checked before the loop, assigned in it: the second time round it may
+// be null.
+struct P { x: i64, next: ?*P }
+fn get(p: ?*P) -> i64 {
+    total: i64 = 0;
+    if p != null {
+        while true {
+            total += p.x;
+            p = p.next;
+        }
+    }
+    return total;
+}
+fn main() -> i64 { return 0; }

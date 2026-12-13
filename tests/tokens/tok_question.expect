@@ -1,0 +1,18 @@
+1:1       name      p
+1:2       symbol    :
+1:4       symbol    ?
+1:5       symbol    *
+1:6       name      Node
+1:11      symbol    =
+1:13      keyword   null
+1:17      symbol    ;
+2:1       keyword   fn
+2:4       name      stop
+2:8       symbol    (
+2:9       symbol    )
+2:11      symbol    ->
+2:14      symbol    !
+2:16      symbol    {
+2:17      symbol    }
+3:1       end       
+16 tokens

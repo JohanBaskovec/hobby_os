@@ -110,6 +110,14 @@ fn parse_type() -> i64 {
         lex_next();                         // *T: a pointer.
         return pointer_to(parse_type());
     }
+    if tok.kind == T_QUESTION {             // ?*T: a pointer that can be
+        lex_next();                         // null (step 66).
+        if tok.kind != T_STAR {
+            tok_error("expected * after ?: only a pointer can be null, ?*T");
+        }
+        lex_next();
+        return maybe_to(parse_type());
+    }
     if tok.kind == T_LBRACKET {
         lex_next();
         if tok.kind == T_RBRACKET {
@@ -203,6 +211,30 @@ fn make_type(kind: TypeKind, elem: i64, count: i64) -> i64 {
 
 fn pointer_to(t: i64) -> i64 {
     return make_type(TypeKind.pointer, t, 0);
+}
+
+// --- Pointers that can be null (step 66) -------------------------------------
+//
+// *T can't be null; ?*T can. Both are pointers (TypeKind.pointer): ?*T is
+// marked by count = 1. A *T converts to a ?*T by itself; a ?*T to a *T only
+// once checked (if p != null { ... }: stmt.hob), or with as (p as *T,
+// checked when the program runs).
+
+fn maybe_to(t: i64) -> i64 {
+    return make_type(TypeKind.pointer, t, 1);
+}
+
+// is_maybe: ?*T?
+fn is_maybe(t: i64) -> bool {
+    return is_pointer(t) && type_entry(t).count == 1;
+}
+
+// sure_type: ?*T -> *T (anything else: itself)
+fn sure_type(t: i64) -> i64 {
+    if is_maybe(t) {
+        return pointer_to(pointee(t));
+    }
+    return t;
 }
 
 fn type_entry(t: i64) -> *TypeEntry {
@@ -331,6 +363,9 @@ fn parse_func_type() -> i64 {
     }
     expect(T_RPAREN, "expected ) after the parameters' types");
     s.results = skip_results(s.rtypes[..]);
+    if results_never {
+        tok_error("a function type can't be -> !: only a function never returns");
+    }
     return sig_type(&s);
 }
 
@@ -579,6 +614,9 @@ fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
         }
         return;
     }
+    if is_pointer(from) && is_maybe(to) && pointee(from) == pointee(to) {
+        return;                             // *T -> ?*T (step 66)
+    }
     if type_kind(from) != TypeKind.slice || type_kind(to) != TypeKind.const_slice
             || elem_type(from) != elem_type(to) {
         mismatch(from, to, line, col);
@@ -668,7 +706,12 @@ fn append_type(t: i64) {
                 }
                 return;
             }
-            case .pointer { append_text("*"); }
+            case .pointer {
+                if is_maybe(t) {            // (?*T: step 66)
+                    append_text("?");
+                }
+                append_text("*");
+            }
             case .slice { append_text("[]"); }
             case .const_slice { append_text("[]const "); }
             case .array {                   // [N]

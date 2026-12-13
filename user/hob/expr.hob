@@ -193,10 +193,13 @@ fn logical_chain(op: i64) -> (i64, bool, i64) {
     type: i64 = 0;
     constant: bool = false;
     value: i64 = 0;
+    null_test = null;
     type, constant, value = logical_side(op);
     if tok.kind != op {
         return type, constant, value;       // No operator: just the left side.
     }
+    mark: i64 = narrowed_count;             // p != null && p.x, p == null ||
+    chain_narrow(op);                       // p.x: p isn't null on the right.
     all_constant: bool = constant;          // while every side is a constant...
     result: i64 = value;                    // ...the result
     branch: i64 = BEQ;
@@ -211,7 +214,9 @@ fn logical_chain(op: i64) -> (i64, bool, i64) {
         lex_next();
         at: i64 = code_pos;                 // The branch, to be patched...
         emit_b(branch, A0, ZERO, 0);
+        null_test = null;
         type, constant, value = logical_side(op);   // The right side.
+        chain_narrow(op);
         check_implicit(type, value, TY_BOOL, line, col);
         all_constant = all_constant && constant;
         if op == T_OROR {
@@ -228,11 +233,20 @@ fn logical_chain(op: i64) -> (i64, bool, i64) {
             break;
         }
     }
+    narrow_back(mark);
     if all_constant {                       // All constants: forget the code,
         code_pos = start;                   // the result is a constant.
         return TY_BOOL, true, result;
     }
     return TY_BOOL, false, 0;
+}
+
+// chain_narrow: after a side of && (||): if it was p != null (p == null),
+// p isn't null in the next sides (step 66).
+fn chain_narrow(op: i64) {
+    if null_test != null && null_test_at == code_pos && null_test_ne == (op == T_ANDAND) {
+        narrow(null_test);
+    }
 }
 
 // --- Comparisons -------------------------------------------------------------
@@ -262,6 +276,10 @@ fn is_comparison(kind: i64) -> bool {
 }
 
 fn compile_cmp() -> (i64, bool, i64) {
+    tested: *Local = null;                  // p == null, p != null: p (step
+    if tok.kind == T_NAME && (lex_peek() == T_EQ || lex_peek() == T_NE) {  // 66)
+        tested = find_local(tok.text);
+    }
     ltype: i64 = 0;
     lconst: bool = false;
     lvalue: i64 = 0;
@@ -334,8 +352,18 @@ fn compile_cmp() -> (i64, bool, i64) {
     if is_comparison(tok.kind) {            // Another comparison right after?
         tok_error("comparisons don't chain: write a < b && b < c");
     }
+    if tested != null && rtype == TY_NULL && is_maybe(tested.wide)
+            && (op == Cmp.eq || op == Cmp.ne) {
+        null_test = tested;                 // p == null, p != null: the
+        null_test_ne = op == Cmp.ne;        // conditions narrow p (step 66).
+        null_test_at = code_pos;
+    }
     return TY_BOOL, result_const, result;
 }
+
+null_test: *Local;                  // the last comparison of a local with
+null_test_ne: bool;                 // null: which one, != or ==, and where
+null_test_at: i64;                  // its code ends
 
 // compare_imm: can x OP constant be done with an immediate?
 // emit_compare_imm: emit it, with x in src (a0, or a variable's register):
@@ -427,6 +455,9 @@ fn unify(ltype: i64, lvalue: i64, rtype: i64, rvalue: i64, line: i64, col: i64) 
         }
         check_implicit(rtype, rvalue, ltype, line, col);
         return ltype;
+    }
+    if is_pointer(ltype) && is_pointer(rtype) && pointee(ltype) == pointee(rtype) {
+        return maybe_to(pointee(ltype));    // *T and ?*T (step 66)
     }
     if ltype == TY_NULL {                   // null and a pointer?
         if !is_nullable(rtype) {
@@ -860,11 +891,22 @@ fn compile_as() -> (i64, bool, i64) {
                         && type != TY_NUMBER && !is_pointer(type) {
                     cant_convert(type, to, line, col);
                 }
+                if is_maybe(type) && !is_maybe(to) {    // ?*T as *U: checked
+                    emit_check(A0, line, rt_null_offset);   // (step 66).
+                }
             }
         }
         type = to;                          // Now it has the new type.
     }
     return type, constant, value;
+}
+
+// not_maybe: a pointer used to reach what it points to (*p, p.x, p.f()):
+// not a ?*T, unless checked first (step 66).
+fn not_maybe(type: i64, line: i64, col: i64) {
+    if is_maybe(type) {
+        type_error("this pointer can be null (", type, "): check it first (if p != null { ... }) or convert it (p as *T)", 0, line, col);
+    }
 }
 
 // cant_convert: "can't convert bool to *u8"
@@ -935,6 +977,7 @@ fn compile_unary_any(e: *Expr) {
         if !is_pointer(type) {
             type_error("* needs a pointer, found ", type, "", 0, line, col);
         }
+        not_maybe(type, line, col);         // (A ?*T: checked first.)
         materialize(constant, value);
         emit_check(A0, line, rt_null_offset);   // Not null.
         set_expr(e, pointee(type), false, 0, Place.address);
@@ -954,6 +997,10 @@ fn compile_unary_any(e: *Expr) {
         }
         if e.place == Place.const_address {
             report_error("this is in a []const: it can't be changed, so it has no pointer", line, col);
+        }
+        if e.place == Place.variable && e.local != null {
+            e.type = e.local.wide;          // &p: p may be changed through
+            unnarrow(e.local);              // it: a ?*T again (step 66)
         }
         to_address(e);
         set_expr(e, pointer_to(e.type), false, 0, Place.value);
@@ -1157,6 +1204,7 @@ fn compile_method(e: *Expr, any: bool) -> bool {
     type: i64 = e.type;
     through: bool = false;                  // through a pointer?
     if is_pointer(type) && (is_struct(pointee(type)) || is_enum(pointee(type))) {
+        not_maybe(type, tok.line, tok.col); // (A ?*T: checked first.)
         type = pointee(type);
         through = true;
     }
@@ -1572,6 +1620,7 @@ fn compile_field(e: *Expr, any: bool) {
         return;
     }
     if is_pointer(type) && is_struct(pointee(type)) {   // Through a pointer?
+        not_maybe(type, tok.line, tok.col); // (A ?*T: checked first.)
         to_value(e);                        // a0 = the pointer
         emit_check(A0, tok.line, rt_null_offset);
         struct_field(e, pointee(type), Place.address);
@@ -2133,6 +2182,9 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
         if g.results == 1 && is_struct(g.rtypes[0]) {
             fresh_end = code_pos;           // (A new value: see fresh_slot.)
         }
+    }
+    if g.never {                            // (The code can't go on: step 66.)
+        never_end = code_pos;
     }
     return g.results;
 }

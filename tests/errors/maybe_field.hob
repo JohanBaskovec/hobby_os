@@ -1,0 +1,6 @@
+// A field through a pointer that can be null, not checked.
+struct P { x: i64 }
+fn get(p: ?*P) -> i64 {
+    return p.x;
+}
+fn main() -> i64 { return 0; }

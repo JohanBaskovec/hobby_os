@@ -1,0 +1,7 @@
+// A method through a pointer that can be null.
+struct P { x: i64 }
+fn P.get(p: *P) -> i64 { return p.x; }
+fn get(p: ?*P) -> i64 {
+    return p.get();
+}
+fn main() -> i64 { return 0; }

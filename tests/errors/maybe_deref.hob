@@ -1,0 +1,5 @@
+// *p on a pointer that can be null.
+fn get(p: ?*i64) -> i64 {
+    return *p;
+}
+fn main() -> i64 { return 0; }

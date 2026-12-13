@@ -1,0 +1,5 @@
+// -> ! is for a function, not a function's type.
+fn main() -> i64 {
+    f: fn() -> !;
+    return 0;
+}

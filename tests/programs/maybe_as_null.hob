@@ -1,0 +1,13 @@
+import "std";
+// p as *T on a null ?*T: a panic where it's converted.
+struct Point {
+    x: i64,
+}
+fn main() -> i64 {
+    print("before\n");
+    p: ?*Point = null;
+    q: *Point = p as *Point;
+    print_int(q.x);
+    print("after\n");
+    return 0;
+}

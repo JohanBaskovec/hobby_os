@@ -193,6 +193,8 @@ fn compile_function() {
     false_count = 0;
     for_depth = 0;
     defers_count = 0;                       // (No defers yet: step 58.)
+    narrowed_count = 0;                     // (Nothing known yet: step 66.)
+    never_end = -1;
     block_depth = 0;
     defer_loops = -1;
     fresh_end = -1;                         // (No new structure yet: 60.)
@@ -262,13 +264,13 @@ fn compile_function() {
     // The end of the body. Can the code get here? Not if the last
     // instruction is a jump (jal zero: a return, or a loop's jump back to
     // its start) and no jump lands here (label_pos).
-    reachable: bool = true;
-    if code_pos >= 4 && label_pos != code_pos && get_word(code_pos - 4) & 0xfff == JAL {
-        reachable = false;
-        if returns_count != 0 && returns[returns_count - 1] == code_pos - 4 {
-            code_pos -= 4;                  // The last statement is a return:
-            returns_count -= 1;             // no need to jump to the epilogue,
-        }                                   // it comes next.
+    reachable: bool = !ends_in_jump();      // (Or a call to a -> !: 66.)
+    if !reachable && returns_count != 0 && returns[returns_count - 1] == code_pos - 4 {
+        code_pos -= 4;                      // The last statement is a return:
+        returns_count -= 1;                 // no need to jump to the epilogue,
+    }                                       // it comes next.
+    if reachable && g.never {
+        report_error("this function never returns (-> !), but it can reach its end: end it with a loop, or a call to another -> ! function", line, 1);
     }
     if reachable && g.results != 0 {        // A function that returns values
         emit_li(A0, line);                  // mustn't get here: it's a panic,
@@ -340,11 +342,13 @@ fn compile_block() {
     count: i64 = 0;
     used: i64 = 0;
     count, used = scope_enter();
-    block_depth += 1;
+    mark: i64 = narrowed_count;             // (What it learns about pointers
+    block_depth += 1;                       // ends with it: step 66.)
     compile_statements();
     defers_leave(block_depth);              // Its defers, at its end.
     block_depth -= 1;
     expect(T_RBRACE, err_rbrace);
+    narrow_back(mark);
     scope_leave(count, used);
 }
 
@@ -392,23 +396,47 @@ fn compile_statement() {
 // else:
 //   <the else part: a block, or another if>
 // end:
+//
+// Pointers checked in the condition (step 66) are *T in the block where
+// the check says they aren't null: if p != null { here }, if p == null {
+// ... } else { here }. And after the if, when the other block can't go on:
+// if p == null { return; } here.
 fn compile_if() {
     lex_next();                             // (if)
     to_else: i64 = compile_condition();     // (Its jumps when false.)
+    when_true: [MAX_KNOWN]*Local;           // (What the condition says.)
+    when_false: [MAX_KNOWN]*Local;
+    true_n: i64 = copy_known(when_true[..], known_true[..known_true_n]);
+    false_n: i64 = copy_known(when_false[..], known_false[..known_false_n]);
+    mark: i64 = narrowed_count;
+    narrow_all(when_true[..true_n]);
     compile_block();
+    narrow_back(mark);
+    then_leaves: bool = ends_in_jump();     // (Can't go on after it?)
     if tok.kind != T_ELSE {
         patch_false(to_else);               // No else: false jumps to here.
+        if then_leaves {
+            narrow_all(when_false[..false_n]);
+        }
         return;
     }
     to_end: i64 = emit_jump();              // The end of the first block
     patch_false(to_else);                   // jumps over the else part.
     lex_next();                             // (else)
+    narrow_all(when_false[..false_n]);
     if tok.kind == T_IF {
         compile_if();                       // else if: an if inside the else.
     } else {
         compile_block();
     }
+    narrow_back(mark);
+    else_leaves: bool = ends_in_jump();
     patch_to_here(to_end);
+    if then_leaves && !else_leaves {
+        narrow_all(when_false[..false_n]);
+    } else if else_leaves && !then_leaves {
+        narrow_all(when_true[..true_n]);
+    }
 }
 
 // compile_while: while c { ... }
@@ -420,10 +448,16 @@ fn compile_if() {
 // end:
 fn compile_while() {
     lex_next();                             // (while)
+    unnarrow_in_loop();                     // (Step 66.)
     start: i64 = code_pos;
     exit: i64 = compile_condition();
+    when_true: [MAX_KNOWN]*Local;           // while p != null { here }
+    true_n: i64 = copy_known(when_true[..], known_true[..known_true_n]);
     saved: i64 = loop_enter();
+    mark: i64 = narrowed_count;
+    narrow_all(when_true[..true_n]);
     compile_block();
+    narrow_back(mark);
     patch_j(emit_jump(), start);            // Back to the start.
     patch_false(exit);
     loop_leave(saved, start, code_pos);     // continue: to the start; break:
@@ -457,6 +491,7 @@ fn compile_while() {
 //   jal zero, top
 fn compile_for() {
     lex_next();                             // (for)
+    unnarrow_in_loop();                     // (Step 66.)
     count: i64 = 0;                         // i and the end exist only in the
     used: i64 = 0;                          // loop.
     count, used = scope_enter();
@@ -1377,6 +1412,9 @@ fn compile_return() {
     if defer_loops >= 0 {
         tok_error("a return can't be in a defer's statement: it runs on the way out already");
     }
+    if cur_func.never {
+        tok_error("this function never returns (-> !): it can't have a return");
+    }
     lex_next();                             // (return)
     n: i64 = cur_func.results;              // how many values it must give
     count: i64 = 0;
@@ -1908,6 +1946,9 @@ fn compile_assign() {
         report_error("this is in a []const: it can't be changed", line, col);
     }
     type: i64 = e.type;
+    if e.place == Place.variable && e.local != null {   // (A local known not
+        type = e.local.wide;                // to be null: what it can be
+    }                                       // given is its declared type.)
     if tok.kind == T_ASSIGN {               // place = e. Not a whole array.
         if is_array(type) {
             tok_error("an array can't be assigned whole: copy its elements (or put it in a structure, which can be)");
@@ -1946,6 +1987,9 @@ fn compile_assign() {
     }
     if e.place == Place.variable {          // Store.
         _ = emit_store_var(e.local, e.global, A0);
+        if e.local != null {                // (It may be null again: step
+            unnarrow(e.local);              // 66.)
+        }
     } else {
         address: i64 = tmp_pop(T1);         // The address, back.
         emit_store_at(type, A0, address);
@@ -2045,7 +2089,7 @@ fn compile_multi_assign() {
         decl_types[i] = 0;
         if !skip[i] {
             if multi_locals[i] != null {
-                decl_types[i] = multi_locals[i].type;
+                decl_types[i] = multi_locals[i].wide;
             } else {
                 decl_types[i] = multi_globals[i].type;
             }
@@ -2058,6 +2102,9 @@ fn compile_multi_assign() {
         if !skip[i] {                       // (Past a7: from memory.)
             from: i64 = result_reg(cur_results.rtypes[i], reg);
             _ = emit_store_var(multi_locals[i], multi_globals[i], from);
+            if multi_locals[i] != null {
+                unnarrow(multi_locals[i]);
+            }
         }
         reg += type_words(cur_results.rtypes[i]);   // (Its words: from the
     }                                               // function's result.)
@@ -2155,6 +2202,152 @@ false_count: i64;                   // ...and for false
 long_branches: bool;                // a branch, over a jal (compiling again)
 far_branch: bool;                   // a branch didn't reach: compile again
 
+// --- Pointers known not to be null (step 66) ---------------------------------
+//
+// A local ?*T is a *T where the code has checked it: its type changes
+// (Local.type), then goes back (to Local.wide, the declared one).
+//
+//   narrow(l)          l isn't null here: l.type = *T (if it was a ?*T)
+//   narrow_back(mark)  the narrow()s since mark are undone (a block ends)
+//   unnarrow(l)        l is assigned: it may be null again
+//
+// compile_cmp records each test of a local against null (null_test...);
+// the conditions put together what they say (known_true, known_false).
+
+const MAX_NARROW: i64 = 64;         // narrow()s in effect at once (more:
+                                    // ignored, the pointer stays ?*T)
+const MAX_KNOWN: i64 = 8;           // in what one condition says
+narrowed: [MAX_NARROW]*Local;
+narrowed_was: [MAX_NARROW]i64;
+narrowed_count: i64;
+known_true: [MAX_KNOWN]*Local;      // the last condition: not null when it's
+known_true_n: i64;                  // true...
+known_false: [MAX_KNOWN]*Local;     // ...and when it's false
+known_false_n: i64;
+
+fn narrow(l: *Local) {
+    if !is_maybe(l.type) || narrowed_count >= MAX_NARROW {
+        return;
+    }
+    narrowed[narrowed_count] = l;
+    narrowed_was[narrowed_count] = l.type;
+    narrowed_count += 1;
+    l.type = sure_type(l.type);
+}
+
+fn narrow_all(ls: []*Local) {
+    for i: i64 in 0..ls.len {
+        narrow(ls[i]);
+    }
+}
+
+fn narrow_back(mark: i64) {
+    while narrowed_count > mark {
+        narrowed_count -= 1;
+        narrowed[narrowed_count].type = narrowed_was[narrowed_count];
+    }
+}
+
+fn unnarrow(l: *Local) {
+    l.type = l.wide;
+}
+
+// copy_known: copy a list of locals -> how many
+fn copy_known(to: []*Local, from: []*Local) -> i64 {
+    for i: i64 in 0..from.len {
+        to[i] = from[i];
+    }
+    return from.len;
+}
+
+// ends_in_jump: can't the code go on from here? The last instruction is a
+// jump (return, break, continue: jal zero; ret), or a call to a function
+// that never returns (-> !), and no jump lands here.
+never_end: i64;                     // where the last call to a -> ! ends
+
+fn ends_in_jump() -> bool {
+    if code_pos < 4 || label_pos == code_pos {
+        return false;
+    }
+    word: i64 = get_word(code_pos - 4);
+    return word & 0xfff == JAL || word == JALR | RA << 15 || never_end == code_pos;
+}
+
+// unnarrow_in_loop: at a loop's start (the current token: its first after
+// while or for). A local known not to be null before the loop, but
+// assigned in it, may be null the second time round: not known any more.
+// The loop is read ahead for x = ..., x op= ..., a, x = ... and &x, then
+// the lexer goes back.
+fn unnarrow_in_loop() {
+    any: bool = false;
+    for i: i64 in 0..narrowed_count {
+        if narrowed[i].type != narrowed[i].wide {
+            any = true;
+        }
+    }
+    if !any {                               // (Nearly always: nothing to do.)
+        return;
+    }
+    at: LexState;
+    lex_save(&at);
+    depth: i64 = 0;
+    start: bool = true;                     // at a statement's start?
+    names: [MAX_NAMES][]const u8;           // a, b, ... at a statement's start
+    count: i64 = 0;
+    while tok.kind != T_EOF {
+        kind: i64 = tok.kind;
+        if start && kind == T_NAME && count < MAX_NAMES {
+            names[count] = tok.text;        // a statement starts with a name:
+            count += 1;                     // perhaps assigned
+            lex_next();
+            if tok.kind == T_COMMA {        // a, b = ...
+                lex_next();
+                continue;
+            }
+            if tok.kind == T_ASSIGN || tok.kind >= T_PLUS_ASSIGN && tok.kind <= T_SHR_ASSIGN {
+                for k: i64 in 0..count {
+                    unnarrow_name(names[k]);
+                }
+            }
+            start = false;
+            count = 0;
+            continue;
+        }
+        start = false;
+        count = 0;
+        if kind == T_AMP {                  // &x: x may change through it
+            lex_next();
+            if tok.kind == T_NAME {
+                unnarrow_name(tok.text);
+            }
+            continue;
+        }
+        if kind == T_LBRACE {
+            depth += 1;
+            start = true;
+        } else if kind == T_SEMICOLON {
+            start = true;
+        } else if kind == T_RBRACE {
+            depth -= 1;
+            start = true;
+            if depth == 0 {
+                break;                      // The loop's end.
+            }
+        }
+        lex_next();
+    }
+    lex_restore(&at);
+}
+
+// unnarrow_name: the local of that name, if known not to be null, may be
+// null.
+fn unnarrow_name(name: []const u8) {
+    l: *Local = find_local(name);
+    if l != null {
+        unnarrow(l);
+    }
+}
+
 // compile_condition: an if's or a while's condition: a || b || ... The
 // code for true goes right after it. -> where its jumps for false start in
 // false_jumps (to patch with patch_false).
@@ -2168,12 +2361,27 @@ fn compile_condition() -> i64 {
     line: i64 = tok.line;                   // (where it starts, and the last
     col: i64 = tok.col;                     // ||, for an error)
     terms: i64 = 0;
+    mark: i64 = narrowed_count;             // Pointers (step 66): known when
+    first_true_n: i64 = 0;                  // it's true (its only term's),
+    first_known: [MAX_KNOWN]*Local;         // and when it's false (all the
+    false_n: i64 = 0;                       // terms').
+    false_all: [MAX_KNOWN]*Local;
     while true {
         term_false: i64 = false_count;      // this term's jumps for false
         leaves: i64 = 0;
         type: i64 = 0;
         value: i64 = 0;
         leaves, type, value = cond_and();
+        if terms == 0 {
+            first_true_n = copy_known(first_known[..], known_true[..known_true_n]);
+        }
+        for i: i64 in 0..known_false_n {    // This term false: the next ones
+            if false_n < MAX_KNOWN {        // know it (p == null || p.x).
+                false_all[false_n] = known_false[i];
+                false_n += 1;
+            }
+            narrow(known_false[i]);
+        }
         if leaves == 1 {                    // (A term of 2 or more is checked
             if terms != 0 {                 // already.)
                 check_implicit(type, value, TY_BOOL, line, col);
@@ -2195,20 +2403,46 @@ fn compile_condition() -> i64 {
     }
     emit_cond_jump(false);                  // The last term false: all false.
     patch_true(first_true);                 // True: the code comes here.
+    narrow_back(mark);
+    known_true_n = 0;                       // What it says, for the if or
+    if terms == 0 {                         // the while.
+        known_true_n = copy_known(known_true[..], first_known[..first_true_n]);
+    }
+    known_false_n = copy_known(known_false[..], false_all[..false_n]);
     return first_false;
 }
 
 // cond_and: a && b && ... -> how many sides it has, and the first one's
 // type and value (when it's alone, compile_condition checks it).
+//
+// Pointers (step 66): known_true gets those its sides say aren't null (p !=
+// null && p.x != 0: p, for the next sides too); known_false, those it says
+// aren't null when it's false (only p == null, alone).
 fn cond_and() -> (i64, i64, i64) {
     leaves: i64 = 0;
     line: i64 = 0;                          // (the last &&)
     col: i64 = 0;
+    mark: i64 = narrowed_count;
+    true_n: i64 = 0;
+    when_true: [MAX_KNOWN]*Local;
+    when_false: *Local = null;
     while true {
         type: i64 = 0;
         constant: bool = false;
         value: i64 = 0;
+        null_test = null;
         type, constant, value = compile_cmp();
+        if null_test != null && null_test_at == code_pos {  // p != null...
+            if null_test_ne {
+                if true_n < MAX_KNOWN {
+                    when_true[true_n] = null_test;
+                    true_n += 1;
+                }
+                narrow(null_test);          // (For the next sides.)
+            } else if leaves == 0 {         // p == null
+                when_false = null_test;
+            }
+        }
         leaves += 1;
         if leaves > 1 {
             check_implicit(type, value, TY_BOOL, line, col);
@@ -2217,6 +2451,13 @@ fn cond_and() -> (i64, i64, i64) {
         }
         cond_set(constant, value);
         if tok.kind != T_ANDAND {
+            narrow_back(mark);
+            known_true_n = copy_known(known_true[..], when_true[..true_n]);
+            known_false_n = 0;
+            if leaves == 1 && when_false != null {
+                known_false[0] = when_false;
+                known_false_n = 1;
+            }
             return leaves, type, value;
         }
         line = tok.line;

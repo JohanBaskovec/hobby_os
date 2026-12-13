@@ -1,0 +1,2 @@
+maybe_assigned.hob:6:18: error: this pointer can be null (?*P): check it first (if p != null { ... }) or convert it (p as *T)
+[exited with code 1]

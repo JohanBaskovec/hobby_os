@@ -1,0 +1,7 @@
+// A function that never returns mustn't reach its end.
+fn stop(x: i64) -> ! {
+    if x > 0 {
+        while true {}
+    }
+}
+fn main() -> i64 { return 0; }

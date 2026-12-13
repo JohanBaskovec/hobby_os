@@ -77,6 +77,7 @@ struct Global {
     size: i64,              // its size...
     align: i64,             // ...and alignment
     done: bool,             // laid out yet? (decl_layout)
+    never: bool,            // a function: -> !, it never returns (step 66)
     is_union: bool,         // a union (step 62): its variants are its
                             // fields (offset: the tag), value: where their
                             // values start
@@ -95,6 +96,8 @@ struct Local {
     type: i64,
     reg: i64,               // or in this register (s1-s11); 0: in the frame
     reg2: i64,              // a slice: its length's register
+    wide: i64,              // its declared type: type is *T instead of ?*T
+                            // where it's known not to be null (step 66)
 }
 
 // A structure's field. Or an enumeration's value: its name, its number (in
@@ -184,6 +187,7 @@ fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
     g.size = 0;
     g.align = 0;
     g.done = false;
+    g.never = false;
     g.regs_first = 0;
     g.regs_count = 0;
     return g;
@@ -399,6 +403,7 @@ fn local_add(name: []const u8, type: i64) -> *Local {
     locals_count += 1;
     l.name = name;
     l.type = type;
+    l.wide = type;
     l.reg = 0;
     l.reg2 = 0;
     l.offset = 0;

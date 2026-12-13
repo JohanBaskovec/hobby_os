@@ -1,0 +1,7 @@
+// A ?*T doesn't convert to a *T by itself.
+struct P { x: i64 }
+fn get(p: ?*P) -> i64 {
+    q: *P = p;
+    return q.x;
+}
+fn main() -> i64 { return 0; }

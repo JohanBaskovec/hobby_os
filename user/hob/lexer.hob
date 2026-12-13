@@ -118,6 +118,7 @@ const T_PIPE_ASSIGN: i64 = 87;      // |=
 const T_CARET_ASSIGN: i64 = 88;     // ^=
 const T_SHL_ASSIGN: i64 = 89;       // <<=
 const T_SHR_ASSIGN: i64 = 90;       // >>=
+const T_QUESTION: i64 = 91;         // ?  (?*T: step 66)
 
 // The keywords' and the symbols' texts, in the order of their kinds: the
 // text of kind k is keyword_texts[k - T_FIRST_KEYWORD], or
@@ -127,11 +128,11 @@ keyword_texts: [23][]const u8 = {
     "in", "return", "break", "continue", "true", "false", "null", "as",
     "enum", "switch", "case", "defer", "try", "union", "match",
 };
-symbol_texts: [43][]const u8 = {
+symbol_texts: [44][]const u8 = {
     "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "..", "->",
     "=", "==", "!=", "<", "<=", ">", ">=",
     "+", "-", "*", "/", "%", "&", "|", "^", "~", "!", "&&", "||", "<<", ">>",
-    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
+    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "?",
 };
 
 // --- Tokens ------------------------------------------------------------------

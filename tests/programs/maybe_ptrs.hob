@@ -1,0 +1,104 @@
+import "std";
+// Step 66: pointers that can be null are ?*T, and the compiler makes
+// sure they're checked before they're followed.
+struct Node {
+    value: i64,
+    next: ?*Node,
+}
+
+// A list's sum: n narrows to *Node inside the loop, which assigns it.
+fn sum(list: ?*Node) -> i64 {
+    total: i64 = 0;
+    n: ?*Node = list;
+    while n != null {
+        total = total + n.value;
+        n = n.next;
+    }
+    return total;
+}
+
+// An early exit: after it, p is known to be not null.
+fn first(p: ?*Node) -> i64 {
+    if p == null {
+        return -1;
+    }
+    return p.value;
+}
+
+// The else branch knows p is not null.
+fn second(p: ?*Node) -> i64 {
+    if p == null {
+        return -1;
+    } else {
+        q: ?*Node = p.next;
+        if q != null {
+            return q.value;
+        }
+    }
+    return -2;
+}
+
+// && and || narrow their right side.
+fn big(p: ?*Node) -> bool {
+    return p != null && p.value > 10;
+}
+fn small(p: ?*Node) -> bool {
+    return p == null || p.value < 10;
+}
+
+// A function that never returns.
+fn stop(code: i64) -> ! {
+    print("stopping\n");
+    exit(code);
+    while true {}
+}
+
+// After a call to a never function, p is known to be not null.
+fn need(p: ?*Node) -> i64 {
+    if p == null {
+        stop(3);
+    }
+    return p.value;
+}
+
+fn main() -> i64 {
+    c: Node;
+    c.value = 30;
+    c.next = null;
+    b: Node;
+    b.value = 2;
+    b.next = &c;
+    a: Node;
+    a.value = 1;
+    a.next = &b;
+    // *Node converts to ?*Node.
+    list: ?*Node = &a;
+    print_int(sum(list));
+    print("\n");
+    print_int(sum(null));
+    print("\n");
+    print_int(first(list));
+    print(" ");
+    print_int(first(null));
+    print(" ");
+    print_int(second(list));
+    print(" ");
+    print_int(second(&c));
+    print("\n");
+    if big(&c) { print("big "); }
+    if !big(&a) { print("not-big "); }
+    if !big(null) { print("null-not-big "); }
+    if small(null) { print("null-small "); }
+    if !small(&c) { print("not-small"); }
+    print("\n");
+    // A conversion to *Node is checked when it runs.
+    sure: *Node = list as *Node;
+    print_int(sure.value);
+    print("\n");
+    print_int(need(&b));
+    print("\n");
+    none: ?*Node = null;
+    print_int(need(none));
+    print("not reached\n");
+    return 0;
+}
