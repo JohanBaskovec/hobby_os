@@ -68,6 +68,7 @@
 .equ VIRTIO0,       0x10001000  # The virtio devices' registers: the disk,
 .equ VIRTIO_SLOTS,  8           # then (step 31) the GPU, the keyboard...
 .equ PLIC_BASE,     0x0c000000
+.equ RTC_BASE,      0x00101000  # The real-time clock (step 93)
 .equ PLIC_SIZE,     0x400000    # 4 MiB covers all the PLIC registers we use
 
 .section .text
@@ -383,6 +384,13 @@ vm_init:
     li      a2, PLIC_BASE
     li      a3, PLIC_SIZE
     li      a4, PTE_R | PTE_W
+    call    vm_map
+
+    mv      a0, s0              # The clock: one page, read only.
+    li      a1, RTC_BASE
+    li      a2, RTC_BASE
+    li      a3, PAGE_SIZE
+    li      a4, PTE_R
     call    vm_map
 
     # Kernel code: read + execute. Not writable: a bug can't overwrite it.

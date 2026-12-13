@@ -27,7 +27,8 @@ fn main() -> i64 {
     screen_width = 12;
     screen_height = 3;
     screen = (alloc(12 * 3 * 4).ptr as *u32)[0..36];
-    for p: *u32 in screen {
+    gfx_unclip();                       // (gfx_open does it: here, the
+    for p: *u32 in screen {             // clip is our screen.)
         *p = 0;
     }
     print("draw \"AjA\" at 1 -> ");
@@ -40,6 +41,18 @@ fn main() -> i64 {
     }
     _ = f.draw(-2, 0, "A", 7);
     _ = f.draw(9, 1, "A", 7);
+    show();
+
+    print("clipped to columns 2 to 5 (step 93):\n");
+    for p: *u32 in screen {
+        *p = 0;
+    }
+    gfx_clip(2, 0, 4, 3);
+    _ = f.draw(1, 0, "AjA", 7);
+    gfx_push_clip(0, 1, 12, 1);         // A clip in the clip: row 1 only.
+    gfx_rect(0, 0, 12, 3, 7);
+    gfx_pop_clip();
+    gfx_unclip();
     show();
 
     // What isn't a font.

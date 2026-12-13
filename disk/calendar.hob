@@ -1,0 +1,118 @@
+// hobc -t
+// calendar.hob - the date and time, from the clock's seconds (step 93)
+//
+//     import "std";
+//     import "calendar";
+//
+//     d: Date = date_of(clock());
+//     text: [32]u8;
+//     print(text[0..format_date(text[..], &d)]);  // Sun 2026-12-13 10:42:07
+//
+// clock() (system call 34) counts the seconds since 1970-01-01 00:00 UTC,
+// as Unix does. A day is 86,400 of them (the clock ignores leap
+// seconds); what's hard is the calendar: months of 28 to 31 days, a leap
+// year every 4, but not every 100, but every 400. date_of counts in eras
+// of 400 years, which all have the same 146,097 days. (docs/93-desktop.md)
+
+struct Date {
+    year: i64,
+    month: i64,                         // 1 to 12
+    day: i64,                           // 1 to 31
+    hour: i64,
+    minute: i64,
+    second: i64,
+    weekday: i64,                       // 0 Sunday, 1 Monday... 6 Saturday
+}
+
+// date_of: the date and time, in UTC, t seconds after 1970-01-01 00:00.
+fn date_of(t: i64) -> Date {
+    days: i64 = t / 86400;
+    rest: i64 = t % 86400;
+    if rest < 0 {                       // (Before 1970: still a day's
+        days -= 1;                      // seconds from 0 to 86,399.)
+        rest += 86400;
+    }
+    d: Date;
+    d.hour = rest / 3600;
+    d.minute = rest / 60 % 60;
+    d.second = rest % 60;
+    d.weekday = ((days + 4) % 7 + 7) % 7;   // 1970-01-01 was a Thursday.
+    // Count from 0000-03-01: years that start in March put the leap day
+    // last, where it's easy. 719,468 days from there to 1970-01-01.
+    z: i64 = days + 719468;
+    era: i64 = z / 146097;
+    if z < 0 && z % 146097 != 0 {
+        era -= 1;
+    }
+    day_of_era: i64 = z - era * 146097;                         // 0 to 146,096
+    year_of_era: i64 = (day_of_era - day_of_era / 1460 + day_of_era / 36524
+                        - day_of_era / 146096) / 365;           // 0 to 399
+    day_of_year: i64 = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    m: i64 = (5 * day_of_year + 2) / 153;                       // 0 March... 11 February
+    d.day = day_of_year - (153 * m + 2) / 5 + 1;
+    d.month = m + 3;
+    if m >= 10 {
+        d.month = m - 9;
+    }
+    d.year = year_of_era + era * 400;
+    if d.month <= 2 {                   // January and February: the next
+        d.year += 1;                    // year's, counted from March.
+    }
+    return d;
+}
+
+// format_date: "Sun 2026-12-13 10:42:07" into to (23 bytes). -> its length.
+fn format_date(to: []u8, d: *Date) -> i64 {
+    names: []const u8 = "SunMonTueWedThuFriSat";
+    copy(to[0..3], names[d.weekday * 3..d.weekday * 3 + 3]);
+    to[3] = ' ';
+    n: i64 = 4 + format_int(to[4..], d.year);
+    n = two(to, n, '-', d.month);
+    n = two(to, n, '-', d.day);
+    n = two(to, n, ' ', d.hour);
+    n = two(to, n, ':', d.minute);
+    n = two(to, n, ':', d.second);
+    return n;
+}
+
+// two: a separator, then a number in 2 digits. -> where the text ends.
+fn two(to: []u8, n: i64, separator: u8, value: i64) -> i64 {
+    to[n] = separator;
+    to[n + 1] = '0' + (value / 10 % 10) as u8;
+    to[n + 2] = '0' + (value % 10) as u8;
+    return n + 3;
+}
+
+test "the first second" {
+    d: Date = date_of(0);
+    expect(d.year == 1970 && d.month == 1 && d.day == 1);
+    expect(d.hour == 0 && d.minute == 0 && d.second == 0 && d.weekday == 4);
+}
+
+test "a day in 2026" {
+    d: Date = date_of(1797157327);      // date -u -d @1797157327
+    text: [32]u8;
+    expect(equal(text[0..format_date(text[..], &d)], "Sun 2026-12-13 10:22:07"));
+}
+
+test "leap days" {
+    d: Date = date_of(951782400);       // 2000: divisible by 400, leap
+    expect(d.year == 2000 && d.month == 2 && d.day == 29);
+    d = date_of(951868800);
+    expect(d.month == 3 && d.day == 1);
+    d = date_of(4107542400);            // 2100: by 100, not a leap year
+    expect(d.year == 2100 && d.month == 3 && d.day == 1 && d.weekday == 1);
+    d = date_of(1709164800);            // 2024: by 4
+    expect(d.month == 2 && d.day == 29 && d.weekday == 4);
+}
+
+test "the last second of a year" {
+    d: Date = date_of(1798761599);
+    expect(d.year == 2026 && d.month == 12 && d.day == 31);
+    expect(d.hour == 23 && d.minute == 59 && d.second == 59);
+}
+
+test "before 1970" {
+    d: Date = date_of(-1);
+    expect(d.year == 1969 && d.month == 12 && d.day == 31 && d.second == 59 && d.weekday == 3);
+}

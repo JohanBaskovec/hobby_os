@@ -1,0 +1,18 @@
+// date.hob - the date and time (step 93)
+//
+//     hobby> date
+//     Sun 2026-12-13 10:42:07 UTC
+//
+// From the board's clock (system call 34, clock), in UTC: hobby_os knows
+// no time zones. calendar.hob does the counting.
+
+import "std";
+import "calendar";
+
+fn main() -> i64 {
+    d: Date = date_of(clock());
+    text: [32]u8;
+    print(text[0..format_date(text[..], &d)]);
+    print(" UTC\n");
+    return 0;
+}

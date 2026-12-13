@@ -92,6 +92,7 @@ const MOUSE_MIDDLE: i64 = 4;
 const POINTER_W: i64 = 12;      // the pointer's picture
 const POINTER_H: i64 = 19;
 const DAMAGE: i64 = 8;          // rectangles noted before a flush
+const CLIPS: i64 = 8;           // clips inside clips
 
 const CHAR_W: i64 = 6;          // a character's cell, at scale 1: 5 pixels
 const CHAR_H: i64 = 8;          // and a column of space
@@ -117,6 +118,12 @@ gfx_under: [POINTER_W * POINTER_H]u32;  // what the pointer covers
 gfx_pointer_x: i64;
 gfx_pointer_y: i64;
 gfx_pointer_on: bool;           // it's drawn
+gfx_clip_left: i64;             // drawing stays in here (step 93)
+gfx_clip_top: i64;
+gfx_clip_right: i64;
+gfx_clip_bottom: i64;
+gfx_clips: [CLIPS]GfxRect;      // the clips gfx_push_clip keeps
+gfx_clip_count: i64;
 gfx_damaged: [DAMAGE]GfxRect;
 gfx_damages: i64;
 gfx_pointer: [_][]const u8 = {    // X black, o white, . what's under it
@@ -151,6 +158,7 @@ fn gfx_open() -> bool {
     screen = (info.pixels as *u32)[0..info.width * info.height];
     screen_width = info.width;
     screen_height = info.height;
+    gfx_unclip();
     gfx_load_font();
     return true;
 }
@@ -261,16 +269,63 @@ fn gfx_flush_damage() {
     gfx_damages = 0;
 }
 
+// gfx_clip: from now on, draw only inside this rectangle (and the
+// screen). gfx_rect, gfx_text and fonts keep to it; the pointer doesn't.
+// A window system draws a part of the screen this way: everything, but
+// only there. (step 93)
+fn gfx_clip(x: i64, y: i64, w: i64, h: i64) {
+    gfx_unclip();
+    gfx_clip_to(x, y, w, h);
+}
+
+// gfx_unclip: the whole screen again.
+fn gfx_unclip() {
+    gfx_clip_left = 0;
+    gfx_clip_top = 0;
+    gfx_clip_right = screen_width;
+    gfx_clip_bottom = screen_height;
+}
+
+// gfx_push_clip: a clip inside the clip (a window's inside, in the part
+// of the screen being drawn). gfx_pop_clip: back to the one before.
+fn gfx_push_clip(x: i64, y: i64, w: i64, h: i64) {
+    if gfx_clip_count < CLIPS {
+        gfx_clips[gfx_clip_count] = GfxRect { x: gfx_clip_left, y: gfx_clip_top,
+            w: gfx_clip_right - gfx_clip_left, h: gfx_clip_bottom - gfx_clip_top };
+    }
+    gfx_clip_count += 1;
+    gfx_clip_to(x, y, w, h);
+}
+
+fn gfx_pop_clip() {
+    gfx_clip_count -= 1;
+    if gfx_clip_count < CLIPS {
+        r: *GfxRect = &gfx_clips[gfx_clip_count];
+        gfx_clip_left = r.x;
+        gfx_clip_top = r.y;
+        gfx_clip_right = r.x + r.w;
+        gfx_clip_bottom = r.y + r.h;
+    }
+}
+
+fn gfx_clip_to(x: i64, y: i64, w: i64, h: i64) {
+    gfx_clip_left = gfx_max(gfx_clip_left, x);
+    gfx_clip_top = gfx_max(gfx_clip_top, y);
+    gfx_clip_right = gfx_max(gfx_clip_left, gfx_min(gfx_clip_right, x + w));
+    gfx_clip_bottom = gfx_max(gfx_clip_top, gfx_min(gfx_clip_bottom, y + h));
+}
+
 fn gfx_clear(color: u32) {
     gfx_rect(0, 0, screen_width, screen_height, color);
 }
 
-// gfx_rect: fill a rectangle. The parts outside the screen are left out.
+// gfx_rect: fill a rectangle. The parts outside the screen (or the clip,
+// step 93) are left out.
 fn gfx_rect(x: i64, y: i64, w: i64, h: i64, color: u32) {
-    left: i64 = gfx_max(x, 0);
-    right: i64 = gfx_min(x + w, screen_width);
-    top: i64 = gfx_max(y, 0);
-    bottom: i64 = gfx_min(y + h, screen_height);
+    left: i64 = gfx_max(x, gfx_clip_left);
+    right: i64 = gfx_min(x + w, gfx_clip_right);
+    top: i64 = gfx_max(y, gfx_clip_top);
+    bottom: i64 = gfx_min(y + h, gfx_clip_bottom);
     if left >= right || top >= bottom {
         return;
     }
@@ -438,11 +493,11 @@ fn Font.draw(f: *Font, x: i64, y: i64, text: []const u8, color: u32) -> i64 {
         g: *Glyph = f.glyph(c);
         for row: i64 in 0..f.height {
             py: i64 = y + row;
-            if py >= 0 && py < screen_height {
+            if py >= gfx_clip_top && py < gfx_clip_bottom {
                 pixels: []const u8 = f.data[g.rows + row * (g.width + 1)..g.rows + row * (g.width + 1) + g.width];
                 for col: i64 in 0..g.width {
                     px: i64 = x + g.left + col;
-                    if pixels[col] == '#' && px >= 0 && px < screen_width {
+                    if pixels[col] == '#' && px >= gfx_clip_left && px < gfx_clip_right {
                         screen[py * screen_width + px] = color;
                     }
                 }

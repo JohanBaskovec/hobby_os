@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 520 tests...
-520/520 passed
+Running 521 tests...
+521/521 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -276,6 +276,12 @@ the wheel, a click; `programs/no_screen`, the mouse without the screen.
 drawn on a screen of 12 x 3 pixels in memory, cut at the edges, its
 widths, and seven files that aren't fonts; `tests/screen.py` checks
 `sketch`'s bar, written with the real fonts, pixel for pixel.
+`tests/screen.py` tests the desktop (step 93,
+[docs/93-desktop.md](../docs/93-desktop.md)): `date` against the host's
+clock; `desk`'s windows, their titles and insides pixel for pixel, a
+click that raises one, a drag by the title, the X, the start button, the
+clock. `disk/calendar.hob`'s own tests run as `words`' do, expected in
+`programs/disk_calendar.expect`: dates from 1969 to 2100, leap days.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

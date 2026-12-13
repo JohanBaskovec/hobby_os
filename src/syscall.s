@@ -91,6 +91,9 @@
 #                                                or -1 (no mouse, or not the
 #                                                program that has the
 #                                                screen: step 91)
+#   34  clock       -                            seconds since 1970-01-01
+#                                                00:00 UTC (the board's
+#                                                clock: step 93)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -118,7 +121,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         34
+.equ SYS_COUNT,         35
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -317,6 +320,22 @@ sys_uptime:
     rdtime  a0                  # The timer counts at 10 MHz:
     li      t0, 10000           # 10000 counts = 1 millisecond.
     divu    a0, a0, t0
+    ret
+
+# --- 34: clock() (step 93) ----------------------------------------------------
+# The time of day, from QEMU's virt board's real-time clock (Google's
+# "goldfish" RTC): nanoseconds since 1970, in two 32-bit registers. Reading
+# the low half first makes it keep the high half of that same moment, for
+# the second read: the two halves can't come from two different times.
+.equ RTC_BASE,          0x00101000
+sys_clock:
+    li      t0, RTC_BASE
+    lwu     t1, 0(t0)           # TIME_LOW: first
+    lwu     t2, 4(t0)           # TIME_HIGH
+    slli    t2, t2, 32
+    or      t1, t1, t2
+    li      t0, 1000000000
+    divu    a0, t1, t0          # -> seconds
     ret
 
 # --- 6: sbrk(bytes) ----------------------------------------------------------
@@ -791,7 +810,7 @@ syscall_table:
     .dword sys_pipe, sys_chdir, sys_getcwd, sys_list
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
-    .dword proc_fork, display_mouse
+    .dword proc_fork, display_mouse, sys_clock
 
 root_path_text: .asciz "/"
 

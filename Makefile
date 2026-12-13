@@ -81,7 +81,7 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               cat grep head sort uniq tee host udp get serve nc chat time \
               ls mkdir rm echo pwd sh ps \
-              remote login burn bench
+              remote login burn bench desk date
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -181,11 +181,12 @@ $(LOADER): $(LOADER_SRCS) $(BUILD)/user/asm user/user.ld | $(SEED_KERNEL)
 # copy the result out of its disk. (| $(SEED_KERNEL): the kernel must exist,
 # but changing it doesn't mean compiling the programs again.)
 $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
-	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/order.hob,$^)
+	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/order.hob disk/calendar.hob,$^)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
-$(BUILD)/user/sketch $(BUILD)/user/rally: disk/gfx.hob
+$(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/desk: disk/gfx.hob
+$(BUILD)/user/date: disk/calendar.hob
 $(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc: disk/dns.hob
 $(BUILD)/user/sort: disk/order.hob
 

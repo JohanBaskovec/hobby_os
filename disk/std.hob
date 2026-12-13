@@ -36,6 +36,7 @@ const SYS_HARTS: i64 = 29;
 const SYS_POLL: i64 = 30;
 const SYS_SHUTDOWN: i64 = 31;
 const SYS_FORK: i64 = 32;
+const SYS_CLOCK: i64 = 34;            // (33 is gfx.hob's: the mouse)
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -565,6 +566,12 @@ fn remove(path: []const u8) -> i64 {
 // uptime: milliseconds since the computer started.
 fn uptime() -> i64 {
     return syscall(SYS_UPTIME, 0, 0, 0, 0);
+}
+
+// clock: the time of day: seconds since 1970-01-01 00:00 UTC (step 93).
+// calendar.hob turns it into a date.
+fn clock() -> i64 {
+    return syscall(SYS_CLOCK, 0, 0, 0, 0);
 }
 
 // sleep: wait this many milliseconds (other programs run meanwhile).

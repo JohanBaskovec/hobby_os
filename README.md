@@ -198,6 +198,7 @@ Each step has a lesson in `docs/`:
 | 90 | `uniq` (`-c`, `-d`, `-u`), `sort -k` (by a line's Nth word on, with `-n` too) and `wc -l` (`-w`, `-c`): small tools for pipes, `sort \| uniq -c \| sort -n -r` | [docs/90-uniq.md](docs/90-uniq.md) |
 | 91 | A mouse: QEMU's virtio tablet, where the pointer is (system call 33) and its buttons and wheel as key events; programs draw the pointer, `gfx_pointer_show`/`hide`; `sketch` draws with it | [docs/91-mouse.md](docs/91-mouse.md) |
 | 92 | A font for windows: DejaVu Sans drawn in pixels by FreeType (`tools/mkfont.py`), as text files of `#` and `.`, `sans.font` and `sans_bold.font`; `gfx_font_load`, `f.draw`, `f.width`: letters as wide as they need | [docs/92-fonts.md](docs/92-fonts.md) |
+| 93 | A desktop: `desk`, windows in a list bottom first, each part of the screen painted again from the bottom up inside a clip (`gfx_clip`); drag by the title, click to raise, the X to close; a taskbar with a start button and a clock: QEMU's real-time clock (system call 34), `calendar.hob`, and `date` | [docs/93-desktop.md](docs/93-desktop.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -499,7 +500,7 @@ assembled.
 - [ ] 91-97. A desktop
   - [x] 91. A mouse
   - [x] 92. A font for windows
-  - [ ] 93. A desktop: windows to drag, a taskbar, a clock
+  - [x] 93. A desktop: windows to drag, a taskbar, a clock
   - [ ] 94. Windows: focus, resize, minimize, maximize, close
   - [ ] 95. A start menu
   - [ ] 96. Buttons, and a calculator

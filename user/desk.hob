@@ -1,0 +1,477 @@
+// desk.hob - a desktop: windows to drag, a taskbar, a clock (step 93)
+//
+//     hobby> desk
+//
+// Windows with title bars: drag one by its title, click one to bring it
+// to the front, close it with its X. At the bottom, the taskbar: a start
+// button and the time. Ctrl-C goes back to the shell. It needs make
+// screen (a screen, a mouse).
+//
+// One program draws everything, the way a window system does: it keeps
+// the windows in a list, bottom first, and to draw a part of the screen
+// it draws, in that part only, the desktop, then each window from the
+// bottom up, then the taskbar. What a window covers gets drawn and then
+// drawn over: simple, and always right. gfx_clip keeps every drawing
+// inside the part. (docs/93-desktop.md)
+
+import "std";
+import "gfx";
+
+// The colours: a grey desktop of the late 1990s, its edges lit from the
+// top left.
+const DESKTOP: u32 = 0x008080;
+const FACE: u32 = 0xc0c0c0;             // buttons, frames, the taskbar
+const LIGHT: u32 = 0xdfdfdf;
+const WHITE: u32 = 0xffffff;
+const SHADOW: u32 = 0x808080;
+const BLACK: u32 = 0x000000;
+const ACTIVE_LEFT: u32 = 0x000080;      // the front window's title: a
+const ACTIVE_RIGHT: u32 = 0x1084d0;     // gradient, dark blue to blue
+const INACTIVE_LEFT: u32 = 0x808080;
+const INACTIVE_RIGHT: u32 = 0xb5b5b5;
+const LOGO: u32 = 0xe8743b;             // the start button's mark
+
+const TASKBAR_H: i64 = 30;
+const EDGE: i64 = 4;                    // a window's frame
+const TITLE_H: i64 = 18;
+const BUTTON_W: i64 = 16;               // the title's buttons
+const BUTTON_H: i64 = 14;
+const MAX_WINDOWS: i64 = 8;
+const FRAME_MS: i64 = 20;
+
+struct Window {
+    x: i64,                             // the whole window, frame included
+    y: i64,
+    w: i64,
+    h: i64,
+    title: []const u8,
+    paint: fn(*Window, i64, i64, i64, i64),     // its inside: x, y, w, h
+}
+
+welcome: [_][]const u8 = {
+    "Welcome to hobby_os's desktop.",
+    "",
+    "Drag a window by its title bar.",
+    "Click a window to bring it to the front.",
+    "The X closes it.",
+    "",
+    "Everything here is drawn by one program, desk,",
+    "with gfx.hob: the windows, their titles, the",
+    "taskbar, the pointer. Ctrl-C: back to the shell.",
+};
+windows: [MAX_WINDOWS]Window;           // bottom first: the last is in front
+count: i64;
+sans: *Font;
+bold: *Font;
+held: [KEY_COUNT]bool;
+mouse_x: i64;
+mouse_y: i64;
+dragging: bool;                         // the front window, by its title
+drag_dx: i64;                           // where it was taken, from its corner
+drag_dy: i64;
+closing: bool;                          // its X is pressed
+start_down: bool;                       // the start button is pressed
+minute: i64 = -1;                       // the clock's, on the screen
+second: i64;                            // the processes', on the screen
+
+fn main() -> i64 {
+    if !gfx_open() {
+        print("desk: no screen (make screen has one)\n");
+        return 1;
+    }
+    s: ?*Font = gfx_font_load("/sans.font");
+    b: ?*Font = gfx_font_load("/sans_bold.font");
+    if s == null || b == null {
+        print("desk: /sans.font and /sans_bold.font are needed\n");
+        return 1;
+    }
+    sans = s;
+    bold = b;
+    open_window(40, 40, 420, 230, "Welcome", paint_welcome);
+    open_window(500, 120, 360, 300, "Processes", paint_processes);
+    mx: i64, my: i64, _: i64 = gfx_mouse();
+    mouse_x = mx;
+    mouse_y = my;
+    paint(0, 0, screen_width, screen_height);
+    gfx_pointer_show(mouse_x, mouse_y);
+    gfx_flush();
+    next: i64 = uptime();
+    while true {
+        frame();
+        next += FRAME_MS;
+        wait: i64 = next - uptime();
+        if wait > 0 {
+            sleep(wait);
+        } else {
+            next = uptime();
+        }
+    }
+    return 0;
+}
+
+// frame: what happened since the last frame, and what it changed.
+fn frame() {
+    mx: i64, my: i64, _: i64 = gfx_mouse();
+    if mx >= 0 && (mx != mouse_x || my != mouse_y) {
+        gfx_pointer_hide();
+        if dragging {
+            drag_to(mx, my);
+        }
+        mouse_x = mx;
+        mouse_y = my;
+    }
+    while true {
+        key: i64 = gfx_key();
+        if key == 0 {
+            break;
+        }
+        if key > 0 {
+            held[key] = true;
+            if key == BTN_LEFT {
+                press();
+            }
+        } else {
+            held[-key] = false;
+            if -key == BTN_LEFT {
+                release();
+            }
+        }
+    }
+    t: i64 = clock();                   // Once a minute, the clock.
+    if t / 60 != minute {
+        minute = t / 60;
+        paint(screen_width - 72, screen_height - TASKBAR_H, 72, TASKBAR_H);
+    }
+    if uptime() / 1000 != second {      // Once a second, the processes.
+        second = uptime() / 1000;
+        for i: i64 in 0..count {
+            w: *Window = &windows[i];
+            if equal(w.title, "Processes") {
+                paint(w.x + EDGE, w.y + EDGE + TITLE_H + 1, w.w - 2 * EDGE, w.h - 2 * EDGE - TITLE_H - 1);
+            }
+        }
+    }
+    if !gfx_pointer_on {
+        gfx_pointer_show(mouse_x, mouse_y);
+    }
+    gfx_flush_damage();
+}
+
+// press: the left button went down, where the pointer is.
+fn press() {
+    if mouse_y >= screen_height - TASKBAR_H {
+        if inside(mouse_x, mouse_y, 2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6) {
+            start_down = !start_down;   // (Its menu: step 95.)
+            paint(2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6);
+        }
+        return;
+    }
+    i: i64 = window_at(mouse_x, mouse_y);
+    if i < 0 {
+        return;
+    }
+    raise(i);
+    w: *Window = &windows[count - 1];
+    bx: i64, by: i64 = close_button(w);
+    if inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H) {
+        closing = true;
+        paint(bx, by, BUTTON_W, BUTTON_H);
+    } else if mouse_y < w.y + EDGE + TITLE_H {
+        dragging = true;
+        drag_dx = mouse_x - w.x;
+        drag_dy = mouse_y - w.y;
+    }
+}
+
+// release: the left button went up. A close button closes if the pointer
+// is still on it: a click that changed its mind can slide off.
+fn release() {
+    dragging = false;
+    if closing && count > 0 {
+        closing = false;
+        w: *Window = &windows[count - 1];
+        bx: i64, by: i64 = close_button(w);
+        if inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H) {
+            close_front();
+        } else {
+            paint(bx, by, BUTTON_W, BUTTON_H);
+        }
+    }
+}
+
+// drag_to: the front window follows the pointer. What it uncovered and
+// where it is now are drawn again. Its title stays on the screen, above
+// the taskbar.
+fn drag_to(mx: i64, my: i64) {
+    w: *Window = &windows[count - 1];
+    old_x: i64 = w.x;
+    old_y: i64 = w.y;
+    w.x = clamp(mx - drag_dx, 40 - w.w, screen_width - 40);
+    w.y = clamp(my - drag_dy, 0, screen_height - TASKBAR_H - TITLE_H);
+    if w.x != old_x || w.y != old_y {
+        paint(old_x, old_y, w.w, w.h);
+        paint(w.x, w.y, w.w, w.h);
+    }
+}
+
+// --- Windows ------------------------------------------------------------------
+
+fn open_window(x: i64, y: i64, w: i64, h: i64, title: []const u8, paint_inside: fn(*Window, i64, i64, i64, i64)) {
+    if count == MAX_WINDOWS {
+        return;
+    }
+    windows[count] = Window { x: x, y: y, w: w, h: h, title: title, paint: paint_inside };
+    count += 1;
+}
+
+// window_at: the front-most window under (x, y), or -1.
+fn window_at(x: i64, y: i64) -> i64 {
+    i: i64 = count - 1;
+    while i >= 0 {
+        w: *Window = &windows[i];
+        if inside(x, y, w.x, w.y, w.w, w.h) {
+            return i;
+        }
+        i -= 1;
+    }
+    return -1;
+}
+
+// raise: window i to the front. The one that was there loses its blue
+// title: both are drawn again.
+fn raise(i: i64) {
+    if i == count - 1 {
+        return;
+    }
+    w: Window = windows[i];
+    for j: i64 in i..count - 1 {
+        windows[j] = windows[j + 1];
+    }
+    windows[count - 1] = w;
+    paint_window(count - 2);
+    paint_window(count - 1);
+}
+
+fn close_front() {
+    w: Window = windows[count - 1];
+    count -= 1;
+    paint(w.x, w.y, w.w, w.h);
+    if count > 0 {                      // The next one is in front now.
+        paint_window(count - 1);
+    }
+}
+
+fn paint_window(i: i64) {
+    w: *Window = &windows[i];
+    paint(w.x, w.y, w.w, w.h);
+}
+
+// close_button: where the front window's X is.
+fn close_button(w: *Window) -> (i64, i64) {
+    return w.x + w.w - EDGE - 2 - BUTTON_W, w.y + EDGE + 2;
+}
+
+// --- Drawing --------------------------------------------------------------------
+
+// paint: draw this part of the screen again, everything in it, from the
+// bottom up. It shows at the end of the frame.
+fn paint(x: i64, y: i64, w: i64, h: i64) {
+    gfx_pointer_hide();
+    gfx_clip(x, y, w, h);
+    gfx_rect(x, y, w, h, DESKTOP);
+    for i: i64 in 0..count {
+        win: *Window = &windows[i];
+        if overlaps(win.x, win.y, win.w, win.h, x, y, w, h) {
+            draw_window(win, i == count - 1);
+        }
+    }
+    if y + h > screen_height - TASKBAR_H {
+        draw_taskbar();
+    }
+    gfx_unclip();
+    gfx_damage(x, y, w, h);
+}
+
+fn draw_window(w: *Window, front: bool) {
+    raised(w.x, w.y, w.w, w.h, LIGHT, BLACK, WHITE, SHADOW);
+    gfx_rect(w.x + 2, w.y + 2, w.w - 4, w.h - 4, FACE);
+    tx: i64 = w.x + 3;                  // The title bar.
+    ty: i64 = w.y + 3;
+    tw: i64 = w.w - 6;
+    if front {
+        gradient(tx, ty, tw, TITLE_H, ACTIVE_LEFT, ACTIVE_RIGHT);
+    } else {
+        gradient(tx, ty, tw, TITLE_H, INACTIVE_LEFT, INACTIVE_RIGHT);
+    }
+    title_color: u32 = WHITE;
+    if !front {
+        title_color = LIGHT;
+    }
+    _ = bold.draw(tx + 4, ty + 3, w.title, title_color);
+    bx: i64, by: i64 = close_button(w);
+    pressed: bool = front && closing && inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H);
+    button(bx, by, BUTTON_W, BUTTON_H, pressed);
+    d: i64 = 0;                         // The X: two diagonals, 2 wide.
+    if pressed {
+        d = 1;
+    }
+    for i: i64 in 0..7 {
+        gfx_rect(bx + 4 + i + d, by + 3 + i + d, 2, 1, BLACK);
+        gfx_rect(bx + 10 - i + d, by + 3 + i + d, 2, 1, BLACK);
+    }
+    ix: i64 = w.x + EDGE;               // The inside: the window's own.
+    iy: i64 = w.y + EDGE + TITLE_H + 1;
+    iw: i64 = w.w - 2 * EDGE;
+    ih: i64 = w.h - 2 * EDGE - TITLE_H - 1;
+    gfx_push_clip(ix, iy, iw, ih);
+    w.paint(w, ix, iy, iw, ih);
+    gfx_pop_clip();
+}
+
+fn draw_taskbar() {
+    y: i64 = screen_height - TASKBAR_H;
+    gfx_rect(0, y, screen_width, TASKBAR_H, FACE);
+    gfx_rect(0, y, screen_width, 1, LIGHT);
+    gfx_rect(0, y + 1, screen_width, 1, WHITE);
+    button(2, y + 4, 62, TASKBAR_H - 6, start_down);
+    d: i64 = 0;
+    if start_down {
+        d = 1;
+    }
+    gfx_rect(8 + d, y + 9 + d, 14, 14, LOGO);   // Our mark: an orange
+    _ = bold.draw(11 + d, y + 9 + d, "h", WHITE);   // square, an h.
+    _ = bold.draw(26 + d, y + 9 + d, "Start", BLACK);
+    cx: i64 = screen_width - 70;        // The clock, sunk in.
+    sunken(cx, y + 4, 66, TASKBAR_H - 6);
+    text: [5]u8;
+    clock_text(clock(), text[..]);
+    _ = sans.draw(cx + (66 - sans.width(text[..])) / 2, y + 9, text[..], BLACK);
+}
+
+// clock_text: "14:05", the hours and minutes of t (seconds since 1970, UTC).
+fn clock_text(t: i64, text: []u8) {
+    minutes: i64 = t / 60 % (24 * 60);
+    text[0] = '0' + (minutes / 600) as u8;
+    text[1] = '0' + (minutes / 60 % 10) as u8;
+    text[2] = ':';
+    text[3] = '0' + (minutes % 60 / 10) as u8;
+    text[4] = '0' + (minutes % 10) as u8;
+}
+
+// raised: a frame, 2 pixels: lit outside and in at the top left, dark at
+// the bottom right. A window's: outer light grey and black, inner white
+// and grey. A button's: outer white and black, inner light and grey.
+fn raised(x: i64, y: i64, w: i64, h: i64, out_light: u32, out_dark: u32, in_light: u32, in_dark: u32) {
+    gfx_rect(x, y, w, 1, out_light);
+    gfx_rect(x, y, 1, h, out_light);
+    gfx_rect(x, y + h - 1, w, 1, out_dark);
+    gfx_rect(x + w - 1, y, 1, h, out_dark);
+    gfx_rect(x + 1, y + 1, w - 2, 1, in_light);
+    gfx_rect(x + 1, y + 1, 1, h - 2, in_light);
+    gfx_rect(x + 1, y + h - 2, w - 2, 1, in_dark);
+    gfx_rect(x + w - 2, y + 1, 1, h - 2, in_dark);
+}
+
+// button: raised, or pressed in.
+fn button(x: i64, y: i64, w: i64, h: i64, down: bool) {
+    gfx_rect(x, y, w, h, FACE);
+    if down {
+        raised(x, y, w, h, BLACK, WHITE, SHADOW, LIGHT);
+    } else {
+        raised(x, y, w, h, WHITE, BLACK, LIGHT, SHADOW);
+    }
+}
+
+// sunken: a box pressed into the face, 1 pixel: grey at the top left,
+// white at the bottom right.
+fn sunken(x: i64, y: i64, w: i64, h: i64) {
+    gfx_rect(x, y, w, 1, SHADOW);
+    gfx_rect(x, y, 1, h, SHADOW);
+    gfx_rect(x, y + h - 1, w, 1, WHITE);
+    gfx_rect(x + w - 1, y, 1, h, WHITE);
+}
+
+// gradient: from one colour at the left to the other at the right, a
+// column at a time, each of red, green and blue mixed on its own.
+fn gradient(x: i64, y: i64, w: i64, h: i64, left: u32, right: u32) {
+    for i: i64 in 0..w {
+        if x + i >= gfx_clip_left && x + i < gfx_clip_right {
+            gfx_rect(x + i, y, 1, h, mix(left, right, i, w - 1));
+        }
+    }
+}
+
+// mix: a colour i/n of the way from a to b.
+fn mix(a: u32, b: u32, i: i64, n: i64) -> u32 {
+    c: u32 = 0;
+    for shift: i64 in 0..3 {
+        from: i64 = (a >> (shift * 8)) as i64 & 0xff;
+        to: i64 = (b >> (shift * 8)) as i64 & 0xff;
+        c |= ((from + (to - from) * i / n) as u32) << (shift * 8);
+    }
+    return c;
+}
+
+// --- What's inside the windows ----------------------------------------------------
+
+fn paint_welcome(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    gfx_rect(x, y, width, height, WHITE);
+    for i: i64 in 0..welcome.len {
+        _ = sans.draw(x + 10, y + 8 + i * 16, welcome[i], BLACK);
+    }
+}
+
+// paint_processes: the processes, as ps shows them, again each second.
+fn paint_processes(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    gfx_rect(x, y, width, height, WHITE);
+    _ = bold.draw(x + 8, y + 6, "PID", BLACK);
+    _ = bold.draw(x + 50, y + 6, "Name", BLACK);
+    _ = bold.draw(x + 170, y + 6, "State", BLACK);
+    _ = bold.draw(x + 260, y + 6, "Memory", BLACK);
+    gfx_rect(x + 4, y + 22, width - 8, 1, SHADOW);
+    table: [16]Process;
+    n: i64 = processes(table[..]);
+    buffer: [24]u8;
+    for i: i64 in 0..min(n, table.len) {
+        p: *Process = &table[i];
+        row: i64 = y + 28 + i * 16;
+        _ = sans.draw(x + 8, row, buffer[0..format_int(buffer[..], p.pid)], BLACK);
+        _ = sans.draw(x + 50, row, process_name(p), BLACK);
+        state: []const u8 = "running";
+        if p.state == SLEEPING {
+            state = "sleeping";
+        } else if p.state == ZOMBIE {
+            state = "done";
+        }
+        _ = sans.draw(x + 170, row, state, BLACK);
+        e: i64 = sans.draw(x + 260, row, buffer[0..format_int(buffer[..], p.memory)], BLACK);
+        _ = sans.draw(e, row, " KiB", BLACK);
+    }
+}
+
+// --- Small things ------------------------------------------------------------------
+
+fn inside(px: i64, py: i64, x: i64, y: i64, w: i64, h: i64) -> bool {
+    return px >= x && px < x + w && py >= y && py < y + h;
+}
+
+fn overlaps(ax: i64, ay: i64, aw: i64, ah: i64, bx: i64, by: i64, bw: i64, bh: i64) -> bool {
+    return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+}
+
+fn clamp(n: i64, low: i64, high: i64) -> i64 {
+    if n < low {
+        return low;
+    }
+    if n > high {
+        return high;
+    }
+    return n;
+}
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}

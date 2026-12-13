@@ -21,6 +21,8 @@ compares each cell with src/font.s's characters). It checks:
   as they go down and up, Esc and Ctrl-C giving the shell its text back,
   one program at a time;
 - the fonts (step 92): sketch's bar, the pixels the .font files say;
+- the desktop (step 93): windows drawn, raised, dragged, closed; the
+  start button, the clock; and date;
 - the mouse (step 91): found at boot, its pointer in sketch, drawing with
   the left button held, the right button and the wheel, a click;
 - the game, rally (step 34): its title, a game between two players, the
@@ -29,6 +31,7 @@ compares each cell with src/font.s's characters). It checks:
   "Keyboard: none", "Mouse: none".
 """
 
+import calendar
 import os
 import re
 import subprocess
@@ -47,6 +50,8 @@ SPIN = os.path.join(ROOT, "build", "user", "spin")
 EDIT = os.path.join(ROOT, "build", "user", "edit")
 SKETCH = os.path.join(ROOT, "build", "user", "sketch")
 RALLY = os.path.join(ROOT, "build", "user", "rally")
+DESK = os.path.join(ROOT, "build", "user", "desk")     # step 93
+DATE = os.path.join(ROOT, "build", "user", "date")
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 SANS = os.path.join(ROOT, "disk", "sans.font")          # step 92
@@ -58,6 +63,11 @@ PEN_X, PEN_Y = (1024 - 6) // 2, (768 + 40 - 6) // 2     # where the pen starts
 SWATCH = (1024 - 28, 20)                                # the colour, top right
 GREEN = (0x2a, 0x9d, 0x8f)                              # the third colour
 WHITE, BLACK = (0xff, 0xff, 0xff), (0, 0, 0)            # the pointer's
+
+# desk's colours (user/desk.hob, step 93).
+D_DESKTOP, D_FACE, D_WHITE, D_LIGHT, D_BLACK = (0, 0x80, 0x80), (0xc0, 0xc0, 0xc0), \
+    (0xff, 0xff, 0xff), (0xdf, 0xdf, 0xdf), (0, 0, 0)
+D_ACTIVE, D_INACTIVE = (0, 0, 0x80), (0x80, 0x80, 0x80)       # a title's left end
 
 # rally's colours, and where things are (user/rally.hob).
 R_BAND, R_LEFT, R_RIGHT, R_BALL = (0x0b, 0x18, 0x26), (0xff, 0x6b, 0x6b), (0x4e, 0xcd, 0xc4), \
@@ -134,6 +144,77 @@ def bar_text(m):
     check("fonts: sketch's bar, pixel for pixel", not wrong, f"{len(wrong)} pixels differ: {wrong[:5]}")
 
 
+def text_shown(m, font, x, y, text, color):
+    """Wait (2 seconds at most) until text shows at (x, y), written with
+    this font (step 92) in this colour: each of its pixels."""
+    pixels, _ = font_pixels(font, x, y, text)
+    for _ in range(40):
+        width, _, rgb = m.screenshot()
+        if all(tuple(rgb[(py * width + px) * 3:(py * width + px) * 3 + 3]) == color
+               for px, py in pixels):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_desk(m):
+    """The desktop (step 93): its windows, dragged, raised and closed, the
+    taskbar's start button and clock. And date, the clock's other user."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    out = m.command("date") or ""
+    now = time.time()
+    try:                                # (QEMU's clock can lag a second or
+        shown = calendar.timegm(time.strptime(out, "%a %Y-%m-%d %H:%M:%S UTC\n"))  # two.)
+    except ValueError:
+        shown = 0
+    check("date: the board's clock, in UTC", abs(shown - now) < 10, out)
+
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    check("desk: the desktop, and the taskbar",
+          wait_pixel(m, 5, 5, D_DESKTOP) and pixel(m, 500, 760) == D_FACE)
+    check("desk: two windows, Processes in front",
+          text_shown(m, bold, 47, 46, "Welcome", D_LIGHT)
+          and text_shown(m, bold, 507, 126, "Processes", D_WHITE)
+          and pixel(m, 43, 50) == D_INACTIVE and pixel(m, 503, 130) == D_ACTIVE)
+    check("desk: what's in a window: its own drawing",
+          text_shown(m, sans, 54, 71, "Welcome to hobby_os's desktop.", D_BLACK)
+          and text_shown(m, bold, 512, 149, "PID", D_BLACK))
+    check("desk: the processes, desk among them",
+          text_shown(m, sans, 554, 187, "desk", D_BLACK))
+    ok = False
+    for t in (now, now + 60):           # (The minute may change.)
+        ok = ok or clock_shown(m, sans, t)
+    check("desk: the clock", ok)
+    m.click(100, 150)                   # A click in Welcome: to the front.
+    check("desk: a click brings a window to the front",
+          wait_pixel(m, 43, 50, D_ACTIVE) and pixel(m, 503, 130) == D_INACTIVE
+          and text_shown(m, bold, 47, 46, "Welcome", D_WHITE))
+    m.drag([(200, 50), (240, 150), (300, 350)])     # By its title: 100
+    check("desk: a window dragged by its title",    # right, 300 down.
+          text_shown(m, bold, 147, 346, "Welcome", D_WHITE) and pixel(m, 43, 50) == D_DESKTOP
+          and text_shown(m, sans, 154, 371, "Welcome to hobby_os's desktop.", D_BLACK))
+    m.click(845, 132)                   # Processes' X: to the front, closed.
+    check("desk: the X closes a window",
+          wait_pixel(m, 503, 130, D_DESKTOP) and pixel(m, 143, 350) == D_ACTIVE)
+    m.drag([(150, 400), (400, 100)])    # Not by its title: it stays.
+    check("desk: a window doesn't move when dragged by its inside",
+          wait_pixel(m, 143, 350, D_ACTIVE))
+    m.click(30, 752)
+    check("desk: the start button, pressed", wait_pixel(m, 2, 742, D_BLACK))
+    m.press("ctrl", "c")
+    out = (m.wait_prompt(start) or b"").decode(errors="replace")
+    check("desk: Ctrl-C, back to the shell", "[exited with code 255]" in out, out)
+
+
+def clock_shown(m, sans, t):
+    """The taskbar's clock shows t's hours and minutes, in UTC."""
+    text = time.strftime("%H:%M", time.gmtime(t))
+    _, end = font_pixels(sans, 0, 0, text)
+    return text_shown(m, sans, 954 + (66 - end) // 2, 747, text, D_BLACK)
+
+
 def paddle_top(m, x, color):
     """Where a paddle's top is: the first pixel of its colour, going down
     its column from the court's top (or None)."""
@@ -154,7 +235,7 @@ def main():
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
-                     escapes, numbers])
+                     DESK, DATE, escapes, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -383,6 +464,7 @@ def main():
         check("rally: one player, with the arrows", paddle_top(m, R_LEFT_X, R_LEFT) == R_TOP)
         m.press("esc")
         m.wait_prompt(start)
+        test_desk(m)
         m.stop()
 
         m = Machine(image)
