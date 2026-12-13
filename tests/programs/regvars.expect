@@ -20,4 +20,5 @@ abcd
 1111
 0
 panic: division by zero, line 236
+  at main, regvars.hob:236
 [exited with code 255]

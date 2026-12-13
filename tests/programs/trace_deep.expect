@@ -1,0 +1,23 @@
+panic: division by zero, line 4
+  at down, trace_deep.hob:4
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  at down, trace_deep.hob:6
+  ...
+[exited with code 255]

@@ -2,4 +2,5 @@
 5
 9
 panic: null pointer, line 46
+  at main, list.hob:46
 [exited with code 255]

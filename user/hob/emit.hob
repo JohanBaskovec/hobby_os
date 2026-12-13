@@ -67,6 +67,14 @@ const A3: i64 = 13;
 const A7: i64 = 17;
 const S2: i64 = 18;
 const S3: i64 = 19;
+const S4: i64 = 20;                 // s4-s11 are 20-27 (the panics' stack
+const S5: i64 = 21;                 // trace, step 68)
+const S6: i64 = 22;
+const S7: i64 = 23;
+const S8: i64 = 24;
+const S9: i64 = 25;
+const S10: i64 = 26;
+const S11: i64 = 27;
 const T3: i64 = 28;                 // t3-t6 are 28-31: the temporaries (expr.hob)
 
 // --- R format: opcode 0x33 ---
@@ -126,7 +134,7 @@ const LUI: i64 = 0x00000037;
 const AUIPC: i64 = 0x00000017;
 const JAL: i64 = 0x0000006f;
 
-const CODE_MAX: i64 = 262144;       // the biggest program we can produce
+const CODE_MAX: i64 = 524288;       // the biggest program we can produce
 
 code_buf: []u8;                     // where the code is written
 code_pos: i64;                      // how many bytes so far
@@ -184,7 +192,7 @@ fn put_word(pos: i64, word: i64) {
 // emit_word: append a 32-bit word.
 fn emit_word(word: i64) {
     if code_pos > CODE_MAX - 4 {
-        tok_error("the program is too big (256 KiB at most)");
+        tok_error("the program is too big (512 KiB at most)");
     }
     put_word(code_pos, word);
     code_pos += 4;

@@ -1,3 +1,4 @@
 before
 panic: null pointer, line 6
+  at main, func_null.hob:6
 [exited with code 255]

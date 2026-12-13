@@ -1,2 +1,4 @@
 1panic: the function ended without a return, line 4
+  at f, panic_no_return.hob:4
+  at main, panic_no_return.hob:7
 [exited with code 255]

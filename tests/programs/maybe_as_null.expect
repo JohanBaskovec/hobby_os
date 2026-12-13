@@ -1,3 +1,4 @@
 before
 panic: null pointer, line 9
+  at main, maybe_as_null.hob:9
 [exited with code 255]

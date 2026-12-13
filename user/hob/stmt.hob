@@ -111,6 +111,7 @@ fn compile_function_twice() {
     fixups: i64 = fixups_count;
     pool: i64 = pool_size;
     calls: i64 = calls_count;
+    sites: i64 = sites_count;
     long_branches = false;
     far_branch = false;
     compile_function();
@@ -121,6 +122,7 @@ fn compile_function_twice() {
         fixups_count = fixups;
         pool_size = pool;
         calls_count = calls;
+        sites_count = sites;
         long_branches = true;
         compile_function();
         long_branches = false;
@@ -276,7 +278,8 @@ fn compile_function() {
     if reachable && g.results != 0 {        // A function that returns values
         emit_li(A0, line);                  // mustn't get here: it's a panic,
         emit_j(JAL, RA, rt_no_return_offset - code_pos);    // "the function
-    }                                       // ended without a return". One
+        call_site(line);                    // ended without a return". One
+    }
     epilogue: i64 = code_pos;               // that returns nothing just
     emit_epilogue();                        // returns: the epilogue, where
     for i: i64 in 0..returns_count {        // every return jumps.

@@ -1,0 +1,6 @@
+5
+panic: division by zero, line 11
+  at Point.ratio, trace.hob:11
+  at total, trace.hob:17
+  at main, trace.hob:29
+[exited with code 255]

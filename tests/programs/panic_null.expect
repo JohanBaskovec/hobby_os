@@ -1,2 +1,3 @@
 panic: null pointer, line 5
+  at main, panic_null.hob:5
 [exited with code 255]

@@ -7,4 +7,6 @@ MDCLXVI??
 124
 00 0x 0x 1 1 1 22 
 panic: no case for 9 in this switch, line 7
+  at sides, switch.hob:7
+  at main, switch.hob:154
 [exited with code 255]

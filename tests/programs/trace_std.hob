@@ -1,0 +1,16 @@
+// A panic in another file's function: the trace says which file
+// (step 68). copy, in std.hob, checks each index.
+import "std";
+
+fn save(name: []const u8) {
+    buffer: [4]u8;
+    copy(buffer[..], name);
+    print(buffer[..]);
+    print("\n");
+}
+
+fn main() -> i64 {
+    save("abcd");
+    save("hello");
+    return 0;
+}

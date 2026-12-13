@@ -850,8 +850,9 @@ fn emit_check(reg: i64, line: i64, routine: i64) {
     emit_b(BNE, reg, ZERO, 0);
     emit_li(A0, line);
     emit_j(JAL, RA, routine - code_pos);    // (The runtime is at the start of
-    patch_b(at, code_pos);                  // the code: a routine's offset in
-}                                           // it is its position.)
+    call_site(line);                        // the code: a routine's offset in
+    patch_b(at, code_pos);                  // it is its position.)
+}
 
 // --- as ----------------------------------------------------------------------
 //
@@ -1494,8 +1495,8 @@ fn emit_index_check(index: i64, length: i64, line: i64) {
 fn emit_panic_call(line: i64, routine: i64) {
     emit_li(A0, line);
     emit_j(JAL, RA, routine - code_pos);    // (The runtime is at the start of
-}                                           // the code: its offsets are
-                                            // positions.)
+    call_site(line);                        // the code: its offsets are
+}                                           // positions.)
 
 // emit_scale: emit rd = rs * size (a shift for 1, 2, 4, 8...; a mul
 // otherwise, through the register tmp).
@@ -2168,6 +2169,7 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
         }
         memory_args_results(g, words, args_slot);
         emit_i(JALR, RA, f, 0);
+        call_site(line);                    // (For a panic's trace: 68.)
         tmp_restore();
         if g.results == 1 && is_struct(g.rtypes[0]) {
             fresh_end = code_pos;
@@ -2201,6 +2203,7 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
         c.function = g;
         c.address = false;
         emit_j(JAL, RA, 0);
+        call_site(line);
         tmp_restore();
         if g.results == 1 && is_struct(g.rtypes[0]) {
             fresh_end = code_pos;           // (A new value: see fresh_slot.)

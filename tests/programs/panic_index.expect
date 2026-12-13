@@ -1,3 +1,4 @@
 before
 panic: index 3 out of bounds (length 3), line 7
+  at main, panic_index.hob:7
 [exited with code 255]

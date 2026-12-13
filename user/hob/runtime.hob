@@ -75,7 +75,16 @@ const L_LOOP5: i64 = 32;
 const L_SWITCH: i64 = 33;           // (step 56)
 const L_MSG_SWITCH: i64 = 34;
 const L_MSG_IN_SWITCH: i64 = 35;
-const RT_LABELS: i64 = 36;
+const L_BASE: i64 = 36;             // the program's start (step 68)
+const L_TRACE: i64 = 37;            // the calls that led to a panic
+const L_FRAME: i64 = 38;
+const L_FIND: i64 = 39;
+const L_FOUND: i64 = 40;
+const L_EXIT: i64 = 41;
+const L_MSG_AT: i64 = 42;
+const L_TRACE_TABLE: i64 = 43;
+const L_MSG_MORE: i64 = 44;
+const RT_LABELS: i64 = 45;
 
 rt_labels: [RT_LABELS]i64;          // each label's position in the runtime
 rt_start: i64;                      // where the runtime starts in the code
@@ -90,6 +99,7 @@ rt_slice_offset: i64;
 rt_switch_offset: i64;
 rt_call_main_offset: i64;
 rt_bss_size_offset: i64;
+rt_trace_offset: i64;               // where the table of calls is: patched
 
 // emit_runtime: write the runtime at the current position.
 fn emit_runtime() {
@@ -107,6 +117,7 @@ fn emit_runtime() {
     rt_switch_offset = rt_labels[L_SWITCH];
     rt_call_main_offset = rt_labels[L_CALL_MAIN];
     rt_bss_size_offset = rt_labels[L_BSS_SIZE];
+    rt_trace_offset = rt_labels[L_TRACE_TABLE];
 }
 
 // --- A small assembler -------------------------------------------------------
@@ -172,6 +183,8 @@ fn runtime_code() {
     }
     // The kernel starts the program here, with a0 = the arguments typed
     // after its name: a string ending with a 0.
+    rt_label(L_BASE);
+    rt_li(S0, 0);                      // (The end of the frames' chain.)
     rt_mv(S1, A0);
     rt_lla(T0, L_BSS_SIZE);            // the bss: that many bytes of zeros,
     emit_i(LD, A0, T0, 0);          // from the heap. gp = their address.
@@ -227,12 +240,15 @@ fn runtime_code() {
     emit_i(ADDI, SP, SP, 16);
     rt_ret();
 
-    // The panics: a0 = the line number in the source.
+    // The panics: a0 = the line number in the source. Each keeps ra (s5:
+    // where it was called) and s0 (the frame of the function that called
+    // it), for the stack trace (step 68).
 
     // index: a1 = the index, a2 = the length
     //   "panic: index 12 out of bounds (length 10), line 27"
     rt_label(L_INDEX);
-    rt_mv(S0, A0);
+    rt_mv(S5, RA);
+    rt_mv(S4, A0);
     rt_mv(S1, A1);
     rt_mv(S2, A2);
     rt_lla(A0, L_MSG_INDEX);
@@ -244,7 +260,8 @@ fn runtime_code() {
     // slice: a1, a2 = the slice's start and end, a3 = the length
     //   "panic: slice 3..12 out of bounds (length 10), line 27"
     rt_label(L_SLICE);
-    rt_mv(S0, A0);
+    rt_mv(S5, RA);
+    rt_mv(S4, A0);
     rt_mv(S1, A1);
     rt_mv(S2, A3);
     rt_mv(S3, A2);
@@ -256,20 +273,21 @@ fn runtime_code() {
     rt_jal(L_PRINT);
     rt_mv(A0, S3);
     rt_jal(L_PRINT_INT);
-    rt_label(L_LENGTH);                // (s0 = the line, s2 = the length)
+    rt_label(L_LENGTH);                // (s4 = the line, s2 = the length)
     rt_lla(A0, L_MSG_LENGTH);
     rt_jal(L_PRINT);
     rt_mv(A0, S2);
     rt_jal(L_PRINT_DEC);
     rt_lla(A0, L_MSG_RPAREN);
     rt_jal(L_PRINT);
-    rt_mv(S1, S0);
+    rt_mv(S1, S4);
     rt_j(L_LINE);
 
     // switch: a1 = the value no case was for (step 56)
     //   "panic: no case for 7 in this switch, line 27"
     rt_label(L_SWITCH);
-    rt_mv(S0, A0);
+    rt_mv(S5, RA);
+    rt_mv(S4, A0);
     rt_mv(S1, A1);
     rt_lla(A0, L_MSG_SWITCH);
     rt_jal(L_PRINT);
@@ -277,30 +295,33 @@ fn runtime_code() {
     rt_jal(L_PRINT_INT);
     rt_lla(A0, L_MSG_IN_SWITCH);
     rt_jal(L_PRINT);
-    rt_mv(S1, S0);
+    rt_mv(S1, S4);
     rt_j(L_LINE);
 
     rt_label(L_NO_RETURN);
+    rt_mv(S5, RA);
     rt_mv(A1, A0);
     rt_lla(A0, L_MSG_NO_RETURN);
     rt_j(L_PANIC);
 
     rt_label(L_NULL);
+    rt_mv(S5, RA);
     rt_mv(A1, A0);
     rt_lla(A0, L_MSG_NULL);
     rt_j(L_PANIC);
 
     rt_label(L_DIV_ZERO);
+    rt_mv(S5, RA);
     rt_mv(A1, A0);
     rt_lla(A0, L_MSG_DIV_ZERO);
 
     // panic: a0 = what went wrong, a1 = the line
     rt_label(L_PANIC);
-    rt_mv(S0, A0);
+    rt_mv(S4, A0);
     rt_mv(S1, A1);
     rt_lla(A0, L_MSG_PANIC);
     rt_jal(L_PRINT);
-    rt_mv(A0, S0);
+    rt_mv(A0, S4);
     rt_jal(L_PRINT);
     rt_label(L_LINE);                  // (s1 = the line)
     rt_lla(A0, L_MSG_LINE);
@@ -309,6 +330,58 @@ fn runtime_code() {
     rt_jal(L_PRINT_DEC);
     rt_lla(A0, L_MSG_NEWLINE);
     rt_jal(L_PRINT);
+
+    // The stack trace (step 68): s5 = where the panic was called from, s0
+    // = that function's frame. For each frame, its return address is
+    // looked up in the table of calls (see "Stack traces" below), and
+    // printed: "  at main, t.hob:16". Then the caller: its return address
+    // is at 8(s0), its frame at 0(s0). Until an address isn't in the table
+    // (the runtime's own call of main), or 20 frames (then "  ...").
+    rt_label(L_TRACE);
+    rt_lla(S6, L_BASE);                // s6 = the program's start
+    rt_lla(T0, L_TRACE_TABLE);
+    emit_i(LD, T1, T0, 0);
+    emit_b(BEQ, T1, ZERO, rt_to(L_EXIT));  // (No table.)
+    emit_r(ADD, S7, S6, T1);           // s7 = the table
+    emit_i(LWU, S8, S7, 0);            // s8 = how many calls in it
+    emit_i(SLLI, T0, S8, 3);
+    emit_r(ADD, S9, S7, T0);
+    emit_i(ADDI, S9, S9, 8);           // s9 = the functions' texts' offsets
+    rt_li(S10, 20);                    // 20 frames at most
+    rt_label(L_FRAME);
+    emit_r(SUB, T0, S5, S6);           // the return address, from the start
+    emit_i(ADDI, T1, S7, 8);           // t1 = a call: its address, line,
+    rt_mv(T2, S8);                     // function
+    rt_label(L_FIND);
+    emit_b(BEQ, T2, ZERO, rt_to(L_EXIT));  // Not a call: done.
+    emit_i(LWU, T3, T1, 0);
+    emit_b(BEQ, T3, T0, rt_to(L_FOUND));
+    emit_i(ADDI, T1, T1, 8);
+    emit_i(ADDI, T2, T2, -1);
+    rt_j(L_FIND);
+    rt_label(L_FOUND);
+    emit_i(LHU, S11, T1, 4);           // s11 = the line
+    emit_i(LHU, T3, T1, 6);            // the function's number
+    emit_i(SLLI, T3, T3, 2);
+    emit_r(ADD, T3, S9, T3);
+    emit_i(LWU, T3, T3, 0);
+    emit_r(ADD, S4, S7, T3);           // s4 = "main, t.hob:"
+    rt_lla(A0, L_MSG_AT);
+    rt_jal(L_PRINT);
+    rt_mv(A0, S4);
+    rt_jal(L_PRINT);
+    rt_mv(A0, S11);
+    rt_jal(L_PRINT_DEC);
+    rt_lla(A0, L_MSG_NEWLINE);
+    rt_jal(L_PRINT);
+    emit_b(BEQ, S0, ZERO, rt_to(L_EXIT));
+    emit_i(LD, S5, S0, 8);             // The caller: where it called from,
+    emit_i(LD, S0, S0, 0);             // and its frame.
+    emit_i(ADDI, S10, S10, -1);
+    emit_b(BNE, S10, ZERO, rt_to(L_FRAME));
+    rt_lla(A0, L_MSG_MORE);            // 20 shown, and more: "  ...".
+    rt_jal(L_PRINT);
+    rt_label(L_EXIT);
     rt_li(A0, 255);
     rt_li(A7, RT_SYS_EXIT);
     rt_ecall();
@@ -375,6 +448,10 @@ fn runtime_code() {
     rt_text(" in this switch");
     rt_label(L_MSG_NO_MEMORY);
     rt_text("panic: not enough memory for the globals\n");
+    rt_label(L_MSG_AT);
+    rt_text("  at ");
+    rt_label(L_MSG_MORE);
+    rt_text("  ...\n");
     while (code_pos - rt_start) % 8 != 0 {
         code_buf[code_pos] = 0;     // (".balign 8")
         code_pos += 1;
@@ -382,6 +459,9 @@ fn runtime_code() {
     rt_label(L_BSS_SIZE);
     emit_word(0);                   // patched by the compiler: the bss's
     emit_word(0);                   // size
+    rt_label(L_TRACE_TABLE);
+    emit_word(0);                   // patched too: where the table of calls
+    emit_word(0);                   // is, from the start (step 68)
     rt_label(L_END);
 }
 
@@ -436,4 +516,112 @@ fn kernel_runtime_code() {
     rt_label(L_PANIC);
     emit_call_outside("hob_panic"); // (It never returns.)
     rt_label(L_END);
+}
+
+// --- Stack traces (step 68) ----------------------------------------------------
+//
+// A panic prints the calls that led to it:
+//
+//   panic: null pointer, line 14
+//     at Point.sum, t.hob:14
+//     at main, t.hob:22
+//
+// Each function's frame starts with the caller's s0 and the return address
+// (see compile_function): the frames are a chain, from the panic back to
+// main. A return address says where the call was, but not in which function,
+// on which line: the compiler knows that, so it writes it down, in a table
+// at the end of the program. One entry per call, the panics' calls
+// included:
+//
+//   u32 how many calls      u32 (unused)
+//   for each call:          u32 the return address, from the program's
+//                           start; u16 the line; u16 the function's number
+//   for each function:      u32 where its text is, from the table's start
+//   the texts:              "main, t.hob:" and a 0, for each function
+//
+// 8 bytes a call: about 27 KB in hobc, for its 3300 calls.
+
+const MAX_SITES: i64 = 32768;
+site_at: []i64;                     // the calls: their return addresses...
+site_info: []i64;                   // ...their line, and function's index
+sites_count: i64;                   // in globals (line << 16 | index)
+
+// call_site: a call (or a panic's) was just emitted, on that line, in the
+// function being compiled.
+fn call_site(line: i64) {
+    if kernel_part {                    // (The kernel has its own panics.)
+        return;
+    }
+    if site_at.len == 0 {               // (The first time: the lists.)
+        site_at = slot_table(MAX_SITES);
+        site_info = slot_table(MAX_SITES);
+    }
+    while sites_count > 0 && site_at[sites_count - 1] >= code_pos {
+        sites_count -= 1;               // (Code taken back, a constant's:
+    }                                   // its calls aren't there any more.)
+    if sites_count >= MAX_SITES || line > 0xffff {
+        return;                         // (Not in the trace: no harm.)
+    }
+    index: i64 = (cur_func as i64 - &globals[0] as i64) / size_of(Global);
+    site_at[sites_count] = code_pos;
+    site_info[sites_count] = line << 16 | index;
+    sites_count += 1;
+}
+
+// emit_trace_table: the table, after everything else. Its position goes
+// in the runtime's word for it.
+fn emit_trace_table() {
+    while code_pos % 8 != 0 {
+        emit_text("\0");
+    }
+    start: i64 = code_pos;
+    number: []i64 = slot_table(MAX_GLOBALS);    // a function's number in
+                                        // the table, + 1 (0: not in it)
+    order: []i64 = slot_table(MAX_GLOBALS);     // the functions, in order
+    count: i64 = 0;
+    for i: i64 in 0..sites_count {
+        g: i64 = site_info[i] & 0xffff;
+        if number[g] == 0 {
+            order[count] = g;
+            count += 1;
+            number[g] = count;
+        }
+    }
+    emit_word(sites_count);
+    emit_word(0);
+    for i: i64 in 0..sites_count {
+        emit_word(site_at[i] - rt_start);
+        line: i64 = site_info[i] >> 16;
+        emit_word(line | (number[site_info[i] & 0xffff] - 1) << 16);
+    }
+    text: i64 = code_pos - start + 4 * count;   // The texts' offsets...
+    for i: i64 in 0..count {
+        emit_word(text);
+        text += trace_text_size(&globals[order[i]]);
+    }
+    for i: i64 in 0..count {            // ...and the texts.
+        g: *Global = &globals[order[i]];
+        emit_text(g.name);
+        emit_text(", ");
+        emit_text(lex_file_name(g.file));
+        emit_text(":");
+        emit_text("\0");
+    }
+    put_word(rt_start + rt_trace_offset, start - rt_start);
+}
+
+// emit_text: append bytes, as many as there are (emit_bytes: words).
+fn emit_text(text: []const u8) {
+    if code_pos > CODE_MAX - text.len {
+        tok_error("the program is too big (512 KiB at most)");
+    }
+    for i: i64 in 0..text.len {
+        code_buf[code_pos] = text[i];
+        code_pos += 1;
+    }
+}
+
+// trace_text_size: "main, t.hob:" and its 0
+fn trace_text_size(g: *Global) -> i64 {
+    return g.name.len + 2 + lex_file_name(g.file).len + 2;
 }

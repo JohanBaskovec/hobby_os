@@ -724,12 +724,18 @@ unknown name) stops it there.
 The compiler adds a small start-up routine. It turns the arguments string
 the kernel gives into a `[]u8`, calls `main(args)`, and exits with what
 `main` returns. (`fn main() -> i64`, without arguments, works too.) Runtime errors (an index or a slice out of bounds, a
-division by zero, a null pointer) print the error and the line number, and
-exit with code 255:
+division by zero, a null pointer) print the error and the line number, then
+the calls that led there (step 68: each function, its file and line, 20 at
+most), and exit with code 255:
 
 ```
 panic: index 12 out of bounds (length 10), line 27
+  at last, t.hob:27
+  at main, t.hob:40
 ```
+
+For that, the compiler adds a table at the end of the program: 8 bytes per
+call.
 
 ### The standard library
 

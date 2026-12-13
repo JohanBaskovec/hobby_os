@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 438 tests...
-438/438 passed
+Running 441 tests...
+441/441 passed
 python3 tests/asm.py
 Running 62 assembler tests...
 62/62 passed
@@ -156,6 +156,9 @@ that stays, for memory never set.
 `errors/several_errors`, `errors/caret_tab` and `errors/too_many_errors`
 test step 67's error messages
 ([docs/67-error-messages.md](../docs/67-error-messages.md)).
+`programs/trace`, `programs/trace_std` and `programs/trace_deep` test
+step 68's stack traces ([docs/68-stack-traces.md](../docs/68-stack-traces.md)),
+and every test that panics shows its trace.
 
 ## When a test fails
 

@@ -1,3 +1,4 @@
 before
 panic: null pointer, line 16
+  at main, method_null.hob:16
 [exited with code 255]

@@ -108,6 +108,9 @@ fn main(args: []u8) -> i64 {
         patch_j(rt_call_main_offset, (find_global("main") as *Global).value);   // "jal
     }                                       // ra, main".
     data_finish();                          // The strings, after the code.
+    if !kernel_part {                       // The calls, for a panic's
+        emit_trace_table();                 // trace (step 68): last.
+    }
 
     program: []const u8 = name[..name.len - 4];     // The same name without
     if kernel_part {                                // ".hob".

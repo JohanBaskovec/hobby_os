@@ -1,2 +1,3 @@
 panic: division by zero, line 4
+  at main, panic_div_zero.hob:4
 [exited with code 255]

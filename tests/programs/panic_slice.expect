@@ -1,2 +1,3 @@
 panic: slice 4..2 out of bounds (length 5), line 7
+  at main, panic_slice.hob:7
 [exited with code 255]
