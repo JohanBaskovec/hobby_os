@@ -1,0 +1,154 @@
+import "std";
+// for x: T in s (step 57): each element of a slice or an array, or a
+// pointer to each.
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+primes: [6]i64 = { 2, 3, 5, 7, 11, 13 };
+words: [3][]const u8 = { "one", "two", "three" };
+temps: [5]i8 = { -5, 3, -12, 0, 7 };
+wide: [4]u16 = { 1, 300, 65535, 2 };
+points: [3]Point;
+
+fn sum(s: []i64) -> i64 {
+    total: i64 = 0;
+    for n: i64 in s {
+        total += n;
+    }
+    return total;
+}
+
+fn count_char(text: []const u8, c: u8) -> i64 {
+    n: i64 = 0;
+    for b: u8 in text {
+        if b == c {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// first_negative: break and continue in a for over a slice.
+fn first_negative(s: []i8) -> i64 {
+    seen: i64 = 0;
+    for t: i8 in s {
+        seen += 1;
+        if t >= 0 {
+            continue;
+        }
+        if seen > 1 {
+            return t as i64;
+        }
+    }
+    return 0;
+}
+
+// crowded: more variables than registers. The loop's own hidden variables
+// are used less than these, and stay in the frame.
+fn crowded(s: []i64) -> i64 {
+    a: i64 = 1;
+    b: i64 = 2;
+    c: i64 = 3;
+    d: i64 = 4;
+    e: i64 = 5;
+    f: i64 = 6;
+    g: i64 = 7;
+    h: i64 = 8;
+    i: i64 = 9;
+    j: i64 = 10;
+    k: i64 = 11;
+    l: i64 = 12;
+    for n: i64 in s {
+        for r: i64 in 0..2 {
+            for q: i64 in 0..2 {
+                a += n; b += a; c += b; d += c; e += d; f += e;
+                g += f; h += g; i += h; j += i; k += j; l += k;
+            }
+        }
+    }
+    return l % 1000;
+}
+
+fn main() -> i64 {
+    print_int(sum(primes[0..6]));                   // 41
+    print_char(' ');
+    print_int(sum(primes[2..4]));                   // 12
+    print_char(' ');
+    print_int(sum(primes[3..3]));                   // 0: empty
+    print_char('\n');
+
+    for n: i64 in primes {                          // an array: its
+        print_int(n);                               // length is known
+        print_char(' ');
+    }
+    print_char('\n');
+
+    for w: []const u8 in words {                    // slices of slices
+        print(w);
+        print_char('/');
+    }
+    print_char('\n');
+
+    for t: i8 in temps {                            // signed bytes
+        print_int(t as i64);
+        print_char(' ');
+    }
+    for u: u16 in wide {                            // two bytes each
+        print_int(u as i64);
+        print_char(' ');
+    }
+    print_char('\n');
+
+    print_int(count_char("a banana, a bandana", 'a'));     // 8
+    print_char(' ');
+    print_int(first_negative(temps[0..5]));         // -12
+    print_char(' ');
+    print_int(crowded(primes[0..4]));
+    print_char('\n');
+
+    k: i64 = 0;                                     // a pointer to each:
+    for p: *Point in points {                       // changing them
+        p.x = k;
+        p.y = k * k;
+        k += 1;
+    }
+    for p: *Point in points {
+        print_int(p.x);
+        print_char(',');
+        print_int(p.y);
+        print_char(' ');
+    }
+    print_char('\n');
+
+    for p: *i64 in primes {                         // a pointer to an i64
+        *p = *p * 2;
+    }
+    print_int(sum(primes[0..6]));                   // 82
+    print_char('\n');
+
+    buffer: [4]u8;                                  // a local array
+    buffer[0] = 'h';
+    buffer[1] = 'o';
+    buffer[2] = 'b';
+    buffer[3] = '!';
+    for c: u8 in buffer {
+        print_char(c);
+    }
+    for c: u8 in "?!" {                             // a string
+        print_char(c);
+    }
+    print_char('\n');
+
+    for a: []const u8 in words {                    // inside each other
+        for b: []const u8 in words[1..3] {
+            print(a);
+            print(b);
+            print_char(' ');
+        }
+    }
+    print_char('\n');
+    return 0;
+}

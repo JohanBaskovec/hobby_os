@@ -125,8 +125,8 @@ fn gfx_rect(x: i64, y: i64, w: i64, h: i64, color: u32) {
     }
     for row: i64 in top..bottom {
         line: []u32 = screen[row * screen_width + left..row * screen_width + right];
-        for i: i64 in 0..line.len {
-            line[i] = color;
+        for p: *u32 in line {
+            *p = color;
         }
     }
 }

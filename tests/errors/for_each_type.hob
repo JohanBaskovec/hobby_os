@@ -1,0 +1,6 @@
+fn count(text: []u8) -> i64 {
+    n: i64 = 0;
+    for c: i64 in text { n += c; }
+    return n;
+}
+fn main() -> i64 { return 0; }

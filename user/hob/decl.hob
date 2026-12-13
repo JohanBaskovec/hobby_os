@@ -586,6 +586,8 @@ scan_loop: [SCAN_DEPTH]i64;         // each { open: a loop's? (0, T_WHILE,
 // have that name.
 for_end_names: []const u8 = "................";
 const FOR_DEPTH_MAX: i64 = 16;
+// A for loop over a slice (step 57) has two: the end, and where it is.
+for_pos_names: []const u8 = "################";
 
 // scan_body: like skip_block (the current token is the {), counting the
 // names of the function's locals.
@@ -598,6 +600,8 @@ fn scan_body() {
     fors: i64 = 0;                          // for loops we're in
     header: i64 = 0;                        // T_WHILE or T_FOR between the
                                             // keyword and its {
+    header_dots: bool = false;              // a .. in a for's header (not
+    brackets: i64 = 0;                      // in [ ]): a..b, not a slice
     declared: i64 = -1;                     // a name just declared (x:)
     bracket: i64 = -1;                      // a name declared with a [
     prev: i64 = T_LPAREN;                   // the two tokens before this one
@@ -616,7 +620,9 @@ fn scan_body() {
         }
         if declared >= 0 {                  // x: T. The type's start: a
             scan_words[declared] = 1;       // structure's name: no.
-            if kind == T_NAME {
+            if kind == T_FOR || kind == T_WHILE {   // (A loop's name: not a
+                scan_words[declared] = 0;           // variable.)
+            } else if kind == T_NAME {
                 g: *Global = find_global(tok.text);
                 if g != null && g.kind == Sym.structure {
                     scan_words[declared] = 0;
@@ -641,17 +647,13 @@ fn scan_body() {
             }
             if header == T_FOR && fors < FOR_DEPTH_MAX - 1 {
                 fors += 1;                  // A for loop's end, unless it's
-                if prev2 != T_DOTDOT || !is_constant(prev, prev_text) {
-                    i: i64 = scan_find(for_end_names[..fors]);  // a constant:
-                    if i < 0 {                                  // its hidden
-                        i = scan_add(for_end_names[..fors]);    // variable,
-                    }                                           // read each
-                    if i >= 0 {                                 // time round.
-                        scan_words[i] = 1;
-                        scan_weight[i] += 1 << (3 * level);
-                    }
-                }
-            }
+                if !header_dots {           // a constant: its hidden
+                    scan_hidden(for_pos_names[..fors], level);  // variable,
+                    scan_hidden(for_end_names[..fors], level);  // read each
+                } else if prev2 != T_DOTDOT || !is_constant(prev, prev_text) {
+                    scan_hidden(for_end_names[..fors], level);  // time round.
+                }                           // (Over a slice: its position
+            }                               // too.)
             if header != 0 {
                 loops += 1;
             }
@@ -670,6 +672,16 @@ fn scan_body() {
             }
         } else if kind == T_WHILE || kind == T_FOR {
             header = kind;
+            header_dots = false;
+            brackets = 0;
+        } else if header == T_FOR && (kind == T_LBRACKET || kind == T_RBRACKET || kind == T_DOTDOT) {
+            if kind == T_LBRACKET {
+                brackets += 1;
+            } else if kind == T_RBRACKET {
+                brackets -= 1;
+            } else if brackets == 0 {
+                header_dots = true;
+            }
         } else if kind == T_COLON && prev == T_NAME {   // A declaration: x:
             i: i64 = scan_find(prev_text);
             if i < 0 {                      // (A new name. If it's not new,
@@ -692,6 +704,18 @@ fn scan_body() {
         prev = kind;
         prev_text = tok.text;
         lex_next();
+    }
+}
+
+// scan_hidden: a hidden variable of a for loop, read each time round.
+fn scan_hidden(name: []const u8, level: i64) {
+    i: i64 = scan_find(name);
+    if i < 0 {
+        i = scan_add(name);
+    }
+    if i >= 0 {
+        scan_words[i] = 1;
+        scan_weight[i] += 1 << (3 * level);
     }
 }
 

@@ -1,0 +1,89 @@
+import "std";
+// Loops with names (step 57): break and continue can name the loop.
+
+grid: [3][]const u8 = { "..#.", "....", ".#.." };
+
+fn find(c: u8) -> (i64, i64) {
+    fx: i64 = -1;
+    fy: i64 = -1;
+    rows: for y: i64 in 0..grid.len {
+        for x: i64 in 0..grid[y].len {
+            if grid[y][x] == c {
+                fx = x;
+                fy = y;
+                break rows;
+            }
+        }
+    }
+    return fx, fy;
+}
+
+fn main() -> i64 {
+    x: i64 = 0;
+    y: i64 = 0;
+    x, y = find('#');
+    print_int(x);                                   // 2,0: the first
+    print_char(',');
+    print_int(y);
+    print_char('\n');
+    x, y = find('@');
+    print_int(x);                                   // -1,-1: none
+    print_char(',');
+    print_int(y);
+    print_char('\n');
+
+    // continue outer: the rest of the inner loop is skipped.
+    outer: for i: i64 in 0..4 {
+        for j: i64 in 0..4 {
+            if j > i {
+                continue outer;
+            }
+            print_int(j);
+        }
+        print_char('!');                            // once: the last row
+    }                                               // has no j > i
+    print_char('\n');
+
+    // A while with a name, a for over a slice inside, a switch inside it.
+    n: i64 = 0;
+    turns: while true {
+        n += 1;
+        for row: []const u8 in grid {
+            switch n {
+                case 3 { break turns; }
+                case 1 { continue turns; }
+                else { }
+            }
+            print(row);
+            print_char(' ');
+        }
+    }
+    print_int(n);                                   // 3
+    print_char('\n');
+
+    // Three loops: break the middle one. The same name again afterwards.
+    for a: i64 in 0..2 {
+        middle: for b: i64 in 0..3 {
+            for c: i64 in 0..3 {
+                if c == 1 {
+                    continue middle;
+                }
+                if b == 2 {
+                    break middle;
+                }
+                print_int(a * 100 + b * 10 + c);
+                print_char(' ');
+            }
+        }
+    }
+    print_char('\n');
+    middle: while n > 0 {
+        n -= 1;
+        if n == 1 {
+            break middle;
+        }
+    }
+    print_int(n);                                   // 1
+    print_char('\n');
+    return 0;
+}

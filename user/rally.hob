@@ -405,11 +405,11 @@ fn random(n: i64) -> i64 {
 
 fn parse_number(word: []const u8) -> i64 {
     n: i64 = 0;
-    for i: i64 in 0..word.len {
-        if word[i] < '0' || word[i] > '9' || n > 1000 {
+    for c: u8 in word {
+        if c < '0' || c > '9' || n > 1000 {
             return -1;
         }
-        n = n * 10 + (word[i] - '0') as i64;
+        n = n * 10 + (c - '0') as i64;
     }
     return n;
 }

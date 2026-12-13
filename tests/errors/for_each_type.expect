@@ -1,0 +1,2 @@
+for_each_type.hob:3:12: error: expected the elements' type, u8, or a pointer to one: *u8
+[exited with code 1]

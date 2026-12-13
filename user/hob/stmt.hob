@@ -38,6 +38,7 @@ import "decl";
 import "expr";
 
 const MAX_JUMPS: i64 = 256;         // pending break/continue jumps
+const MAX_LOOPS: i64 = 64;          // loops inside each other
 const MAX_NAMES: i64 = 8;           // in one declaration: q: i64, r: i64 = f();
 const MAX_RETURNS: i64 = 256;       // returns in one function, jumping to its
                                     // epilogue (more: their own epilogue)
@@ -47,10 +48,13 @@ enum JumpKind { to_break, to_continue }
 struct Jump {
     at: i64,                        // the jal's position
     kind: JumpKind,                 // a break's or a continue's
+    depth: i64,                     // the loop's it leaves or continues
 }
 
 cur_func: *Global;                  // the function being compiled
 loop_depth: i64;
+loop_names: [MAX_LOOPS][]const u8;  // each loop's name ("": none), by depth
+next_loop_name: []const u8;         // the name of the loop that starts now
 jumps: [MAX_JUMPS]Jump;
 jumps_count: i64;
 decl_names: [MAX_NAMES][]const u8;  // the names of one declaration ("" for _)
@@ -391,21 +395,35 @@ fn compile_for() {
     }
     name: []const u8 = tok.text;
     lex_next();
-    expect(T_COLON, "expected: for i: i64 in a..b { ... }");
-    type: i64 = parse_type();               // ...of an integer type...
-    if !is_int(type) {
-        tok_error("a for loop's variable must have an integer type");
-    }
-    expect(T_IN, "expected: for i: i64 in a..b { ... }");
-    compile_expr_to(type);                  // a
-    i: *Local = local_add(name, type);      // ...that exists after a.
-    _ = emit_store_var(i, null, A0);
-    expect(T_DOTDOT, "expected .. : for i: i64 in a..b { ... }");
-    line: i64 = tok.line;                   // b
+    expect(T_COLON, "expected: for i: i64 in a..b { ... }, or for x: T in s { ... }");
+    tline: i64 = tok.line;
+    tcol: i64 = tok.col;
+    type: i64 = parse_type();
+    in_line: i64 = tok.line;
+    in_col: i64 = tok.col;
+    expect(T_IN, "expected: for i: i64 in a..b { ... }, or for x: T in s { ... }");
+    line: i64 = tok.line;
     col: i64 = tok.col;
-    btype: i64 = 0;
+    atype: i64 = 0;
     constant: bool = false;
     value: i64 = 0;
+    atype, constant, value = compile_expr();    // a, or s
+    if tok.kind != T_DOTDOT {               // for x: T in s (step 57)
+        compile_for_each(name, type, tline, tcol, atype, line, col);
+        scope_leave(count, used);
+        return;
+    }
+    if !is_int(type) {                      // ...of an integer type...
+        report_error("a for loop's variable must have an integer type", in_line, in_col);
+    }
+    check_implicit(atype, value, type, line, col);
+    materialize(constant, value);
+    i: *Local = local_add(name, type);      // ...that exists after a.
+    _ = emit_store_var(i, null, A0);
+    lex_next();                             // (..)
+    line = tok.line;                        // b
+    col = tok.col;
+    btype: i64 = 0;
     btype, constant, value = compile_expr();
     check_implicit(btype, value, type, line, col);
     for_depth += 1;                         // (for loops inside each other)
@@ -460,6 +478,112 @@ fn compile_for() {
     patch_false(exit);
     loop_leave(saved, next, code_pos);      // continue: to next; break: here
     scope_leave(count, used);
+}
+
+// compile_for_each: for x: T in s { ... }    (step 57)
+//
+// s is a slice or an array, computed once; x is each of its elements in
+// turn (T: their type), or a pointer to each (T: *E, for elements of type
+// E). Two hidden variables (like the end of a..b): where we are, and the
+// end, both addresses:
+//
+//   <s>                             a0 = its pointer, a1 = its length
+//   slli a1, a1, 3                  (the length times the elements' size)
+//   add  a1, a0, a1
+//   sd a0, pos; sd a1, end
+// top:
+//   ld t0, end; ld a0, pos
+//   bgeu a0, t0, exit
+//   ld x, 0(a0)                     x = *pos (or x = pos: a pointer)
+//   <the block>
+// next:                             continue: jal zero, next
+//   ld a0, pos; addi a0, a0, 8; sd a0, pos
+//   jal zero, top                   break: jal zero, exit
+// exit:
+//
+// With pos and end in registers (usually), it's 5 instructions a turn,
+// besides the block.
+fn compile_for_each(name: []const u8, type: i64, tline: i64, tcol: i64, stype: i64, line: i64, col: i64) {
+    kind: TypeKind = type_kind(stype);
+    if kind != TypeKind.slice && kind != TypeKind.const_slice && kind != TypeKind.array {
+        type_error("expected .. (for i: i64 in a..b), or a slice or an array to go through, found ", stype, "", 0, line, col);
+    }
+    elem: i64 = elem_type(stype);
+    by_address: bool = false;               // x: a pointer to each element?
+    if type != elem {
+        if !is_pointer(type) || pointee(type) != elem {
+            type_error("expected the elements' type, ", elem, ", or a pointer to one: *", elem, tline, tcol);
+        }
+        if kind == TypeKind.const_slice {
+            type_error("a []const's elements can't be changed: no pointer to them, x: ", elem, "", 0, tline, tcol);
+        }
+        by_address = true;
+    } else if is_aggregate(elem) {
+        type_error("an array or a structure isn't copied: go through them with a pointer, *", elem, "", 0, tline, tcol);
+    }
+    size: i64 = type_size(elem);
+    if kind == TypeKind.array {             // a1 = the end: a0 + the size
+        bytes: i64 = array_len(stype) * size;   // (an array's length is
+        if imm_fits(bytes) {                    // known)
+            emit_i(ADDI, A1, A0, bytes);
+        } else {
+            emit_li(T0, bytes);
+            emit_r(ADD, A1, A0, T0);
+        }
+    } else {
+        emit_scale(A1, A1, size, T0);
+        emit_r(ADD, A1, A0, A1);
+    }
+    for_depth += 1;
+    if for_depth >= FOR_DEPTH_MAX {
+        tok_error("too many for loops inside each other (15 at most)");
+    }
+    pos: *Local = local_add(for_pos_names[..for_depth], TY_U64);
+    end: *Local = local_add(for_end_names[..for_depth], TY_U64);
+    _ = emit_store_var(pos, null, A0);
+    _ = emit_store_var(end, null, A1);
+    x: *Local = local_add(name, type);      // (x exists after s.)
+
+    top: i64 = code_pos;                    // top:
+    _ = emit_load_var(end, null);
+    end_reg: i64 = a0_source();             // In a register: there. In the
+    if end_reg == A0 {                      // frame: loaded into t0.
+        emit_mv(T0, A0);
+        end_reg = T0;
+    }
+    _ = emit_load_var(pos, null);
+    cond_rs1 = a0_source();                 // pos < end?
+    cond_rs2 = end_reg;
+    cond_op = BLTU;
+    exit: i64 = false_count;
+    emit_cond_jump(false);                  // No: to exit.
+    _ = emit_load_var(pos, null);           // x = *pos, or pos.
+    at: i64 = a0_source();
+    if by_address {
+        _ = emit_store_var(x, null, at);
+    } else if x.reg != 0 && x.reg2 == 0 {   // (A register: straight into it.)
+        emit_load_at(elem, x.reg, at);
+    } else {
+        emit_load_at(elem, A0, at);
+        _ = emit_store_var(x, null, A0);
+    }
+    saved: i64 = loop_enter();
+    compile_block();
+    for_depth -= 1;
+
+    next: i64 = code_pos;                   // next: pos += the size
+    _ = emit_load_var(pos, null);
+    from: i64 = a0_source();
+    if imm_fits(size) {
+        emit_i(ADDI, A0, from, size);
+    } else {
+        emit_li(T0, size);
+        emit_r(ADD, A0, from, T0);
+    }
+    _ = emit_store_var(pos, null, A0);
+    patch_j(emit_jump(), top);              // Back to the top.
+    patch_false(exit);
+    loop_leave(saved, next, code_pos);      // continue: to next; break: here
 }
 
 // --- switch (step 56) --------------------------------------------------------
@@ -789,8 +913,21 @@ fn branch_back(op: i64, rs1: i64, rs2: i64, target: i64) {
 // continues to where the next turn starts.
 //
 // Loops inside loops: each loop only patches the jumps added since it
-// started (loop_enter remembers where that was). An inner loop's jumps are
-// patched before the outer loop's end.
+// started (loop_enter remembers where that was), and only its own. A loop
+// can have a name (step 57), and a break or a continue can name it, to
+// leave or continue a loop around the one it's in:
+//
+//   rows: for y: i64 in 0..h {
+//       for x: i64 in 0..w {
+//           if found(x, y) {
+//               break rows;         leaves both loops
+//           }
+//       }
+//   }
+//
+// Each jump remembers the depth of its loop. The inner loop patches the
+// jumps of its own depth, and leaves the others in the list for the loop
+// they're for.
 
 // compile_break: kind = JumpKind.to_break or JumpKind.to_continue
 fn compile_break(kind: JumpKind) {
@@ -804,29 +941,79 @@ fn compile_break(kind: JumpKind) {
     jumps_count += 1;
     j.at = code_pos;
     j.kind = kind;
+    j.depth = loop_depth;
     _ = emit_jump();
     lex_next();                             // (break)
-    expect(T_SEMICOLON, "expected ;");
+    if tok.kind == T_NAME {                 // break rows;
+        j.depth = find_loop(tok.text);
+        lex_next();
+    }
+    expect(T_SEMICOLON, "expected ; (or the name of a loop, then ;)");
+}
+
+// find_loop: a loop's name -> its depth (an error if no loop around here
+// has it).
+fn find_loop(name: []const u8) -> i64 {
+    depth: i64 = loop_depth;
+    while depth > 0 {
+        if equal(loop_names[depth], name) {
+            return depth;
+        }
+        depth -= 1;
+    }
+    tok_error("no loop around here has this name");
+    return 0;
+}
+
+// compile_named_loop: name: while ... { }, or name: for ... { }. The
+// current token is the while or the for.
+fn compile_named_loop(name: []const u8) {
+    if name.len == 0 {
+        tok_error("a loop's name can't be _");
+    }
+    for depth: i64 in 1..loop_depth + 1 {
+        if equal(loop_names[depth], name) {
+            tok_error("a loop around this one already has this name");
+        }
+    }
+    next_loop_name = name;                  // (For loop_enter.)
+    if tok.kind == T_WHILE {
+        compile_while();
+    } else {
+        compile_for();
+    }
 }
 
 // loop_enter: -> what loop_leave needs (the pending jumps so far)
 fn loop_enter() -> i64 {
     loop_depth += 1;
+    if loop_depth >= MAX_LOOPS {
+        tok_error("too many loops inside each other (63 at most)");
+    }
+    loop_names[loop_depth] = next_loop_name;
+    next_loop_name = "";
     return jumps_count;
 }
 
 // loop_leave: what loop_enter returned, where continue goes, where break
-// goes
+// goes. The jumps for a loop around this one stay in the list.
 fn loop_leave(saved: i64, to_continue: i64, to_break: i64) {
-    loop_depth -= 1;
+    kept: i64 = saved;
     for i: i64 in saved..jumps_count {
-        if jumps[i].kind == JumpKind.to_break {
-            patch_j(jumps[i].at, to_break);
+        j: *Jump = &jumps[i];
+        if j.depth != loop_depth {          // An outer loop's: kept.
+            jumps[kept].at = j.at;
+            jumps[kept].kind = j.kind;
+            jumps[kept].depth = j.depth;
+            kept += 1;
+        } else if j.kind == JumpKind.to_break {
+            patch_j(j.at, to_break);
         } else {
-            patch_j(jumps[i].at, to_continue);
+            patch_j(j.at, to_continue);
         }
     }
-    jumps_count = saved;                    // Done: forget them.
+    jumps_count = kept;                     // Done: forget the others.
+    loop_depth -= 1;
 }
 
 // compile_return: return;  return x;  return x, y;
@@ -923,6 +1110,10 @@ fn compile_declaration() {
         count += 1;
         lex_next();                         // (name)
         expect(T_COLON, "expected : and a type after the name");
+        if count == 1 && (tok.kind == T_WHILE || tok.kind == T_FOR) {
+            compile_named_loop(decl_names[0]);  // A loop's name.
+            return;
+        }
         decl_types[count - 1] = parse_type();
         if tok.kind != T_COMMA {
             break;

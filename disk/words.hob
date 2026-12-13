@@ -73,9 +73,9 @@ fn main(args: []u8) -> i64 {
         return 2;
     }
     // Make every letter lowercase, so "The" and "the" are the same word.
-    for i: i64 in 0..text.len {
-        if text[i] >= 'A' && text[i] <= 'Z' {
-            text[i] += 32;
+    for c: *u8 in text {
+        if *c >= 'A' && *c <= 'Z' {
+            *c += 32;
         }
     }
     start: i64 = 0;

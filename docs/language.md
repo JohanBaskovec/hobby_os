@@ -472,6 +472,22 @@ _ = g(x);               // a call, dropping its results on purpose
   no `++` or `--`: use `x += 1`.
 - `for i: i64 in a..b`: `b` is computed once, and `i` exists only inside the
   loop. Its type is written too, like any variable's.
+- `for x: T in s` (step 57): each element of a slice or an array `s`,
+  computed once. `T` is the elements' type, or a pointer to it (`*T`), to
+  change them or for elements that can't be copied:
+  `for p: *Point in points { p.x += 1; }`.
+- A loop can have a name (step 57), for `break` and `continue` to say which
+  loop they mean, from inside another one:
+
+  ```
+  rows: for y: i64 in 0..h {
+      for x: i64 in 0..w {
+          if grid[y][x] == '#' {
+              break rows;
+          }
+      }
+  }
+  ```
 
 #### `switch` (step 56)
 

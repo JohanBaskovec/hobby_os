@@ -107,8 +107,8 @@ fn pad_to(line: []u8, n: i64, column: i64) -> i64 {
 }
 
 fn all_digits(text: []const u8) -> bool {
-    for i: i64 in 0..text.len {
-        if text[i] < '0' || text[i] > '9' {
+    for c: u8 in text {
+        if c < '0' || c > '9' {
             return false;
         }
     }

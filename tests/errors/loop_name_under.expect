@@ -1,0 +1,2 @@
+loop_name_under.hob:2:8: error: a loop's name can't be _
+[exited with code 1]

@@ -1,0 +1,2 @@
+loop_name_twice.hob:3:16: error: a loop around this one already has this name
+[exited with code 1]

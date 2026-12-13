@@ -1,0 +1,2 @@
+for_each_number.hob:2:19: error: expected .. (for i: i64 in a..b), or a slice or an array to go through, found a number
+[exited with code 1]

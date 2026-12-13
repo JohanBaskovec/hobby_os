@@ -1532,11 +1532,11 @@ fn ping_once(n: *Net, to: i64, seq: i64) -> bool {
 // net_parse_count: "3" -> 3, if ok so far and it's 1 to 100.
 fn net_parse_count(text: []const u8, ok: bool) -> (i64, bool) {
     count: i64 = 0;
-    for i: i64 in 0..text.len {
-        if text[i] < '0' || text[i] > '9' || count > 100 {
+    for c: u8 in text {
+        if c < '0' || c > '9' || count > 100 {
             return 0, false;
         }
-        count = count * 10 + (text[i] - '0') as i64;
+        count = count * 10 + (c - '0') as i64;
     }
     return count, ok && count >= 1 && count <= 100;
 }

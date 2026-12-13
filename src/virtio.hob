@@ -618,8 +618,8 @@ fn kbd_next_event(k: *Keyboard) -> i64 {
 }
 
 fn kbd_send(k: *Keyboard, text: []const u8) {
-    for i: i64 in 0..text.len {
-        console_input(text[i]);
+    for c: u8 in text {
+        console_input(c);
     }
 }
 

@@ -1,0 +1,2 @@
+for_each_const.hob:2:12: error: a []const's elements can't be changed: no pointer to them, x: u8
+[exited with code 1]
