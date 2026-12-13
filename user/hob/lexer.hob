@@ -70,7 +70,9 @@ const T_SWITCH: i64 = 33;
 const T_CASE: i64 = 34;
 const T_DEFER: i64 = 35;            // (step 58)
 const T_TRY: i64 = 36;              // (step 59)
-const T_LAST_KEYWORD: i64 = 36;
+const T_UNION: i64 = 37;            // (step 62)
+const T_MATCH: i64 = 38;
+const T_LAST_KEYWORD: i64 = 38;
 
 const T_FIRST_SYMBOL: i64 = 48;
 const T_LPAREN: i64 = 48;           // (
@@ -120,10 +122,10 @@ const T_SHR_ASSIGN: i64 = 90;       // >>=
 // The keywords' and the symbols' texts, in the order of their kinds: the
 // text of kind k is keyword_texts[k - T_FIRST_KEYWORD], or
 // symbol_texts[k - T_FIRST_SYMBOL].
-keyword_texts: [21][]const u8 = {
+keyword_texts: [23][]const u8 = {
     "fn", "struct", "const", "import", "if", "else", "while", "for",
     "in", "return", "break", "continue", "true", "false", "null", "as",
-    "enum", "switch", "case", "defer", "try",
+    "enum", "switch", "case", "defer", "try", "union", "match",
 };
 symbol_texts: [43][]const u8 = {
     "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "..", "->",
@@ -651,7 +653,7 @@ fn report_error(message: []const u8, line: i64, col: i64) {
 // t1), and 1.5 KiB of tables here would push every global after them that
 // far.
 
-const KEYWORD_SLOTS: i64 = 64;      // for 21 keywords
+const KEYWORD_SLOTS: i64 = 64;      // for 23 keywords
 const SYMBOL_SLOTS: i64 = 128;      // for 43 symbols
 
 keyword_slots: []i64;

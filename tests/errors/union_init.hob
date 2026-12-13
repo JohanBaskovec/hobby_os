@@ -1,0 +1,4 @@
+// A union global has no value.
+union U { a: i64, b, }
+u: U = { 0, 1 };
+fn main() -> i64 { return 0; }

@@ -456,6 +456,34 @@ kept as an integer type, `i64` unless given. Enumerations compare with
 `==`...`>=` (their numbers' order), and convert with `as`; no arithmetic,
 no mixing with numbers or with another enumeration.
 
+### Unions (step 62)
+
+```
+union Shape {
+    circle: i64,                // a radius
+    rect: Point,
+    empty,                      // no value
+}
+
+s: Shape = Shape.rect(Point { x: 3, y: 4 });
+match s {
+    case .circle(r) { print_int(3 * r * r); }
+    case .rect(p) { print_int(p.x * p.y); }
+    case .empty { }
+}
+```
+
+A value that is **one of several variants, and knows which**: a tag (a
+`u8`), then the variant's value. `Name.variant(value)` makes one
+(`Name.variant` for one without a value); `match` is the only way to read
+it: each `case .variant(x)` gets a copy of the value in `x`. Without an
+`else`, every variant needs its case. Several variants can share a case
+(`case .a, .b`), without taking a value. A union is copied, passed and
+returned like a structure; zeros are its first variant, with a zero value.
+
+C's `union` has no tag: reading the wrong member is silently wrong.
+Here, the wrong variant can't be read.
+
 ### Functions
 
 ```
@@ -652,8 +680,6 @@ for a moment, then exit, and the kernel takes everything back.
 Once the compiler compiles itself, in roughly this order:
 
 - **Function pointers**, for tables like the shell's commands.
-- **Tagged unions** (a value that is one of several kinds, and knows
-  which).
 - **Non-null pointers**: `*T` can't be null, and `?*T` can, with a check
   required before use.
 - **Namespaces**: `import "io";` then `io.print(...)`.

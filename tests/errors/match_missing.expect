@@ -1,0 +1,2 @@
+match_missing.hob:5:5: error: this match has no case for U.b (and no else)
+[exited with code 1]

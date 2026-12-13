@@ -1,0 +1,10 @@
+// Without an else, every variant needs its case.
+union U { a: i64, b, c: bool, }
+fn main() -> i64 {
+    u: U;
+    match u {
+        case .a(x) { }
+        case .c(y) { }
+    }
+    return 0;
+}

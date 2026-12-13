@@ -1,0 +1,6 @@
+// A variant the union does not have.
+union U { a: i64, b, }
+fn main() -> i64 {
+    u: U = U.c(1);
+    return 0;
+}

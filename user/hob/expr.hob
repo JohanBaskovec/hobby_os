@@ -1365,6 +1365,9 @@ fn compile_field(e: *Expr) {
     if tok.kind != T_NAME {
         tok_error("expected a field's name after the .");
     }
+    if is_union(type) {                     // (A union's variant: not a
+        tok_error("a union's value is read with match: match u { case .name(x) { ... } }");
+    }                                       // field. Step 62.)
     if is_struct(type) {                    // A structure's field?
         if place == Place.variable {        // A variable: its address first.
             to_address(e);
@@ -1529,6 +1532,11 @@ fn compile_name(e: *Expr) {
             set_expr(e, g.rtypes[0], false, 0, Place.value);
         }
         case .structure {
+            if g.is_union && lex_peek() == T_DOT {  // Shape.circle(c): a
+                compile_variant(g);                 // union's value (step
+                set_expr(e, g.type, false, 0, Place.value);     // 62)
+                return;
+            }
             if lex_peek() != T_LBRACE {
                 tok_error("this is a structure's name, a type: it has no value (size_of(T) gives its size; Name { field: value } makes one)");
             }
@@ -1570,6 +1578,9 @@ fn compile_name(e: *Expr) {
 // A field that's a structure is copied in; one that's an array can't be
 // given (no array values).
 fn compile_literal(g: *Global) {
+    if g.is_union {
+        tok_error("a union's value is written Name.variant(value): Shape.circle(c)");
+    }
     type: i64 = g.type;
     lex_next();                             // (the name)
     lex_next();                             // ({)
@@ -1635,6 +1646,67 @@ fn compile_literal(g: *Global) {
     fresh_slot = at;                        // (A new value, in a place of
     fresh_end = code_pos;                   // its own: a declaration can
 }                                           // take it.)
+
+// compile_variant: a union's value, Shape.circle(c) or Shape.empty (the
+// current token is the union's name) -> a0 = its address
+//
+// Made in a new place in the frame, like a literal: the variant's value
+// (if it has one), then the tag.
+//
+//   <c>                         a0 = c's address (a structure)
+//   addi a1, s0, -40            the place + where values start
+//   ld t0, 0(a0); sd t0, 0(a1)... a copy
+//   li t0, 0                    circle's tag
+//   sb t0, -48(s0)              (zero: sb zero, -48(s0))
+//   addi a0, s0, -48            its address
+fn compile_variant(g: *Global) {
+    lex_next();                             // (name)
+    lex_next();                             // (.)
+    if tok.kind != T_NAME {
+        tok_error("expected one of the union's variants after the .");
+    }
+    f: *Field = find_field(g, tok.text);
+    if f == null {
+        type_error("", g.type, " has no variant with this name", 0, tok.line, tok.col);
+    }
+    lex_next();
+    at: i64 = slot_alloc(g.size);
+    if f.type != 0 {                        // Its value.
+        expect(T_LPAREN, "expected ( and the variant's value: Name.variant(value)");
+        compile_expr_to(f.type);
+        expect(T_RPAREN, "expected ) after the variant's value");
+        to: i64 = at + g.value;
+        if is_struct(f.type) {
+            emit_frame_addr(A1, to);
+            emit_copy(f.type, A1, A0);
+        } else if imm_fits(to + 8) {
+            from: i64 = A0;
+            if type_words(f.type) == 1 {
+                from = a0_source();
+            }
+            access_at(f.type, from, S0, to, Access.store);
+        } else {
+            emit_frame_addr(T1, to);
+            emit_store_at(f.type, A0, T1);
+        }
+    } else if tok.kind == T_LPAREN {
+        tok_error("this variant has no value: Name.variant, without ( )");
+    }
+    tag: i64 = ZERO;                        // The tag.
+    if f.offset != 0 {
+        emit_li(T0, f.offset);
+        tag = T0;
+    }
+    if imm_fits(at) {
+        emit_s(SB, tag, S0, at);
+    } else {
+        emit_frame_addr(T1, at);
+        emit_s(SB, tag, T1, 0);
+    }
+    emit_frame_addr(A0, at);
+    fresh_slot = at;                        // (New: a declaration can take
+    fresh_end = code_pos;                   // its place.)
+}
 
 // fresh_slot, fresh_end: a call giving a structure, or a literal, has just
 // made its value in that place in the frame, and its code ends at fresh_end.

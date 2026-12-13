@@ -85,8 +85,8 @@ fn compile_program() {
         while tok.kind != T_EOF {
             switch tok.kind {
                 case T_FN { compile_function_twice(); }
-                case T_STRUCT { skip_struct(); }    // The first pass did it,
-                case T_ENUM { skip_enum(); }        // and this too.
+                case T_STRUCT, T_UNION { skip_struct(); }   // The first pass
+                case T_ENUM { skip_enum(); }        // did it, and this too.
                 else {
                     // An import, a constant or a global: the first pass did
                     // it all. Skip to after its ;.
@@ -323,7 +323,8 @@ fn compile_statement() {
         case T_IF { compile_if(); }
         case T_WHILE { compile_while(); }
         case T_FOR { compile_for(); }
-        case T_SWITCH { compile_switch(); }
+        case T_SWITCH { compile_switch(false); }
+        case T_MATCH { compile_switch(true); }      // (step 62)
         case T_RETURN { compile_return(); }
         case T_BREAK { compile_break(JumpKind.to_break); }
         case T_CONTINUE { compile_break(JumpKind.to_continue); }
@@ -696,10 +697,10 @@ end_jumps: []i64;                   // the blocks' jumps to the end
 ends_count: i64;
 default_jumps: []i64;               // the jumps to where no case goes
 
-fn compile_switch() {
+fn compile_switch(is_match: bool) {
     line: i64 = tok.line;                   // (the switch's position, for an
     col: i64 = tok.col;                     // error and the panic)
-    lex_next();                             // (switch)
+    lex_next();                             // (switch, match)
     xline: i64 = tok.line;
     xcol: i64 = tok.col;
     type: i64 = 0;
@@ -709,7 +710,25 @@ fn compile_switch() {
     if type == TY_NUMBER {
         type = TY_I64;
     }
-    if !is_int(type) && !is_enum(type) {
+    u: *Global = null;                      // match: the union
+    subject: i64 = 0;                       // ...and where its address is kept
+    if is_match {
+        if !is_union(type) {
+            type_error("match works on unions, found ", type, "", 0, xline, xcol);
+        }
+        u = struct_entry(type);
+        subject = slot_alloc(8);            // Its address, kept for the
+        if imm_fits(subject) {              // cases' values; its tag, the
+            emit_s(SD, A0, S0, subject);    // value chosen on.
+        } else {
+            emit_frame_addr(T0, subject);
+            emit_s(SD, A0, T0, 0);
+        }
+        emit_i(LBU, A0, A0, 0);
+    } else if !is_int(type) && !is_enum(type) {
+        if is_union(type) {
+            report_error("a union is chosen on with match, not switch: match u { case .name(x) { ... } }", xline, xcol);
+        }
         type_error("switch works on integers and enumerations, found ", type, "", 0, xline, xcol);
     }
     materialize(constant, value);
@@ -738,10 +757,39 @@ fn compile_switch() {
             }
             arm: i64 = arms_count;
             arms_count += 1;
+            bound: *Field = null;           // match: case .circle(c)
+            bound_name: []const u8 = "";
+            values: i64 = 0;
             while true {                    // Its values: 1, 2...
                 vline: i64 = tok.line;
                 vcol: i64 = tok.col;
-                v: i64 = case_value(type);
+                v: i64 = 0;
+                if is_match {               // .variant, (name)
+                    f: *Field = variant_case(u);
+                    v = f.offset;
+                    if tok.kind == T_LPAREN {
+                        if values != 0 || lex_peek() != T_NAME {
+                            tok_error("a variant's value is taken alone: case .name(x), one variant");
+                        }
+                        if f.type == 0 {
+                            tok_error("this variant has no value to take");
+                        }
+                        lex_next();         // (()
+                        bound = f;
+                        decl_count = 0;     // (No other names to compare.)
+                        if !check_new_name() {
+                            bound_name = tok.text;  // (_: not kept)
+                        }
+                        lex_next();
+                        expect(T_RPAREN, "expected ) after the name");
+                        if tok.kind == T_COMMA {
+                            tok_error("a variant's value is taken alone: case .name(x), one variant");
+                        }
+                    }
+                } else {
+                    v = case_value(type);
+                }
+                values += 1;
                 for i: i64 in first_case..cases_count {
                     if case_values[i] == v {
                         report_error("this value already has its case in this switch", vline, vcol);
@@ -760,7 +808,16 @@ fn compile_switch() {
             }
             label_pos = code_pos;           // (Code arrives here by a jump.)
             arm_starts[arm] = code_pos;
-            compile_block();
+            if bound_name.len != 0 {        // The variant's value, in its
+                count: i64 = 0;             // own scope.
+                used: i64 = 0;
+                count, used = scope_enter();
+                bind_variant(bound_name, bound, subject, u.value);
+                compile_block();
+                scope_leave(count, used);
+            } else {
+                compile_block();
+            }
         } else if tok.kind == T_ELSE {
             lex_next();
             label_pos = code_pos;
@@ -776,12 +833,15 @@ fn compile_switch() {
     }
     lex_next();                             // (})
     if is_enum(type) && else_start < 0 {    // Every value has its case?
-        check_cases(type, first_case, line, col);
+        check_cases(enum_entry(type), type, first_case, line, col);
     }
+    if is_match && else_start < 0 {         // Every variant? (No else: the
+        check_cases(u, type, first_case, line, col);    // panic below
+    }                                       // catches a bad tag.)
 
     patch_to_here(to_choose);               // choose:
     defaults: i64 = choose_case(x, first_case, else_start);
-    if is_enum(type) && else_start < 0 {    // No case: the panic. ("mv a1, x"
+    if (is_enum(type) || is_match) && else_start < 0 {  // No case: the panic. ("mv a1, x"
         for i: i64 in 0..defaults {         // first: x may be a0.)
             patch_jump(default_jumps[i]);
         }
@@ -798,6 +858,44 @@ fn compile_switch() {
     cases_count = first_case;               // Done: forget them.
     arms_count = first_arm;
     ends_count = first_end;
+}
+
+// variant_case: a match's case, .name: -> the union's variant
+fn variant_case(u: *Global) -> *Field {
+    expect(T_DOT, "a match's case is a variant: case .name { ... }");
+    if tok.kind != T_NAME {
+        tok_error("expected a variant's name after the .");
+    }
+    f: *Field = find_field(u, tok.text);
+    if f == null {
+        type_error("", u.type, " has no variant with this name", 0, tok.line, tok.col);
+    }
+    lex_next();
+    return f;
+}
+
+// bind_variant: case .circle(c): c = a copy of the variant's value, at the
+// union's address (kept at subject, in the frame) + where values start.
+//
+//   ld   t1, -24(s0)            the union's address
+//   ld   a0, 8(t1)              its value (a number)
+//   sd   a0, -32(s0)            c
+fn bind_variant(name: []const u8, f: *Field, subject: i64, at: i64) {
+    l: *Local = local_add(name, f.type);
+    if imm_fits(subject) {
+        emit_i(LD, T1, S0, subject);
+    } else {
+        emit_frame_addr(T1, subject);
+        emit_i(LD, T1, T1, 0);
+    }
+    if is_struct(f.type) {                  // A structure: copied.
+        emit_i(ADDI, A1, T1, at);
+        _ = var_access(l, null, Access.address, 0);
+        emit_copy(f.type, A0, A1);
+    } else {                                // Loaded (a slice: two words).
+        access_at(f.type, A0, T1, at, Access.load);
+        _ = emit_store_var(l, null, A0);
+    }
 }
 
 // ends_with_jump: does the code so far end with a jal zero (a return, a
@@ -828,8 +926,7 @@ fn case_value(type: i64) -> i64 {
 
 // check_cases: a switch on an enumeration, without else: each of its values
 // must have its case. Otherwise, the error says which one is missing.
-fn check_cases(type: i64, first_case: i64, line: i64, col: i64) {
-    g: *Global = enum_entry(type);
+fn check_cases(g: *Global, type: i64, first_case: i64, line: i64, col: i64) {
     for i: i64 in g.first..g.first + g.nfields {
         found: bool = false;
         for k: i64 in first_case..cases_count {
@@ -839,7 +936,11 @@ fn check_cases(type: i64, first_case: i64, line: i64, col: i64) {
         }
         if !found {                         // "this switch has no case for
             msg_len = 0;                    // Color.blue (and no else)"
-            append_text("this switch has no case for ");
+            if g.is_union {
+                append_text("this match has no case for ");
+            } else {
+                append_text("this switch has no case for ");
+            }
             append_type(type);
             append_text(".");
             append_text(fields[i].name);

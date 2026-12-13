@@ -1,0 +1,10 @@
+// A variant the union does not have.
+union U { a: i64, b, }
+fn main() -> i64 {
+    u: U;
+    match u {
+        case .z { }
+        else { }
+    }
+    return 0;
+}

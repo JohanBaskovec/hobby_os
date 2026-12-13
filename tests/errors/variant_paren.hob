@@ -1,0 +1,6 @@
+// A variant without a value takes no ( ).
+union U { a: i64, b, }
+fn main() -> i64 {
+    u: U = U.b();
+    return 0;
+}

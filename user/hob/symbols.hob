@@ -74,6 +74,9 @@ struct Global {
     size: i64,              // its size...
     align: i64,             // ...and alignment
     done: bool,             // laid out yet? (decl_layout)
+    is_union: bool,         // a union (step 62): its variants are its
+                            // fields (offset: the tag), value: where their
+                            // values start
 
     // A function: the names of the locals that go in registers (in
     // reg_pool, chosen by decl.hob)

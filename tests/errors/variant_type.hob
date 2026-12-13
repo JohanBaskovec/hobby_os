@@ -1,0 +1,6 @@
+// The value must have the variant's type.
+union U { a: i64, b, }
+fn main() -> i64 {
+    u: U = U.a("one");
+    return 0;
+}

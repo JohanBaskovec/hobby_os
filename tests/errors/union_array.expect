@@ -1,0 +1,2 @@
+union_array.hob:2:14: error: a variant's value can't be an array: put it in a structure
+[exited with code 1]

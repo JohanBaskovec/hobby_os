@@ -1,0 +1,6 @@
+// A union has no fields: match reads it.
+union U { a: i64, b, }
+fn main() -> i64 {
+    u: U;
+    return u.a;
+}

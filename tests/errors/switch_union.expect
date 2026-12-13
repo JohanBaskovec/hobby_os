@@ -1,0 +1,2 @@
+switch_union.hob:5:12: error: a union is chosen on with match, not switch: match u { case .name(x) { ... } }
+[exited with code 1]

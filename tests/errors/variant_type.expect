@@ -1,0 +1,2 @@
+variant_type.hob:4:16: error: expected i64, found []const u8
+[exited with code 1]

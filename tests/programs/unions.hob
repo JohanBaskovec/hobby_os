@@ -1,0 +1,127 @@
+import "std";
+// Tagged unions and match (step 62).
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+union Shape {
+    circle: i64,                        // a radius
+    rect: Point,                        // a width and a height
+    label: []const u8,
+    empty,                              // nothing more
+}
+
+fn area(s: Shape) -> i64 {
+    match s {
+        case .circle(r) { return 3 * r * r; }
+        case .rect(p) { return p.x * p.y; }
+        case .label, .empty { return 0; }
+    }
+    return -1;
+}
+
+fn describe(s: Shape) {
+    match s {
+        case .circle(r) {
+            print("circle ");
+            print_int(r);
+        }
+        case .rect(p) {
+            print("rect ");
+            print_int(p.x);
+            print("x");
+            print_int(p.y);
+        }
+        case .label(text) {
+            print("label ");
+            print(text);
+        }
+        case .empty { print("empty"); }
+    }
+    print("\n");
+}
+
+// grow: a new Shape from one (a union as a parameter and a result).
+fn grow(s: Shape, by: i64) -> Shape {
+    match s {
+        case .circle(r) { return Shape.circle(r + by); }
+        case .rect(p) { return Shape.rect(Point { x: p.x + by, y: p.y + by }); }
+        else { return s; }
+    }
+    return s;
+}
+
+union Token {                           // a u8: values at 1 byte
+    digit: u8,
+    letter: u8,
+    other,
+}
+
+fn classify(c: u8) -> Token {
+    if c >= '0' && c <= '9' {
+        return Token.digit(c - '0');
+    }
+    if c >= 'a' && c <= 'z' {
+        return Token.letter(c);
+    }
+    return Token.other;
+}
+
+shapes: [4]Shape;
+
+fn main() -> i64 {
+    shapes[0] = Shape.circle(2);
+    shapes[1] = Shape.rect(Point { x: 3, y: 4 });
+    shapes[2] = Shape.label("hello");
+    shapes[3] = Shape.empty;
+    total: i64 = 0;
+    for s: Shape in shapes {
+        describe(s);
+        total += area(s);
+    }
+    print_int(total);                   // 12 + 12
+    print("\n");
+
+    z: Shape;                           // zeros: the first variant, 0
+    describe(z);
+
+    g: Shape = grow(grow(shapes[1], 1), 10);
+    describe(g);
+    describe(grow(shapes[2], 5));       // unchanged: the else
+    print_int(size_of(Shape));          // tag, then 16 bytes at 8
+    print(" ");
+    print_int(size_of(Token));          // tag, then 1 byte
+    print("\n");
+
+    digits: i64 = 0;
+    letters: i64 = 0;
+    sum: i64 = 0;
+    for c: u8 in "a1b22c?9" {
+        t: Token = classify(c);
+        match t {
+            case .digit(d) {
+                digits += 1;
+                sum += d as i64;
+            }
+            case .letter(_) { letters += 1; }
+            case .other { }
+        }
+    }
+    print_int(digits);
+    print(" ");
+    print_int(letters);
+    print(" ");
+    print_int(sum);
+    print("\n");
+
+    p: *Shape = &shapes[0];             // through a pointer
+    *p = Shape.circle(100);
+    match *p {
+        case .circle(r) { print_int(r); }
+        else { print("?"); }
+    }
+    print("\n");
+    return 0;
+}

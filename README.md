@@ -157,6 +157,7 @@ Each step has a lesson in `docs/`:
 | 59 | `try`: a function's last result is its error (negative, or a "why not" text); `try f(...)` gives the other results, or passes the error on; in the kernel's files and `dns.hob` | [docs/59-try.md](docs/59-try.md) |
 | 60 | Structures as values: copied with `=`, passed, returned (the caller's place in `t2`), literals `Point { x: 1, y: 2 }`, `for` by value; in `words.hob` | [docs/60-struct-values.md](docs/60-struct-values.md) |
 | 61 | Constant expressions: `const HALF: i64 = SIZE / 2;`, constants in any order and from any file, read when needed; arrays' lengths and globals' values as calculations; tables `[_]T` whose length is counted | [docs/61-constant-expressions.md](docs/61-constant-expressions.md) |
+| 62 | Tagged unions: `union Shape { circle: i64, empty }`, made with `Shape.circle(2)`, read with `match` (every variant, or an `else`); the editor's keys | [docs/62-unions-and-match.md](docs/62-unions-and-match.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -392,7 +393,7 @@ assembled.
   - [x] 59. `try`: passing an error up in one word
   - [x] 60. Structures as values: copied, passed, returned, written in place
   - [x] 61. Constant expressions, and tables computed at compile time
-  - [ ] 62. Tagged unions and `match`
+  - [x] 62. Tagged unions and `match`
   - [ ] 63. Function pointers
   - [ ] 64. Methods
   - [ ] 65. More than 8 registers' worth of parameters and results

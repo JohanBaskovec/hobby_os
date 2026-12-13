@@ -1,0 +1,2 @@
+union_field.hob:5:14: error: a union's value is read with match: match u { case .name(x) { ... } }
+[exited with code 1]

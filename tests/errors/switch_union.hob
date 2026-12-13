@@ -1,0 +1,9 @@
+// A union is chosen on with match.
+union U { a: i64, b, }
+fn main() -> i64 {
+    u: U;
+    switch u {
+        case 0 { }
+    }
+    return 0;
+}

@@ -1,0 +1,2 @@
+match_bind_two.hob:6:19: error: a variant's value is taken alone: case .name(x), one variant
+[exited with code 1]

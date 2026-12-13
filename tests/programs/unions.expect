@@ -1,0 +1,11 @@
+circle 2
+rect 3x4
+label hello
+empty
+24
+circle 0
+rect 14x15
+label hello
+24 2
+4 3 14
+100

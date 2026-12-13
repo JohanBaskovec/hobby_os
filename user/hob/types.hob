@@ -266,6 +266,12 @@ fn is_struct(t: i64) -> bool {
     return type_kind(t) == TypeKind.structure;
 }
 
+// is_union: a union (step 62)? It's kept as a structure: copied, passed,
+// returned the same way.
+fn is_union(t: i64) -> bool {
+    return is_struct(t) && struct_entry(t).is_union;
+}
+
 // An ENUMERATION (step 56) is a type of its own, whose values are names:
 // enum Color { red, green, blue }. Each name stands for a number (0, 1, 2),
 // kept as an integer type, i64 unless the enumeration says otherwise (enum

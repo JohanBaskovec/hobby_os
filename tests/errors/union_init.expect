@@ -1,0 +1,2 @@
+union_init.hob:3:8: error: a union global has no value: it starts as its first variant, with zeros
+[exited with code 1]

@@ -59,10 +59,11 @@ fn decl_first() {
                 case T_CONST { decl_const(); }
                 case T_FN { skip_function(); }      // (For the next round.)
                 case T_NAME { skip_to_semicolon(); }
-                case T_STRUCT { decl_struct_name(); }
+                case T_STRUCT { decl_struct_name(false); }
+                case T_UNION { decl_struct_name(true); }
                 case T_ENUM { skip_enum(); }
                 else {
-                    tok_error("expected a declaration: fn, const, import, struct, enum, or a global variable (name: type)");
+                    tok_error("expected a declaration: fn, const, import, struct, union, enum, or a global variable (name: type)");
                 }
             }
         }
@@ -75,7 +76,7 @@ fn decl_first() {
             switch tok.kind {
                 case T_ENUM { decl_enum(); }
                 case T_FN { skip_function(); }
-                case T_STRUCT { skip_struct(); }
+                case T_STRUCT, T_UNION { skip_struct(); }
                 else { skip_to_semicolon(); }
             }
         }
@@ -92,7 +93,7 @@ fn decl_pass() {
             switch tok.kind {
                 case T_FN { decl_function(); }
                 case T_NAME { decl_global(); }
-                case T_STRUCT { skip_struct(); }    // Done in decl_layout.
+                case T_STRUCT, T_UNION { skip_struct(); }   // decl_layout
                 case T_ENUM { skip_enum(); }        // Done in decl_first.
                 else { skip_to_semicolon(); }       // import, const: done in
             }                                       // the first round.
@@ -114,14 +115,16 @@ fn decl_pass() {
 
 // decl_struct_name: struct Name { ... }  Name becomes a type. Its fields are
 // read later (decl_layout): they can use structures declared further down.
-fn decl_struct_name() {
-    lex_next();                             // (struct)
+// union Name { ... } too (step 62): a union is kept as a structure.
+fn decl_struct_name(a_union: bool) {
+    lex_next();                             // (struct, union)
     if tok.kind != T_NAME {
         tok_error("expected the structure's name after struct");
     }
     g: *Global = sym_add_global(Sym.structure, tok.text);
     g.type = make_type(TypeKind.structure, g as i64, 0);    // "the structure
-    lex_next();                                             // of this entry"
+    g.is_union = a_union;                                   // of this entry"
+    lex_next();
     if tok.kind != T_LBRACE {
         tok_error("expected { and the fields after the structure's name");
     }
@@ -247,6 +250,12 @@ fn decl_layout() {
                             case 2 { waits = true; }
                         }
                     }
+                    case T_UNION {
+                        switch layout_union(report) {
+                            case 1 { laid_out = true; }
+                            case 2 { waits = true; }
+                        }
+                    }
                     case T_FN { skip_function(); }
                     case T_ENUM { skip_enum(); }
                     else { skip_to_semicolon(); }   // import, const, a global
@@ -336,6 +345,107 @@ fn layout_struct(report: bool) -> i64 {
     g.align = align;                        // the alignment, so that in an
     g.done = true;                          // array, every element's fields
     lex_next();                             // (})  are aligned too.
+    return 1;
+}
+
+// --- Unions (step 62) --------------------------------------------------------
+//
+//   union Shape {                   a Shape is ONE of these, and knows which
+//       circle: Circle,             0: a Circle with it
+//       rect: Rect,                 1: a Rect
+//       empty,                      2: nothing more
+//   }
+//
+// In memory: the tag, a u8 (0, 1, 2: which one it is), then the variant's
+// value, at the largest alignment of them all (all start at the same
+// place: only one is there). A Shape is as big as the tag and the biggest
+// value. Zeros: the first variant, its value all zeros.
+//
+//   circle  | 0 | ...pad... | the Circle    |
+//   rect    | 1 | ...pad... | the Rect             |
+//
+// The variants go in the table of fields: their name, their value's type
+// (0: none), and their tag where a field has its offset. g.value: where
+// the values start.
+
+// layout_union: union Name { ... } (the current token is union), like
+// layout_struct: -> 0 if done before, 1 if done now, 2 if it waits
+fn layout_union(report: bool) -> i64 {
+    lex_next();                             // (union)
+    g: *Global = find_global(tok.text);
+    lex_next();                             // (name)
+    if g.done {
+        skip_block();
+        return 0;
+    }
+    lex_next();                             // ({)
+    first: i64 = fields_count;
+    align: i64 = 1;                         // the largest alignment
+    size: i64 = 0;                          // the largest value
+    while tok.kind != T_RBRACE {
+        if tok.kind != T_NAME {
+            tok_error("expected a variant: name: type, or a name alone");
+        }
+        name: []const u8 = tok.text;
+        g.nfields = fields_count - first;
+        g.first = first;
+        if find_field(g, name) != null {
+            tok_error("this union already has a variant with this name");
+        }
+        lex_next();                         // (name)
+        type: i64 = 0;                      // (none)
+        if tok.kind == T_COLON {
+            lex_next();
+            line: i64 = tok.line;
+            col: i64 = tok.col;
+            type = parse_type();
+            if !type_ready(type) {          // (As in layout_struct.)
+                if report {
+                    report_error("this union would contain itself, through this variant: use a pointer (*T)", line, col);
+                }
+                fields_count = first;
+                depth: i64 = 1;
+                while depth != 0 {
+                    if tok.kind == T_LBRACE {
+                        depth += 1;
+                    }
+                    if tok.kind == T_RBRACE {
+                        depth -= 1;
+                    }
+                    lex_next();
+                }
+                return 2;
+            }
+            if is_array(type) {
+                report_error("a variant's value can't be an array: put it in a structure", line, col);
+            }
+            if type_align(type) > align {
+                align = type_align(type);
+            }
+            if type_size(type) > size {
+                size = type_size(type);
+            }
+        }
+        if fields_count - first >= 256 {
+            tok_error("too many variants: 256 at most (the tag is a u8)");
+        }
+        _ = field_add(name, type, fields_count - first);
+        if tok.kind == T_COMMA {
+            lex_next();
+        } else if tok.kind != T_RBRACE {
+            tok_error("expected , or } after a variant");
+        }
+    }
+    if fields_count == first {
+        tok_error("a union needs at least one variant");
+    }
+    g.nfields = fields_count - first;
+    g.first = first;
+    g.value = align;                        // the values: after the tag
+    g.size = (align + size + align - 1) & ~(align - 1);
+    g.align = align;
+    g.done = true;
+    lex_next();                             // (})
     return 1;
 }
 
@@ -1022,6 +1132,9 @@ fn parse_init(type: i64, offset: i64) {
         expect(T_RBRACE, err_rbrace_init);
     } else if kind == TypeKind.structure {  // { value, value, ... }: the
         s: *Global = struct_entry(type);    // fields, in order
+        if s.is_union {
+            tok_error("a union global has no value: it starts as its first variant, with zeros");
+        }
         left: i64 = s.nfields;
         field: i64 = s.first;
         expect(T_LBRACE, "expected { and the fields' values, in order");

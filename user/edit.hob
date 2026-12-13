@@ -39,17 +39,24 @@ const KEY_CTRL_Q: i64 = 17;
 const KEY_CTRL_S: i64 = 19;
 const KEY_ESC: i64 = 27;
 const KEY_BACKSPACE: i64 = 127;
-// Special keys arrive as escape sequences; read_key turns them into these
-// numbers, above any character.
-const KEY_LEFT: i64 = 1000;
-const KEY_RIGHT: i64 = 1001;
-const KEY_UP: i64 = 1002;
-const KEY_DOWN: i64 = 1003;
-const KEY_HOME: i64 = 1004;
-const KEY_END: i64 = 1005;
-const KEY_DELETE: i64 = 1006;
-const KEY_PAGE_UP: i64 = 1007;
-const KEY_PAGE_DOWN: i64 = 1008;
+
+// A key: a character, or a special key (they arrive as escape sequences,
+// read_key turns them into these), or none: the program was killed, or
+// runs in the background. (Step 62: before, special keys were numbers
+// from 1000, above any character, and none was -1.)
+union Key {
+    char: u8,
+    left,
+    right,
+    up,
+    down,
+    home,
+    end,
+    delete,
+    page_up,
+    page_down,
+    none,
+}
 
 const GROW: i64 = 4096;         // the smallest gap a new buffer gets
 const TAB_SPACES: i64 = 4;
@@ -108,8 +115,7 @@ fn main(args: []u8) -> i64 {
     load_file();
     while true {
         refresh();
-        key: i64 = read_key();
-        if key < 0 || handle_key(key) {     // -1: killed, or in the background
+        if handle_key(read_key()) {
             break;
         }
     }
@@ -312,32 +318,35 @@ fn line_start(line: i64) -> i64 {
 
 // --- Keys --------------------------------------------------------------------
 
-// read_key: wait for a key -> a character, one of the KEY_ numbers, or -1
-// (killed, or running in the background, where there's no keyboard).
+// read_key: wait for a key -> a character, a special key, or none (killed,
+// or running in the background, where there's no keyboard).
 //
 // Arrow keys and others send escape sequences, like ESC [ A for "up". But
 // the Esc key alone sends just ESC. To tell them apart, we wait a little
 // after an ESC: the rest of a sequence arrives at once, a human doesn't type
 // that fast.
-fn read_key() -> i64 {
+fn read_key() -> Key {
     if typed_next < typed_len {         // Typed ahead (get_window_size).
         typed_next += 1;
-        return typed[typed_next - 1];
+        return Key.char(typed[typed_next - 1] as u8);
     }
     c: i64 = getc();
+    if c < 0 {
+        return Key.none;
+    }
     if c != KEY_ESC {
-        return c;
+        return Key.char(c as u8);
     }
     c = getc_timeout(50);
     if c == '[' {
         c = getc_timeout(50);
         switch c {
-            case 'A' { return KEY_UP; }
-            case 'B' { return KEY_DOWN; }
-            case 'C' { return KEY_RIGHT; }
-            case 'D' { return KEY_LEFT; }
-            case 'H' { return KEY_HOME; }
-            case 'F' { return KEY_END; }
+            case 'A' { return Key.up; }
+            case 'B' { return Key.down; }
+            case 'C' { return Key.right; }
+            case 'D' { return Key.left; }
+            case 'H' { return Key.home; }
+            case 'F' { return Key.end; }
         }
         if c >= '0' && c <= '9' {
             digit: i64 = c;
@@ -352,30 +361,62 @@ fn read_key() -> i64 {
             }
             if c == '~' && !more {
                 switch digit {              // ESC [ digit ~
-                    case '1', '7' { return KEY_HOME; }
-                    case '4', '8' { return KEY_END; }
-                    case '3' { return KEY_DELETE; }
-                    case '5' { return KEY_PAGE_UP; }
-                    case '6' { return KEY_PAGE_DOWN; }
+                    case '1', '7' { return Key.home; }
+                    case '4', '8' { return Key.end; }
+                    case '3' { return Key.delete; }
+                    case '5' { return Key.page_up; }
+                    case '6' { return Key.page_down; }
                 }
             }
         }
     } else if c == 'O' {                    // ESC O H / ESC O F (some terminals)
         switch getc_timeout(50) {
-            case 'H' { return KEY_HOME; }
-            case 'F' { return KEY_END; }
+            case 'H' { return Key.home; }
+            case 'F' { return Key.end; }
         }
     }
-    return KEY_ESC;                         // anything else: a lone Esc
+    return Key.char(KEY_ESC as u8);         // anything else: a lone Esc
 }
 
 // handle_key: do what a key says -> true to quit.
-fn handle_key(key: i64) -> bool {
+fn handle_key(key: Key) -> bool {
     message = help;                 // unless something below has more to say
     confirming: bool = quit_confirm;
     quit_confirm = false;
 
-    switch key {
+    match key {
+        case .char(c) { return handle_char(c, confirming); }
+        case .delete {
+            if gap_end < buf.len {  // the character after the cursor
+                gap_end += 1;       // joins the gap
+                modified = true;
+            }
+        }
+        case .left { _ = move_left(); }
+        case .right { _ = move_right(); }
+        case .up { cursor_up(); }
+        case .down { cursor_down(); }
+        case .home { line_home(); }
+        case .end { line_end(); }
+        case .page_up {
+            for i: i64 in 0..text_rows {
+                cursor_up();
+            }
+        }
+        case .page_down {
+            for i: i64 in 0..text_rows {
+                cursor_down();
+            }
+        }
+        case .none { return true; }
+    }
+    return false;
+}
+
+// handle_char: a character typed (or a control key: Ctrl-Q is 17...)
+// -> true to quit.
+fn handle_char(c: u8, confirming: bool) -> bool {
+    switch c as i64 {
         case KEY_CTRL_Q {
             if !modified || confirming {
                 return true;        // nothing to lose, or a second Ctrl-Q
@@ -396,32 +437,10 @@ fn handle_key(key: i64) -> bool {
                 modified = true;
             }
         }
-        case KEY_DELETE {
-            if gap_end < buf.len {  // the one after it, too
-                gap_end += 1;
-                modified = true;
-            }
-        }
-        case KEY_LEFT { _ = move_left(); }
-        case KEY_RIGHT { _ = move_right(); }
-        case KEY_UP { cursor_up(); }
-        case KEY_DOWN { cursor_down(); }
-        case KEY_HOME { line_home(); }
-        case KEY_END { line_end(); }
-        case KEY_PAGE_UP {
-            for i: i64 in 0..text_rows {
-                cursor_up();
-            }
-        }
-        case KEY_PAGE_DOWN {
-            for i: i64 in 0..text_rows {
-                cursor_down();
-            }
-        }
         else {
-            if key >= ' ' && key < 256 {
-                insert_char(key as u8); // an ordinary character
-            }                           // (other control keys: ignored)
+            if c >= ' ' {
+                insert_char(c);     // an ordinary character
+            }                       // (other control keys: ignored)
         }
     }
     return false;
