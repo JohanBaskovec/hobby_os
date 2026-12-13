@@ -89,8 +89,13 @@ const KEY_COUNT: i64 = 512;     // codes below this: enough for an array
 const MOUSE_LEFT: i64 = 1;      // gfx_mouse's buttons: the ones held
 const MOUSE_RIGHT: i64 = 2;
 const MOUSE_MIDDLE: i64 = 4;
-const POINTER_W: i64 = 12;      // the pointer's picture
+const POINTER_W: i64 = 19;      // the pointer's pictures
 const POINTER_H: i64 = 19;
+const POINTER_ARROW: i64 = 0;   // its shapes (step 94)
+const POINTER_WE: i64 = 1;
+const POINTER_NS: i64 = 2;
+const POINTER_NWSE: i64 = 3;
+const POINTER_NESW: i64 = 4;
 const DAMAGE: i64 = 8;          // rectangles noted before a flush
 const CLIPS: i64 = 8;           // clips inside clips
 
@@ -118,6 +123,7 @@ gfx_under: [POINTER_W * POINTER_H]u32;  // what the pointer covers
 gfx_pointer_x: i64;
 gfx_pointer_y: i64;
 gfx_pointer_on: bool;           // it's drawn
+gfx_pointer_shape: i64;         // POINTER_ARROW...
 gfx_clip_left: i64;             // drawing stays in here (step 93)
 gfx_clip_top: i64;
 gfx_clip_right: i64;
@@ -126,27 +132,108 @@ gfx_clips: [CLIPS]GfxRect;      // the clips gfx_push_clip keeps
 gfx_clip_count: i64;
 gfx_damaged: [DAMAGE]GfxRect;
 gfx_damages: i64;
-gfx_pointer: [_][]const u8 = {    // X black, o white, . what's under it
-    "X...........",
-    "XX..........",
-    "XoX.........",
-    "XooX........",
-    "XoooX.......",
-    "XooooX......",
-    "XoooooX.....",
-    "XooooooX....",
-    "XoooooooX...",
-    "XooooooooX..",
-    "XoooooooooX.",
-    "XooooooXXXXX",
-    "XoooXooX....",
-    "XooXXooX....",
-    "XoX..XooX...",
-    "XX...XooX...",
-    "X.....XooX..",
-    "......XooX..",
-    ".......XX...",
+gfx_pointers: [_][]const u8 = {   // X black, o white, . what's under it
+    // POINTER_ARROW: its tip at (0, 0)
+    "X..................",
+    "XX.................",
+    "XoX................",
+    "XooX...............",
+    "XoooX..............",
+    "XooooX.............",
+    "XoooooX............",
+    "XooooooX...........",
+    "XoooooooX..........",
+    "XooooooooX.........",
+    "XoooooooooX........",
+    "XooooooXXXXX.......",
+    "XoooXooX...........",
+    "XooXXooX...........",
+    "XoX..XooX..........",
+    "XX...XooX..........",
+    "X.....XooX.........",
+    "......XooX.........",
+    ".......XX..........",
+    // POINTER_WE: left and right, for a window's sides; the middle at (9, 9)
+    "...................",
+    "...................",
+    "...................",
+    "...................",
+    "...................",
+    "....XXX.....XXX....",
+    "...XXoX.....XoXX...",
+    "..XXooX.....XooXX..",
+    ".XXoooXXXXXXXoooXX.",
+    ".XoooooooooooooooX.",
+    ".XXoooXXXXXXXoooXX.",
+    "..XXooX.....XooXX..",
+    "...XXoX.....XoXX...",
+    "....XXX.....XXX....",
+    "...................",
+    "...................",
+    "...................",
+    "...................",
+    "...................",
+    // POINTER_NS: up and down, for its top and bottom
+    "...................",
+    "........XXX........",
+    ".......XXoXX.......",
+    "......XXoooXX......",
+    ".....XXoooooXX.....",
+    ".....XoooooooX.....",
+    ".....XXXXoXXXX.....",
+    "........XoX........",
+    "........XoX........",
+    "........XoX........",
+    "........XoX........",
+    "........XoX........",
+    ".....XXXXoXXXX.....",
+    ".....XoooooooX.....",
+    ".....XXoooooXX.....",
+    "......XXoooXX......",
+    ".......XXoXX.......",
+    "........XXX........",
+    "...................",
+    // POINTER_NWSE and POINTER_NESW: its corners
+    "...................",
+    ".XXXXXXXX..........",
+    ".XooooooX..........",
+    ".XoooooXX..........",
+    ".XooooXX...........",
+    ".XooooXX...........",
+    ".XooXXoXX..........",
+    ".XoXXXXoXX.........",
+    ".XXX..XXoXX........",
+    ".......XXoXX.......",
+    "........XXoXX..XXX.",
+    ".........XXoXXXXoX.",
+    "..........XXoXXooX.",
+    "...........XXooooX.",
+    "...........XXooooX.",
+    "..........XXoooooX.",
+    "..........XooooooX.",
+    "..........XXXXXXXX.",
+    "...................",
+    "...................",
+    "..........XXXXXXXX.",
+    "..........XooooooX.",
+    "..........XXoooooX.",
+    "...........XXooooX.",
+    "...........XXooooX.",
+    "..........XXoXXooX.",
+    ".........XXoXXXXoX.",
+    "........XXoXX..XXX.",
+    ".......XXoXX.......",
+    ".XXX..XXoXX........",
+    ".XoXXXXoXX.........",
+    ".XooXXoXX..........",
+    ".XooooXX...........",
+    ".XooooXX...........",
+    ".XoooooXX..........",
+    ".XooooooX..........",
+    ".XXXXXXXX..........",
+    "...................",
 };
+gfx_hot: [_]i64 = { 0, 9, 9, 9, 9 };   // where each one points
 
 // gfx_open: take the screen. -> false if there's none (make run has no
 // screen: make screen has one), or another program has it.
@@ -188,21 +275,23 @@ fn gfx_mouse() -> (i64, i64, i64) {
     return m & 0xffff, (m >> 16) & 0xffff, m >> 32;
 }
 
-// gfx_pointer_show: draw the pointer, its tip at (x, y), and keep what
+// gfx_pointer_show: draw the pointer, pointing at (x, y), and keep what
 // was there.
 fn gfx_pointer_show(x: i64, y: i64) {
     gfx_pointer_hide();
+    x -= gfx_hot[gfx_pointer_shape];    // Its picture's top left corner.
+    y -= gfx_hot[gfx_pointer_shape];
     for row: i64 in 0..POINTER_H {
+        picture: []const u8 = gfx_pointers[gfx_pointer_shape * POINTER_H + row];
         for col: i64 in 0..POINTER_W {
             px: i64 = x + col;
             py: i64 = y + row;
-            if px < screen_width && py < screen_height {
+            if px >= 0 && py >= 0 && px < screen_width && py < screen_height {
                 p: *u32 = &screen[py * screen_width + px];
                 gfx_under[row * POINTER_W + col] = *p;
-                c: u8 = gfx_pointer[row][col];
-                if c == 'X' {
+                if picture[col] == 'X' {
                     *p = 0x000000;
-                } else if c == 'o' {
+                } else if picture[col] == 'o' {
                     *p = 0xffffff;
                 }
             }
@@ -214,6 +303,16 @@ fn gfx_pointer_show(x: i64, y: i64) {
     gfx_damage(x, y, POINTER_W, POINTER_H);
 }
 
+// gfx_set_pointer: the pointer's shape from now on: POINTER_ARROW, or a
+// double arrow for resizing (step 94). It shows at the next
+// gfx_pointer_show.
+fn gfx_set_pointer(shape: i64) {
+    if shape != gfx_pointer_shape {
+        gfx_pointer_hide();
+        gfx_pointer_shape = shape;
+    }
+}
+
 // gfx_pointer_hide: put back what the pointer covered.
 fn gfx_pointer_hide() {
     if !gfx_pointer_on {
@@ -223,7 +322,7 @@ fn gfx_pointer_hide() {
         for col: i64 in 0..POINTER_W {
             px: i64 = gfx_pointer_x + col;
             py: i64 = gfx_pointer_y + row;
-            if px < screen_width && py < screen_height {
+            if px >= 0 && py >= 0 && px < screen_width && py < screen_height {
                 screen[py * screen_width + px] = gfx_under[row * POINTER_W + col];
             }
         }

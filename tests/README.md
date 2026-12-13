@@ -282,6 +282,10 @@ clock; `desk`'s windows, their titles and insides pixel for pixel, a
 click that raises one, a drag by the title, the X, the start button, the
 clock. `disk/calendar.hob`'s own tests run as `words`' do, expected in
 `programs/disk_calendar.expect`: dates from 1969 to 2100, leap days.
+And step 94's windows ([docs/94-windows.md](../docs/94-windows.md)):
+minimized and back from the taskbar, maximized and restored by a double
+click, resized by an edge and a corner and no smaller than 200 x 100,
+the pointer's shape on an edge.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

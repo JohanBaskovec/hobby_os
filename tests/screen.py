@@ -23,6 +23,9 @@ compares each cell with src/font.s's characters). It checks:
 - the fonts (step 92): sketch's bar, the pixels the .font files say;
 - the desktop (step 93): windows drawn, raised, dragged, closed; the
   start button, the clock; and date;
+- its windows (step 94): minimized, back from the taskbar, maximized and
+  back with a double click, resized by an edge and a corner, the pointer
+  on an edge;
 - the mouse (step 91): found at boot, its pointer in sketch, drawing with
   the left button held, the right button and the wheel, a click;
 - the game, rally (step 34): its title, a game between two players, the
@@ -203,6 +206,36 @@ def test_desk(m):
           wait_pixel(m, 143, 350, D_ACTIVE))
     m.click(30, 752)
     check("desk: the start button, pressed", wait_pixel(m, 2, 742, D_BLACK))
+
+    # Step 94: Welcome is at (140, 340), 420 x 230, alone now. Its buttons:
+    # close at x 538, maximize 520, minimize 504; y 346.
+    check("desk: a taskbar button for each window, pressed for the active one",
+          text_shown(m, bold, 74, 747, "Welcome", D_BLACK))
+    m.click(511, 352)
+    check("desk: minimize: the window goes, its taskbar button stays",
+          wait_pixel(m, 143, 350, D_DESKTOP) and text_shown(m, sans, 74, 747, "Welcome", D_BLACK))
+    m.click(100, 752)
+    m.move(300, 600)                    # (The pointer, off the button's text.)
+    check("desk: its taskbar button brings it back",
+          wait_pixel(m, 143, 350, D_ACTIVE) and text_shown(m, bold, 74, 747, "Welcome", D_BLACK))
+    m.click(527, 352)
+    check("desk: maximize: the whole screen above the taskbar",
+          wait_pixel(m, 3, 5, D_ACTIVE) and text_shown(m, sans, 14, 31, "Welcome to hobby_os's desktop.", D_BLACK)
+          and pixel(m, 1023, 737) == D_BLACK)
+    m.click(300, 10)                    # A double click on its title: back.
+    m.click(300, 10)
+    check("desk: a double click on the title: where it was",
+          wait_pixel(m, 143, 350, D_ACTIVE) and pixel(m, 3, 5) == D_DESKTOP)
+    m.move(141, 450)                    # On its left edge: a double arrow,
+    check("desk: on an edge, the pointer's shape changes",  # its middle there.
+          wait_pixel(m, 133, 450, D_BLACK) and pixel(m, 136, 450) == D_WHITE)
+    m.drag([(141, 450), (110, 450), (91, 450)])     # The left edge: 50 left.
+    m.drag([(558, 568), (600, 600), (608, 618)])    # The corner: 50, 50.
+    check("desk: resized by its edge and its corner",
+          wait_pixel(m, 90, 450, D_LIGHT) and pixel(m, 607, 619) == D_BLACK
+          and pixel(m, 557, 567) == D_WHITE and pixel(m, 140, 450) == D_WHITE)
+    m.drag([(607, 619), (250, 400)])    # Not smaller than 200 x 100.
+    check("desk: not too small", wait_pixel(m, 289, 439, D_BLACK) and pixel(m, 295, 400) == D_DESKTOP)
     m.press("ctrl", "c")
     out = (m.wait_prompt(start) or b"").decode(errors="replace")
     check("desk: Ctrl-C, back to the shell", "[exited with code 255]" in out, out)

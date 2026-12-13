@@ -1,18 +1,20 @@
-// desk.hob - a desktop: windows to drag, a taskbar, a clock (step 93)
+// desk.hob - a desktop: windows, a taskbar, a clock (steps 93 and 94)
 //
 //     hobby> desk
 //
 // Windows with title bars: drag one by its title, click one to bring it
-// to the front, close it with its X. At the bottom, the taskbar: a start
-// button and the time. Ctrl-C goes back to the shell. It needs make
-// screen (a screen, a mouse).
+// to the front. Its buttons minimize it (to its button on the taskbar),
+// maximize it (or double-click its title), close it. Drag its edges or
+// corners to resize it. At the bottom, the taskbar: a start button, a
+// button for each window, and the time. Ctrl-C goes back to the shell.
+// It needs make screen (a screen, a mouse).
 //
 // One program draws everything, the way a window system does: it keeps
 // the windows in a list, bottom first, and to draw a part of the screen
 // it draws, in that part only, the desktop, then each window from the
 // bottom up, then the taskbar. What a window covers gets drawn and then
 // drawn over: simple, and always right. gfx_clip keeps every drawing
-// inside the part. (docs/93-desktop.md)
+// inside the part. (docs/93-desktop.md, docs/94-windows.md)
 
 import "std";
 import "gfx";
@@ -37,6 +39,20 @@ const TITLE_H: i64 = 18;
 const BUTTON_W: i64 = 16;               // the title's buttons
 const BUTTON_H: i64 = 14;
 const MAX_WINDOWS: i64 = 8;
+const MIN_W: i64 = 200;                 // a window can't be smaller
+const MIN_H: i64 = 100;
+const CORNER: i64 = 16;                 // how far a corner reaches along
+                                        // its edges, for resizing
+const LEFT: i64 = 1;                    // edges, for resizing
+const RIGHT: i64 = 2;
+const TOP: i64 = 4;
+const BOTTOM: i64 = 8;
+const CLOSE: i64 = 0;                   // the title's buttons, from the
+const MAXIMIZE: i64 = 1;                // right
+const MINIMIZE: i64 = 2;
+const DOUBLE_CLICK_MS: i64 = 400;
+const TASK_X: i64 = 68;                 // the taskbar's window buttons
+const TASK_W: i64 = 160;
 const FRAME_MS: i64 = 20;
 
 struct Window {
@@ -46,21 +62,26 @@ struct Window {
     h: i64,
     title: []const u8,
     paint: fn(*Window, i64, i64, i64, i64),     // its inside: x, y, w, h
+    id: i64,                            // the order windows opened in: the
+                                        // taskbar's (step 94)
+    minimized: bool,                    // only its taskbar button shows
+    maximized: bool,                    // it fills the screen...
+    normal: GfxRect,                    // ...and this is where it was
 }
 
 welcome: [_][]const u8 = {
     "Welcome to hobby_os's desktop.",
     "",
-    "Drag a window by its title bar.",
-    "Click a window to bring it to the front.",
-    "The X closes it.",
+    "Drag a window by its title bar, resize it by its edges.",
+    "Its buttons: minimize, maximize (or double-click",
+    "its title), close. The taskbar has a button for each.",
     "",
-    "Everything here is drawn by one program, desk,",
-    "with gfx.hob: the windows, their titles, the",
-    "taskbar, the pointer. Ctrl-C: back to the shell.",
+    "Everything here is drawn by one program, desk, with",
+    "gfx.hob. Ctrl-C: back to the shell.",
 };
 windows: [MAX_WINDOWS]Window;           // bottom first: the last is in front
 count: i64;
+opened: i64;                            // windows ever opened: the next id
 sans: *Font;
 bold: *Font;
 held: [KEY_COUNT]bool;
@@ -69,7 +90,12 @@ mouse_y: i64;
 dragging: bool;                         // the front window, by its title
 drag_dx: i64;                           // where it was taken, from its corner
 drag_dy: i64;
-closing: bool;                          // its X is pressed
+resizing: i64;                          // its edges being dragged (LEFT...)
+resize_from: GfxRect;                   // its place when that started
+resize_x: i64;                          // and the pointer's
+resize_y: i64;
+pressed: i64 = -1;                      // its button pressed (CLOSE...)
+last_click: i64 = -10000;               // when the title was last clicked
 start_down: bool;                       // the start button is pressed
 minute: i64 = -1;                       // the clock's, on the screen
 second: i64;                            // the processes', on the screen
@@ -114,11 +140,15 @@ fn frame() {
     mx: i64, my: i64, _: i64 = gfx_mouse();
     if mx >= 0 && (mx != mouse_x || my != mouse_y) {
         gfx_pointer_hide();
-        if dragging {
-            drag_to(mx, my);
-        }
         mouse_x = mx;
         mouse_y = my;
+        if dragging {
+            drag_to(mx, my);
+        } else if resizing != 0 {
+            resize_to(mx, my);
+        } else {
+            hover();
+        }
     }
     while true {
         key: i64 = gfx_key();
@@ -146,7 +176,7 @@ fn frame() {
         second = uptime() / 1000;
         for i: i64 in 0..count {
             w: *Window = &windows[i];
-            if equal(w.title, "Processes") {
+            if equal(w.title, "Processes") && !w.minimized {
                 paint(w.x + EDGE, w.y + EDGE + TITLE_H + 1, w.w - 2 * EDGE, w.h - 2 * EDGE - TITLE_H - 1);
             }
         }
@@ -157,13 +187,30 @@ fn frame() {
     gfx_flush_damage();
 }
 
+// hover: the pointer's shape says what a press would do: on a window's
+// edge, resize it.
+fn hover() {
+    shape: i64 = POINTER_ARROW;
+    i: i64 = window_at(mouse_x, mouse_y);
+    if i >= 0 {
+        edges: i64 = edges_at(&windows[i], mouse_x, mouse_y);
+        if edges == LEFT || edges == RIGHT {
+            shape = POINTER_WE;
+        } else if edges == TOP || edges == BOTTOM {
+            shape = POINTER_NS;
+        } else if edges == LEFT | TOP || edges == RIGHT | BOTTOM {
+            shape = POINTER_NWSE;
+        } else if edges != 0 {
+            shape = POINTER_NESW;
+        }
+    }
+    gfx_set_pointer(shape);
+}
+
 // press: the left button went down, where the pointer is.
 fn press() {
     if mouse_y >= screen_height - TASKBAR_H {
-        if inside(mouse_x, mouse_y, 2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6) {
-            start_down = !start_down;   // (Its menu: step 95.)
-            paint(2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6);
-        }
+        press_taskbar();
         return;
     }
     i: i64 = window_at(mouse_x, mouse_y);
@@ -172,29 +219,80 @@ fn press() {
     }
     raise(i);
     w: *Window = &windows[count - 1];
-    bx: i64, by: i64 = close_button(w);
-    if inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H) {
-        closing = true;
-        paint(bx, by, BUTTON_W, BUTTON_H);
+    for b: i64 in 0..3 {                // Its buttons.
+        bx: i64, by: i64 = title_button(w, b);
+        if inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H) {
+            pressed = b;
+            paint(bx, by, BUTTON_W, BUTTON_H);
+            return;
+        }
+    }
+    edges: i64 = edges_at(w, mouse_x, mouse_y);
+    if edges != 0 {                     // An edge: resize.
+        resizing = edges;
+        resize_from = GfxRect { x: w.x, y: w.y, w: w.w, h: w.h };
+        resize_x = mouse_x;
+        resize_y = mouse_y;
     } else if mouse_y < w.y + EDGE + TITLE_H {
-        dragging = true;
-        drag_dx = mouse_x - w.x;
-        drag_dy = mouse_y - w.y;
+        now: i64 = uptime();            // The title: twice quickly, maximize
+        if now - last_click < DOUBLE_CLICK_MS {     // (or back).
+            last_click = -10000;
+            maximize(count - 1);
+        } else if !w.maximized {        // Once: drag (not a maximized one).
+            last_click = now;
+            dragging = true;
+            drag_dx = mouse_x - w.x;
+            drag_dy = mouse_y - w.y;
+        } else {
+            last_click = now;
+        }
     }
 }
 
-// release: the left button went up. A close button closes if the pointer
-// is still on it: a click that changed its mind can slide off.
+// release: the left button went up. A title button acts if the pointer is
+// still on it: a click that changed its mind can slide off.
 fn release() {
     dragging = false;
-    if closing && count > 0 {
-        closing = false;
+    resizing = 0;
+    if pressed >= 0 && count > 0 {
+        b: i64 = pressed;
+        pressed = -1;
         w: *Window = &windows[count - 1];
-        bx: i64, by: i64 = close_button(w);
-        if inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H) {
-            close_front();
-        } else {
+        bx: i64, by: i64 = title_button(w, b);
+        if !inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H) {
             paint(bx, by, BUTTON_W, BUTTON_H);
+        } else if b == CLOSE {
+            close_front();
+        } else if b == MAXIMIZE {
+            maximize(count - 1);
+        } else {
+            minimize(count - 1);
+        }
+    }
+    hover();
+}
+
+// press_taskbar: the start button, or a window's button: it brings its
+// window back and to the front, or, if it's the window in front,
+// minimizes it.
+fn press_taskbar() {
+    if inside(mouse_x, mouse_y, 2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6) {
+        start_down = !start_down;       // (Its menu: step 95.)
+        paint(2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6);
+        return;
+    }
+    for i: i64 in 0..count {
+        x: i64, y: i64, w: i64, h: i64 = task_button(i);
+        if inside(mouse_x, mouse_y, x, y, w, h) {
+            if i == active() {
+                minimize(i);
+            } else {
+                windows[i].minimized = false;
+                raise(i);
+                paint_window(count - 1);
+                paint_taskbar();        // (raise doesn't, if it's in front.)
+            }
+            return;
         }
     }
 }
@@ -204,12 +302,41 @@ fn release() {
 // the taskbar.
 fn drag_to(mx: i64, my: i64) {
     w: *Window = &windows[count - 1];
-    old_x: i64 = w.x;
-    old_y: i64 = w.y;
+    old: GfxRect = GfxRect { x: w.x, y: w.y, w: w.w, h: w.h };
     w.x = clamp(mx - drag_dx, 40 - w.w, screen_width - 40);
     w.y = clamp(my - drag_dy, 0, screen_height - TASKBAR_H - TITLE_H);
-    if w.x != old_x || w.y != old_y {
-        paint(old_x, old_y, w.w, w.h);
+    moved(&old, w);
+}
+
+// resize_to: the edges being dragged follow the pointer, the others stay.
+// Not smaller than MIN_W x MIN_H: the edge stops.
+fn resize_to(mx: i64, my: i64) {
+    w: *Window = &windows[count - 1];
+    old: GfxRect = GfxRect { x: w.x, y: w.y, w: w.w, h: w.h };
+    r: *GfxRect = &resize_from;
+    dx: i64 = mx - resize_x;
+    dy: i64 = my - resize_y;
+    if resizing & LEFT != 0 {
+        w.w = max(r.w - dx, MIN_W);
+        w.x = r.x + r.w - w.w;
+    } else if resizing & RIGHT != 0 {
+        w.w = max(r.w + dx, MIN_W);
+    }
+    if resizing & TOP != 0 {
+        w.h = max(r.h - dy, MIN_H);
+        w.y = max(r.y + r.h - w.h, 0);
+        w.h = r.y + r.h - w.y;
+    } else if resizing & BOTTOM != 0 {
+        w.h = max(r.h + dy, MIN_H);
+    }
+    moved(&old, w);
+}
+
+// moved: a window moved or changed size: where it was and where it is,
+// drawn again.
+fn moved(old: *GfxRect, w: *Window) {
+    if w.x != old.x || w.y != old.y || w.w != old.w || w.h != old.h {
+        paint(old.x, old.y, old.w, old.h);
         paint(w.x, w.y, w.w, w.h);
     }
 }
@@ -220,16 +347,19 @@ fn open_window(x: i64, y: i64, w: i64, h: i64, title: []const u8, paint_inside: 
     if count == MAX_WINDOWS {
         return;
     }
-    windows[count] = Window { x: x, y: y, w: w, h: h, title: title, paint: paint_inside };
+    windows[count] = Window { x: x, y: y, w: w, h: h, title: title, paint: paint_inside,
+        id: opened, minimized: false, maximized: false, normal: GfxRect { x: x, y: y, w: w, h: h } };
     count += 1;
+    opened += 1;
 }
 
-// window_at: the front-most window under (x, y), or -1.
+// window_at: the front-most window under (x, y), or -1. Minimized ones
+// aren't there.
 fn window_at(x: i64, y: i64) -> i64 {
     i: i64 = count - 1;
     while i >= 0 {
         w: *Window = &windows[i];
-        if inside(x, y, w.x, w.y, w.w, w.h) {
+        if !w.minimized && inside(x, y, w.x, w.y, w.w, w.h) {
             return i;
         }
         i -= 1;
@@ -237,28 +367,79 @@ fn window_at(x: i64, y: i64) -> i64 {
     return -1;
 }
 
-// raise: window i to the front. The one that was there loses its blue
-// title: both are drawn again.
+// active: the window that has the blue title: the front-most one that
+// isn't minimized. -1 if there's none.
+fn active() -> i64 {
+    i: i64 = count - 1;
+    while i >= 0 && windows[i].minimized {
+        i -= 1;
+    }
+    return i;
+}
+
+// raise: window i to the front. The one that was active loses its blue
+// title: both are drawn again, and the taskbar's buttons.
 fn raise(i: i64) {
     if i == count - 1 {
         return;
     }
+    before: i64 = active();
     w: Window = windows[i];
     for j: i64 in i..count - 1 {
         windows[j] = windows[j + 1];
     }
     windows[count - 1] = w;
-    paint_window(count - 2);
+    if before > i {
+        before -= 1;                    // (It slid down one place.)
+    }
+    if before >= 0 {
+        paint_window(before);
+    }
     paint_window(count - 1);
+    paint_taskbar();
 }
 
 fn close_front() {
     w: Window = windows[count - 1];
     count -= 1;
     paint(w.x, w.y, w.w, w.h);
-    if count > 0 {                      // The next one is in front now.
-        paint_window(count - 1);
+    if active() >= 0 {                  // Another one is active now.
+        paint_window(active());
     }
+    paint_taskbar();
+}
+
+// minimize: window i leaves the screen; its taskbar button stays.
+fn minimize(i: i64) {
+    w: *Window = &windows[i];
+    w.minimized = true;
+    paint(w.x, w.y, w.w, w.h);
+    if active() >= 0 {
+        paint_window(active());
+    }
+    paint_taskbar();
+}
+
+// maximize: window i fills the screen above the taskbar, or, if it does,
+// goes back where it was.
+fn maximize(i: i64) {
+    w: *Window = &windows[i];
+    old: GfxRect = GfxRect { x: w.x, y: w.y, w: w.w, h: w.h };
+    if w.maximized {
+        w.x = w.normal.x;
+        w.y = w.normal.y;
+        w.w = w.normal.w;
+        w.h = w.normal.h;
+    } else {
+        w.normal = old;
+        w.x = 0;
+        w.y = 0;
+        w.w = screen_width;
+        w.h = screen_height - TASKBAR_H;
+    }
+    w.maximized = !w.maximized;
+    paint(old.x, old.y, old.w, old.h);
+    paint_window(i);
 }
 
 fn paint_window(i: i64) {
@@ -266,9 +447,62 @@ fn paint_window(i: i64) {
     paint(w.x, w.y, w.w, w.h);
 }
 
-// close_button: where the front window's X is.
-fn close_button(w: *Window) -> (i64, i64) {
-    return w.x + w.w - EDGE - 2 - BUTTON_W, w.y + EDGE + 2;
+fn paint_taskbar() {
+    paint(0, screen_height - TASKBAR_H, screen_width, TASKBAR_H);
+}
+
+// title_button: where a window's button is: CLOSE at the right, then
+// MAXIMIZE, 2 pixels apart, and MINIMIZE against it.
+fn title_button(w: *Window, b: i64) -> (i64, i64) {
+    x: i64 = w.x + w.w - EDGE - 2 - BUTTON_W;
+    if b == MAXIMIZE {
+        x -= BUTTON_W + 2;
+    } else if b == MINIMIZE {
+        x -= 2 * BUTTON_W + 2;
+    }
+    return x, w.y + EDGE + 2;
+}
+
+// edges_at: which of a window's edges (x, y) is on, to resize it: LEFT,
+// TOP... or two at a corner, whose part reaches CORNER pixels along each
+// edge. 0: none, or a maximized window, which can't be resized.
+fn edges_at(w: *Window, x: i64, y: i64) -> i64 {
+    if w.maximized || !inside(x, y, w.x, w.y, w.w, w.h) {
+        return 0;
+    }
+    near_left: bool = x < w.x + CORNER;
+    near_right: bool = x >= w.x + w.w - CORNER;
+    near_top: bool = y < w.y + CORNER;
+    near_bottom: bool = y >= w.y + w.h - CORNER;
+    edges: i64 = 0;
+    if x < w.x + EDGE || (near_left && (y < w.y + EDGE || y >= w.y + w.h - EDGE)) {
+        edges |= LEFT;
+    }
+    if x >= w.x + w.w - EDGE || (near_right && (y < w.y + EDGE || y >= w.y + w.h - EDGE)) {
+        edges |= RIGHT;
+    }
+    if y < w.y + EDGE || (near_top && (x < w.x + EDGE || x >= w.x + w.w - EDGE)) {
+        edges |= TOP;
+    }
+    if y >= w.y + w.h - EDGE || (near_bottom && (x < w.x + EDGE || x >= w.x + w.w - EDGE)) {
+        edges |= BOTTOM;
+    }
+    return edges;
+}
+
+// task_button: where window i's taskbar button is. They're in the order
+// the windows opened, not the order on the screen: a button doesn't jump
+// when its window comes to the front.
+fn task_button(i: i64) -> (i64, i64, i64, i64) {
+    place: i64 = 0;
+    for j: i64 in 0..count {
+        if windows[j].id < windows[i].id {
+            place += 1;
+        }
+    }
+    room: i64 = screen_width - 80 - TASK_X;
+    w: i64 = min(TASK_W, room / max(count, 1));
+    return TASK_X + place * w, screen_height - TASKBAR_H + 4, w - 4, TASKBAR_H - 6;
 }
 
 // --- Drawing --------------------------------------------------------------------
@@ -281,8 +515,8 @@ fn paint(x: i64, y: i64, w: i64, h: i64) {
     gfx_rect(x, y, w, h, DESKTOP);
     for i: i64 in 0..count {
         win: *Window = &windows[i];
-        if overlaps(win.x, win.y, win.w, win.h, x, y, w, h) {
-            draw_window(win, i == count - 1);
+        if !win.minimized && overlaps(win.x, win.y, win.w, win.h, x, y, w, h) {
+            draw_window(win, i == active());
         }
     }
     if y + h > screen_height - TASKBAR_H {
@@ -307,17 +541,12 @@ fn draw_window(w: *Window, front: bool) {
     if !front {
         title_color = LIGHT;
     }
-    _ = bold.draw(tx + 4, ty + 3, w.title, title_color);
-    bx: i64, by: i64 = close_button(w);
-    pressed: bool = front && closing && inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H);
-    button(bx, by, BUTTON_W, BUTTON_H, pressed);
-    d: i64 = 0;                         // The X: two diagonals, 2 wide.
-    if pressed {
-        d = 1;
-    }
-    for i: i64 in 0..7 {
-        gfx_rect(bx + 4 + i + d, by + 3 + i + d, 2, 1, BLACK);
-        gfx_rect(bx + 10 - i + d, by + 3 + i + d, 2, 1, BLACK);
+    bx: i64, by: i64 = title_button(w, MINIMIZE);
+    gfx_push_clip(tx, ty, bx - tx - 2, TITLE_H);    // (A long title stops
+    _ = bold.draw(tx + 4, ty + 3, w.title, title_color);    // at the buttons.)
+    gfx_pop_clip();
+    for b: i64 in 0..3 {
+        draw_title_button(w, b, front);
     }
     ix: i64 = w.x + EDGE;               // The inside: the window's own.
     iy: i64 = w.y + EDGE + TITLE_H + 1;
@@ -326,6 +555,41 @@ fn draw_window(w: *Window, front: bool) {
     gfx_push_clip(ix, iy, iw, ih);
     w.paint(w, ix, iy, iw, ih);
     gfx_pop_clip();
+}
+
+// draw_title_button: a raised button with its picture, drawn black: an X,
+// a box with a thick top (a window: maximize), two boxes (restore), a bar
+// at the bottom (minimize).
+fn draw_title_button(w: *Window, b: i64, front: bool) {
+    bx: i64, by: i64 = title_button(w, b);
+    down: bool = front && pressed == b && inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H);
+    button(bx, by, BUTTON_W, BUTTON_H, down);
+    if down {                           // Pressed in: the picture moves
+        bx += 1;                        // with it.
+        by += 1;
+    }
+    if b == CLOSE {
+        for i: i64 in 0..7 {            // Two diagonals, 2 pixels wide.
+            gfx_rect(bx + 4 + i, by + 3 + i, 2, 1, BLACK);
+            gfx_rect(bx + 10 - i, by + 3 + i, 2, 1, BLACK);
+        }
+    } else if b == MAXIMIZE && !w.maximized {
+        box(bx + 3, by + 2, 9, 9);
+    } else if b == MAXIMIZE {
+        box(bx + 5, by + 2, 6, 6);
+        box(bx + 3, by + 5, 6, 6);
+    } else {
+        gfx_rect(bx + 4, by + 9, 6, 2, BLACK);
+    }
+}
+
+// box: a window's picture: a frame with a thick top.
+fn box(x: i64, y: i64, w: i64, h: i64) {
+    gfx_rect(x, y, w, h, FACE);
+    gfx_rect(x, y, w, 2, BLACK);
+    gfx_rect(x, y, 1, h, BLACK);
+    gfx_rect(x + w - 1, y, 1, h, BLACK);
+    gfx_rect(x, y + h - 1, w, 1, BLACK);
 }
 
 fn draw_taskbar() {
@@ -341,6 +605,22 @@ fn draw_taskbar() {
     gfx_rect(8 + d, y + 9 + d, 14, 14, LOGO);   // Our mark: an orange
     _ = bold.draw(11 + d, y + 9 + d, "h", WHITE);   // square, an h.
     _ = bold.draw(26 + d, y + 9 + d, "Start", BLACK);
+    front: i64 = active();              // A button for each window: pressed
+    for i: i64 in 0..count {            // in for the active one.
+        bx: i64, by: i64, bw: i64, bh: i64 = task_button(i);
+        down: bool = i == front;
+        button(bx, by, bw, bh, down);
+        if down {                       // (Once dithered: a lighter
+            gfx_rect(bx + 2, by + 2, bw - 4, bh - 4, LIGHT);    // face.)
+        }
+        gfx_push_clip(bx + 3, by, bw - 6, bh);
+        if down {
+            _ = bold.draw(bx + 6, by + 5, windows[i].title, BLACK);
+        } else {
+            _ = sans.draw(bx + 6, by + 5, windows[i].title, BLACK);
+        }
+        gfx_pop_clip();
+    }
     cx: i64 = screen_width - 70;        // The clock, sunk in.
     sunken(cx, y + 4, 66, TASKBAR_H - 6);
     text: [5]u8;
@@ -467,6 +747,13 @@ fn clamp(n: i64, low: i64, high: i64) -> i64 {
         return high;
     }
     return n;
+}
+
+fn max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
 }
 
 fn min(a: i64, b: i64) -> i64 {
