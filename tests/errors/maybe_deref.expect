@@ -1,2 +1,4 @@
 maybe_deref.hob:3:12: error: this pointer can be null (?*i64): check it first (if p != null { ... }) or convert it (p as *T)
+    return *p;
+           ^
 [exited with code 1]

@@ -101,6 +101,7 @@ fn main(args: []u8) -> i64 {
     }                                       // has no bss, nor this word.)
 
     compile_program();                      // Pass 2: the code.
+    errors_stop();                          // (Errors noted: no program.)
     resolve_calls();                        // Every function's position is
                                             // known now.
     if !kernel_part {                       // The runtime's call of main:

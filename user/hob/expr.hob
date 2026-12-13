@@ -406,8 +406,8 @@ fn emit_compare_imm(op: Cmp, value: i64, unsigned: bool, src: i64) {
     }
 }
 
-fn cant_compare(type: i64, line: i64, col: i64) -> ! {
-    type_error("this comparison doesn't work on ", type, "", 0, line, col);
+fn cant_compare(type: i64, line: i64, col: i64) {
+    type_note("this comparison doesn't work on ", type, "", 0, line, col);
 }
 
 // fold_compare: a comparison of two constants, now -> 1 or 0
@@ -450,6 +450,7 @@ fn unify(ltype: i64, lvalue: i64, rtype: i64, rvalue: i64, line: i64, col: i64) 
     if ltype == TY_NUMBER {                 // The left is a number?
         if !is_int(rtype) {
             mismatched(ltype, rtype, line, col);
+            return rtype;
         }
         check_implicit(ltype, lvalue, rtype, line, col);    // (Does it fit?)
         return rtype;
@@ -457,6 +458,7 @@ fn unify(ltype: i64, lvalue: i64, rtype: i64, rvalue: i64, line: i64, col: i64) 
     if rtype == TY_NUMBER {                 // The right is a number?
         if !is_int(ltype) {
             mismatched(ltype, rtype, line, col);
+            return ltype;
         }
         check_implicit(rtype, rvalue, ltype, line, col);
         return ltype;
@@ -476,9 +478,10 @@ fn unify(ltype: i64, lvalue: i64, rtype: i64, rvalue: i64, line: i64, col: i64) 
     return ltype;
 }
 
-// mismatched: "mismatched types: i64 and u8"
-fn mismatched(ltype: i64, rtype: i64, line: i64, col: i64) -> ! {
-    type_error("mismatched types: ", ltype, " and ", rtype, line, col);
+// mismatched: "mismatched types: i64 and u8" (noted: the compiler goes on,
+// as for the other type errors of an expression)
+fn mismatched(ltype: i64, rtype: i64, line: i64, col: i64) {
+    type_note("mismatched types: ", ltype, " and ", rtype, line, col);
 }
 
 // place_operands: emit what puts a binary operation's sides in registers,
@@ -897,7 +900,7 @@ fn compile_as() -> (i64, bool, i64) {
                     cant_convert(type, to, line, col);
                 }
                 if !is_maybe(to) && (type == TY_NULL || constant && value == 0) {
-                    type_error("null can't be a ", to, ": only a ?*T can be null", 0, line, col);
+                    type_note("null can't be a ", to, ": only a ?*T can be null", 0, line, col);
                 }                           // (0 as *T, null as *T: step 66.)
                 if is_maybe(type) && !is_maybe(to) {    // ?*T as *U: checked
                     emit_check(A0, line, rt_null_offset);   // (step 66).
@@ -913,13 +916,13 @@ fn compile_as() -> (i64, bool, i64) {
 // not a ?*T, unless checked first (step 66).
 fn not_maybe(type: i64, line: i64, col: i64) {
     if is_maybe(type) {
-        type_error("this pointer can be null (", type, "): check it first (if p != null { ... }) or convert it (p as *T)", 0, line, col);
+        type_note("this pointer can be null (", type, "): check it first (if p != null { ... }) or convert it (p as *T)", 0, line, col);
     }
 }
 
 // cant_convert: "can't convert bool to *u8"
-fn cant_convert(from: i64, to: i64, line: i64, col: i64) -> ! {
-    type_error("can't convert ", from, " to ", to, line, col);
+fn cant_convert(from: i64, to: i64, line: i64, col: i64) {
+    type_note("can't convert ", from, " to ", to, line, col);
 }
 
 // --- Unary operators ---------------------------------------------------------
@@ -2661,12 +2664,16 @@ fn imm_fits(n: i64) -> bool {
 }
 
 // expect: the current token must be of that kind: skip it. If it isn't, it's
-// an error: report it there.
+// an error: reported there (a missing ;: right after the token before).
 fn expect(kind: i64, message: []const u8) {
-    if tok.kind != kind {
-        tok_error(message);
+    if tok.kind == kind {
+        lex_next();
+        return;
     }
-    lex_next();
+    if kind == T_SEMICOLON {                // A missing ; goes right after
+        report_error(message, prev_line, prev_end); // what's before it,
+    }                                       // not on the next line (67).
+    tok_error(message);
 }
 
 // check_stack: stop with an error before the compiler's own stack runs out.

@@ -1,2 +1,4 @@
 outside_many_args.hob:3:88: error: a function in assembly takes and gives 8 registers' worth at most: a0-a7
+fn far(p0: i64, p1: i64, p2: i64, p3: i64, p4: i64, p5: i64, p6: i64, p7: i64, p8: i64);
+                                                                                       ^
 [exited with code 1]

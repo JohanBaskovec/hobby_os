@@ -162,6 +162,7 @@ Each step has a lesson in `docs/`:
 | 64 | Methods: `fn Point.move_by(p: *Point, ...)`, called `p.move_by(1, 2)` with the address taken for you; on structures, unions and enumerations; `try` on any call; the screen's and the editor's helpers as methods | [docs/64-methods.md](docs/64-methods.md) |
 | 65 | More than 8 registers: arguments and results past `a7` go through slots of the caller's frame (`t1`, `t2` give their address); 16 parameters and 16 results at most | [docs/65-many-args.md](docs/65-many-args.md) |
 | 66 | Pointers that can't be null: `*T` never is, `?*T` can be and must be checked first (`if p != null`: the compiler narrows it); `p as *T` checks at run time; `-> !` for functions that never return. hobc, the kernel and the programs move to `?*T` | [docs/66-non-null-pointers.md](docs/66-non-null-pointers.md) |
+| 67 | Error messages show the line and a `^` under the column; a missing `;` is reported after the token before it; type errors don't stop hobc: one per line, 20 at most | [docs/67-error-messages.md](docs/67-error-messages.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -407,7 +408,7 @@ assembled.
   - [x] 64. Methods
   - [x] 65. More than 8 registers' worth of parameters and results
   - [x] 66. Pointers that can't be null, and `?*T`
-  - [ ] 67. Better error messages: the line, a caret, several errors
+  - [x] 67. Better error messages: the line, a caret, several errors
   - [ ] 68. Stack traces on a panic
   - [ ] 69. Structures' offsets for the assembly; checks at compile time
   - [ ] 70. Control registers and trap entry in Hob

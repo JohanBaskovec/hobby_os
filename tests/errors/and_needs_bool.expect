@@ -1,2 +1,4 @@
 and_needs_bool.hob:2:20: error: expected bool, found a number
+    b: bool = true && 1;
+                   ^
 [exited with code 1]

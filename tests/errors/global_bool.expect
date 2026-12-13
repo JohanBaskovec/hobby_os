@@ -1,2 +1,4 @@
 global_bool.hob:1:11: error: expected bool, found a number
+g: bool = 5;
+          ^
 [exited with code 1]

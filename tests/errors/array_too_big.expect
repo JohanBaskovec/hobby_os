@@ -1,2 +1,4 @@
 array_too_big.hob:1:20: error: this array is too big (1 GiB at most)
+big: [2000000000]u8;
+                   ^
 [exited with code 1]

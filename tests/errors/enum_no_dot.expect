@@ -1,2 +1,4 @@
 enum_no_dot.hob:3:19: error: an enumeration's value is written Name.value: expected .
+    x: i64 = Color;
+                  ^
 [exited with code 1]

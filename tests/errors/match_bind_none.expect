@@ -1,2 +1,4 @@
 match_bind_none.hob:6:16: error: this variant has no value to take
+        case .b(x) { }
+               ^
 [exited with code 1]

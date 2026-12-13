@@ -1,2 +1,4 @@
 return_too_many.hob:2:13: error: too many values for this function's results
+    return 1, 2;
+            ^
 [exited with code 1]

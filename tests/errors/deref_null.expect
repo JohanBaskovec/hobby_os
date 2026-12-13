@@ -1,2 +1,4 @@
 deref_null.hob:2:14: error: * needs a pointer, found null
+    x: i64 = *null;
+             ^
 [exited with code 1]

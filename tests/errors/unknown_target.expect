@@ -1,2 +1,4 @@
 unknown_target.hob:4:8: error: unknown name
+    x, y = d();
+       ^
 [exited with code 1]

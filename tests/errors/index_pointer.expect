@@ -1,2 +1,4 @@
 index_pointer.hob:4:13: error: a pointer has no length to check: slice it first (p[0..n]), then index the slice
+    return p[1];
+            ^
 [exited with code 1]

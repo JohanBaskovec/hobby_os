@@ -1,2 +1,4 @@
 else_needs_brace.hob:2:32: error: expected {
+    if true { return 1; } else return 2;
+                               ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 method_try.hob:4:14: error: try passes the error on: this function's last result must be i64 too
+    n: i64 = try p.sum();
+             ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 div_zero_const.hob:2:16: error: division by zero
+    x: i64 = 1 / 0;
+               ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 method_arg_type.hob:5:18: error: expected i64, found []const u8
+    p.move_by(1, "two");
+                 ^
 [exited with code 1]

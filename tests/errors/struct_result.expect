@@ -1,2 +1,4 @@
 struct_result.hob:3:17: error: a structure can be a function's only result, not one of several
+fn f() -> (Point, i64) {}
+                ^
 [exited with code 1]

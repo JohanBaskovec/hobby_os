@@ -1,2 +1,4 @@
 defer_if.hob:3:11: error: defer takes a simple statement or a block: defer close(f);  defer { ... }
+    defer if x == 1 { x = 2; }
+          ^
 [exited with code 1]

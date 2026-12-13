@@ -1,2 +1,4 @@
 enum_fit.hob:1:27: error: this value's number doesn't fit in u8
+enum Small: u8 { a = 255, b }
+                          ^
 [exited with code 1]

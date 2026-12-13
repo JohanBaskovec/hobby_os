@@ -1,2 +1,4 @@
 mixed_types.hob:4:16: error: mismatched types: u8 and i64
+    c: i64 = a + b;
+               ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 func_type_paren.hob:3:11: error: expected ( and the parameters' types: fn(i64) -> i64
+    f: fn i64 = null;
+          ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 match_unknown.hob:6:15: error: U has no variant with this name
+        case .z { }
+              ^
 [exited with code 1]

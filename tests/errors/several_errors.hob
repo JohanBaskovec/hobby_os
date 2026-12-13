@@ -1,0 +1,14 @@
+// Type errors don't stop hobc: it reports each line's first, and goes on
+// until the end, or a syntax error (step 67).
+struct P { x: i64 }
+fn get(p: ?*P) -> i64 {
+    return p.x;
+}
+fn main() -> i64 {
+    small: u8 = 300;
+    flag: bool = 1;
+    q: *P = null;
+    n: i64 = small;
+    ok: i64 = 2
+    return 0;
+}

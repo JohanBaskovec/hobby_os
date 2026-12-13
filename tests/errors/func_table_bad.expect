@@ -1,2 +1,4 @@
 func_table_bad.hob:4:38: error: expected a function's name, or null
+ops: [_]fn(i64, i64) -> i64 = { add, count };
+                                     ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 loop_name_twice.hob:3:16: error: a loop around this one already has this name
+        outer: for i: i64 in 0..3 { }
+               ^
 [exited with code 1]

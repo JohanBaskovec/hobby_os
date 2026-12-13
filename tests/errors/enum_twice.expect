@@ -1,2 +1,4 @@
 enum_twice.hob:1:26: error: this enumeration already has a value with this name
+enum Color { red, green, red }
+                         ^
 [exited with code 1]

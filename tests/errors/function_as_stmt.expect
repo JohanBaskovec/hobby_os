@@ -1,2 +1,4 @@
 function_as_stmt.hob:3:5: error: this is a function: it can't be assigned (a call is f(...);)
+    show;
+    ^
 [exited with code 1]

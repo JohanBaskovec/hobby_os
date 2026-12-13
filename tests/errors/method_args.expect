@@ -1,2 +1,4 @@
 method_args.hob:5:16: error: wrong number of arguments
+    p.move_by(1);
+               ^
 [exited with code 1]

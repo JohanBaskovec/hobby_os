@@ -1,2 +1,4 @@
 maybe_method.hob:5:14: error: this pointer can be null (?*P): check it first (if p != null { ... }) or convert it (p as *T)
+    return p.get();
+             ^
 [exited with code 1]

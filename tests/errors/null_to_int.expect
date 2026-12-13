@@ -1,2 +1,4 @@
 null_to_int.hob:2:14: error: expected i64, found null
+    x: i64 = null;
+             ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 negate_bool.hob:2:14: error: expected an integer, found bool
+    x: i64 = -true;
+             ^
 [exited with code 1]

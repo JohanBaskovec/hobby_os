@@ -1,2 +1,4 @@
 break_outside.hob:2:5: error: break and continue only work inside a loop
+    break;
+    ^
 [exited with code 1]

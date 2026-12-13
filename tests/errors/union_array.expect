@@ -1,2 +1,4 @@
 union_array.hob:2:14: error: a variant's value can't be an array: put it in a structure
+union U { a: [4]i64, b, }
+             ^
 [exited with code 1]

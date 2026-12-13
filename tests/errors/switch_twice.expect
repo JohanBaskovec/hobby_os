@@ -1,2 +1,4 @@
 switch_twice.hob:5:14: error: this value already has its case in this switch
+        case 2 { }
+             ^
 [exited with code 1]

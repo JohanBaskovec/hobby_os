@@ -1,2 +1,4 @@
 pointer_types.hob:4:14: error: expected *u8, found *i64
+    q: *u8 = p;
+             ^
 [exited with code 1]

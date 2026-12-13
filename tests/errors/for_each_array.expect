@@ -1,2 +1,4 @@
 for_each_array.hob:4:14: error: an array isn't copied: go through them with a pointer, *[3]i64
+    for row: [3]i64 in grid { }
+             ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 too_many_targets.hob:3:30: error: this function doesn't give that many results
+    a: i64, b: i64, c: i64 = d();
+                             ^
 [exited with code 1]

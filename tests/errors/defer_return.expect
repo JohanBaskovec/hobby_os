@@ -1,2 +1,4 @@
 defer_return.hob:2:13: error: a return can't be in a defer's statement: it runs on the way out already
+    defer { return 1; }
+            ^
 [exited with code 1]

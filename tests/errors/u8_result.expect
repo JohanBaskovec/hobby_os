@@ -1,2 +1,4 @@
 u8_result.hob:2:14: error: expected i64, found u8
+    y: i64 = f(1);
+             ^
 [exited with code 1]

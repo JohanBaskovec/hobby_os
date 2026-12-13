@@ -1,2 +1,4 @@
 match_not_union.hob:4:11: error: match works on unions, found i64
+    match x {
+          ^
 [exited with code 1]

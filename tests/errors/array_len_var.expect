@@ -1,2 +1,4 @@
 array_len_var.hob:4:9: error: n isn't a constant: its value is only known when the program runs
+    a: [n]u8;
+        ^
 [exited with code 1]

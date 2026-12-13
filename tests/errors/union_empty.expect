@@ -1,2 +1,4 @@
 union_empty.hob:2:11: error: a union needs at least one variant
+union U { }
+          ^
 [exited with code 1]

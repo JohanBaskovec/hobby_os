@@ -1,2 +1,4 @@
 string_too_long.hob:1:12: error: this string is longer than the array
+a: [2]u8 = "abc";
+           ^
 [exited with code 1]

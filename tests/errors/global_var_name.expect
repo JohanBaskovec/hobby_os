@@ -1,2 +1,4 @@
 global_var_name.hob:2:22: error: count isn't a constant: its value is only known when the program runs
+copy_of_count: i64 = count;
+                     ^
 [exited with code 1]

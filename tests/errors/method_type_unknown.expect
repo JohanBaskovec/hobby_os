@@ -1,2 +1,4 @@
 method_type_unknown.hob:4:18: error: Point has no method with this name
+    return Point.length(&p);
+                 ^
 [exited with code 1]

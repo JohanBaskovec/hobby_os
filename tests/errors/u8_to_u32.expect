@@ -1,2 +1,4 @@
 u8_to_u32.hob:4:14: error: expected u32, found u8
+    z: u32 = x;
+             ^
 [exited with code 1]

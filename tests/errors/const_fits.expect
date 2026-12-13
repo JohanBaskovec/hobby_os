@@ -1,2 +1,4 @@
 const_fits.hob:2:19: error: this number doesn't fit in u8
+const SMALL: u8 = 200 + 100;
+                  ^
 [exited with code 1]

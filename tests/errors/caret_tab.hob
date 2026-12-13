@@ -1,0 +1,5 @@
+// A tab before the error: a tab in the line under it too.
+fn main() -> i64 {
+	x: u8 = 1000;
+	return 0;
+}

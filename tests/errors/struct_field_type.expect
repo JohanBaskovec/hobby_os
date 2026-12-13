@@ -1,2 +1,4 @@
 struct_field_type.hob:1:27: error: expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T, []T, or a structure's or an enumeration's name
+struct Point { x: i64, y: Pointt, }
+                          ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 pointer_plus_bool.hob:4:11: error: expected an integer, found bool
+    p = p + true;
+          ^
 [exited with code 1]

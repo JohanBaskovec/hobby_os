@@ -1,2 +1,4 @@
 defer_later.hob:3:16: error: unknown name
+    defer show(y);
+               ^
 [exited with code 1]

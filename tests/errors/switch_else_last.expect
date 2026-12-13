@@ -1,2 +1,4 @@
 switch_else_last.hob:5:9: error: the else must be the switch's last part
+        case 1 { }
+        ^
 [exited with code 1]

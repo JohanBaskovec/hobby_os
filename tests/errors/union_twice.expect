@@ -1,2 +1,4 @@
 union_twice.hob:2:19: error: this union already has a variant with this name
+union U { a: i64, a, }
+                  ^
 [exited with code 1]

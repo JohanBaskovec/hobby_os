@@ -1,2 +1,4 @@
 array_zero.hob:2:5: error: an array's length must be an integer constant, 1 at least
+a: [N]u8;
+    ^
 [exited with code 1]

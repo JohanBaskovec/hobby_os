@@ -1,2 +1,4 @@
 too_many_results.hob:2:92: error: too many results: 16 at most (use a structure)
+fn f() -> (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) {}
+                                                                                           ^
 [exited with code 1]

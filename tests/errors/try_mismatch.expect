@@ -1,2 +1,4 @@
 try_mismatch.hob:3:14: error: try passes the error on: this function's last result must be i64 too
+    x: i64 = try f();
+             ^
 [exited with code 1]

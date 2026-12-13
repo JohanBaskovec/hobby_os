@@ -1,2 +1,4 @@
 func_value_multi.hob:5:13: error: this function returns several values: assign them (a, b = f(...);)
+    return f() + 1;
+            ^
 [exited with code 1]

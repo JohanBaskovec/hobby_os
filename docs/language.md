@@ -703,6 +703,22 @@ shorter, too.
 | `size_of(T)` | the size of type T in bytes |
 | `syscall(n, a, b, c, d)` | a system call: `ecall` with `a7 = n` and `a0`-`a3` = `a`-`d` (returns an `i64`) |
 
+### Compile errors
+
+An error shows where it is, the line, and a `^` under the column (step
+67):
+
+```
+t.hob:4:24: error: expected []const u8, found a number
+    name: []const u8 = 42;
+                       ^
+```
+
+An error in the types (a value that doesn't fit, a `?*T` not checked...)
+doesn't stop the compiler: it reports the others too, one per line, 20
+at most, and writes no program. An error in the grammar (`expected ;`, an
+unknown name) stops it there.
+
 ### Running a program
 
 The compiler adds a small start-up routine. It turns the arguments string

@@ -1,2 +1,4 @@
 lit_type.hob:4:33: error: expected i64, found []const u8
+    p: Point = Point { x: 1, y: "two" };
+                                ^
 [exited with code 1]

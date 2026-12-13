@@ -1,2 +1,4 @@
 same_in_multi.hob:2:13: error: this name is already used (Hob doesn't let a name hide another)
+    a: i64, a: i64 = 1;
+            ^
 [exited with code 1]

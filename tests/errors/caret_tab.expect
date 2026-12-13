@@ -1,0 +1,4 @@
+caret_tab.hob:3:10: error: this number doesn't fit in u8
+	x: u8 = 1000;
+	        ^
+[exited with code 1]

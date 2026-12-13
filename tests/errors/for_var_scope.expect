@@ -1,2 +1,4 @@
 for_var_scope.hob:3:12: error: unknown name
+    return i;
+           ^
 [exited with code 1]

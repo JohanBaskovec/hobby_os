@@ -1,2 +1,4 @@
 func_compare.hob:6:10: error: this comparison doesn't work on fn()
+    if f < b {
+         ^
 [exited with code 1]

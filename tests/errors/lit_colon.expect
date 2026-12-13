@@ -1,2 +1,4 @@
 lit_colon.hob:4:26: error: expected : and the field's value
+    p: Point = Point { x = 1 };
+                         ^
 [exited with code 1]

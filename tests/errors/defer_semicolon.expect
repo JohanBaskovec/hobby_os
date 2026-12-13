@@ -1,2 +1,4 @@
-defer_semicolon.hob:4:5: error: expected ;
+defer_semicolon.hob:3:14: error: expected ;
+    defer f()
+             ^
 [exited with code 1]

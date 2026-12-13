@@ -1,2 +1,4 @@
 never_end.hob:6:1: error: this function never returns (-> !), but it can reach its end: end it with a loop, or a call to another -> ! function
+}
+^
 [exited with code 1]

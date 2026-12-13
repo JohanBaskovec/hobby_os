@@ -1,2 +1,4 @@
 func_no_value.hob:5:15: error: this function returns nothing: it can't be used as a value
+    x: i64 = f();
+              ^
 [exited with code 1]

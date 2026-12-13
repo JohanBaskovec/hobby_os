@@ -1,2 +1,4 @@
 variant_no_value.hob:4:15: error: expected ( and the variant's value: Name.variant(value)
+    u: U = U.a;
+              ^
 [exited with code 1]

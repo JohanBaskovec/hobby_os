@@ -1,2 +1,4 @@
 array_init_count.hob:1:21: error: too many values for this array
+a: [2]i64 = { 1, 2, 3 };
+                    ^
 [exited with code 1]

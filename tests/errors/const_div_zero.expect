@@ -1,2 +1,4 @@
 const_div_zero.hob:3:23: error: division by zero
+const PER: i64 = 4096 / SIZE;
+                      ^
 [exited with code 1]

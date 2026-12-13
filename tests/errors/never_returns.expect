@@ -1,2 +1,4 @@
 never_returns.hob:3:5: error: this function never returns (-> !): it can't have a return
+    return;
+    ^
 [exited with code 1]

@@ -600,7 +600,8 @@ fn emit_store(t: i64, rs: i64, base: i64, offset: i64) {
 //   - null to a ?*T, or a function type (step 66)
 //   - a *T to a ?*T (step 66)
 //   - []T to []const T: it only loses the right to change the elements
-// Everything else needs an "as". Returns only if it's fine.
+// Everything else needs an "as". An error is noted (step 67): the
+// compiler goes on as if it were fine.
 fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
     if from == to {
         return;
@@ -608,15 +609,14 @@ fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
     if from == TY_NUMBER {
         if !is_int(to) {
             mismatch(from, to, line, col);
-        }
-        if cut_value(value, to) != value {      // (Cutting it changes nothing?)
-            type_error("this number doesn't fit in ", to, "", 0, line, col);
+        } else if cut_value(value, to) != value {   // (Cutting it changes
+            type_note("this number doesn't fit in ", to, "", 0, line, col); // nothing?)
         }
         return;
     }
     if from == TY_NULL {
         if is_pointer(to) && !is_maybe(to) {    // (Step 66.)
-            type_error("null can't be a ", to, ": only a ?*T can be null", 0, line, col);
+            type_note("null can't be a ", to, ": only a ?*T can be null", 0, line, col);
             return;
         }
         if !is_nullable(to) {
@@ -626,7 +626,7 @@ fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
     }
     if is_pointer(from) && is_pointer(to) && pointee(from) == pointee(to) {
         if is_maybe(from) && !is_maybe(to) {    // ?*T -> *T: no (step 66)
-            type_error("this pointer can be null (", from, "): check it first (if p != null { ... }) or convert it (p as *T)", 0, line, col);
+            type_note("this pointer can be null (", from, "): check it first (if p != null { ... }) or convert it (p as *T)", 0, line, col);
         }
         return;                             // *T -> ?*T: yes
     }
@@ -642,9 +642,9 @@ fn result_fits(from: i64, to: i64) -> bool {
     return from == to || is_pointer(from) && is_maybe(to) && pointee(from) == pointee(to);
 }
 
-// mismatch: "expected u8, found i64"
-fn mismatch(from: i64, to: i64, line: i64, col: i64) -> ! {
-    type_error("expected ", to, ", found ", from, line, col);
+// mismatch: "expected u8, found i64" (noted: the compiler goes on)
+fn mismatch(from: i64, to: i64, line: i64, col: i64) {
+    type_note("expected ", to, ", found ", from, line, col);
 }
 
 // --- Error messages ----------------------------------------------------------
@@ -661,12 +661,21 @@ msg_len: i64;
 // text, a type (an empty text or a type 0 if absent). For example
 // ("expected ", u8, ", found ", i64): "expected u8, found i64".
 fn type_error(a: []const u8, t1: i64, b: []const u8, t2: i64, line: i64, col: i64) -> ! {
+    report_error(type_message(a, t1, b, t2), line, col);
+}
+
+// type_note: the same error, noted: the compiler goes on (step 67).
+fn type_note(a: []const u8, t1: i64, b: []const u8, t2: i64, line: i64, col: i64) {
+    note_error(type_message(a, t1, b, t2), line, col);
+}
+
+fn type_message(a: []const u8, t1: i64, b: []const u8, t2: i64) -> []const u8 {
     msg_len = 0;
     append_text(a);
     append_type(t1);
     append_text(b);
     append_type(t2);
-    report_error(msg_text(), line, col);
+    return msg_text();
 }
 
 // msg_text: what's in msg_buf.

@@ -1,2 +1,4 @@
 pointer_less.hob:5:10: error: this comparison doesn't work on *i64
+    if p < q { }
+         ^
 [exited with code 1]

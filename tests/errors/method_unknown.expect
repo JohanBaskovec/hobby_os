@@ -1,2 +1,4 @@
 method_unknown.hob:4:14: error: Point has no field with this name
+    return p.length();
+             ^
 [exited with code 1]

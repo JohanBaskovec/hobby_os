@@ -1,2 +1,4 @@
 struct_self.hob:1:23: error: this structure would contain itself, through this field: use a pointer (*T)
+struct A { x: i64, b: B, }
+                      ^
 [exited with code 1]

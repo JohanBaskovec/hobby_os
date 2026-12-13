@@ -1,2 +1,4 @@
 enum_empty.hob:1:14: error: an enumeration needs at least one value
+enum Empty { }
+             ^
 [exited with code 1]

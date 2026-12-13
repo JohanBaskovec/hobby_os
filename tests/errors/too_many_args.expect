@@ -1,2 +1,4 @@
 too_many_args.hob:3:18: error: wrong number of arguments
+    print_int(1, 2);
+                 ^
 [exited with code 1]

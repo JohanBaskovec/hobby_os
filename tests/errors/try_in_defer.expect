@@ -1,2 +1,4 @@
 try_in_defer.hob:3:17: error: try can't be in a defer's statement: it may return
+    defer { _ = try f(); }
+                ^
 [exited with code 1]

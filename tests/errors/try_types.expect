@@ -1,2 +1,4 @@
 try_types.hob:3:27: error: this function's results have other types: expected bool, found i64
+    a: i64, b: bool = try f();
+                          ^
 [exited with code 1]

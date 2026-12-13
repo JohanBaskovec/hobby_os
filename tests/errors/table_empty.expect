@@ -1,2 +1,4 @@
 table_empty.hob:2:18: error: a table needs at least one value
+primes: [_]i64 = { };
+                 ^
 [exited with code 1]

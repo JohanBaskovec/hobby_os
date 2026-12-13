@@ -1,2 +1,4 @@
 dropped_result.hob:3:5: error: this call's results would be dropped: say so with _ = f(...);
+    f();
+    ^
 [exited with code 1]

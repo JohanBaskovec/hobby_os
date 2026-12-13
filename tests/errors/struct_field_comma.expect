@@ -1,2 +1,4 @@
 struct_field_comma.hob:1:23: error: expected , or } after a field
+struct Point { x: i64 y: i64 }
+                      ^
 [exited with code 1]

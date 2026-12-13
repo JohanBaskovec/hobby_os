@@ -148,6 +148,8 @@ struct Token {
 }
 
 tok: Token;                 // the current token
+prev_line: i64;             // the previous one's line, and the column just
+prev_end: i64;              // after it (step 67)
 peeked: Token;              // the one after it, if peek_valid
 peek_valid: bool;
 
@@ -352,6 +354,8 @@ fn lex_peek() -> i64 {
 
 // lex_next: move to the next token: the one peeked at, if any, else read it.
 fn lex_next() {
+    prev_line = tok.line;                   // (Where the token ends: a
+    prev_end = tok.col + tok.text.len;      // missing ; is reported there.)
     if peek_valid {
         peek_valid = false;
         copy_token(&tok, &peeked);
@@ -614,9 +618,67 @@ fn tok_error(message: []const u8) -> ! {
     report_error(message, tok.line, tok.col);
 }
 
-// report_error: print "file:line:column: error: message", and exit with
-// code 1.
+// report_error: print the error (show_error), and exit with code 1.
 fn report_error(message: []const u8, line: i64, col: i64) -> ! {
+    if !line_has_error(line) {              // (Else it's likely caused by
+        show_error(message, line, col);     // that one: step 67.)
+    }
+    exit(1);
+}
+
+// note_error: print the error, and go on (step 67): the compiler looks for
+// more, and stops at the end (errors_stop). For an error that changes
+// nothing in what follows: a type that doesn't fit where it goes, a
+// pointer that can be null... (A syntax error does: report_error.)
+//
+// One error per line: the first. An error often causes the next one (a + b
+// with a u8 and an i64: what type is the result? The u8's, and then it
+// doesn't fit where it goes). That way the same error isn't printed twice
+// either (a function compiled again, with long branches). After
+// MAX_ERRORS, hobc gives up.
+const MAX_ERRORS: i64 = 20;
+errors_count: i64;
+error_files: [MAX_ERRORS]i64;       // their lines: no second error there
+error_lines: [MAX_ERRORS]i64;
+
+fn note_error(message: []const u8, line: i64, col: i64) {
+    if line_has_error(line) {
+        return;                             // (This line has its error.)
+    }
+    show_error(message, line, col);
+    error_files[errors_count] = lex_file;
+    error_lines[errors_count] = line;
+    errors_count += 1;
+    if errors_count == MAX_ERRORS {
+        print("hobc: too many errors: stopping here\n");
+        exit(1);
+    }
+}
+
+fn line_has_error(line: i64) -> bool {
+    for i: i64 in 0..errors_count {
+        if error_files[i] == lex_file && error_lines[i] == line {
+            return true;
+        }
+    }
+    return false;
+}
+
+// errors_stop: the end of the compilation: exit with code 1 if there were
+// errors (note_error), before anything is written.
+fn errors_stop() {
+    if errors_count > 0 {
+        exit(1);
+    }
+}
+
+// show_error: print an error, and the line of the source it's in, with a ^
+// under its column (step 67):
+//
+//   t.hob:8:13: error: this pointer can be null (?*Node): ...
+//           n = n.next;
+//               ^
+fn show_error(message: []const u8, line: i64, col: i64) {
     print(lex_name);
     print_char(':');
     print_int(line);
@@ -625,7 +687,32 @@ fn report_error(message: []const u8, line: i64, col: i64) -> ! {
     print(": error: ");
     print(message);
     print_char('\n');
-    exit(1);
+    end: i64 = lex_src.len - 1;             // (Not the 0 at the end.)
+    start: i64 = 0;                         // The line's start: after
+    n: i64 = 1;                             // line - 1 newlines.
+    while n < line && start < end {
+        if lex_src[start] == '\n' {
+            n += 1;
+        }
+        start += 1;
+    }
+    if n != line || start >= end {          // (No such line: the end of the
+        return;                             // file, after its last one.)
+    }
+    stop: i64 = start;                      // The line's end.
+    while stop < end && lex_src[stop] != '\n' {
+        stop += 1;
+    }
+    print(lex_src[start..stop]);
+    print_char('\n');
+    for i: i64 in start..start + col - 1 {  // Under the column: spaces, or
+        if i < stop && lex_src[i] == '\t' {    // a tab under a tab, so
+            print_char('\t');               // that the ^ is right below.
+        } else {
+            print_char(' ');
+        }
+    }
+    print("^\n");
 }
 
 // --- Hash tables -------------------------------------------------------------

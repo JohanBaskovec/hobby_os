@@ -1,2 +1,4 @@
 enum_number.hob:3:16: error: expected Color, found a number
+    c: Color = 1;
+               ^
 [exited with code 1]

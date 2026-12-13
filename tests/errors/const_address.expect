@@ -1,2 +1,4 @@
 const_address.hob:3:15: error: this is in a []const: it can't be changed, so it has no pointer
+    p: *u8 = &s[0];
+              ^
 [exited with code 1]

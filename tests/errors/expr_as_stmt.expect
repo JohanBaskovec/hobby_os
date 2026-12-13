@@ -1,2 +1,4 @@
 expr_as_stmt.hob:3:7: error: expected = or an op= (+=, -=...)
+    x + 1;
+      ^
 [exited with code 1]

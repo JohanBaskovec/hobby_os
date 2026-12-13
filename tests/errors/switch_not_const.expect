@@ -1,2 +1,4 @@
 switch_not_const.hob:5:14: error: a case is a constant: a number, a character, a constant's name or an enumeration's value
+        case y { }
+             ^
 [exited with code 1]

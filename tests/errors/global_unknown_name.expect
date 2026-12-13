@@ -1,2 +1,4 @@
 global_unknown_name.hob:2:25: error: unknown name
+sizes: [2]i64 = { SIZE, SIEZ };
+                        ^
 [exited with code 1]

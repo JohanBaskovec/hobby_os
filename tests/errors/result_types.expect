@@ -1,2 +1,4 @@
 result_types.hob:2:21: error: this function's results have other types: expected u8, found i64
+    q: i64, r: u8 = d();
+                    ^
 [exited with code 1]

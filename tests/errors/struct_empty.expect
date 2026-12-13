@@ -1,2 +1,4 @@
 struct_empty.hob:1:18: error: a structure needs at least one field
+struct Nothing { }
+                 ^
 [exited with code 1]

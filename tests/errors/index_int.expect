@@ -1,2 +1,4 @@
 index_int.hob:3:13: error: [ ] works on arrays, slices and pointers, not on i64
+    return x[0];
+            ^
 [exited with code 1]

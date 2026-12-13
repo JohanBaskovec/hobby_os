@@ -1,2 +1,4 @@
 method_const_expr.hob:3:16: error: Point isn't a constant: its value is only known when the program runs
+const N: i64 = Point.zero;
+               ^
 [exited with code 1]

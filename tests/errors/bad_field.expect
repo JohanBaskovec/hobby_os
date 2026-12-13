@@ -1,2 +1,4 @@
 bad_field.hob:3:14: error: a slice or an array has two fields: .len and .ptr
+    return s.size;
+             ^
 [exited with code 1]

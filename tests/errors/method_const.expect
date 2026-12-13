@@ -1,2 +1,4 @@
 method_const.hob:4:20: error: this is in a []const: a method taking a pointer could change it
+    points[0].clear();
+                   ^
 [exited with code 1]

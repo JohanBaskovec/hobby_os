@@ -1,2 +1,4 @@
 method_dropped.hob:5:5: error: this call's results would be dropped: say so with _ = f(...);
+    p.sum();
+    ^
 [exited with code 1]

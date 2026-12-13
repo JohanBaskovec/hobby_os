@@ -1,2 +1,4 @@
 method_variant.hob:2:10: error: this union has a variant with this name already
+fn Shape.empty(s: *Shape) -> bool { return true; }
+         ^
 [exited with code 1]

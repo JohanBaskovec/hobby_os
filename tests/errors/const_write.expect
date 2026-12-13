@@ -1,2 +1,4 @@
 const_write.hob:3:5: error: this is in a []const: it can't be changed
+    s[0] = 72;
+    ^
 [exited with code 1]

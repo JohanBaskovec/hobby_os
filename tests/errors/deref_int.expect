@@ -1,2 +1,4 @@
 deref_int.hob:3:14: error: * needs a pointer, found i64
+    y: i64 = *x;
+             ^
 [exited with code 1]

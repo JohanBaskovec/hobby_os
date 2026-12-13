@@ -1,0 +1,62 @@
+too_many_errors.hob:3:14: error: this number doesn't fit in u8
+    x0: u8 = 1000;
+             ^
+too_many_errors.hob:4:14: error: this number doesn't fit in u8
+    x1: u8 = 1000;
+             ^
+too_many_errors.hob:5:14: error: this number doesn't fit in u8
+    x2: u8 = 1000;
+             ^
+too_many_errors.hob:6:14: error: this number doesn't fit in u8
+    x3: u8 = 1000;
+             ^
+too_many_errors.hob:7:14: error: this number doesn't fit in u8
+    x4: u8 = 1000;
+             ^
+too_many_errors.hob:8:14: error: this number doesn't fit in u8
+    x5: u8 = 1000;
+             ^
+too_many_errors.hob:9:14: error: this number doesn't fit in u8
+    x6: u8 = 1000;
+             ^
+too_many_errors.hob:10:14: error: this number doesn't fit in u8
+    x7: u8 = 1000;
+             ^
+too_many_errors.hob:11:14: error: this number doesn't fit in u8
+    x8: u8 = 1000;
+             ^
+too_many_errors.hob:12:14: error: this number doesn't fit in u8
+    x9: u8 = 1000;
+             ^
+too_many_errors.hob:13:15: error: this number doesn't fit in u8
+    x10: u8 = 1000;
+              ^
+too_many_errors.hob:14:15: error: this number doesn't fit in u8
+    x11: u8 = 1000;
+              ^
+too_many_errors.hob:15:15: error: this number doesn't fit in u8
+    x12: u8 = 1000;
+              ^
+too_many_errors.hob:16:15: error: this number doesn't fit in u8
+    x13: u8 = 1000;
+              ^
+too_many_errors.hob:17:15: error: this number doesn't fit in u8
+    x14: u8 = 1000;
+              ^
+too_many_errors.hob:18:15: error: this number doesn't fit in u8
+    x15: u8 = 1000;
+              ^
+too_many_errors.hob:19:15: error: this number doesn't fit in u8
+    x16: u8 = 1000;
+              ^
+too_many_errors.hob:20:15: error: this number doesn't fit in u8
+    x17: u8 = 1000;
+              ^
+too_many_errors.hob:21:15: error: this number doesn't fit in u8
+    x18: u8 = 1000;
+              ^
+too_many_errors.hob:22:15: error: this number doesn't fit in u8
+    x19: u8 = 1000;
+              ^
+hobc: too many errors: stopping here
+[exited with code 1]

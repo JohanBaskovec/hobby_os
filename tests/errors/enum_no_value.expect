@@ -1,2 +1,4 @@
 enum_no_value.hob:3:22: error: Color has no value with this name
+    c: Color = Color.blue;
+                     ^
 [exited with code 1]

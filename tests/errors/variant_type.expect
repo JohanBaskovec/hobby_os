@@ -1,2 +1,4 @@
 variant_type.hob:4:16: error: expected i64, found []const u8
+    u: U = U.a("one");
+               ^
 [exited with code 1]

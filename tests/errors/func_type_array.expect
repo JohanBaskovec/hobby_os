@@ -1,2 +1,4 @@
 func_type_array.hob:3:17: error: an array can't be passed or returned: use a slice (a[..]), or put it in a structure
+    f: fn([4]i64) = null;
+                ^
 [exited with code 1]

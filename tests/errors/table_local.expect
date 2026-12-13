@@ -1,2 +1,4 @@
 table_local.hob:3:9: error: [_]: only a global with a value has its length counted from it
+    a: [_]i64;
+        ^
 [exited with code 1]

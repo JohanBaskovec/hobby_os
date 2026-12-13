@@ -1,2 +1,4 @@
 multi_in_expr.hob:3:12: error: this function returns several values: assign them (a, b = f(...);)
+    return d() + 1;
+           ^
 [exited with code 1]

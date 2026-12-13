@@ -1,2 +1,4 @@
 use_before_decl.hob:2:14: error: unknown name
+    x: i64 = x + 1;
+             ^
 [exited with code 1]

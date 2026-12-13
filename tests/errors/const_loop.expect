@@ -1,2 +1,4 @@
 const_loop.hob:3:16: error: this constant's value needs itself (through other constants, perhaps)
+const B: i64 = A * 2;
+               ^
 [exited with code 1]

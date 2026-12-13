@@ -1,2 +1,4 @@
 try_many_results.hob:4:70: error: try works with results in registers: 8 registers' worth at most, here and in the function called
+    a: i64, b: i64, c: i64, d: i64, e: i64, g: i64, h: i64, i: i64 = try nine();
+                                                                     ^
 [exited with code 1]

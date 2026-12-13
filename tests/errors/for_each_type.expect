@@ -1,2 +1,4 @@
 for_each_type.hob:3:12: error: expected the elements' type, u8, or a pointer to one: *u8
+    for c: i64 in text { n += c; }
+           ^
 [exited with code 1]

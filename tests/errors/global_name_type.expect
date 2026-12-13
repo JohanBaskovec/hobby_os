@@ -1,2 +1,4 @@
 global_name_type.hob:2:13: error: expected u8, found i64
+small: u8 = BIG;
+            ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 lit_close.hob:4:29: error: expected , or } after a field's value
+    p: Point = Point { x: 1 y: 2 };
+                            ^
 [exited with code 1]

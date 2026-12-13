@@ -1,2 +1,4 @@
 struct_const_write.hob:3:5: error: this is in a []const: it can't be changed
+    s[0].x = 1;
+    ^
 [exited with code 1]

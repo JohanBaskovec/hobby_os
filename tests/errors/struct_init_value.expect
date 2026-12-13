@@ -1,2 +1,4 @@
 struct_init_value.hob:3:16: error: expected Point, found a number
+    p: Point = 5;
+               ^
 [exited with code 1]

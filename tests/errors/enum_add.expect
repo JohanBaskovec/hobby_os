@@ -1,2 +1,4 @@
 enum_add.hob:4:14: error: mismatched types: Color and a number
+    return c + 1;
+             ^
 [exited with code 1]

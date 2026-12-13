@@ -1,2 +1,4 @@
 method_on_multi.hob:6:10: error: this function returns several values: assign them (a, b = f(...);)
+    two().m();
+         ^
 [exited with code 1]

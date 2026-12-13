@@ -1,2 +1,4 @@
 zero_as_pointer.hob:3:17: error: null can't be a *i64: only a ?*T can be null
+    p: *i64 = 0 as *i64;
+                ^
 [exited with code 1]

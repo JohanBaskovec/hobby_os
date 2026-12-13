@@ -1,2 +1,4 @@
 func_args.hob:5:16: error: wrong number of arguments
+    return op(1);
+               ^
 [exited with code 1]

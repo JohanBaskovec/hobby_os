@@ -1,2 +1,4 @@
 method_twice.hob:3:10: error: this name is already declared
+fn Point.sum(p: *Point) -> i64 { return 0; }
+         ^
 [exited with code 1]

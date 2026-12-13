@@ -1,2 +1,4 @@
 enum_calc.hob:3:23: error: a value's number must be an integer
+enum Mode { off, on = ON }
+                      ^
 [exited with code 1]

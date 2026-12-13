@@ -1,2 +1,4 @@
 method_no_params.hob:2:14: error: a method's first parameter is what it's called on: Point or *Point
+fn Point.bad() -> i64 { return 0; }
+             ^
 [exited with code 1]

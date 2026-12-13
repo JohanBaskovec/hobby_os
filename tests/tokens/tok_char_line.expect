@@ -1,4 +1,6 @@
 1:1       name      c
 1:3       symbol    =
 tok_char_line.hob:1:5: error: this character literal has no closing '
+c = 'a
+    ^
 [exited with code 1]

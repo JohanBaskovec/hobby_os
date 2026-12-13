@@ -1,2 +1,4 @@
 struct_param.hob:7:7: error: expected Point, found Size
+    f(s);
+      ^
 [exited with code 1]

@@ -1,2 +1,4 @@
 lit_twice.hob:4:36: error: this field is given twice
+    p: Point = Point { x: 1, y: 2, x: 3 };
+                                   ^
 [exited with code 1]

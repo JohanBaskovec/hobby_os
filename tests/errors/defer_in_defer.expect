@@ -1,2 +1,4 @@
 defer_in_defer.hob:3:13: error: a defer can't be in a defer's statement
+    defer { defer f(); }
+            ^
 [exited with code 1]

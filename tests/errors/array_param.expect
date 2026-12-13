@@ -1,2 +1,4 @@
 array_param.hob:1:15: error: an array can't be passed or returned: use a slice (a[..]), or put it in a structure
+fn f(a: [3]i64) {}
+              ^
 [exited with code 1]

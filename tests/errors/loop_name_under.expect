@@ -1,2 +1,4 @@
 loop_name_under.hob:2:8: error: a loop's name can't be _
+    _: while true { }
+       ^
 [exited with code 1]

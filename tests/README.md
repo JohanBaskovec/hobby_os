@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 435 tests...
-435/435 passed
+Running 438 tests...
+438/438 passed
 python3 tests/asm.py
 Running 62 assembler tests...
 62/62 passed
@@ -99,10 +99,13 @@ The `.expect` file of a test holds what the shell printed:
 Every test disk also has [`disk/std.hob`](../disk/std.hob), so a test can
 `import "std";` for `print`, `print_int`...
 
-So for an error test, the `.expect` file is the error and hobc's exit code:
+So for an error test, the `.expect` file is the error (with its line and
+a `^` under the column, since step 67) and hobc's exit code:
 
 ```
 mixed_types.hob:4:16: error: mismatched types: u8 and i64
+    c: i64 = a + b;
+               ^
 [exited with code 1]
 ```
 
@@ -150,6 +153,9 @@ step 66's pointers that can't be null
 ([docs/66-non-null-pointers.md](../docs/66-non-null-pointers.md));
 `programs/panic_null.hob` and `programs/method_null.hob` the null check
 that stays, for memory never set.
+`errors/several_errors`, `errors/caret_tab` and `errors/too_many_errors`
+test step 67's error messages
+([docs/67-error-messages.md](../docs/67-error-messages.md)).
 
 ## When a test fails
 

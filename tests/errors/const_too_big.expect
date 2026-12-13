@@ -1,2 +1,4 @@
 const_too_big.hob:1:15: error: this number doesn't fit in u8
+const K: u8 = 256;
+              ^
 [exited with code 1]

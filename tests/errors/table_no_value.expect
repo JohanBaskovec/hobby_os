@@ -1,2 +1,4 @@
 table_no_value.hob:2:15: error: a table, [_]T, needs a value: its length is counted from it
+primes: [_]i64;
+              ^
 [exited with code 1]

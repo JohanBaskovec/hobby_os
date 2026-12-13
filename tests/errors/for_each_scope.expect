@@ -1,2 +1,4 @@
 for_each_scope.hob:3:12: error: unknown name
+    return b as i64;
+           ^
 [exited with code 1]

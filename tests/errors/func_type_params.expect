@@ -1,2 +1,4 @@
 func_type_params.hob:2:87: error: too many parameters: 16 at most (use a structure)
+f: fn(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64);
+                                                                                      ^
 [exited with code 1]

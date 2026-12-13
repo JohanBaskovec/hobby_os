@@ -1,2 +1,4 @@
 return_nothing.hob:2:11: error: expected an expression: a number, a character, true, false, null, a name or ( ... )
+    return;
+          ^
 [exited with code 1]

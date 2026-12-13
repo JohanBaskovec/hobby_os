@@ -1,2 +1,4 @@
 struct_assign.hob:7:9: error: expected Point, found Size
+    a = b;
+        ^
 [exited with code 1]

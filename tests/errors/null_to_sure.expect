@@ -1,2 +1,4 @@
 null_to_sure.hob:3:15: error: null can't be a *i64: only a ?*T can be null
+    p: *i64 = null;
+              ^
 [exited with code 1]

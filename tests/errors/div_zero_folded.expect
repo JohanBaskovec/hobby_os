@@ -1,2 +1,4 @@
 div_zero_folded.hob:2:16: error: division by zero
+    x: i64 = 5 % (3 - 3);
+               ^
 [exited with code 1]

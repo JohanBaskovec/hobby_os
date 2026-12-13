@@ -1,2 +1,4 @@
 variant_paren.hob:4:15: error: this variant has no value: Name.variant, without ( )
+    u: U = U.b();
+              ^
 [exited with code 1]

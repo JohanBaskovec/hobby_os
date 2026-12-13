@@ -1,2 +1,4 @@
 union_literal.hob:4:12: error: a union's value is written Name.variant(value): Shape.circle(c)
+    u: U = U { a: 1 };
+           ^
 [exited with code 1]

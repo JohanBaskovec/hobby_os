@@ -1,2 +1,4 @@
 method_enum_ptr.hob:2:14: error: a method's first parameter is what it's called on: Color
+fn Color.bad(c: *Color) -> i64 { return 0; }
+             ^
 [exited with code 1]

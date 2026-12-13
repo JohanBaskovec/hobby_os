@@ -1,2 +1,4 @@
 method_no_value.hob:5:21: error: this function returns nothing: it can't be used as a value
+    n: i64 = p.clear();
+                    ^
 [exited with code 1]

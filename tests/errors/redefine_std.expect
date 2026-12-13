@@ -1,2 +1,4 @@
 std.hob:61:4: error: this name is already declared in redefine_std.hob
+fn print(text: []const u8) {
+   ^
 [exited with code 1]

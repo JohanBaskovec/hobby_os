@@ -1,2 +1,4 @@
 try_count.hob:3:18: error: try gives this call's results but the last: 2, not 1
+    x: i64 = try f();
+                 ^
 [exited with code 1]

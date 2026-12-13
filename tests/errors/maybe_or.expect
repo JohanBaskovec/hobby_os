@@ -1,2 +1,4 @@
 maybe_or.hob:4:27: error: this pointer can be null (?*P): check it first (if p != null { ... }) or convert it (p as *T)
+    return p != null || p.x > 0;
+                          ^
 [exited with code 1]

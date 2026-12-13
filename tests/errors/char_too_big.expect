@@ -1,2 +1,4 @@
 char_too_big.hob:3:16: error: this number doesn't fit in u8
+    print_char(300);
+               ^
 [exited with code 1]

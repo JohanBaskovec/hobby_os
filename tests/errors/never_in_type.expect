@@ -1,2 +1,4 @@
 never_in_type.hob:3:17: error: a function type can't be -> !: only a function never returns
+    f: fn() -> !;
+                ^
 [exited with code 1]
