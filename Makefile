@@ -79,7 +79,7 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 #    the disk too, and so does user/edit.s, the editor of step 9, before it
 #    was written in Hob.
 HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
-              cat grep head sort tee host udp get serve time \
+              cat grep head sort tee host udp get serve nc time \
               ls mkdir rm echo pwd sh ps \
               remote login burn bench
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
@@ -184,7 +184,7 @@ $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally: disk/gfx.hob
-$(BUILD)/user/host $(BUILD)/user/get: disk/dns.hob
+$(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc: disk/dns.hob
 
 # A program in assembly: boot hobby_os, assemble it there with asm, which
 # writes the program, at 0x40000000, as user/user.ld describes it (GNU's

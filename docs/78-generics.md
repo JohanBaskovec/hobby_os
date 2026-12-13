@@ -215,4 +215,4 @@ then `hobc pairs.hob` and `pairs`.
 
 ## Next
 
-Step 79: network programs in Hob.
+Step 79: `nc`, "netcat": a network program in Hob.

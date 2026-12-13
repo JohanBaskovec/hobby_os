@@ -88,6 +88,8 @@ from a web server on your computer (`python3 -m http.server 8000`), and
 `make run NETDEV=user,id=net0,hostfwd=tcp:127.0.0.1:8080-:80`, type
 `serve`, and open <http://localhost:8080/> in your browser (see
 [docs/42-tcp.md](docs/42-tcp.md)).
+`nc 10.0.2.2 7000` is a connection you type into, and whose answers are
+printed; `nc -l 7000` waits for one (see [docs/79-nc.md](docs/79-nc.md)).
 What you write on the disk from inside hobby_os is
 kept across runs; when you change a program, `make run` replaces just that
 file. `make newdisk` recreates the disk from scratch (erasing what you
@@ -182,6 +184,7 @@ Each step has a lesson in `docs/`:
 | 76 | Namespaces: each file has its own names, `io.print` is io.hob's; a plain name is the file's own, or the only file's that has it; the lexer reads `io.print` as one name | [docs/76-namespaces.md](docs/76-namespaces.md) |
 | 77 | `f32`: floats in 4 bytes, with the f64's instructions in their `.s` form; `as` between the floats; a constant f64 becomes the nearest f32 where one is expected, rounded with integers | [docs/77-f32.md](docs/77-f32.md) |
 | 78 | Generic functions: `fn max[T](a: T, b: T) -> T`, one copy per set of types (`max[i64]`), the types said or found from the arguments; hobc gets room for 2048 names, and a new seed | [docs/78-generics.md](docs/78-generics.md) |
+| 79 | `nc`, "netcat": a TCP connection typed into and printed, `nc 10.0.2.2 7000` or `nc -l 7000`; two things at once with two programs: cat sends, nc prints | [docs/79-nc.md](docs/79-nc.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -453,7 +456,7 @@ assembled.
   - [x] 76. Namespaces: `io.print`
   - [x] 77. `f32`
   - [x] 78. Generic functions
-  - [ ] 79. Network programs
+  - [x] 79. `nc`: a network program in Hob
   - [ ] 80. A program rewritten with the new features
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

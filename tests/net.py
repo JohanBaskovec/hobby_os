@@ -50,7 +50,7 @@ HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("host", "udp", "get", "serve", "remote", "login", "sh", "ps", "spin",
-                      "cat", "wc")]
+                      "cat", "wc", "nc")]
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16       # TCP's flags
 OUR_MAC = bytes.fromhex("525400123456")         # QEMU's card, by default
 BROADCAST = b"\xff" * 6
@@ -279,10 +279,12 @@ class FakeNetwork:
 def user_network(image, www):
     forwarded = free_port()             # The host's port, for hobby_os's 7,
     web = free_port(socket.SOCK_STREAM)         # and its web server's 80,
-    login = free_port(socket.SOCK_STREAM)       # and remote's 23.
+    login = free_port(socket.SOCK_STREAM)       # and remote's 23,
+    talk = free_port(socket.SOCK_STREAM)        # and nc -l 7000's.
     m = Machine(image, netdev=f"user,id=net0,hostfwd=udp:127.0.0.1:{forwarded}-:7,"
                               f"hostfwd=tcp:127.0.0.1:{web}-:80,"
-                              f"hostfwd=tcp:127.0.0.1:{login}-:23")
+                              f"hostfwd=tcp:127.0.0.1:{login}-:23,"
+                              f"hostfwd=tcp:127.0.0.1:{talk}-:7000")
     try:
         check("the card, found at boot",
               "Network: virtio-net, 52:54:00:12:34:56, 10.0.2.15" in m.boot_text, m.boot_text)
@@ -323,6 +325,7 @@ def user_network(image, www):
         user_udp(m, forwarded)
         user_tcp(m, web, www)
         user_remote(m, login)
+        user_nc(m, talk)
     finally:
         m.stop()
 
@@ -497,6 +500,96 @@ def user_tcp(m, web, www):
     if pid:
         m.command("kill " + pid.group(1))
         m.expect(rb"exited with code 255\]\r\n")
+
+
+def user_nc(m, talk):
+    """Step 79: nc, a TCP connection typed into and printed."""
+    def server(serve):
+        """A TCP server on this computer (10.0.2.2 to hobby_os), on a
+        thread: serve(connection), for each -> its port."""
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        def loop():
+            while True:
+                c, _ = s.accept()
+                with c:
+                    serve(c)
+        threading.Thread(target=loop, daemon=True).start()
+        return s.getsockname()[1]
+
+    def greet(c):
+        c.sendall(b"hello from the host\n")
+    def shout(c):                       # Each line back in capitals, until
+        c.settimeout(1.5)               # "quit", or 1.5 s of silence.
+        got = b""
+        try:
+            while True:
+                chunk = c.recv(4096)
+                if not chunk:
+                    break
+                got += chunk
+                while b"\n" in got:
+                    line, got = got.split(b"\n", 1)
+                    if line == b"quit":
+                        raise socket.timeout
+                    c.sendall(line.upper() + b"\n")
+        except socket.timeout:
+            c.sendall(b"BYE\n")
+
+    greeter, shouter = server(greet), server(shout)
+    out = m.command(f"nc 10.0.2.2 {greeter}")
+    check("nc 10.0.2.2: what the other end sends, until it closes",
+          out == "hello from the host\n", out)
+    m.send(f"nc 10.0.2.2 {shouter}\r")
+    m.send("hello\r")
+    shown = m.expect(rb"HELLO\r\n")
+    m.send("quit\r")
+    rest = m.wait_prompt(0)
+    check("...typing: each line sent, and the answers printed",
+          shown is not None and rest is not None and b"BYE\r\n" in rest
+          and b"exited" not in rest, (shown, rest))
+    out = m.command(f"nc 10.0.2.2 {shouter} < lines.txt")
+    check("...from a file: its end isn't the connection's, nc prints until the other "
+          "end closes", out == "HELLO\nUDP\nBYE\n", out)
+    out = m.command(f"nc 10.0.2.2 {free_port(socket.SOCK_STREAM)}")
+    check("...where nobody listens: connection refused",
+          out == "nc: 10.0.2.2: connection refused\n[exited with code 1]\n", out)
+    for line in ["nc", "nc 10.0.2.2", "nc 10.0.2.2 0", "nc -l", "nc -l 70000", "nc a 1 2"]:
+        out = m.command(line)
+        check(f"{line}: usage", out == "Usage: nc <address> <port>, or nc -l <port>\n"
+              "[exited with code 2]\n", out)
+
+    m.send("nc -l 7000\r")
+    out = m.expect(rb"Listening on port 7000\r\n")
+    them = socket.create_connection(("127.0.0.1", talk), timeout=10)
+    them.sendall(b"ping\n")
+    shown = m.expect(rb"ping\r\n")
+    m.send("pong\r")
+    back = receive(them, b"\n")
+    them.close()
+    rest = m.wait_prompt(0)
+    check("nc -l 7000: a connection from this computer, through a forwarded port, "
+          "both ways", out is not None and shown is not None and back == "pong\n"
+          and rest is not None and b"exited" not in rest, (out, shown, back, rest))
+    m.send("nc -l 7000\r")
+    out = m.expect(rb"Listening on port 7000\r\n")
+    them = socket.create_connection(("127.0.0.1", talk), timeout=10)
+    them.sendall(b"ping\n")
+    shown = m.expect(rb"ping\r\n")
+    m.send("\x03")
+    rest = m.wait_prompt(0)
+    them.settimeout(5)
+    try:
+        gone = them.recv(100)           # b"": closed (FIN)
+    except ConnectionResetError:
+        gone = b""                      # closed too (RST)
+    except socket.timeout:
+        gone = None
+    them.close()
+    check("...again (the port was given back), and Ctrl-C: nc and its cat stopped, "
+          "the connection closed", out is not None and shown is not None
+          and rest is not None and gone == b"", (out, shown, rest, gone))
 
 
 def receive(s, end, seconds=10):

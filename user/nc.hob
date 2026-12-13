@@ -1,0 +1,109 @@
+// nc: a TCP connection, typed into and printed: "netcat".
+//
+//     nc 10.0.2.2 7000        connect to 10.0.2.2, port 7000
+//     nc example.com 80       a name: DNS finds its address
+//     nc -l 7000              listen on port 7000: wait for a connection
+//
+// What you type goes to the other end, a line at a time; what it sends is
+// printed. Ctrl-D: you have nothing more to say, but nc still prints until
+// the other end closes. Ctrl-C stops it. With a file as its input:
+//
+//     nc example.com 80 < request.txt         a hand-written HTTP request
+//
+// It does two things at once: send what it reads, and print what it
+// receives. Either may wait (for a key, or for the network) while the
+// other has work. We have no "wait for whichever comes first", but we
+// have programs: nc starts cat, with our input as its input and the
+// connection as its output, and does the other half itself.
+// (docs/79-nc.md)
+import "std";
+import "dns";
+
+fn main(args: []u8) -> i64 {
+    first: []const u8 = "";
+    second: []const u8 = "";
+    rest: []const u8 = "";
+    first, rest = split_word(args);
+    second, rest = split_word(rest);
+    port: i64, ok: bool = parse_int(second);
+    ok = ok && port > 0 && port <= 65535 && rest.len == 0 && first.len > 0;
+    if !ok {
+        print_error("Usage: nc <address> <port>, or nc -l <port>\n");
+        return 2;
+    }
+    fd: i64 = 0;
+    if equal(first, "-l") {
+        fd = listen(port);
+    } else {
+        ip: i64, why: []const u8 = dns_resolve(first);
+        if why.len > 0 {
+            return fail(first, why);
+        }
+        fd = tcp_connect(ip, port);
+        if fd < 0 {
+            return fail(first, error_text(fd));
+        }
+    }
+    if fd < 0 {
+        return 1;
+    }
+    defer _ = close(fd);
+    // The sending half: cat, from our input to the connection. It's in
+    // our group: Ctrl-C stops it with us.
+    sender: i64 = spawn("cat", STDIN, fd);
+    if sender < 0 {
+        return fail("cat", error_text(sender));
+    }
+    // The receiving half: us, from the connection to our output, until
+    // the other end closes (read gives 0).
+    code: i64 = 0;
+    buf: [4096]u8;
+    while true {
+        n: i64 = read(fd, buf[..]);
+        if n < 0 {
+            code = fail("the connection", error_text(n));
+            break;
+        }
+        if n == 0 {
+            break;
+        }
+        print(buf[0..n]);
+    }
+    // The other end closed: nobody will read what cat sends now. If it's
+    // still waiting for a line, stop it.
+    _ = kill(sender);
+    _ = wait(sender);
+    return code;
+}
+
+// listen: wait for a connection to port -> its descriptor, or -1 (said).
+// We take one, and stop listening: the port is free again.
+fn listen(port: i64) -> i64 {
+    server: i64 = tcp_listen(port);
+    if server < 0 {
+        _ = fail("", error_text(server));
+        return -1;
+    }
+    print_error("Listening on port ");
+    port_text: [8]u8;
+    print_error(port_text[0..format_int(port_text[..], port)]);
+    print_error("\n");
+    fd: i64 = accept(server);
+    _ = close(server);
+    if fd < 0 {
+        _ = fail("", error_text(fd));
+        return -1;
+    }
+    return fd;
+}
+
+fn fail(what: []const u8, why: []const u8) -> i64 {
+    print_error("nc: ");
+    if what.len > 0 {
+        print_error(what);
+        print_error(": ");
+    }
+    print_error(why);
+    print_error("\n");
+    return 1;
+}
