@@ -1,0 +1,108 @@
+// uniq: print a file's lines, or its input's, but a line that's the same
+// as the one before only once.
+//
+//     sort names.txt | uniq           each name once
+//     sort names.txt | uniq -c        each once, with how many times:
+//                                           3 alice
+//     sort names.txt | uniq -d        only those that came more than once
+//     sort names.txt | uniq -u        only those that came once
+//
+// Only the line BEFORE counts: "a b a" stays "a b a". That's why uniq
+// usually comes after sort, which puts the same lines together. It's
+// cheap that way: uniq keeps one line in memory, the one before, and
+// prints as it reads (sort must read everything first).
+//
+// A line longer than 4 KiB is compared 4 KiB at a time, as pieces.
+// (docs/90-uniq.md)
+import "std";
+
+const LINE: i64 = 4096;
+
+// The options. Globals without a value: false at the start, and no data
+// in the program's file (step 88).
+count_them: bool;                       // -c
+only_repeated: bool;                    // -d
+only_single: bool;                      // -u
+
+fn main(args: []u8) -> i64 {
+    rest: []const u8 = args;
+    while rest.len > 0 && rest[0] == '-' {
+        word: []const u8, after: []const u8 = split_word(rest);
+        if equal(word, "-c") {
+            count_them = true;
+        } else if equal(word, "-d") {
+            only_repeated = true;
+        } else if equal(word, "-u") {
+            only_single = true;
+        } else {
+            print_error("Usage: uniq [-c] [-d] [-u] [file]\n");
+            return 2;
+        }
+        rest = after;
+    }
+    input: Input;
+    if !open_input(&input, "uniq", rest) {
+        return 2;
+    }
+    a: [LINE]u8;                        // Two buffers: the line before, and
+    b: [LINE]u8;                        // the one being read. They swap.
+    before: []u8 = a[0..0];
+    times: i64 = 0;                     // how many times "before" came
+    line: []u8 = b[..];
+    while true {
+        n: i64 = read_line(&input, line);
+        if n < 0 {
+            print_error("uniq: can't read it\n");
+            return 2;
+        }
+        if n == 0 {
+            break;
+        }
+        text: []u8 = without_newline(line[0..n]);
+        if times > 0 && equal(text, before) {
+            times += 1;
+            continue;
+        }
+        if times > 0 {
+            show(before, times);
+        }
+        before = text;                  // A new line: it's "before" now,
+        times = 1;                      // and the next one goes into the
+        if line.ptr == a[..].ptr {      // other buffer.
+            line = b[..];
+        } else {
+            line = a[..];
+        }
+    }
+    if times > 0 {
+        show(before, times);
+    }
+    return 0;
+}
+
+// without_newline: the line without its "\n" (the last one may have none).
+fn without_newline(line: []u8) -> []u8 {
+    if line.len > 0 && line[line.len - 1] == '\n' {
+        return line[0..line.len - 1];
+    }
+    return line;
+}
+
+// show: a line, which came that many times in a row, if the options want
+// it.
+fn show(text: []const u8, times: i64) {
+    if only_repeated && times == 1 || only_single && times > 1 {
+        return;
+    }
+    if count_them {                     // As Unix's: the count in 7
+        digits: [20]u8;                 // columns, then a space.
+        n: i64 = format_int(digits[..], times);
+        for i: i64 in n..7 {
+            print(" ");
+        }
+        print(digits[0..n]);
+        print(" ");
+    }
+    print(text);
+    print("\n");
+}

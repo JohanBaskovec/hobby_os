@@ -6,6 +6,9 @@
 //     sort -n sizes.txt       by the number each line starts with: 9 before
 //                             10, -1 before 0, 2.5 between 2 and 3
 //     sort -c names.txt       sort nothing: say if it's in order already
+//     sort -k 2 scores.txt    by the line from its 2nd word on ("bob 7"
+//                             -> "7"): a KEY. With -n, the number there:
+//                             ls | sort -n -r -k 2 (the biggest first)
 //
 // The order is the bytes': "B" before "a" (66 < 97), "10" before "9" (but
 // not with -n). Lines that are the same, for the order (with -n, "7 cats"
@@ -15,7 +18,8 @@
 //
 // Step 38 wrote it with a merge sort of its own, for lines only. Step 80
 // wrote it again with order.hob's sort, which sorts anything (generics,
-// step 78), called as order.sort (namespaces, step 76). (docs/80-sort.md)
+// step 78), called as order.sort (namespaces, step 76). Step 90: -k.
+// (docs/80-sort.md, docs/90-uniq.md)
 import "std";
 import "order";
 
@@ -23,13 +27,17 @@ const CHUNK: i64 = 4096;
 
 struct Line {
     text: []const u8,                   // without its "\n"
-    number: f64,                        // the number it starts with (-n)
-}
+    key: []const u8,                    // what's compared: the text, or
+                                        // its end, from the -k'th word
+    number: f64,                        // the number the key starts with
+}                                       // (-n)
 
 // The order, chosen by main. before can't be told them as arguments:
-// order.sort calls it with two lines, nothing else.
-reverse: bool = false;                  // -r
-numeric: bool = false;                  // -n
+// order.sort calls it with two lines, nothing else. (Without a value:
+// false and 0 at the start, and no data in the file, step 88.)
+reverse: bool;                          // -r
+numeric: bool;                          // -n
+field: i64;                             // -k: 1 for the first word; 0: none
 
 fn main(args: []u8) -> i64 {
     check: bool = false;
@@ -42,9 +50,18 @@ fn main(args: []u8) -> i64 {
             numeric = true;
         } else if equal(word, "-c") {
             check = true;
+        } else if equal(word, "-k") {   // -k 2
+            text: []const u8 = "";
+            text, after = split_word(after);
+            if !set_field(text) {
+                return usage();
+            }
+        } else if word.len > 2 && equal(word[0..2], "-k") {     // -k2
+            if !set_field(word[2..]) {
+                return usage();
+            }
         } else {
-            print_error("Usage: sort [-r] [-n] [-c] [file]\n");
-            return 2;
+            return usage();
         }
         rest = after;
     }
@@ -73,6 +90,21 @@ fn main(args: []u8) -> i64 {
     return 0;
 }
 
+fn usage() -> i64 {
+    print_error("Usage: sort [-r] [-n] [-c] [-k field] [file]\n");
+    return 2;
+}
+
+// set_field: -k's number, 1 or more.
+fn set_field(text: []const u8) -> bool {
+    n: i64, ok: bool = parse_int(text);
+    if !ok || n < 1 {
+        return false;
+    }
+    field = n;
+    return true;
+}
+
 // before: must a come before b?
 fn before(a: Line, b: Line) -> bool {
     if reverse {
@@ -85,12 +117,12 @@ fn comes_first(a: Line, b: Line) -> bool {
     if numeric {
         return a.number < b.number;
     }
-    for i: i64 in 0..min(a.text.len, b.text.len) {
-        if a.text[i] != b.text[i] {
-            return a.text[i] < b.text[i];
+    for i: i64 in 0..min(a.key.len, b.key.len) {
+        if a.key[i] != b.key[i] {
+            return a.key[i] < b.key[i];
         }
     }
-    return a.text.len < b.text.len;
+    return a.key.len < b.key.len;
 }
 
 // read_all: everything fd gives, in one block from the heap -> it, and
@@ -136,12 +168,39 @@ fn split_lines(data: []const u8) -> []Line {
                 end = i + 1;
             }
             lines[k].text = data[from..end];
-            lines[k].number = number(data[from..end]);
+            lines[k].key = key(data[from..end]);
+            lines[k].number = number(lines[k].key);
             k += 1;
             from = i + 1;
         }
     }
     return lines;
+}
+
+// key: what's compared of a line: all of it, or (-k) the end of it,
+// from its field'th word on. Words are separated by spaces (or tabs).
+// Too few: nothing, "" (which comes first).
+fn key(text: []const u8) -> []const u8 {
+    if field == 0 {
+        return text;
+    }
+    i: i64 = 0;
+    for w: i64 in 0..field {
+        while i < text.len && blank(text[i]) {      // Spaces before it,
+            i += 1;
+        }
+        if w == field - 1 {
+            break;
+        }
+        while i < text.len && !blank(text[i]) {     // and the word.
+            i += 1;
+        }
+    }
+    return text[i..];
+}
+
+fn blank(c: u8) -> bool {
+    return c == ' ' || c == '\t';
 }
 
 // number: the number text starts with, after spaces: "-2.5 kg" -> -2.5.

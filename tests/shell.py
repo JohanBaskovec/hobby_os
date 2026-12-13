@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
-            for p in ("wc", "hello", "cat", "grep", "head", "sort", "tee", "time",
+            for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
                       "ls", "mkdir", "rm", "echo", "pwd", "sh", "ps", "spin")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
@@ -259,7 +259,41 @@ def main():
         tool("sort -c fruit.txt", "sort: not in order\n[exited with code 1]\n",
              "sort -c: not in order")
         tool("sort fruit.txt | sort -c", "", "sort -c: in order")
-        tool("sort -x", "Usage: sort [-r] [-n] [-c] [file]\n[exited with code 2]\n", "sort: -x")
+        tool("sort -x", "Usage: sort [-r] [-n] [-c] [-k field] [file]\n[exited with code 2]\n",
+             "sort: -x")
+
+        # Step 90: sort -k, uniq, wc -l.
+        for i, line in enumerate(["bob 7", "alice 12", "carol 7", "dave 3"]):
+            m.command(f"echo {line} {'>' if i == 0 else '>>'} s.txt")
+        tool("sort -k 2 s.txt", "alice 12\ndave 3\nbob 7\ncarol 7\n",
+             "sort -k 2: by the second word on, as bytes (\"12\" < \"3\")")
+        tool("sort -n -k 2 s.txt", "dave 3\nbob 7\ncarol 7\nalice 12\n",
+             "sort -n -k 2: by its number")
+        tool("sort -n -r -k2 s.txt", "alice 12\nbob 7\ncarol 7\ndave 3\n", "sort -n -r -k2")
+        tool("sort -k 3 s.txt", "bob 7\nalice 12\ncarol 7\ndave 3\n",
+             "sort -k 3: no third word, all the same: the order they came in")
+        for bad in ["-k", "-k 0", "-k x", "-k0"]:
+            tool(f"sort {bad} s.txt", "Usage: sort [-r] [-n] [-c] [-k field] [file]\n"
+                 "[exited with code 2]\n", f"sort {bad}: usage")
+        for i, line in enumerate(["a", "a", "b", "a", "c", "c", "c"]):
+            m.command(f"echo {line} {'>' if i == 0 else '>>'} u.txt")
+        tool("uniq u.txt", "a\nb\na\nc\n", "uniq: a line the same as the one before, once")
+        tool("uniq -c u.txt", "      2 a\n      1 b\n      1 a\n      3 c\n",
+             "uniq -c: how many times")
+        tool("uniq -d u.txt", "a\nc\n", "uniq -d: only the repeated ones")
+        tool("uniq -u u.txt", "b\na\n", "uniq -u: only the single ones")
+        tool("sort u.txt | uniq -c | sort -n -r", "      3 a\n      3 c\n      1 b\n",
+             "sort | uniq -c | sort -n -r: the most frequent first")
+        tool("cat u.txt | uniq", "a\nb\na\nc\n", "uniq: its input")
+        tool("uniq -x", "Usage: uniq [-c] [-d] [-u] [file]\n[exited with code 2]\n", "uniq: -x")
+        tool("uniq nothere", "uniq: nothere: no such file or folder\n[exited with code 2]\n",
+             "uniq: a missing file")
+        tool("wc -l hello.txt", "1\n", "wc -l: just the number")
+        tool("count 12 | wc -l", "12\n", "wc -l: its input")
+        tool("wc -c -l -w hello.txt", "1 10 67\n", "wc -c -l -w: lines, words, bytes")
+        tool("wc -c < hello.txt", "67\n", "wc -c")
+        tool("count 1000 | uniq | wc -l", "1000\n", "count | uniq | wc -l")
+        tool("wc -x", "Usage: wc [-l] [-w] [-c] [file]\n[exited with code 2]\n", "wc: -x")
 
         tool("count 3 | tee t.txt | wc", "3 lines, 3 words, 6 bytes\n", "tee: on to the next one...")
         tool("cat t.txt", "1\n2\n3\n", "...and into the file")

@@ -4,15 +4,35 @@
 //     wc < notes.txt      its standard input: here the same file, opened
 //                         by the shell (step 36)
 //     wc                  what you type, up to Ctrl-D
+//     ls | wc -l          only the lines: a number, for other programs
+//                         (and -w: the words, -c: the bytes; step 90)
 import "std";
 
 fn main(args: []u8) -> i64 {
+    only_lines: bool = false;
+    only_words: bool = false;
+    only_bytes: bool = false;
+    rest: []const u8 = args;
+    while rest.len > 0 && rest[0] == '-' {
+        word: []const u8, after: []const u8 = split_word(rest);
+        if equal(word, "-l") {
+            only_lines = true;
+        } else if equal(word, "-w") {
+            only_words = true;
+        } else if equal(word, "-c") {
+            only_bytes = true;
+        } else {
+            print_error("Usage: wc [-l] [-w] [-c] [file]\n");
+            return 2;
+        }
+        rest = after;
+    }
     fd: i64 = STDIN;
-    if args.len > 0 {
-        fd = open(args, OPEN_READ);
+    if rest.len > 0 {
+        fd = open(rest, OPEN_READ);
         if fd < 0 {
             print_error("wc: ");
-            print_error(args);
+            print_error(rest);
             print_error(": ");
             print_error(error_text(fd));
             print_error("\n");
@@ -49,11 +69,33 @@ fn main(args: []u8) -> i64 {
         bytes += n;
     }
 
-    print_int(lines);
-    print(" lines, ");
-    print_int(words);
-    print(" words, ");
-    print_int(bytes);
-    print(" bytes\n");
+    if !only_lines && !only_words && !only_bytes {
+        print_int(lines);
+        print(" lines, ");
+        print_int(words);
+        print(" words, ");
+        print_int(bytes);
+        print(" bytes\n");
+        return 0;
+    }
+    space: bool = false;                // Just the numbers asked for, in
+    if only_lines {                     // that order: "12", "12 40".
+        show(lines, &space);
+    }
+    if only_words {
+        show(words, &space);
+    }
+    if only_bytes {
+        show(bytes, &space);
+    }
+    print("\n");
     return 0;
+}
+
+fn show(n: i64, space: *bool) {
+    if *space {
+        print(" ");
+    }
+    print_int(n);
+    *space = true;
 }

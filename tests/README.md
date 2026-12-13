@@ -262,6 +262,10 @@ and from a forked child, kill it; `read` into a string is refused.
 [docs/89-chat.md](../docs/89-chat.md)) with five connections at once: names,
 lines in pieces, the console's lines, a fifth client let in when one
 leaves, and Ctrl-D.
+`tests/shell.py` tests step 90's tools
+([docs/90-uniq.md](../docs/90-uniq.md)): `sort -k` (as bytes, as numbers,
+reversed, a missing field), `uniq` and its `-c`, `-d`, `-u`, in pipes, and
+`wc -l`, `-w`, `-c`.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

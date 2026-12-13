@@ -195,6 +195,7 @@ Each step has a lesson in `docs/`:
 | 87 | `fork()`: a copy of the running program, its memory shared copy on write (heap and stack too, now), its registers, its descriptors; the child gets 0, the parent its PID | [docs/87-fork.md](docs/87-fork.md) |
 | 88 | Read-only code: hobc's programs start with a header, their data apart, their code from a page boundary on; the kernel maps it R X, never W, and a store there kills the program. (And a hobc bug: a slice of a constant pointer) | [docs/88-read-only-code.md](docs/88-read-only-code.md) |
 | 89 | A chat server: `chat`, one program serving up to 4 connections with `poll`, lines that arrive in pieces, names, `/who`, and its own console; newcomers wait while it's full | [docs/89-chat.md](docs/89-chat.md) |
+| 90 | `uniq` (`-c`, `-d`, `-u`), `sort -k` (by a line's Nth word on, with `-n` too) and `wc -l` (`-w`, `-c`): small tools for pipes, `sort \| uniq -c \| sort -n -r` | [docs/90-uniq.md](docs/90-uniq.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -479,7 +480,7 @@ assembled.
   - [x] 78. Generic functions
   - [x] 79. `nc`: a network program in Hob
   - [x] 80. `sort` rewritten with the new features
-- [ ] 81-90. Hob and the kernel, both ways
+- [x] 81-90. Hob and the kernel, both ways
   - [x] 81. Generic structures: `List[T]`
   - [x] 82. Private names, and `import ... as`
   - [x] 83. Unused code left out
@@ -489,7 +490,7 @@ assembled.
   - [x] 87. `fork`
   - [x] 88. Read-only code
   - [x] 89. A chat server
-  - [ ] 90. `uniq`, `sort -k`, `wc -l`
+  - [x] 90. `uniq`, `sort -k`, `wc -l`
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous
