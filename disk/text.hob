@@ -1,0 +1,274 @@
+// text.hob - the text of an editor (step 97): its bytes, a cursor, and
+// lines. desk's Editor window draws it and turns keys into these calls.
+//
+//     import "text";
+//
+//     t: Text;
+//     t.set("one\ntwo");
+//     t.move_to(1, 2);            line 1 (the second), before its 2nd byte
+//     t.insert('X');              "one\ntwXo"
+//
+// The text is one array of bytes, newlines included. Typing in the middle
+// moves everything after the cursor one place: for the 64 KiB a Text holds,
+// that's quick enough. (edit, the terminal's editor, keeps a gap at the
+// cursor so that nothing moves: docs/16-programs-in-hob.md.) A line is
+// what's between two newlines; lines and columns count from 0, a column
+// in bytes. (docs/97-editor.md)
+
+import "std";
+
+const TEXT_SIZE: i64 = 65536;           // bytes, at most
+const TEXT_TOO_BIG: i64 = 1;            // load's answer for a bigger file
+
+struct Text {
+    bytes: [TEXT_SIZE]u8,
+    length: i64,
+    cursor: i64,                        // where typing goes: 0 to length
+    changed: bool,                      // since set: to save
+}
+
+fn Text.content(t: *Text) -> []const u8 {
+    return t.bytes[0..t.length];
+}
+
+// set: the whole text, the cursor at its start -> false if it's too big
+// (then nothing changed).
+fn Text.set(t: *Text, text: []const u8) -> bool {
+    if text.len > TEXT_SIZE {
+        return false;
+    }
+    copy(t.bytes[..], text);
+    t.length = text.len;
+    t.cursor = 0;
+    t.changed = false;
+    return true;
+}
+
+// load: a file's bytes, the cursor at the start -> 0; or the kernel's
+// error code (negative), or TEXT_TOO_BIG, and nothing changed.
+fn Text.load(t: *Text, name: []const u8) -> i64 {
+    size: i64 = syscall(SYS_READ_FILE, name.ptr as i64, name.len, 0, 0);
+    if size < 0 {
+        return size;
+    }
+    if size > TEXT_SIZE {
+        return TEXT_TOO_BIG;
+    }
+    into: []u8 = t.bytes[..];
+    got: i64 = syscall(SYS_READ_FILE, name.ptr as i64, name.len, into.ptr as i64, size);
+    if got < 0 {
+        return got;
+    }
+    t.length = size;
+    t.cursor = 0;
+    t.changed = false;
+    return 0;
+}
+
+// insert: a byte at the cursor, the cursor after it -> false if full.
+fn Text.insert(t: *Text, c: u8) -> bool {
+    if t.length == TEXT_SIZE {
+        return false;
+    }
+    i: i64 = t.length;
+    while i > t.cursor {
+        t.bytes[i] = t.bytes[i - 1];
+        i -= 1;
+    }
+    t.bytes[t.cursor] = c;
+    t.length += 1;
+    t.cursor += 1;
+    t.changed = true;
+    return true;
+}
+
+// erase: the byte after the cursor (Delete). Backspace is left, then erase.
+fn Text.erase(t: *Text) {
+    if t.cursor == t.length {
+        return;
+    }
+    for i: i64 in t.cursor..t.length - 1 {
+        t.bytes[i] = t.bytes[i + 1];
+    }
+    t.length -= 1;
+    t.changed = true;
+}
+
+fn Text.backspace(t: *Text) {
+    if t.cursor > 0 {
+        t.cursor -= 1;
+        t.erase();
+    }
+}
+
+fn Text.left(t: *Text) {
+    if t.cursor > 0 {
+        t.cursor -= 1;
+    }
+}
+
+fn Text.right(t: *Text) {
+    if t.cursor < t.length {
+        t.cursor += 1;
+    }
+}
+
+// line_start, line_end: where the line holding byte at starts, and ends
+// (its newline, or the end of the text).
+fn Text.line_start(t: *Text, at: i64) -> i64 {
+    while at > 0 && t.bytes[at - 1] != '\n' {
+        at -= 1;
+    }
+    return at;
+}
+
+fn Text.line_end(t: *Text, at: i64) -> i64 {
+    while at < t.length && t.bytes[at] != '\n' {
+        at += 1;
+    }
+    return at;
+}
+
+// lines: how many: one more than there are newlines. An empty text has
+// one, empty.
+fn Text.lines(t: *Text) -> i64 {
+    n: i64 = 1;
+    for c: u8 in t.content() {
+        if c == '\n' {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// line: where line n starts (the last line's start, if there's no line n).
+fn Text.line(t: *Text, n: i64) -> i64 {
+    at: i64 = 0;
+    while n > 0 {
+        end: i64 = t.line_end(at);
+        if end == t.length {
+            return at;
+        }
+        at = end + 1;
+        n -= 1;
+    }
+    return at;
+}
+
+// line_text: line n's bytes, without its newline.
+fn Text.line_text(t: *Text, n: i64) -> []const u8 {
+    start: i64 = t.line(n);
+    return t.bytes[start..t.line_end(start)];
+}
+
+// where: the cursor's line and column.
+fn Text.where(t: *Text) -> (i64, i64) {
+    n: i64 = 0;
+    for i: i64 in 0..t.cursor {
+        if t.bytes[i] == '\n' {
+            n += 1;
+        }
+    }
+    return n, t.cursor - t.line_start(t.cursor);
+}
+
+// move_to: the cursor to this line and column, or as near as there is:
+// the end of a line that's shorter, the last line.
+fn Text.move_to(t: *Text, line: i64, column: i64) {
+    if line < 0 {
+        t.cursor = 0;
+        return;
+    }
+    start: i64 = t.line(line);
+    end: i64 = t.line_end(start);
+    if column < 0 {
+        column = 0;
+    }
+    t.cursor = start + column;
+    if t.cursor > end {
+        t.cursor = end;
+    }
+}
+
+fn _typed(t: *Text, text: []const u8) {
+    for c: u8 in text {
+        _ = t.insert(c);
+    }
+}
+
+test "typing" {
+    t: Text;
+    _ = t.set("");
+    _typed(&t, "hello");
+    expect(equal(t.content(), "hello") && t.cursor == 5 && t.changed);
+    t.left();
+    t.left();
+    _typed(&t, "XY");
+    expect(equal(t.content(), "helXYlo") && t.cursor == 5);
+    t.backspace();
+    t.erase();
+    expect(equal(t.content(), "helXo") && t.cursor == 4);
+    t.cursor = 0;
+    t.backspace();                      // (Nothing before the start.)
+    t.cursor = t.length;
+    t.erase();                          // (Nor after the end.)
+    expect(equal(t.content(), "helXo"));
+}
+
+test "lines" {
+    t: Text;
+    _ = t.set("one\ntwo\n\nfour");
+    expect(t.lines() == 4 && !t.changed);
+    expect(equal(t.line_text(0), "one") && equal(t.line_text(1), "two"));
+    expect(equal(t.line_text(2), "") && equal(t.line_text(3), "four"));
+    expect(equal(t.line_text(9), "four"));
+    _ = t.set("");
+    expect(t.lines() == 1 && equal(t.line_text(0), ""));
+    _ = t.set("end\n");
+    expect(t.lines() == 2 && equal(t.line_text(1), ""));
+}
+
+test "moving by lines" {
+    t: Text;
+    _ = t.set("one\ntwo\n\nfour");
+    t.move_to(1, 2);
+    line: i64, column: i64 = t.where();
+    expect(t.cursor == 6 && line == 1 && column == 2);
+    t.move_to(2, 3);                    // An empty line: its start.
+    line, column = t.where();
+    expect(line == 2 && column == 0);
+    t.move_to(7, 2);                    // Past the last line: the last.
+    line, column = t.where();
+    expect(line == 3 && column == 2);
+    t.move_to(-1, 5);
+    expect(t.cursor == 0);
+    t.move_to(0, 99);
+    expect(t.cursor == 3);
+}
+
+test "a newline typed splits a line" {
+    t: Text;
+    _ = t.set("onetwo");
+    t.move_to(0, 3);
+    _ = t.insert('\n');
+    line: i64, column: i64 = t.where();
+    expect(equal(t.line_text(0), "one") && equal(t.line_text(1), "two"));
+    expect(line == 1 && column == 0);
+    t.backspace();                      // And Backspace joins them.
+    expect(equal(t.content(), "onetwo") && t.lines() == 1);
+}
+
+test "a file that isn't there" {
+    t: Text;
+    _ = t.set("kept");
+    expect(t.load("/no such file") < 0 && equal(t.content(), "kept"));
+}
+
+test "full" {
+    t: Text;
+    _ = t.set("");
+    t.length = TEXT_SIZE - 1;
+    t.cursor = t.length;
+    expect(t.insert('a'));
+    expect(!t.insert('b') && t.length == TEXT_SIZE);
+}

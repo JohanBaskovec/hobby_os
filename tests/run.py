@@ -99,7 +99,7 @@ class Test:
 LIBS = []               # tests/*/lib_*.hob: on every disk, for import
 # The programs of disk/ that have tests (step 71): their tests are run too,
 # "hobc -t NAME.hob" then "NAME_test", expected in tests/programs/disk_NAME.expect.
-DISK_TESTED = ["words", "order", "calendar", "calc"]
+DISK_TESTED = ["words", "order", "calendar", "calc", "text"]
 # And those that are run as they are, with their output expected there too.
 DISK_RUN = ["mandel"]
 

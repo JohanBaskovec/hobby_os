@@ -27,6 +27,8 @@ compares each cell with src/font.s's characters). It checks:
   setting, About, Esc, back to the shell, power off;
 - the Calculator (step 96): its buttons, held and let go, the keyboard,
   an error, its buttons laid out again when maximized;
+- the Editor (step 97): typing, the cursor's keys, saving with a dialog,
+  New, Open, a file that isn't there, scrolling four ways, Exit;
 - its windows (step 94): minimized, back from the taskbar, maximized and
   back with a double click, resized by an edge and a corner, the pointer
   on an edge;
@@ -45,7 +47,6 @@ import subprocess
 import sys
 import tempfile
 import shutil
-import re
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -330,6 +331,116 @@ def calc_shows(m, sans, text, inside=CALC_INSIDE):
     ix, iy, iw, _ = inside
     _, end = font_pixels(sans, 0, 0, text)
     return text_shown(m, sans, ix + iw - 16 - end, iy + 16, text, D_BLACK)
+
+
+def test_editor(m):
+    """The Editor (step 97): typing, the cursor's keys, the title's *, the
+    status bar; Save As with a dialog, then the file in the shell; File:
+    New and Open; a file that isn't there; scrolling with Page Down, the
+    scroll bar's arrow, the wheel and its thumb; Exit."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    m.click(30, 752)
+    slide(m, (170, 620), (330, 620), (330, 685))    # Programs, Editor.
+    m.click(330, 685)
+    check("editor: from Programs, a window, its status bar",
+          text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE)
+          and editor_status(m, sans, "", "Ln 1, Col 1"))
+    m.type_text("Hello, desk")
+    m.press("ret")
+    m.type_text("line two")
+    check("editor: typed, the title's * says it changed",
+          editor_line(m, sans, 0, "Hello, desk") and editor_line(m, sans, 1, "line two")
+          and text_shown(m, bold, 127, 86, "*Untitled - Editor", D_WHITE)
+          and editor_status(m, sans, "", "Ln 2, Col 9"))
+    m.press("home")
+    m.type_text("my ")
+    m.press("up")
+    m.press("end")
+    m.press("backspace")
+    check("editor: Home, Up, End, Backspace",
+          editor_line(m, sans, 0, "Hello, des") and editor_line(m, sans, 1, "my line two")
+          and editor_status(m, sans, "", "Ln 1, Col 11"))
+    m.press("ctrl", "s")                # No name yet: Save As.
+    check("editor: Ctrl-S, a dialog for the name",
+          text_shown(m, bold, 237, 146, "Save As", D_WHITE)
+          and text_shown(m, sans, 246, 175, "File name:", D_BLACK))
+    m.type_text("notes.txt")
+    m.click(426, 253)                   # OK
+    check("editor: saved, under its name",
+          text_shown(m, bold, 127, 86, "notes.txt - Editor", D_WHITE)
+          and editor_status(m, sans, "Saved notes.txt", "Ln 1, Col 11"))
+    m.click(140, 113)                   # File, New.
+    m.click(180, 136)
+    check("editor: File, New",
+          text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE)
+          and editor_status(m, sans, "A new text", "Ln 1, Col 1")
+          and pixel(m, 135, 136) == D_WHITE)
+    m.click(140, 113)                   # File, Open...
+    m.click(180, 158)
+    m.type_text("notes.txt")
+    m.press("ret")
+    check("editor: File, Open: the file saved",
+          editor_line(m, sans, 0, "Hello, des") and editor_line(m, sans, 1, "my line two")
+          and text_shown(m, bold, 127, 86, "notes.txt - Editor", D_WHITE)
+          and editor_status(m, sans, "Opened notes.txt", "Ln 1, Col 1"))
+    _, end = font_pixels(sans, 0, 0, "my ")
+    m.click(130 + end, 150)             # Between "my " and "line".
+    check("editor: a click puts the cursor there", editor_status(m, sans, None, "Ln 2, Col 4"))
+    m.press("ctrl", "o")
+    for _ in range(9):
+        m.press("backspace")
+    m.type_text("nothing.txt")
+    m.press("ret")
+    check("editor: a file that isn't there: said so, the text kept",
+          editor_status(m, sans, "Can't open nothing.txt:", None)
+          and editor_line(m, sans, 0, "Hello, des"))
+    m.press("ctrl", "o")
+    for _ in range(9):
+        m.press("backspace")
+    m.type_text("/numbers.txt")         # line 1 to line 100: 21 shown.
+    m.press("ret")
+    m.press("pgdn")
+    check("editor: Page Down", editor_line(m, sans, 0, "line 22")
+          and editor_status(m, sans, None, "Ln 22, Col 1"))
+    m.click(666, 133)                   # The scroll bar's up arrow.
+    check("editor: the scroll bar's arrow", editor_line(m, sans, 0, "line 21"))
+    m.button(True, "wheel-down")
+    m.button(False, "wheel-down")
+    check("editor: the wheel", editor_line(m, sans, 0, "line 24"))
+    h = max(12, 315 * 21 // 101)        # The thumb, at line 23 of 80.
+    y = 141 + (315 - h) * 23 // 80 + h // 2
+    m.drag([(666, y), (666, y + 100), (666, 700)])
+    check("editor: its thumb, dragged to the end",
+          editor_line(m, sans, 0, "line 81") and editor_line(m, sans, 19, "line 100"))
+    m.click(140, 113)                   # File, Exit.
+    m.click(180, 232)
+    check("editor: File, Exit", wait_pixel(m, 400, 300, D_DESKTOP))
+    m.press("ctrl", "c")
+    m.wait_prompt(start)
+    out = m.command("cat notes.txt") or ""
+    check("editor: what it saved, in the shell",
+          re.search(r"Hello, des\r?\nmy line two", out) is not None, out)
+
+
+def editor_line(m, sans, row, text):
+    """The Editor, where it opens, shows text on this row of its box."""
+    return text_shown(m, sans, 130, 128 + row * 16, text, D_BLACK)
+
+
+def editor_status(m, sans, left, right):
+    """Its status bar: a message on the left, where the cursor is on the
+    right (None: not looked at)."""
+    shown = True
+    if left:
+        shown = text_shown(m, sans, 130, 480, left, D_BLACK)
+    if right:
+        _, end = font_pixels(sans, 0, 0, right)
+        shown = shown and text_shown(m, sans, 668 - end, 480, right, D_BLACK)
+    return shown
 
 
 def test_start_menu(m):
@@ -659,6 +770,7 @@ def main():
         m.wait_prompt(start)
         test_desk(m)
         test_calculator(m)
+        test_editor(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 

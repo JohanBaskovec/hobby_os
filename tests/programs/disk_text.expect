@@ -1,0 +1,7 @@
+ok   typing
+ok   lines
+ok   moving by lines
+ok   a newline typed splits a line
+ok   a file that isn't there
+ok   full
+6/6 tests passed
