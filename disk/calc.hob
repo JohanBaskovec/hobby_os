@@ -1,11 +1,335 @@
-// The first Hob program: compile it with "hobc calc.hob", run it with
-// "calc". Its result is its exit code, which the shell shows.
+// calc.hob - a pocket calculator's arithmetic (step 96): what its keys
+// do, and what its display says. desk's Calculator window is its face.
 //
-// * / % << >> & are done before + - | ^, then the comparisons, then &&
-// and ||. So this is (3 * 4) + (10 / 3), then compared with 15: true.
-// main returns an i64, so the bool becomes one with "as": true is 1.
-// Change it, compile again, run again!
+//     import "calc";
+//
+//     c: Calc;
+//     c.reset();
+//     c.keys("12+30=");
+//     print(c.display());         42
+//
+// A key is a character: the digits, '.', + - * /, '=', and
+//
+//     C  clear: everything        S  square root
+//     E  clear the entry          R  1/x
+//     B  back: the last digit     %  a percentage of the first number
+//     N  negate: +/-
+//
+// As on pocket calculators, each operator works out the one before it,
+// left to right, without precedence: 1 + 2 * 3 = 9. The numbers are f64s:
+// about 15 significant digits. (docs/96-calculator.md)
 
-fn main() -> i64 {
-    return (3 * 4 + 10 / 3 == 15) as i64;
+import "std";
+import "math";
+
+const CALC_DIGITS: i64 = 16;            // digits that can be typed, at most
+
+struct Calc {
+    entry: [32]u8,                      // what the display says: the number
+    length: i64,                        // typed, or a result
+    x: f64,                             // the display's number
+    first: f64,                         // the number before the operator
+    op: u8,                             // that operator, or 0
+    fresh: bool,                        // the next digit starts a new number
+    error: bool,                        // only C clears it
+}
+
+fn Calc.reset(c: *Calc) {
+    c.entry[0] = '0';
+    c.length = 1;
+    c.x = 0.0;
+    c.first = 0.0;
+    c.op = 0;
+    c.fresh = true;
+    c.error = false;
+}
+
+fn Calc.display(c: *Calc) -> []const u8 {
+    return c.entry[0..c.length];
+}
+
+fn Calc.keys(c: *Calc, keys: []const u8) {
+    for k: u8 in keys {
+        c.key(k);
+    }
+}
+
+fn Calc.key(c: *Calc, k: u8) {
+    if k == 'C' {
+        c.reset();
+    } else if c.error {
+        return;                         // (Nothing else, until C.)
+    } else if k >= '0' && k <= '9' || k == '.' {
+        c.typed(k);
+    } else if k == 'B' && !c.fresh {
+        c.length -= 1;
+        if c.length == 0 || (c.length == 1 && c.entry[0] == '-') {
+            c.entry[0] = '0';
+            c.length = 1;
+        }
+        c.x = _number(c.display());
+    } else if k == 'E' {
+        c.show(0.0);
+    } else if k == 'N' {
+        c.negate();
+    } else if k == 'S' {
+        if c.x < 0.0 {
+            c.fail("Invalid input");
+        } else {
+            c.show(sqrt(c.x));
+        }
+    } else if k == 'R' {
+        if c.x == 0.0 {
+            c.fail("Cannot divide by zero");
+        } else {
+            c.show(1.0 / c.x);
+        }
+    } else if k == '%' {
+        c.show(c.first * c.x / 100.0);
+    } else if k == '+' || k == '-' || k == '*' || k == '/' {
+        if c.op != 0 && !c.fresh {      // 1 + 2 *: the + first.
+            c.work_out();
+        }
+        if !c.error {
+            c.first = c.x;
+            c.op = k;
+            c.fresh = true;
+        }
+    } else if k == '=' && c.op != 0 {
+        c.work_out();
+        c.op = 0;
+    }
+}
+
+// typed: a digit or the point, at the end of the number being typed, or,
+// after a result or an operator, as the start of a new one.
+fn Calc.typed(c: *Calc, k: u8) {
+    if c.fresh {
+        c.entry[0] = '0';
+        c.length = 1;
+        c.fresh = false;
+    }
+    digits: i64 = 0;
+    point: bool = false;
+    for d: u8 in c.display() {
+        if d == '.' {
+            point = true;
+        } else if d != '-' {
+            digits += 1;
+        }
+    }
+    if k == '.' && point || k != '.' && digits == CALC_DIGITS {
+        return;
+    }
+    if k != '.' && equal(c.display(), "0") {
+        c.length = 0;                   // 0, then 7: 7, not 07.
+    } else if k != '.' && equal(c.display(), "-0") {
+        c.length = 1;
+    }
+    c.entry[c.length] = k;
+    c.length += 1;
+    c.x = _number(c.display());
+}
+
+// negate: the display's sign, as written: a '-' in front, or not.
+fn Calc.negate(c: *Calc) {
+    if equal(c.display(), "0") {
+        return;
+    }
+    if c.entry[0] == '-' {
+        for i: i64 in 1..c.length {
+            c.entry[i - 1] = c.entry[i];
+        }
+        c.length -= 1;
+    } else {
+        i: i64 = c.length;
+        while i > 0 {
+            c.entry[i] = c.entry[i - 1];
+            i -= 1;
+        }
+        c.entry[0] = '-';
+        c.length += 1;
+    }
+    c.x = -c.x;
+}
+
+// work_out: first op x, shown.
+fn Calc.work_out(c: *Calc) {
+    if c.op == '+' {
+        c.show(c.first + c.x);
+    } else if c.op == '-' {
+        c.show(c.first - c.x);
+    } else if c.op == '*' {
+        c.show(c.first * c.x);
+    } else if c.x == 0.0 {
+        c.fail("Cannot divide by zero");
+    } else {
+        c.show(c.first / c.x);
+    }
+}
+
+fn Calc.fail(c: *Calc, message: []const u8) {
+    copy(c.entry[..], message);
+    c.length = message.len;
+    c.error = true;
+}
+
+// show: a result on the display. The next digit starts a new number.
+fn Calc.show(c: *Calc, v: f64) {
+    c.fresh = true;
+    if is_nan(v) || abs(v) > BIGGEST {
+        c.fail("Overflow");
+        return;
+    }
+    if abs(v) < 0.000000001 {           // (0.1 * 3 - 0.3 is 5.5e-17: 0.)
+        v = 0.0;
+    }
+    c.x = v;
+    c.length = _format(c.entry[..], v);
+}
+
+// _format: v as the display writes it: as many decimals as are
+// worth showing, at most 9 and 15 digits in all, the 0s at the end
+// dropped: 0.1 + 0.2 is 0.3, not 0.30000000000000004. From 10^16 on, with
+// an exponent: 1e16.
+fn _format(to: []u8, v: f64) -> i64 {
+    a: f64 = abs(v);
+    if a >= 10000000000000000.0 {
+        e: i64 = 0;
+        while a >= 10.0 {
+            a /= 10.0;
+            e += 1;
+        }
+        if v < 0.0 {
+            a = -a;
+        }
+        n: i64 = _format(to, a);
+        to[n] = 'e';
+        return n + 1 + format_int(to[n + 1..], e);
+    }
+    whole: i64 = 1;                     // digits before the point
+    p: f64 = 10.0;
+    while a >= p {
+        whole += 1;
+        p *= 10.0;
+    }
+    n: i64 = format_float(to, v, _decimals(whole));
+    point: bool = false;
+    for i: i64 in 0..n {
+        if to[i] == '.' {
+            point = true;
+        }
+    }
+    if point {
+        while to[n - 1] == '0' {
+            n -= 1;
+        }
+        if to[n - 1] == '.' {
+            n -= 1;
+        }
+    }
+    if n == 2 && to[0] == '-' && to[1] == '0' {
+        to[0] = '0';                    // (-0.0000000001, rounded.)
+        n = 1;
+    }
+    return n;
+}
+
+// _number: the number typed: digits, a point, a '-' in front. (A
+// result is never read back: x keeps it, exactly.)
+fn _number(text: []const u8) -> f64 {
+    v: f64 = 0.0;
+    scale: f64 = 1.0;
+    point: bool = false;
+    for d: u8 in text {
+        if d == '.' {
+            point = true;
+        } else if d != '-' {
+            v = v * 10.0 + ((d - '0') as i64) as f64;
+            if point {
+                scale *= 10.0;
+            }
+        }
+    }
+    if text.len > 0 && text[0] == '-' {
+        return -v / scale;
+    }
+    return v / scale;
+}
+
+// _decimals: how many, with this many digits before the point: 15 in
+// all, at most 9 after it.
+fn _decimals(whole: i64) -> i64 {
+    if whole >= 15 {
+        return 0;
+    }
+    if whole <= 6 {
+        return 9;
+    }
+    return 15 - whole;
+}
+
+fn _after(keys: []const u8, display: []const u8) -> bool {
+    c: Calc;
+    c.reset();
+    c.keys(keys);
+    if !equal(c.display(), display) {
+        print(c.display());
+        print("\n");
+        return false;
+    }
+    return true;
+}
+
+test "typing a number" {
+    expect(_after("", "0"));
+    expect(_after("007", "7"));
+    expect(_after("3.14", "3.14"));
+    expect(_after("1..5.", "1.5"));
+    expect(_after(".5", "0.5"));
+    expect(_after("12345678901234567890", "1234567890123456"));
+}
+
+test "the four operations" {
+    expect(_after("12+30=", "42"));
+    expect(_after("7-10=", "-3"));
+    expect(_after("6*7=", "42"));
+    expect(_after("7/2=", "3.5"));
+    expect(_after("1/3=", "0.333333333"));
+    expect(_after("0.1+0.2=", "0.3"));
+}
+
+test "left to right" {
+    expect(_after("1+2*3=", "9"));
+    expect(_after("1+2*", "3"));         // The + is worked out at the *.
+    expect(_after("1+*3=", "3"));        // The second operator replaces it.
+    expect(_after("2+3=4", "4"));        // A digit after =: a new number.
+    expect(_after("2+3==", "5"));
+}
+
+test "the other keys" {
+    expect(_after("123B", "12"));
+    expect(_after("1BB", "0"));
+    expect(_after("5N", "-5"));
+    expect(_after("5NN", "5"));
+    expect(_after("5N2", "-52"));
+    expect(_after("2S", "1.414213562"));
+    expect(_after("4R", "0.25"));
+    expect(_after("200+5%", "10"));
+    expect(_after("12+7E5=", "17"));
+}
+
+test "errors" {
+    expect(_after("1/0=", "Cannot divide by zero"));
+    expect(_after("1/0=5+", "Cannot divide by zero"));
+    expect(_after("1/0=C", "0"));
+    expect(_after("0R", "Cannot divide by zero"));
+    expect(_after("4NS", "Invalid input"));
+}
+
+test "big numbers" {
+    expect(_after("100000000*100000000=", "1e16"));
+    expect(_after("100000000*100000000=*10=", "1e17"));
+    expect(_after("100000000*100000000=N", "-1e16"));
+    expect(_after("99999999*99=", "9899999901"));
 }

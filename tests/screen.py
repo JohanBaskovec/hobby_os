@@ -25,6 +25,8 @@ compares each cell with src/font.s's characters). It checks:
   start button, the clock; and date;
 - the start menu (step 95): lit items, submenus, raising a window, a
   setting, About, Esc, back to the shell, power off;
+- the Calculator (step 96): its buttons, held and let go, the keyboard,
+  an error, its buttons laid out again when maximized;
 - its windows (step 94): minimized, back from the taskbar, maximized and
   back with a double click, resized by an edge and a corner, the pointer
   on an edge;
@@ -242,6 +244,92 @@ def test_desk(m):
     m.press("ctrl", "c")
     out = (m.wait_prompt(start) or b"").decode(errors="replace")
     check("desk: Ctrl-C, back to the shell", "[exited with code 255]" in out, out)
+
+
+def test_calculator(m):
+    """The Calculator (step 96): from the Programs menu; its buttons,
+    pressed in while held, acting when released on them; the keyboard;
+    an error; its buttons laid out again in a maximized window."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    m.click(30, 752)
+    slide(m, (170, 620), (330, 620), (330, 663))    # Programs, Calculator.
+    m.click(330, 663)
+    check("calculator: from Programs, a window",
+          text_shown(m, bold, 607, 306, "Calculator", D_WHITE) and calc_shows(m, sans, "0"))
+    for label in ["7", "*", "6", "="]:
+        m.click(*calc_button(label))
+    check("calculator: its buttons, 7 * 6 =", calc_shows(m, sans, "42"))
+    x, y = calc_button("5")
+    slide(m, (x, y))
+    m.button(True)
+    corner = calc_place("5")[:2]        # Its top left corner: black when in.
+    held = wait_pixel(m, *corner, D_BLACK)
+    slide(m, (x, y - 40))               # Off it: out again...
+    out = wait_pixel(m, *corner, D_WHITE)
+    m.button(False)                     # ...and let go there: nothing.
+    time.sleep(0.2)
+    check("calculator: a button held is in, out when the pointer leaves it, "
+          "and does nothing let go off it",
+          held and out and calc_shows(m, sans, "42"), (held, out))
+    m.type_text("1+2*3=")
+    check("calculator: typed, left to right", calc_shows(m, sans, "9"))
+    m.type_text("1/0=")
+    check("calculator: dividing by zero", calc_shows(m, sans, "Cannot divide by zero"))
+    m.press("esc")
+    check("calculator: Esc clears it", calc_shows(m, sans, "0"))
+    m.click(828, 313)                   # Maximized: bigger buttons.
+    wait_pixel(m, 5, 5, D_ACTIVE)
+    inside = (4, 23, 1016, 711)
+    for label in ["8", "sqrt"]:
+        m.click(*calc_button(label, inside))
+    check("calculator: maximized, its buttons are bigger, where they should be",
+          calc_shows(m, sans, "2.828427125", inside)
+          and text_shown(m, sans, *label_at("=", sans, inside), "=", (0xc0, 0, 0)))
+    m.press("ctrl", "c")
+    out = (m.wait_prompt(start) or b"").decode(errors="replace")
+    check("calculator: Ctrl-C, back to the shell", "[exited with code 255]" in out, out)
+
+
+CALC_LABELS = ["Back", "CE", "C", "7", "8", "9", "/", "sqrt", "4", "5", "6", "*", "%",
+               "1", "2", "3", "-", "1/x", "0", "+/-", ".", "+", "="]
+CALC_INSIDE = (604, 323, 252, 223)      # the Calculator's, where it opens
+
+
+def calc_place(label, inside=CALC_INSIDE):
+    """Where a button of the Calculator is: as desk's calc_layout."""
+    ix, iy, iw, ih = inside
+    i = CALC_LABELS.index(label)
+    column, columns, row = (i, 3, 0) if i < 3 else ((i - 3) % 5, 5, (i - 3) // 5 + 1)
+
+    def share(i, n, a, b):              # the i-th of n parts, gaps of 6
+        return a + i * (b - a + 6) // n, a + (i + 1) * (b - a + 6) // n - 6
+    x, x_end = share(column, columns, 8, iw - 8)
+    y, y_end = share(row, 5, 42, ih - 8)
+    return ix + x, iy + y, x_end - x, y_end - y
+
+
+def calc_button(label, inside=CALC_INSIDE):
+    """The middle of a button of the Calculator."""
+    x, y, w, h = calc_place(label, inside)
+    return x + w // 2, y + h // 2
+
+
+def label_at(label, sans, inside):
+    """Where a button's label is written: in its middle."""
+    x, y, w, h = calc_place(label, inside)
+    _, end = font_pixels(sans, 0, 0, label)
+    return x + (w - end) // 2, y + (h - 13) // 2 + 1
+
+
+def calc_shows(m, sans, text, inside=CALC_INSIDE):
+    """The Calculator's display shows text, on its right."""
+    ix, iy, iw, _ = inside
+    _, end = font_pixels(sans, 0, 0, text)
+    return text_shown(m, sans, ix + iw - 16 - end, iy + 16, text, D_BLACK)
 
 
 def test_start_menu(m):
@@ -570,6 +658,7 @@ def main():
         m.press("esc")
         m.wait_prompt(start)
         test_desk(m)
+        test_calculator(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 

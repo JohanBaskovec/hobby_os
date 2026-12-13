@@ -30,7 +30,8 @@
 // gfx_key gives the keys as they go down (+code) and up (-code): a game
 // needs to know that a key is HELD, which characters don't say. The codes
 // are the keyboard's, not characters: KEY_A is the A key, with or without
-// Shift. When the program ends, however it ends, the shell's text comes
+// Shift: gfx_char_of(KEY_A, shift) says which character that makes (step
+// 96). When the program ends, however it ends, the shell's text comes
 // back. Ctrl-C still stops it. (docs/33-graphics.md)
 //
 // The mouse (step 91): gfx_mouse says where the pointer is, and its
@@ -64,6 +65,7 @@ const KEY_E: i64 = 18;
 const KEY_R: i64 = 19;
 const KEY_P: i64 = 25;
 const KEY_ENTER: i64 = 28;
+const KEY_LEFTCTRL: i64 = 29;
 const KEY_A: i64 = 30;
 const KEY_S: i64 = 31;
 const KEY_D: i64 = 32;
@@ -74,11 +76,14 @@ const KEY_X: i64 = 45;
 const KEY_C: i64 = 46;
 const KEY_N: i64 = 49;
 const KEY_M: i64 = 50;
+const KEY_LEFTSHIFT: i64 = 42;
+const KEY_RIGHTSHIFT: i64 = 54;
 const KEY_SPACE: i64 = 57;
 const KEY_UP: i64 = 103;
 const KEY_LEFT: i64 = 105;
 const KEY_RIGHT: i64 = 106;
 const KEY_DOWN: i64 = 108;
+const KEY_DELETE: i64 = 111;
 const BTN_LEFT: i64 = 272;      // The mouse's buttons, as keys (91)
 const BTN_RIGHT: i64 = 273;
 const BTN_MIDDLE: i64 = 274;
@@ -263,6 +268,21 @@ fn gfx_flush_rect(x: i64, y: i64, w: i64, h: i64) {
 // up), or 0 (nothing happened).
 fn gfx_key() -> i64 {
     return syscall(SYS_KEY_EVENT, 0, 0, 0, 0);
+}
+
+// gfx_char_of: the character a key types, with Shift or without (step
+// 96): an American keyboard, as the shell's (src/virtio.hob). Enter is
+// '\r', Backspace 127, Esc 27, as a terminal sends them. 0: none (Shift,
+// Ctrl, the arrows...).
+fn gfx_char_of(key: i64, shift: bool) -> u8 {
+    keys: []const u8 = "\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
+    if shift {
+        keys = "\0\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+    }
+    if key < 0 || key >= keys.len {
+        return 0;
+    }
+    return keys[key];
 }
 
 // gfx_mouse: where the pointer is, and the buttons held (MOUSE_LEFT...).

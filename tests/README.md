@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 521 tests...
-521/521 passed
+Running 522 tests...
+522/522 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -291,6 +291,12 @@ its items and band, the item under the pointer lit and its submenu
 open, an item that raises a window, a desktop colour from Settings, Esc
 and a click elsewhere closing it, About, back to the shell, and power
 off: QEMU stops.
+Step 96's Calculator ([docs/96-calculator.md](../docs/96-calculator.md)):
+from the Programs menu, its buttons clicked, a button held in and out as
+the pointer leaves it, typed keys, dividing by zero, and its buttons
+laid out again when maximized. `disk/calc.hob`'s own tests run as
+`words`' do, expected in `programs/disk_calc.expect`: the arithmetic,
+key by key, without a screen.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

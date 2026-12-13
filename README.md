@@ -201,6 +201,7 @@ Each step has a lesson in `docs/`:
 | 93 | A desktop: `desk`, windows in a list bottom first, each part of the screen painted again from the bottom up inside a clip (`gfx_clip`); drag by the title, click to raise, the X to close; a taskbar with a start button and a clock: QEMU's real-time clock (system call 34), `calendar.hob`, and `date` | [docs/93-desktop.md](docs/93-desktop.md) |
 | 94 | Windows that change: minimize (a taskbar button for each window, in the order they opened), maximize and restore (its button or a double click), resize by its edges and corners, the pointer a double arrow there (pointer shapes with hot spots in gfx.hob); the active window | [docs/94-windows.md](docs/94-windows.md) |
 | 95 | A start menu: menus as data, a stack of open menus, submenus that open on hover, text written upward; a system call to power off or restart | [docs/95-start-menu.md](docs/95-start-menu.md) |
+| 96 | Buttons, and a calculator: a window's events (press, move, release, keys) and capture, push buttons that act on release, a layout that shares the room; the arithmetic in `disk/calc.hob`, tested without a screen | [docs/96-calculator.md](docs/96-calculator.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -508,7 +509,7 @@ assembled.
   - [x] 93. A desktop: windows to drag, a taskbar, a clock
   - [x] 94. Windows: focus, resize, minimize, maximize, close
   - [x] 95. A start menu
-  - [ ] 96. Buttons, and a calculator
+  - [x] 96. Buttons, and a calculator
   - [ ] 97. A text editor in a window
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

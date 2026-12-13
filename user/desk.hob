@@ -1,4 +1,5 @@
-// desk.hob - a desktop: windows, a taskbar, a start menu (steps 93-95)
+// desk.hob - a desktop: windows, a taskbar, a start menu, a calculator
+// (steps 93-96)
 //
 //     hobby> desk
 //
@@ -8,6 +9,7 @@
 // corners to resize it. At the bottom, the taskbar: a start button, a
 // button for each window, and the time. The start button opens a menu:
 // programs, settings, shutting down. Ctrl-C goes back to the shell too.
+// The Calculator: its buttons, or the keyboard.
 // It needs make screen (a screen, a mouse).
 //
 // One program draws everything, the way a window system does: it keeps
@@ -15,11 +17,14 @@
 // it draws, in that part only, the desktop, then each window from the
 // bottom up, then the taskbar. What a window covers gets drawn and then
 // drawn over: simple, and always right. gfx_clip keeps every drawing
-// inside the part. Menus are drawn last, over everything. (docs/93-desktop.md,
-// docs/94-windows.md, docs/95-start-menu.md)
+// inside the part. Menus are drawn last, over everything. What happens
+// inside a window, a click or a key, goes to its own function: its event.
+// (docs/93-desktop.md, docs/94-windows.md, docs/95-start-menu.md,
+// docs/96-calculator.md)
 
 import "std";
 import "gfx";
+import "calc";
 
 // The colours: a grey desktop of the late 1990s, its edges lit from the
 // top left.
@@ -82,6 +87,7 @@ const DO_SAND: i64 = 6;
 const DO_QUIT: i64 = 7;
 const DO_RESTART: i64 = 8;
 const DO_POWER_OFF: i64 = 9;
+const DO_CALCULATOR: i64 = 10;
 const ICON_NONE: i64 = 0;               // its picture
 const ICON_FOLDER: i64 = 1;
 const ICON_SETTINGS: i64 = 2;
@@ -89,6 +95,12 @@ const ICON_HELP: i64 = 3;
 const ICON_COMPUTER: i64 = 4;
 const ICON_WINDOW: i64 = 5;
 const ICON_COLOR: i64 = 6;
+const ICON_CALCULATOR: i64 = 7;
+const EVENT_PRESS: i64 = 1;             // what happens inside a window: the
+const EVENT_MOVE: i64 = 2;              // button pressed, the pointer moved
+const EVENT_RELEASE: i64 = 3;           // while it's held, released (x, y
+const EVENT_KEY: i64 = 4;               // inside), a key (its code, its
+                                        // character) (step 96)
 const FRAME_MS: i64 = 20;
 
 struct Item {
@@ -115,6 +127,10 @@ struct Window {
     h: i64,
     title: []const u8,
     paint: fn(*Window, i64, i64, i64, i64),     // its inside: x, y, w, h
+    event: fn(*Window, i64, i64, i64),  // what happens there: EVENT_..., and
+                                        // x, y or a key (step 96)
+    min_w: i64,                         // it can't be smaller
+    min_h: i64,
     id: i64,                            // the order windows opened in: the
                                         // taskbar's (step 94)
     minimized: bool,                    // only its taskbar button shows
@@ -155,6 +171,8 @@ resize_y: i64;
 pressed: i64 = -1;                      // its button pressed (CLOSE...)
 last_click: i64 = -10000;               // when the title was last clicked
 start_down: bool;                       // the start button is pressed
+captured: bool;                         // the front window's inside has the
+                                        // button: it gets the moves, the up
 desktop: u32 = TEAL;
 menus: [MENUS]Menu;
 open: [LEVELS]i64;                      // the menus open: the start menu,
@@ -176,8 +194,9 @@ fn main() -> i64 {
     sans = s;
     bold = b;
     make_menus();
-    open_window(40, 40, 420, 230, "Welcome", paint_welcome);
-    open_window(500, 120, 360, 300, "Processes", paint_processes);
+    calc.reset();
+    open_window(40, 40, 420, 230, "Welcome", paint_welcome, no_event);
+    open_window(500, 120, 360, 300, "Processes", paint_processes, no_event);
     mx: i64, my: i64, _: i64 = gfx_mouse();
     mouse_x = mx;
     mouse_y = my;
@@ -209,6 +228,8 @@ fn frame() {
             drag_to(mx, my);
         } else if resizing != 0 {
             resize_to(mx, my);
+        } else if captured {
+            to_front(EVENT_MOVE, mx, my);
         } else {
             hover();
         }
@@ -224,6 +245,10 @@ fn frame() {
                 press();
             } else if key == KEY_ESC && depth > 0 {
                 close_menus();
+            } else if key < BTN_LEFT && depth == 0 && active() >= 0 {
+                w: *Window = &windows[active()];    // The active window's.
+                shift: bool = held[KEY_LEFTSHIFT] || held[KEY_RIGHTSHIFT];
+                w.event(w, EVENT_KEY, key, gfx_char_of(key, shift) as i64);
             }
         } else {
             held[-key] = false;
@@ -242,7 +267,7 @@ fn frame() {
         for i: i64 in 0..count {
             w: *Window = &windows[i];
             if equal(w.title, "Processes") && !w.minimized {
-                paint(w.x + EDGE, w.y + EDGE + TITLE_H + 1, w.w - 2 * EDGE, w.h - 2 * EDGE - TITLE_H - 1);
+                repaint(w, 0, 0, w.w, w.h);
             }
         }
     }
@@ -320,7 +345,18 @@ fn press() {
         } else {
             last_click = now;
         }
+    } else {                            // Its inside: its own business.
+        captured = true;
+        to_front(EVENT_PRESS, mouse_x, mouse_y);
     }
+}
+
+// to_front: a press, a move or a release, to the front window, at (x, y)
+// in its inside.
+fn to_front(kind: i64, x: i64, y: i64) {
+    w: *Window = &windows[count - 1];
+    ix: i64, iy: i64, _: i64, _: i64 = inner(w);
+    w.event(w, kind, x - ix, y - iy);
 }
 
 // release: the left button went up. A title button acts if the pointer is
@@ -328,6 +364,10 @@ fn press() {
 fn release() {
     dragging = false;
     resizing = 0;
+    if captured {
+        captured = false;
+        to_front(EVENT_RELEASE, mouse_x, mouse_y);
+    }
     if pressed >= 0 && count > 0 {
         b: i64 = pressed;
         pressed = -1;
@@ -382,7 +422,7 @@ fn drag_to(mx: i64, my: i64) {
 }
 
 // resize_to: the edges being dragged follow the pointer, the others stay.
-// Not smaller than MIN_W x MIN_H: the edge stops.
+// Not smaller than the window's smallest: the edge stops.
 fn resize_to(mx: i64, my: i64) {
     w: *Window = &windows[count - 1];
     old: GfxRect = GfxRect { x: w.x, y: w.y, w: w.w, h: w.h };
@@ -390,17 +430,17 @@ fn resize_to(mx: i64, my: i64) {
     dx: i64 = mx - resize_x;
     dy: i64 = my - resize_y;
     if resizing & LEFT != 0 {
-        w.w = max(r.w - dx, MIN_W);
+        w.w = max(r.w - dx, w.min_w);
         w.x = r.x + r.w - w.w;
     } else if resizing & RIGHT != 0 {
-        w.w = max(r.w + dx, MIN_W);
+        w.w = max(r.w + dx, w.min_w);
     }
     if resizing & TOP != 0 {
-        w.h = max(r.h - dy, MIN_H);
+        w.h = max(r.h - dy, w.min_h);
         w.y = max(r.y + r.h - w.h, 0);
         w.h = r.y + r.h - w.y;
     } else if resizing & BOTTOM != 0 {
-        w.h = max(r.h + dy, MIN_H);
+        w.h = max(r.h + dy, w.min_h);
     }
     moved(&old, w);
 }
@@ -416,19 +456,20 @@ fn moved(old: *GfxRect, w: *Window) {
 
 // --- Windows ------------------------------------------------------------------
 
-fn open_window(x: i64, y: i64, w: i64, h: i64, title: []const u8, paint_inside: fn(*Window, i64, i64, i64, i64)) {
+fn open_window(x: i64, y: i64, w: i64, h: i64, title: []const u8, paint_inside: fn(*Window, i64, i64, i64, i64), event: fn(*Window, i64, i64, i64)) {
     if count == MAX_WINDOWS {
         return;
     }
     windows[count] = Window { x: x, y: y, w: w, h: h, title: title, paint: paint_inside,
+        event: event, min_w: MIN_W, min_h: MIN_H,
         id: opened, minimized: false, maximized: false, normal: GfxRect { x: x, y: y, w: w, h: h } };
     count += 1;
     opened += 1;
 }
 
 // show_window: the window with this title to the front, back if it was
-// minimized; or, if there's none, a new one.
-fn show_window(x: i64, y: i64, w: i64, h: i64, title: []const u8, paint_inside: fn(*Window, i64, i64, i64, i64)) {
+// minimized; or, if there's none, a new one. Either way, it's the last.
+fn show_window(x: i64, y: i64, w: i64, h: i64, title: []const u8, paint_inside: fn(*Window, i64, i64, i64, i64), event: fn(*Window, i64, i64, i64)) {
     for i: i64 in 0..count {
         if equal(windows[i].title, title) {
             windows[i].minimized = false;
@@ -439,7 +480,7 @@ fn show_window(x: i64, y: i64, w: i64, h: i64, title: []const u8, paint_inside: 
         }
     }
     before: i64 = active();
-    open_window(x, y, w, h, title, paint_inside);
+    open_window(x, y, w, h, title, paint_inside, event);
     if before >= 0 {                    // It loses its blue title.
         paint_window(before);
     }
@@ -545,6 +586,25 @@ fn paint_taskbar() {
     paint(0, screen_height - TASKBAR_H, screen_width, TASKBAR_H);
 }
 
+// inner: a window's inside, what its own function draws: the window less
+// its frame and title.
+fn inner(w: *Window) -> (i64, i64, i64, i64) {
+    return w.x + EDGE, w.y + EDGE + TITLE_H + 1, w.w - 2 * EDGE, w.h - 2 * EDGE - TITLE_H - 1;
+}
+
+// repaint: a part of a window's inside drawn again, (x, y) from its top
+// left corner. A window's function calls it when what it shows changed.
+fn repaint(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    ix: i64, iy: i64, iw: i64, ih: i64 = inner(w);
+    x = clamp(x, 0, iw);
+    y = clamp(y, 0, ih);
+    paint(ix + x, iy + y, min(width, iw - x), min(height, ih - y));
+}
+
+// no_event: for a window that does nothing when clicked or typed in.
+fn no_event(w: *Window, kind: i64, a: i64, b: i64) {
+}
+
 // title_button: where a window's button is: CLOSE at the right, then
 // MAXIMIZE, 2 pixels apart, and MINIMIZE against it.
 fn title_button(w: *Window, b: i64) -> (i64, i64) {
@@ -648,10 +708,7 @@ fn draw_window(w: *Window, front: bool) {
     for b: i64 in 0..3 {
         draw_title_button(w, b, front);
     }
-    ix: i64 = w.x + EDGE;               // The inside: the window's own.
-    iy: i64 = w.y + EDGE + TITLE_H + 1;
-    iw: i64 = w.w - 2 * EDGE;
-    ih: i64 = w.h - 2 * EDGE - TITLE_H - 1;
+    ix: i64, iy: i64, iw: i64, ih: i64 = inner(w);  // The inside: its own.
     gfx_push_clip(ix, iy, iw, ih);
     w.paint(w, ix, iy, iw, ih);
     gfx_pop_clip();
@@ -803,6 +860,7 @@ fn make_menus() {
     add(START_MENU, "Shut Down", ICON_COMPUTER, SHUT_DOWN_MENU, DO_NOTHING);
     add(PROGRAMS_MENU, "Welcome", ICON_WINDOW, -1, DO_WELCOME);
     add(PROGRAMS_MENU, "Processes", ICON_WINDOW, -1, DO_PROCESSES);
+    add(PROGRAMS_MENU, "Calculator", ICON_CALCULATOR, -1, DO_CALCULATOR);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -967,11 +1025,15 @@ fn menu_press() {
 
 fn act(action: i64) {
     if action == DO_WELCOME {
-        show_window(40, 40, 420, 230, "Welcome", paint_welcome);
+        show_window(40, 40, 420, 230, "Welcome", paint_welcome, no_event);
     } else if action == DO_PROCESSES {
-        show_window(500, 120, 360, 300, "Processes", paint_processes);
+        show_window(500, 120, 360, 300, "Processes", paint_processes, no_event);
+    } else if action == DO_CALCULATOR {
+        show_window(600, 300, 260, 250, "Calculator", paint_calculator, calculator_event);
+        windows[count - 1].min_w = 220;     // (Its buttons need room.)
+        windows[count - 1].min_h = 220;
     } else if action == DO_ABOUT {
-        show_window(300, 220, 400, 190, "About hobby_os", paint_about);
+        show_window(300, 220, 400, 190, "About hobby_os", paint_about, no_event);
     } else if action == DO_TEAL || action == DO_NIGHT || action == DO_SAND {
         desktop = action_color(action);
         paint(0, 0, screen_width, screen_height);
@@ -1061,6 +1123,13 @@ fn draw_icon(kind: i64, x: i64, y: i64, action: i64) {
     } else if kind == ICON_COLOR {
         gfx_rect(x + 1, y + 1, 14, 14, BLACK);          // a swatch
         gfx_rect(x + 2, y + 2, 12, 12, action_color(action));
+    } else if kind == ICON_CALCULATOR {
+        gfx_rect(x + 2, y, 12, 16, BLACK);              // a pocket
+        gfx_rect(x + 3, y + 1, 10, 14, SHADOW);         // calculator:
+        gfx_rect(x + 4, y + 2, 8, 3, 0x90c090);         // its display,
+        for k: i64 in 0..9 {                            // its keys
+            gfx_rect(x + 4 + k % 3 * 3, y + 6 + k / 3 * 3, 2, 2, WHITE);
+        }
     }
 }
 
@@ -1148,6 +1217,172 @@ fn paint_processes(w: *Window, x: i64, y: i64, width: i64, height: i64) {
 }
 
 // --- Small things ------------------------------------------------------------------
+
+// --- Buttons, and the Calculator (step 96) ------------------------------------
+
+// A push button, in a window's inside: where it is, from the inside's top
+// left corner, what it says and what it does.
+struct Button {
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    label: []const u8,
+    key: u8,                            // what it types: calc.hob's keys
+    color: u32,                         // its label's
+}
+
+const CALC_PAD: i64 = 8;                // around the buttons
+const CALC_GAP: i64 = 6;                // between them
+const CALC_DISPLAY_H: i64 = 28;
+const CALC_BUTTONS: i64 = 23;           // 3 at the top, then 5 x 4
+const DIGIT_BLUE: u32 = 0x0000c0;       // the digits' labels
+const OPERATOR_RED: u32 = 0xc00000;     // the others'
+
+calc_labels: [_][]const u8 = {
+    "Back", "CE", "C",
+    "7", "8", "9", "/", "sqrt",
+    "4", "5", "6", "*", "%",
+    "1", "2", "3", "-", "1/x",
+    "0", "+/-", ".", "+", "=",
+};
+calc: Calc;                             // the arithmetic: calc.hob's
+buttons: [CALC_BUTTONS]Button;
+held_button: i64 = -1;                  // the button pressed, or -1...
+held_over: bool;                        // ...and the pointer still on it
+
+// calc_layout: where the buttons go, in an inside this big: a row of 3
+// under the display, then a grid of 5 x 4. They share what room there is:
+// a bigger window has bigger buttons.
+fn calc_layout(iw: i64, ih: i64) {
+    keys: []const u8 = "BEC789/S456*%123-R0N.+=";
+    top: i64 = CALC_PAD + CALC_DISPLAY_H + CALC_GAP;
+    for i: i64 in 0..CALC_BUTTONS {
+        column: i64 = (i - 3) % 5;      // The top row: thirds.
+        columns: i64 = 5;
+        row: i64 = (i - 3) / 5 + 1;
+        if i < 3 {
+            column = i;
+            columns = 3;
+            row = 0;
+        }
+        x: i64, w: i64 = share(column, columns, CALC_PAD, iw - CALC_PAD);
+        y: i64, h: i64 = share(row, 5, top, ih - CALC_PAD);
+        color: u32 = OPERATOR_RED;
+        if keys[i] >= '0' && keys[i] <= '9' || keys[i] == '.' || keys[i] == 'N' {
+            color = DIGIT_BLUE;
+        }
+        buttons[i] = Button { x: x, y: y, w: w, h: h, label: calc_labels[i], key: keys[i], color: color };
+    }
+}
+
+// share: the i-th of n parts of from..to, a gap between each: where it
+// starts, how long it is. The rounding goes into the gaps, so the parts
+// end where they should.
+fn share(i: i64, n: i64, from: i64, to: i64) -> (i64, i64) {
+    start: i64 = from + i * (to - from + CALC_GAP) / n;
+    end: i64 = from + (i + 1) * (to - from + CALC_GAP) / n - CALC_GAP;
+    return start, end - start;
+}
+
+// button_at: the button at (x, y) in the inside, or -1.
+fn button_at(x: i64, y: i64) -> i64 {
+    for i: i64 in 0..CALC_BUTTONS {
+        b: *Button = &buttons[i];
+        if inside(x, y, b.x, b.y, b.w, b.h) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// push_button: raised, its label in the middle; pressed in, label and
+// all, while held. One pixel of the face shows around the label.
+fn push_button(x: i64, y: i64, w: i64, h: i64, label: []const u8, color: u32, down: bool) {
+    button(x, y, w, h, down);
+    d: i64 = 0;
+    if down {
+        d = 1;
+    }
+    gfx_push_clip(x + 2, y + 2, w - 4, h - 4);
+    _ = sans.draw(x + (w - sans.width(label)) / 2 + d, y + (h - sans.height) / 2 + 1 + d, label, color);
+    gfx_pop_clip();
+}
+
+fn paint_calculator(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    gfx_rect(x, y, width, height, FACE);
+    calc_layout(width, height);
+    dx: i64 = x + CALC_PAD;             // The display: sunk in, white, the
+    dy: i64 = y + CALC_PAD;             // number on the right.
+    dw: i64 = width - 2 * CALC_PAD;
+    raised(dx, dy, dw, CALC_DISPLAY_H, SHADOW, WHITE, BLACK, LIGHT);
+    gfx_rect(dx + 2, dy + 2, dw - 4, CALC_DISPLAY_H - 4, WHITE);
+    text: []const u8 = calc.display();
+    gfx_push_clip(dx + 2, dy + 2, dw - 4, CALC_DISPLAY_H - 4);
+    _ = sans.draw(dx + dw - 8 - sans.width(text), dy + (CALC_DISPLAY_H - sans.height) / 2 + 1, text, BLACK);
+    gfx_pop_clip();
+    for i: i64 in 0..CALC_BUTTONS {
+        b: *Button = &buttons[i];
+        push_button(x + b.x, y + b.y, b.w, b.h, b.label, b.color, i == held_button && held_over);
+    }
+}
+
+// calculator_event: a button works as the title's do: pressed in while
+// the pointer is on it, and it acts when released there. Keys act at
+// once.
+fn calculator_event(w: *Window, kind: i64, a: i64, b: i64) {
+    _: i64, _: i64, iw: i64, ih: i64 = inner(w);
+    calc_layout(iw, ih);
+    if kind == EVENT_KEY {
+        k: u8 = calc_key(a, b as u8);
+        if k != 0 {
+            calc.key(k);
+            repaint(w, 0, 0, iw, CALC_PAD + CALC_DISPLAY_H);
+        }
+        return;
+    }
+    i: i64 = button_at(a, b);
+    if kind == EVENT_PRESS && i >= 0 {
+        held_button = i;
+        held_over = true;
+        paint_button(w, i);
+    } else if kind == EVENT_MOVE && held_button >= 0 && (i == held_button) != held_over {
+        held_over = !held_over;         // On it, or off it: drawn again.
+        paint_button(w, held_button);
+    } else if kind == EVENT_RELEASE && held_button >= 0 {
+        pressed_one: i64 = held_button;
+        held_button = -1;
+        paint_button(w, pressed_one);
+        if i == pressed_one {
+            calc.key(buttons[i].key);
+            repaint(w, 0, 0, iw, CALC_PAD + CALC_DISPLAY_H);
+        }
+    }
+}
+
+fn paint_button(w: *Window, i: i64) {
+    b: *Button = &buttons[i];
+    repaint(w, b.x, b.y, b.w, b.h);
+}
+
+// calc_key: a key on the keyboard as calc.hob's: the digits and the
+// operators as they are; Enter is =, Backspace B, Esc C, Delete E.
+fn calc_key(code: i64, c: u8) -> u8 {
+    if c >= '0' && c <= '9' || c == '.' || c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '=' {
+        return c;
+    } else if c == ',' {
+        return '.';
+    } else if c == '\r' {
+        return '=';
+    } else if c == 127 {
+        return 'B';
+    } else if c == 27 || c == 'c' || c == 'C' {
+        return 'C';
+    } else if code == KEY_DELETE {
+        return 'E';
+    }
+    return 0;
+}
 
 fn inside(px: i64, py: i64, x: i64, y: i64, w: i64, h: i64) -> bool {
     return px >= x && px < x + w && py >= y && py < y + h;
