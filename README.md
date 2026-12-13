@@ -205,6 +205,7 @@ that step's commit (`git checkout main` to come back):
 | 49 | `git checkout f94249a` |
 | 50 | `git checkout 7a50725` |
 | 51 | `git checkout 80eff7c` |
+| 52 | `git checkout 315bcbe` |
 
 ## Design decisions (and why)
 
