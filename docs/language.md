@@ -530,6 +530,24 @@ variable, `ops[i](x)`, `cmd.run(args)`, `pick(c)(a, b)`. It can be
 Functions are values in globals' values too, for tables. A function in
 assembly (in the kernel) can't be one.
 
+#### Methods (step 64)
+
+```
+fn Point.move_by(p: *Point, dx: i64, dy: i64) {
+    p.x += dx;
+    p.y += dy;
+}
+
+p.move_by(1, 2);                    // Point.move_by(&p, 1, 2)
+```
+
+A method is a function named `Type.name`, for a structure, a union or an
+enumeration. Its first parameter is the receiver: a `Type` or a `*Type`
+(an enumeration: a `Type`). `x.name(a, b)` passes `x`, or its address if
+the method takes a pointer; `x` can also be a pointer to a `Type` (not
+null). A method can't have a field's name. `Type.name` is the method as a
+plain function: called, or taken as a value.
+
 ### Statements
 
 ```

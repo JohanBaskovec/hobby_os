@@ -1,0 +1,3 @@
+enum Color { red, green }
+fn Color.bad(c: *Color) -> i64 { return 0; }
+fn main() -> i64 { return 0; }

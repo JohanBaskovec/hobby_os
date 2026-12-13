@@ -1,2 +1,2 @@
-try_not_call.hob:3:18: error: expected a function's name
+try_not_call.hob:3:18: error: expected a function's call
 [exited with code 1]

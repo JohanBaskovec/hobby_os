@@ -1,0 +1,2 @@
+method_variant.hob:2:10: error: this union has a variant with this name already
+[exited with code 1]

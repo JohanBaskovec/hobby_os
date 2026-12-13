@@ -537,10 +537,17 @@ fn decl_function() {
     if tok.kind != T_NAME {
         tok_error("expected the function's name after fn");
     }
-    g: *Global = sym_add_global(Sym.function, tok.text);
+    owner: *Global = null;                  // A method's type (step 64)
+    name: []const u8 = tok.text;
+    if lex_peek() == T_DOT {                // fn Type.name: a method.
+        owner, name = method_decl();
+    }
+    g: *Global = sym_add_global(Sym.function, name);
     g.value = -1;                           // (Not compiled yet.)
     lex_next();
     expect(T_LPAREN, "expected ( after the function's name");
+    first_line: i64 = tok.line;             // (A method's first parameter:
+    first_col: i64 = tok.col;               // checked below.)
     count: i64 = 0;
     regs: i64 = 0;                          // the registers they take
     scan_count = 0;                         // (Its names, for registers.)
@@ -574,6 +581,20 @@ fn decl_function() {
         lex_next();
     }
     g.params = count;
+    if owner != null {                      // A method: what it's called on
+        t: i64 = owner.type;                // comes first, T or *T (an
+        if count == 0 || (g.ptypes[0] != t  // enumeration: T).
+                && (is_enum(t) || g.ptypes[0] != pointer_to(t))) {
+            msg_len = 0;
+            append_text("a method's first parameter is what it's called on: ");
+            append_type(t);
+            if !is_enum(t) {
+                append_text(" or *");
+                append_type(t);
+            }
+            report_error(msg_text(), first_line, first_col);
+        }
+    }
     expect(T_RPAREN, "expected ) after the parameters");
     g.results = skip_results(g.rtypes[..]); // The results, and their types.
 
@@ -605,6 +626,42 @@ fn decl_function() {
     }
     scan_body();                            // The body: skipped, counting.
     choose_registers(g);
+}
+
+// method_decl: fn Type.name (step 64), the current token being Type. Skip
+// to name. -> Type's entry, and the method's name: "Type.name"
+fn method_decl() -> (*Global, []const u8) {
+    kind: Sym = Sym.none;
+    l: *Local = null;
+    owner: *Global = null;
+    kind, l, owner = find_name(tok.text);
+    if kind != Sym.structure && kind != Sym.enumeration {
+        tok_error("a method belongs to a structure, a union or an enumeration: fn Point.name(p: *Point, ...)");
+    }
+    type_name: []const u8 = tok.text;
+    lex_next();                             // (Type)
+    lex_next();                             // (.)
+    if tok.kind != T_NAME {
+        tok_error("expected the method's name after the .");
+    }
+    if find_field(owner, tok.text) != null {
+        if is_enum(owner.type) {
+            tok_error("this enumeration has a value with this name already");
+        }
+        if owner.is_union {
+            tok_error("this union has a variant with this name already");
+        }
+        tok_error("this structure has a field with this name already");
+    }
+    size: i64 = type_name.len + 1 + tok.text.len;
+    if size > METHOD_MAX {
+        tok_error("this method's name is too long: Type.name, 64 characters at most");
+    }
+    name: []u8 = alloc(size);               // "Type.name"
+    copy(name, type_name);
+    name[type_name.len] = '.';
+    copy(name[type_name.len + 1..], tok.text);
+    return owner, name;
 }
 
 fn bad_main() {

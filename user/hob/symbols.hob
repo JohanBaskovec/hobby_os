@@ -271,6 +271,41 @@ fn find_field(s: *Global, name: []const u8) -> *Field {
     return null;
 }
 
+// --- Methods (step 64) -------------------------------------------------------
+//
+// A method is a function whose name is Type.name:
+//
+//   fn Point.move_by(p: *Point, dx: i64, dy: i64) { ... }
+//
+// is the function "Point.move_by", in the table of globals like any other
+// (no other name has a dot in it). p.move_by(1, 2) finds it from p's type.
+
+const METHOD_MAX: i64 = 64;         // Type.name: that many characters at most
+method_buf: [METHOD_MAX]u8;
+
+// method_name: Type.name, for a lookup (in method_buf: it's only good until
+// the next one) -> it, or "" if it's too long to be a method's.
+fn method_name(s: *Global, name: []const u8) -> []const u8 {
+    n: i64 = s.name.len + 1 + name.len;
+    if n > METHOD_MAX {
+        return "";
+    }
+    copy(method_buf[..], s.name);
+    method_buf[s.name.len] = '.';
+    copy(method_buf[s.name.len + 1..], name);
+    return method_buf[..n];
+}
+
+// find_method: the method of that name of s (a structure, a union or an
+// enumeration) -> its entry, or null
+fn find_method(s: *Global, name: []const u8) -> *Global {
+    key: []const u8 = method_name(s, name);
+    if key.len == 0 {
+        return null;
+    }
+    return find_global(key);
+}
+
 // find_local: -> the entry of the local of that name, or null
 fn find_local(name: []const u8) -> *Local {
     for i: i64 in 0..locals_count {

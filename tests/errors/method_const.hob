@@ -1,0 +1,6 @@
+struct Point { x: i64, y: i64 }
+fn Point.clear(p: *Point) { p.x = 0; }
+fn clear_all(points: []const Point) {
+    points[0].clear();
+}
+fn main() -> i64 { return 0; }

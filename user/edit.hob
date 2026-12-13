@@ -504,10 +504,10 @@ fn save_file() {
     } else {
         modified = false;
         saved.len = 0;
-        put(&saved, "Saved ");
-        put_int(&saved, gap_start);
-        put(&saved, " bytes.");
-        message = saved.bytes[..saved.len];
+        saved.put("Saved ");
+        saved.put_int(gap_start);
+        saved.put(" bytes.");
+        message = saved.text();
     }
     while gap_start > cursor {
         _ = move_left();
@@ -516,7 +516,10 @@ fn save_file() {
 
 // --- Drawing -----------------------------------------------------------------
 
-fn put(o: *Out, text: []const u8) {
+// An Out is text being built: its methods (step 64) add to it, and
+// o.text() is what's there. Past the end of its bytes, nothing more goes in.
+
+fn Out.put(o: *Out, text: []const u8) {
     n: i64 = text.len;
     if n > o.bytes.len - o.len {
         n = o.bytes.len - o.len;
@@ -525,16 +528,20 @@ fn put(o: *Out, text: []const u8) {
     o.len += n;
 }
 
-fn put_char(o: *Out, c: u8) {
+fn Out.put_char(o: *Out, c: u8) {
     if o.len < o.bytes.len {
         o.bytes[o.len] = c;
         o.len += 1;
     }
 }
 
-fn put_int(o: *Out, n: i64) {
+fn Out.put_int(o: *Out, n: i64) {
     digits: [20]u8;
-    put(o, digits[..format_int(digits[..], n)]);
+    o.put(digits[..format_int(digits[..], n)]);
+}
+
+fn Out.text(o: *Out) -> []u8 {
+    return o.bytes[..o.len];
 }
 
 // visible: a character of the text, made safe to display: a tab shows as a
@@ -574,18 +581,18 @@ fn refresh() {
     }
 
     screen.len = 0;
-    put(&screen, "\x1b[?25l\x1b[H");    // hide the cursor while drawing (no
+    screen.put("\x1b[?25l\x1b[H");      // hide the cursor while drawing (no
                                         // flicker), and start at the top left
     // The text.
     lines: i64 = count_lines();
     length: i64 = text_len();
     pos: i64 = line_start(top_line);
     for row: i64 in 0..text_rows {
-        put(&screen, "\x1b[K");         // clear the row first (clearing after
+        screen.put("\x1b[K");           // clear the row first (clearing after
                                         // the text could erase a full row's
                                         // last character)
         if top_line + row >= lines {
-            put_char(&screen, '~');     // past the end of the text
+            screen.put_char('~');       // past the end of the text
         } else {
             // Skip the columns scrolled off on the left.
             skip: i64 = left_col;
@@ -601,12 +608,12 @@ fn refresh() {
                     break;
                 }
                 if drawn < screen_cols {    // past the right edge: skip, but
-                    put_char(&screen, visible(c));  // go on to the line's end
+                    screen.put_char(visible(c));    // go on to the line's end
                     drawn += 1;
                 }
             }
         }
-        put(&screen, "\r\n");
+        screen.put("\r\n");
     }
 
     // The status bar: " name [modified]       line 3/40, column 7 ". The
@@ -614,43 +621,43 @@ fn refresh() {
     right_bytes: [64]u8;
     right: Out;
     right.bytes = right_bytes[..];
-    put(&right, "line ");
-    put_int(&right, line + 1);          // lines and columns count from 1
-    put_char(&right, '/');              // for humans
-    put_int(&right, lines);
-    put(&right, ", column ");
-    put_int(&right, column + 1);
-    put_char(&right, ' ');
+    right.put("line ");
+    right.put_int(line + 1);            // lines and columns count from 1
+    right.put_char('/');                // for humans
+    right.put_int(lines);
+    right.put(", column ");
+    right.put_int(column + 1);
+    right.put_char(' ');
 
     bar_bytes: [MAX_COLS]u8;
     bar: Out;
     bar.bytes = bar_bytes[..screen_cols];   // cut at the screen's width
-    put_char(&bar, ' ');
-    put(&bar, filename);
+    bar.put_char(' ');
+    bar.put(filename);
     if modified {
-        put(&bar, " [modified]");
+        bar.put(" [modified]");
     }
     while bar.len < screen_cols - right.len {
-        put_char(&bar, ' ');
+        bar.put_char(' ');
     }
-    put(&bar, right.bytes[..right.len]);
-    put(&screen, "\x1b[7m");
-    put(&screen, bar.bytes[..bar.len]);
-    put(&screen, "\x1b[m\r\n");
+    bar.put(right.text());
+    screen.put("\x1b[7m");
+    screen.put(bar.text());
+    screen.put("\x1b[m\r\n");
 
     // The message line, at most a screen's width.
-    put(&screen, "\x1b[K");
+    screen.put("\x1b[K");
     if message.len > screen_cols {
-        put(&screen, message[..screen_cols]);
+        screen.put(message[..screen_cols]);
     } else {
-        put(&screen, message);
+        screen.put(message);
     }
 
     // Put the cursor where it belongs, show it, and send it all.
-    put(&screen, "\x1b[");
-    put_int(&screen, line - top_line + 1);
-    put_char(&screen, ';');
-    put_int(&screen, column - left_col + 1);
-    put(&screen, "H\x1b[?25h");
+    screen.put("\x1b[");
+    screen.put_int(line - top_line + 1);
+    screen.put_char(';');
+    screen.put_int(column - left_col + 1);
+    screen.put("H\x1b[?25h");
     print(screen.bytes[..screen.len]);
 }

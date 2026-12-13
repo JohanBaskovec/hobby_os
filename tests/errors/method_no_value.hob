@@ -1,0 +1,7 @@
+struct Point { x: i64, y: i64 }
+fn Point.clear(p: *Point) { p.x = 0; }
+fn main() -> i64 {
+    p: Point;
+    n: i64 = p.clear();
+    return n;
+}

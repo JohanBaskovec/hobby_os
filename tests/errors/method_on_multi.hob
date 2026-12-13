@@ -1,0 +1,8 @@
+// A method called on a call giving two results.
+fn two() -> (i64, i64) { return 1, 2; }
+struct P { x: i64 }
+fn P.m(p: P) {}
+fn main() -> i64 {
+    two().m();
+    return 0;
+}

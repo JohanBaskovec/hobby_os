@@ -1,0 +1,2 @@
+method_arg_type.hob:5:18: error: expected i64, found []const u8
+[exited with code 1]

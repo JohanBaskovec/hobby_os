@@ -1,0 +1,7 @@
+struct Point { x: i64, y: i64 }
+fn Point.move_by(p: *Point, dx: i64, dy: i64) { p.x += dx; }
+fn main() -> i64 {
+    p: Point;
+    p.move_by(1, "two");
+    return 0;
+}

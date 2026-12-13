@@ -1,2 +1,2 @@
-func_dropped.hob:5:8: error: this call's results would be dropped: say so with _ = f(...);
+func_dropped.hob:5:5: error: this call's results would be dropped: say so with _ = f(...);
 [exited with code 1]

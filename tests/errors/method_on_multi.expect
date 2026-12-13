@@ -1,0 +1,2 @@
+method_on_multi.hob:6:10: error: this function returns several values: assign them (a, b = f(...);)
+[exited with code 1]

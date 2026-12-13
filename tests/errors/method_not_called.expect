@@ -1,0 +1,2 @@
+method_not_called.hob:5:19: error: a method is called: x.name(...). Its function is Point.sum
+[exited with code 1]

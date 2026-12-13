@@ -165,7 +165,15 @@ ret_slot: i64;                      // where t2 is kept: the address for a
                                     // structure the function gives
 fn compile_function() {
     lex_next();                             // (fn)
-    g: *Global = find_global(tok.text);     // Its entry, from the first pass.
+    g: *Global = null;                      // Its entry, from the first pass.
+    if lex_peek() == T_DOT {                // A method: Type.name (step 64).
+        owner: *Global = find_global(tok.text);
+        lex_next();                         // (Type)
+        lex_next();                         // (.)
+        g = find_method(owner, tok.text);
+    } else {
+        g = find_global(tok.text);
+    }
     if g.value == OUTSIDE {                 // The kernel's (fn name(...);):
         while tok.kind != T_SEMICOLON {     // no code here.
             lex_next();
@@ -1439,9 +1447,17 @@ fn compile_try_call(n: i64, types: []i64) -> *Global {
         tok_error("try can't be in a defer's statement: it may return");
     }
     lex_next();                             // (try)
-    g: *Global = find_function();
+    at_line: i64 = tok.line;                // (The call's position, for
+    at_col: i64 = tok.col;                  // errors.)
+    g: *Global = null;
+    through: bool = !is_function_name();    // x.method(...), f(...) with f a
+    if through {                            // value: its results are known
+        g = value_call();                   // after it (steps 63, 64).
+    } else {
+        g = find_function();
+    }
     if g.results == 0 || !is_error_type(g.rtypes[g.results - 1]) {
-        tok_error("try needs a function whose last result is an error: a signed integer (negative) or a []const u8 (not empty)");
+        report_error("try needs a function whose last result is an error: a signed integer (negative) or a []const u8 (not empty)", at_line, at_col);
     }
     etype: i64 = g.rtypes[g.results - 1];   // the error's type
     values: i64 = g.results - 1;            // and how many values before it
@@ -1454,12 +1470,12 @@ fn compile_try_call(n: i64, types: []i64) -> *Global {
         append_number(values);
         append_text(", not ");
         append_number(n);
-        report_error(msg_text(), tok.line, tok.col);
+        report_error(msg_text(), at_line, at_col);
     }
     for i: i64 in 0..n {                    // Their types, as expected?
         if types.len != 0 && types[i] != 0 && types[i] != g.rtypes[i] {
             type_error("this function's results have other types: expected ", types[i],
-                ", found ", g.rtypes[i], tok.line, tok.col);
+                ", found ", g.rtypes[i], at_line, at_col);
         }
     }
     f: *Global = cur_func;                  // We pass the error on: our last
@@ -1467,8 +1483,10 @@ fn compile_try_call(n: i64, types: []i64) -> *Global {
         type_error("try passes the error on: this function's last result must be ", etype,
             " too", 0, line, col);          // must be the same type.
     }
-    lex_next();                             // (name)
-    _ = compile_call(g);
+    if !through {
+        lex_next();                         // (name)
+        _ = compile_call(g);
+    }
 
     words: i64 = 0;                         // The error's registers: after
     for i: i64 in 0..g.results - 1 {        // the other results'.
@@ -1747,13 +1765,15 @@ fn is_function_name() -> bool {
 // value_call: compile what must be a call through a function's value, any
 // number of results -> its signature
 fn value_call() -> *Global {
+    line: i64 = tok.line;
+    col: i64 = tok.col;
     value_call_end = -1;
     call_any = true;
     e: Expr;
     compile_unary_any(&e);
     call_any = false;
     if value_call_end != code_pos || e.place != Place.value {
-        tok_error("expected a function's call");
+        report_error("expected a function's call", line, col);
     }
     return value_call_sig;
 }
@@ -1780,6 +1800,10 @@ fn compile_call_statement() {
         return;
     }
     g: *Global = find_function();
+    if g.results != 0 && g.kind == Sym.function {   // f(x).method(); maybe
+        compile_assign();                           // (step 64).
+        return;
+    }
     if g.results != 0 {
         tok_error("this call's results would be dropped: say so with _ = f(...);");
     }
@@ -1808,9 +1832,11 @@ fn compile_assign() {
     }
     line: i64 = tok.line;                   // where the place starts
     col: i64 = tok.col;
-    if tok.kind == T_NAME {                 // A name: a variable (not a
-        l: *Local = null;                   // constant, not a function: say
-        g: *Global = null;                  // so).
+    // A name: a variable (not a constant, not a function: say so). But
+    // Type.method(...) and f(x).method(...) are calls (step 64).
+    if tok.kind == T_NAME && !is_type_dot() && !(is_function_name() && lex_peek() == T_LPAREN) {
+        l: *Local = null;
+        g: *Global = null;
         l, g = find_variable();
     }
     e: Expr;
@@ -1820,7 +1846,7 @@ fn compile_assign() {
     call_any = false;
     if e.place == Place.value && value_call_end == code_pos && tok.kind == T_SEMICOLON {
         if value_call_sig.results != 0 {    // A call: that's all.
-            tok_error("this call's results would be dropped: say so with _ = f(...);");
+            report_error("this call's results would be dropped: say so with _ = f(...);", line, col);
         }
         lex_next();
         return;
@@ -1904,6 +1930,16 @@ fn compile_discard() {
         tok_error("this function returns nothing: just call it, without _ =");
     }
     expect(T_SEMICOLON, "expected ;");
+}
+
+// is_type_dot: is the current token a structure's or an enumeration's
+// name, followed by a dot? (Type.method: step 64.)
+fn is_type_dot() -> bool {
+    kind: Sym = Sym.none;
+    l: *Local = null;
+    g: *Global = null;
+    kind, l, g = find_name(tok.text);
+    return (kind == Sym.structure || kind == Sym.enumeration) && lex_peek() == T_DOT;
 }
 
 // find_variable: the current token must be a variable's name -> its entry:

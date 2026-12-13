@@ -1,0 +1,2 @@
+method_owner.hob:2:4: error: a method belongs to a structure, a union or an enumeration: fn Point.name(p: *Point, ...)
+[exited with code 1]

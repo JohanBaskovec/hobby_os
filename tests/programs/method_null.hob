@@ -1,0 +1,17 @@
+import "std";
+// A method taking a copy, called through a null pointer: a panic where
+// it's called. (One taking a pointer gets it as it is: its own p.x checks.)
+struct Point {
+    x: i64,
+    y: i64,
+}
+fn Point.sum(p: Point) -> i64 {
+    return p.x + p.y;
+}
+fn main() -> i64 {
+    print("before\n");
+    p: *Point = null;
+    print_int(p.sum());
+    print("after\n");
+    return 0;
+}

@@ -20,7 +20,7 @@
 // It understands the escape sequences the shell and the editor send to the
 // terminal: ESC [ 2 J (clear the screen), ESC [ row ; col H (move the
 // cursor), ESC [ K (clear to the end of the line), ESC [ 7 m (reverse
-// video: the editor's status line), and a few more (scr_escape).
+// video: the editor's status line), and a few more (Screen.sequence).
 
 const CELL_W: i64 = 12;                 // A character's cell, in pixels
 const CELL_H: i64 = 18;
@@ -87,8 +87,8 @@ fn screen_init(s: *Screen, room: i64, pixels: i64, width: i64, height: i64,
     s.cursor_visible = true;
     s.cursor_x = -1;
     s.cursor_y = -1;
-    scr_clear(s, 0, s.cols * s.rows);
-    scr_fill(s, 0, 0, width, height, BACKGROUND);
+    s.clear(0, s.cols * s.rows);
+    s.fill(0, 0, width, height, BACKGROUND);
     display_update(0, 0, width, height);
     return true;
 }
@@ -127,7 +127,7 @@ fn screen_putc(s: *Screen, c: u8) {
             s.private = true;
         } else {                        // The letter: what to do.
             s.escape = 0;
-            scr_escape(s, c);
+            s.sequence(c);
         }
         return;
     }
@@ -136,7 +136,7 @@ fn screen_putc(s: *Screen, c: u8) {
     } else if c == '\r' {
         s.x = 0;
     } else if c == '\n' {
-        scr_newline(s);
+        s.newline();
     } else if c == 8 {                  // Backspace: back one column.
         if s.x > 0 {
             s.x -= 1;
@@ -148,18 +148,18 @@ fn screen_putc(s: *Screen, c: u8) {
         }
     } else if c >= ' ' && c <= '~' {
         if s.x >= s.cols {              // The line is full: a new one.
-            scr_newline(s);
+            s.newline();
         }
         i: i64 = s.y * s.cols + s.x;
         s.text[i] = c;
         s.attr[i] = s.reverse as u8;
-        scr_dirty(s, s.y);
+        s.dirty(s.y);
         s.x += 1;
     }
 }
 
-// scr_escape: ESC [ params letter, the letter being c.
-fn scr_escape(s: *Screen, c: u8) {
+// Screen.sequence: ESC [ params letter, the letter being c.
+fn Screen.sequence(s: *Screen, c: u8) {
     p0: i64 = s.params[0];
     n: i64 = p0;                        // A count: 1 if not given.
     if n == 0 {
@@ -177,17 +177,17 @@ fn scr_escape(s: *Screen, c: u8) {
         case 'D' { s.x = scr_clamp(s.x - n, 0, s.cols - 1); }  // left.
         case 'J' {                      // Clear: 0 to the end, 1 to the
             switch p0 {                 // cursor, 2 everything.
-                case 0 { scr_clear(s, here, s.cols * s.rows); }
-                case 1 { scr_clear(s, 0, here + 1); }
-                else { scr_clear(s, 0, s.cols * s.rows); }
+                case 0 { s.clear(here, s.cols * s.rows); }
+                case 1 { s.clear(0, here + 1); }
+                else { s.clear(0, s.cols * s.rows); }
             }
         }
         case 'K' {                      // The same, in the cursor's line.
             start: i64 = s.y * s.cols;
             switch p0 {
-                case 0 { scr_clear(s, here, start + s.cols); }
-                case 1 { scr_clear(s, start, here + 1); }
-                else { scr_clear(s, start, start + s.cols); }
+                case 0 { s.clear(here, start + s.cols); }
+                case 1 { s.clear(start, here + 1); }
+                else { s.clear(start, start + s.cols); }
             }
         }
         case 'm' {                      // Attributes: 7 = reverse, 0 = none.
@@ -247,8 +247,8 @@ fn scr_clamp(n: i64, low: i64, high: i64) -> i64 {
     return n;
 }
 
-// scr_dirty: the row has changed: draw it at the next flush.
-fn scr_dirty(s: *Screen, row: i64) {
+// Screen.dirty: the row has changed: draw it at the next flush.
+fn Screen.dirty(s: *Screen, row: i64) {
     if row < s.first {
         s.first = row;
     }
@@ -257,21 +257,21 @@ fn scr_dirty(s: *Screen, row: i64) {
     }
 }
 
-// scr_clear: blanks in the grid, from text[from] to text[to - 1].
-fn scr_clear(s: *Screen, from: i64, to: i64) {
+// Screen.clear: blanks in the grid, from text[from] to text[to - 1].
+fn Screen.clear(s: *Screen, from: i64, to: i64) {
     for i: i64 in from..to {
         s.text[i] = ' ';
         s.attr[i] = 0;
     }
     if from < to {
         for row: i64 in from / s.cols..(to - 1) / s.cols + 1 {
-            scr_dirty(s, row);
+            s.dirty(row);
         }
     }
 }
 
-// scr_newline: to the start of the next line; at the bottom, scroll.
-fn scr_newline(s: *Screen) {
+// Screen.newline: to the start of the next line; at the bottom, scroll.
+fn Screen.newline(s: *Screen) {
     s.x = 0;
     if s.y + 1 < s.rows {
         s.y += 1;
@@ -291,7 +291,7 @@ fn scr_newline(s: *Screen) {
         }
         s.last -= 1;
     }
-    scr_clear(s, n, n + s.cols);        // (Marks the last row.)
+    s.clear(n, n + s.cols);        // (Marks the last row.)
 }
 
 // screen_flush: draw what changed since the last flush, and show it.
@@ -306,31 +306,31 @@ fn screen_flush(s: *Screen) {
             s.first = 0;
             s.last = s.rows - 1;
         } else {
-            scr_move_up(s, s.scrolled * CELL_H);
+            s.move_up(s.scrolled * CELL_H);
         }
         s.cursor_y -= s.scrolled;       // (The cursor drawn moved up too.)
         s.scrolled = 0;
         moved = true;
     }
     if s.cursor_y >= 0 {                // Erase the cursor where it was...
-        scr_dirty(s, s.cursor_y);
+        s.dirty(s.cursor_y);
     }
     s.cursor_y = -1;
     if s.cursor_visible {               // ...and draw it where it is.
-        scr_dirty(s, s.y);
+        s.dirty(s.y);
     }
     if s.first > s.last && !moved {
         return;
     }
     for row: i64 in s.first..s.last + 1 {
         for col: i64 in 0..s.cols {
-            scr_draw(s, fb, col, row);
+            s.draw(fb, col, row);
         }
     }
     if s.cursor_visible {               // The cursor: a line under the cell.
         s.cursor_x = scr_min(s.x, s.cols - 1);
         s.cursor_y = s.y;
-        scr_fill(s, s.left + s.cursor_x * CELL_W, s.top + s.cursor_y * CELL_H + CELL_H - 2,
+        s.fill(s.left + s.cursor_x * CELL_W, s.top + s.cursor_y * CELL_H + CELL_H - 2,
                  CELL_W, 2, FOREGROUND);
     }
     if moved {
@@ -342,10 +342,10 @@ fn screen_flush(s: *Screen) {
     s.last = -1;
 }
 
-// scr_draw: draw the character at (col, row) of the grid, from the font.
+// Screen.draw: draw the character at (col, row) of the grid, from the font.
 // Each pixel of the font becomes a 2 x 2 square; the cell's last column
 // and last row are the space between characters.
-fn scr_draw(s: *Screen, fb: []u32, col: i64, row: i64) {
+fn Screen.draw(s: *Screen, fb: []u32, col: i64, row: i64) {
     i: i64 = row * s.cols + col;
     c: i64 = s.text[i] as i64;
     if c < FONT_FIRST || c >= FONT_FIRST + FONT_COUNT {
@@ -379,9 +379,9 @@ fn scr_draw(s: *Screen, fb: []u32, col: i64, row: i64) {
     }
 }
 
-// scr_move_up: move the grid's pixels up by `by` pixel rows. Two pixels at
+// Screen.move_up: move the grid's pixels up by `by` pixel rows. Two pixels at
 // a time, as u64s: it's the slowest thing the console does.
-fn scr_move_up(s: *Screen, by: i64) {
+fn Screen.move_up(s: *Screen, by: i64) {
     words: []u64 = (s.pixels as *u64)[0..s.width * s.height / 2];
     distance: i64 = by * s.width / 2;
     start: i64 = s.top * s.width / 2;   // (The width is even: 2 pixels
@@ -390,8 +390,8 @@ fn scr_move_up(s: *Screen, by: i64) {
     }
 }
 
-// scr_fill: a rectangle of one colour.
-fn scr_fill(s: *Screen, x: i64, y: i64, w: i64, h: i64, color: u32) {
+// Screen.fill: a rectangle of one colour.
+fn Screen.fill(s: *Screen, x: i64, y: i64, w: i64, h: i64, color: u32) {
     fb: []u32 = (s.pixels as *u32)[0..s.width * s.height];
     for row: i64 in y..y + h {
         for i: i64 in row * s.width + x..row * s.width + x + w {
@@ -420,7 +420,7 @@ fn screen_present(s: *Screen, x: i64, y: i64, w: i64, h: i64) {
 fn screen_graphics(s: *Screen, on: bool) {
     s.graphics = on;
     if !on {
-        scr_fill(s, 0, 0, s.width, s.height, BACKGROUND);
+        s.fill(0, 0, s.width, s.height, BACKGROUND);
         s.first = 0;
         s.last = s.rows - 1;
         s.cursor_y = -1;

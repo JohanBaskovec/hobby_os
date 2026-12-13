@@ -1048,12 +1048,20 @@ fn access_at(type: i64, reg: i64, base: i64, offset: i64, mode: Access) {
 fn compile_postfix(e: *Expr) {
     any: bool = call_any;                   // (For this expression only.)
     call_any = false;
+    postfix_any = any;                      // (Type.method(...): step 64.)
     compile_primary(e);
     while true {
+        if any && value_call_end == code_pos && value_call_sig.results != 1
+                && (tok.kind == T_LBRACKET || tok.kind == T_DOT || tok.kind == T_LPAREN) {
+            if value_call_sig.results == 0 {    // (A call giving any number
+                tok_error("this function returns nothing: it can't be used as a value");
+            }                                   // of results: only alone.)
+            tok_error("this function returns several values: assign them (a, b = f(...);)");
+        }
         if tok.kind == T_LBRACKET {
             compile_index(e);
         } else if tok.kind == T_DOT {
-            compile_field(e);
+            compile_field(e, any);
         } else if tok.kind == T_LPAREN && is_func(e.type) {
             compile_value_call(e, any);     // f(x): through f's value
         } else if tok.kind == T_LPAREN {    // (Nothing else has ( after it.)
@@ -1079,7 +1087,9 @@ fn compile_postfix(e: *Expr) {
 call_any: bool;                     // a call through a value may give any
                                     // number of results (a statement)
 value_call_end: i64;                // where the last one's code ends...
-value_call_sig: *Global;            // ...and its signature
+value_call_sig: *Global;            // ...and its signature (a method's
+                                    // call too: step 64)
+postfix_any: bool;                  // call_any, for the primary expression
 
 // compile_func_value: a function's address (the current token is its name)
 fn compile_func_value(g: *Global) {
@@ -1118,6 +1128,121 @@ fn compile_value_call(e: *Expr, any: bool) {
         set_expr(e, 0, false, 0, Place.value);
     } else {
         set_expr(e, sig.rtypes[0], false, 0, Place.value);
+    }
+}
+
+// --- Methods (step 64) -------------------------------------------------------
+//
+// A method is a function named Type.name (symbols.hob), whose first
+// parameter is a Type or a *Type: what it's called on. x.name(a, b) is
+// Type.name(x, a, b), or Type.name(&x, a, b), whichever it takes:
+//
+//   <&x>; mv t3, a0             the receiver: x's address (a structure's
+//   <a>; mv t4, a0              value is its address too: either way)
+//   <b>                         the others, as for any call
+//   mv a2, a0; mv a1, t4; mv a0, t3
+//   jal ra, Type.name
+//
+// x can be a pointer to a Type too (p.name(a, b), like p.field): passed as
+// it is to a method taking a *Type; for one taking a copy, not null. An
+// enumeration's method takes it by value.
+
+call_receiver: bool;                // compile_call_any: the first argument
+                                    // is pushed already
+
+// compile_method: x.name, the current token being name: if x's type (or the
+// type it points to) has a method of that name (and no field), call it ->
+// true. Else nothing: false.
+fn compile_method(e: *Expr, any: bool) -> bool {
+    type: i64 = e.type;
+    through: bool = false;                  // through a pointer?
+    if is_pointer(type) && (is_struct(pointee(type)) || is_enum(pointee(type))) {
+        type = pointee(type);
+        through = true;
+    }
+    owner: *Global = null;
+    if is_struct(type) {
+        owner = struct_entry(type);
+        if !owner.is_union && find_field(owner, tok.text) != null {
+            return false;                   // A field (cmd.run(x): a field
+        }                                   // holding a function).
+    } else if is_enum(type) {
+        owner = enum_entry(type);
+    } else {
+        return false;
+    }
+    m: *Global = find_method(owner, tok.text);
+    if m == null {
+        return false;
+    }
+    line: i64 = tok.line;
+    lex_next();                             // (name)
+    if tok.kind != T_LPAREN {
+        msg_len = 0;
+        append_text("a method is called: x.name(...). Its function is ");
+        append_text(m.name);
+        report_error(msg_text(), line, tok.col);
+    }
+    if through && is_enum(type) && m.ptypes[0] == type {
+        to_value(e);                        // A pointer to an enumeration,
+        emit_check(A0, line, rt_null_offset);   // which is taken by value:
+        emit_load_at(type, A0, A0);         // the value it points to.
+        tmp_push(A0);
+    } else if through && m.ptypes[0] == type {
+        to_value(e);                        // A pointer to a structure, taken
+        tmp_push(A0);                       // as a copy: what it points to,
+        emit_check(tmp_get(0, T0), line, rt_null_offset);   // not null.
+    } else if through {                     // A pointer, taken as a pointer:
+        to_value(e);                        // passed as it is, like any
+        tmp_push(A0);                       // pointer argument (the method's
+    } else if m.ptypes[0] == type {         // p.x checks it).         // By value: a structure's address,
+        to_value(e);                        // an enumeration's value (a
+        materialize(e.constant, e.value);   // constant: li a0, n).
+        tmp_push(A0);
+    } else {                                // By pointer: its address.
+        if e.place == Place.const_address {
+            report_error("this is in a []const: a method taking a pointer could change it", line, tok.col);
+        }
+        to_address(e);                      // (A structure's .value is its
+        tmp_push(A0);                       // address in a0 already.)
+    }
+    call_receiver = true;
+    method_call(e, m, any);
+    return true;
+}
+
+// method_ref: Type.name, the current token being name: the method m's value
+// (a function's), or a call: Type.name(x, a, b).
+fn method_ref(e: *Expr, m: *Global) {
+    if const_mode {
+        type_error(m.name, 0, " is a function: a constant can't call one", 0, tok.line, tok.col);
+    }
+    if lex_peek() != T_LPAREN {             // Its value (step 63).
+        compile_func_value(m);
+        set_expr(e, sig_type(m), false, 0, Place.value);
+        return;
+    }
+    lex_next();                             // (name)
+    method_call(e, m, postfix_any);
+}
+
+// method_call: the call to m, at its ( (call_receiver: with the receiver
+// pushed). any: it may give any number of results (a statement).
+fn method_call(e: *Expr, m: *Global, any: bool) {
+    if m.results != 1 && !any {
+        call_receiver = false;
+        if m.results == 0 {
+            tok_error("this function returns nothing: it can't be used as a value");
+        }
+        tok_error("this function returns several values: assign them (a, b = f(...);)");
+    }
+    _ = compile_call_any(m, false);
+    value_call_end = code_pos;              // (Like a call through a value:
+    value_call_sig = m;                     // a statement can check it.)
+    if m.results == 0 {
+        set_expr(e, 0, false, 0, Place.value);
+    } else {
+        set_expr(e, m.rtypes[0], false, 0, Place.value);
     }
 }
 
@@ -1422,12 +1547,15 @@ fn emit_frame_addr(rd: i64, at: i64) {
 //               array's)
 //   a pointer   p.field: the structure it points to (not null), then the
 //   to one      same
-fn compile_field(e: *Expr) {
+fn compile_field(e: *Expr, any: bool) {
     type: i64 = e.type;
     place: Place = e.place;
     lex_next();                             // (.)
     if tok.kind != T_NAME {
         tok_error("expected a field's name after the .");
+    }
+    if compile_method(e, any) {             // x.method(...): step 64.
+        return;
     }
     if is_union(type) {                     // (A union's variant: not a
         tok_error("a union's value is read with match: match u { case .name(x) { ... } }");
@@ -1590,20 +1718,35 @@ fn compile_name(e: *Expr) {
                 set_expr(e, sig_type(g), false, 0, Place.value);
                 return;
             }
-            if g.results != 1 {             // A call, in an expression: it
-                if g.results == 0 {         // must give one value.
+            if g.results != 1 && !postfix_any {     // A call, in an
+                if g.results == 0 {                 // expression: it must
                     tok_error("this function returns nothing: it can't be used as a value");
-                }
+                }                                   // give one value.
                 tok_error("this function returns several values: assign them (a, b = f(...);)");
             }
             lex_next();
             _ = compile_call(g);
-            set_expr(e, g.rtypes[0], false, 0, Place.value);
+            value_call_end = code_pos;      // (A statement can check it:
+            value_call_sig = g;             // f(x).method(); step 64.)
+            if g.results == 0 {
+                set_expr(e, 0, false, 0, Place.value);
+            } else {
+                set_expr(e, g.rtypes[0], false, 0, Place.value);
+            }
         }
         case .structure {
-            if g.is_union && lex_peek() == T_DOT {  // Shape.circle(c): a
-                compile_variant(g);                 // union's value (step
-                set_expr(e, g.type, false, 0, Place.value);     // 62)
+            if lex_peek() == T_DOT {        // Type.name:
+                lex_next();                 // (Type)
+                lex_next();                 // (.)
+                if tok.kind == T_NAME && find_method(g, tok.text) != null {
+                    method_ref(e, find_method(g, tok.text));    // a method
+                    return;                                     // (step 64)
+                }
+                if !g.is_union {
+                    type_error("", g.type, " has no method with this name", 0, tok.line, tok.col);
+                }
+                compile_variant(g);         // Shape.circle(c): a union's value
+                set_expr(e, g.type, false, 0, Place.value);     // (step 62)
                 return;
             }
             if lex_peek() != T_LBRACE {
@@ -1615,6 +1758,10 @@ fn compile_name(e: *Expr) {
         case .enumeration {                 // An enumeration's value:
             lex_next();                     // Color.red, a constant.
             expect(T_DOT, err_enum_dot);
+            if tok.kind == T_NAME && find_method(g, tok.text) != null {
+                method_ref(e, find_method(g, tok.text));    // Color.name:
+                return;                                     // a method.
+            }
             value: i64 = enum_value(g);
             set_expr(e, g.type, true, value, Place.value);
         }
@@ -1729,8 +1876,6 @@ fn compile_literal(g: *Global) {
 //   sb t0, -48(s0)              (zero: sb zero, -48(s0))
 //   addi a0, s0, -48            its address
 fn compile_variant(g: *Global) {
-    lex_next();                             // (name)
-    lex_next();                             // (.)
     if tok.kind != T_NAME {
         tok_error("expected one of the union's variants after the .");
     }
@@ -1873,10 +2018,16 @@ fn compile_call(g: *Global) -> i64 {
 //   jalr ra, 0(t3)
 fn compile_call_any(g: *Global, through: bool) -> i64 {
     line: i64 = tok.line;
+    receiver: bool = call_receiver;         // (Not for the arguments' own
+    call_receiver = false;                  // calls.)
     expect(T_LPAREN, err_call_lparen);
     count: i64 = 0;                         // arguments
     words: i64 = 0;                         // the registers they take
     last: i64 = 0;                          // ...the last one takes
+    if receiver {                           // x.method(...): x is the first,
+        count = 1;                          // pushed already (step 64).
+        words = 1;
+    }
     if tok.kind != T_RPAREN {
         while true {
             if count >= g.params {          // One more than it takes: report
@@ -1898,6 +2049,10 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
         tok_error(err_wrong_args);
     }
     expect(T_RPAREN, "expected ) after the arguments");
+    if receiver && count == 1 {             // Only the receiver: a0 = it.
+        tmp_load(0, A0);
+        last = 1;
+    }
     first: i64 = words - last;              // The last argument's registers:
     if first != 0 {                         // a<first>... (the higher one
         if last == 2 {                      // first: a0 may go to a1).
@@ -1909,6 +2064,9 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
         tmp_load(first - 1 - i, A0 + i);    // words
     }
     tmp_drop(first);
+    if receiver && count == 1 {
+        tmp_drop(1);
+    }
     if through {
         f: i64 = tmp_pop(T1);               // The address: on top now.
         emit_check(f, line, rt_null_offset);

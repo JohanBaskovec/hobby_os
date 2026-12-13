@@ -1,0 +1,4 @@
+struct Point { x: i64, y: i64 }
+fn Point.zero(p: Point) -> i64 { return 0; }
+const N: i64 = Point.zero;
+fn main() -> i64 { return 0; }
