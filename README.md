@@ -175,6 +175,7 @@ Each step has a lesson in `docs/`:
 | 71 | `test "..." { ... }` blocks in a file, `expect(condition)`; `hobc -t` writes a program that runs them, with `disk/testing.hob`; `words.hob` gets tests | [docs/71-tests.md](docs/71-tests.md) |
 | 72 | `f64`: literals read exactly with big integers, `+ - * /`, comparisons, `as`; the kernel turns the floating-point unit on and saves each program's registers; asm learns `fld` and `fsd`; `math.hob`, `mandel.hob` | [docs/72-floats.md](docs/72-floats.md) |
 | 73 | Stacks that grow: one page at the start, the others mapped at a page fault, up to 8 MiB; "stack overflow"; `fault.hob`; a frame of 1 MiB; `ps` shows each program's memory | [docs/73-stacks-that-grow.md](docs/73-stacks-that-grow.md) |
+| 74 | Programs read from the disk as they run: a page of the file at its first touch; a file replaced while its program runs keeps its old blocks until the program ends; `check` counts them | [docs/74-programs-on-demand.md](docs/74-programs-on-demand.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -435,7 +436,7 @@ assembled.
   - [x] 72. Floating point
 - [ ] 73-75. Memory on demand: the kernel's page faults
   - [x] 73. Stacks that grow
-  - [ ] 74. Programs read from the disk as they run
+  - [x] 74. Programs read from the disk as they run
   - [ ] 75. Copies of a program share their pages: copy on write
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

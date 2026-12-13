@@ -1,0 +1,5 @@
+the file is X's now, and we go on
+the file itself: X's
+panic: index 11 out of bounds (length 11), line 46
+  at main, exe_rewrite.hob:46
+[exited with code 255]

@@ -1,0 +1,47 @@
+// A program whose file changes while it runs (step 74): its pages are
+// read from the disk as it touches them, from its file's blocks. Here it
+// replaces its own file with X's (as "hobc hobc.hob" replaces hobc), then
+// goes on. The file system keeps the old blocks for it (exe_keeps): the
+// pages it reads after that are the program's, not X's.
+//
+// Which page is read after? The file's last one: the table of functions'
+// names that a stack trace uses (step 68), which only a panic reads. So
+// this program ends with one, on purpose: its names come from the old
+// blocks. (Its own name is made of characters: no string literal is read
+// before the change.)
+import "std";
+
+fn main() -> i64 {
+    name: [11]u8;
+    name[0] = 'e';
+    name[1] = 'x';
+    name[2] = 'e';
+    name[3] = '_';
+    name[4] = 'r';
+    name[5] = 'e';
+    name[6] = 'w';
+    name[7] = 'r';
+    name[8] = 'i';
+    name[9] = 't';
+    name[10] = 'e';
+    old: []u8 = alloc(0);
+    err: i64 = 0;
+    old, err = read_file(name[..]);
+    if err != 0 {
+        return 1;
+    }
+    for i: i64 in 0..old.len {
+        old[i] = 'X';
+    }
+    if write_file(name[..], old) != 0 {
+        return 2;
+    }
+    print("the file is X's now, and we go on\n");
+    again: []u8 = alloc(0);
+    again, err = read_file(name[..]);
+    if again.len == old.len && again[0] == 'X' {
+        print("the file itself: X's\n");
+    }
+    at: i64 = 11 + again.len - old.len; // 11: past the end. A panic, and
+    return name[at] as i64;             // its stack trace.
+}

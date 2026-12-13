@@ -148,9 +148,13 @@ def board(tmp, harts, loader=False):
             check(f"  ps: the shell and {spins} spins, each on its own hart",
                   sorted(on) == sorted(pids + ["0"]) and len(set(on.values())) == spins + 1, out)
             free = harts - spins
-            out = m.command("race 1000") or ""
+            expected = f"{free} harts, each adds" if free > 1 else "1 hart adds"
+            for _ in range(3):          # (Since step 74, a spin can sleep for
+                out = m.command("race 1000") or ""  # a moment, reading a
+                if out.startswith(expected):        # page of its file: its
+                    break                           # hart is idle then.)
             check(f"  race: {free} hart{'s' if free > 1 else ''}, the others are busy",
-                  out.startswith(f"{free} harts, each adds" if free > 1 else "1 hart adds"), out)
+                  out.startswith(expected), out)
             out = m.command("hello")
             check("  a program meanwhile: it waits for a hart", out.startswith("Hello"), out)
             for pid in pids:

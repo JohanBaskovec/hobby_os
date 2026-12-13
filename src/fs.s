@@ -121,6 +121,7 @@
 .global fs_mkdir
 .global fs_chdir
 .global fs_print_error
+.global free_chain              # For proc.s: a program's file (step 74)
 .global fs_open_entry           # For file.hob, the open files (step 35):
 .global fs_update_entry
 .global fs_flush
@@ -613,12 +614,16 @@ alloc_block:
     ret
 
 # free_chain: mark every block of a chain free. a0 = its first block
+# Unless a program runs from it (step 74: exe_keeps, proc.s): its pages
+# are read from there as it runs. Then it's kept, until the program ends.
 free_chain:
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
     mv      s0, a0
+    call    exe_keeps
+    bnez    a0, 2f
 1:  mv      a0, s0
     call    is_data_block
     beqz    a0, 2f              # 0 or 0xFFFF: the end of the chain.

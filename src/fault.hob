@@ -21,7 +21,8 @@
 //     The program is stopped, and told so.
 //   - anywhere else: a mistake, as before (a null pointer...).
 //
-//     0x40000000  the program's file, then the heap (sbrk)
+//     0x40000000  the program's file (step 74: read as it's touched),
+//                 then the heap (sbrk)
 //         ...
 //     0x60000000  HEAP_LIMIT: the heap stops here
 //         ...     nothing
@@ -31,24 +32,39 @@
 //     0x7ffff000  the top page: the arguments, mapped at the start
 //     0x80000000  USER_TOP
 //
+// Step 74: the program's FILE too. Until then, proc_spawn read all of it
+// before the program started: hobc read its 230 KiB to compile 20 lines,
+// most of it code for what those lines never use. Now nothing is read at
+// the start. A fault in the file's room, from USER_BASE to the end of its
+// last page, reads that page from the disk (file_page), from the chain of
+// blocks proc_spawn noted (P_EXE, proc.s). Code is read when it first
+// runs: an instruction fetch is a page fault too.
+//
 // The kernel itself touches a program's memory too: a system call's buffer
-// ("read into buf", buf on the program's stack). The kernel mustn't fault
-// there, in the middle of its work: so check_user_range (proc.s), which
-// checks every address a program passes, also maps the stack's missing
-// pages in the range, with stack_range, here. (docs/73-stacks-that-grow.md)
+// ("read into buf", buf on the program's stack, or a global in its file).
+// The kernel mustn't fault there, in the middle of its work: so
+// check_user_range (proc.s), which checks every address a program passes,
+// also maps the missing pages in the range, with user_range, here.
+// (docs/73-stacks-that-grow.md, docs/74-programs-on-demand.md)
 
 const PAGE: i64 = 4096;
+const BLOCK: i64 = 512;                 // a block of the disk
+const USER_BASE: i64 = 0x40000000;      // as proc.s
 const USER_TOP: i64 = 0x80000000;
-const STACK_MAX: i64 = 8 << 20;         // as proc.s
+const STACK_MAX: i64 = 8 << 20;
 const STACK_BOTTOM: i64 = USER_TOP - STACK_MAX;
 const GUARD: i64 = 1 << 20;             // below it: "stack overflow"
 
 const PTE_V: i64 = 1 << 0;              // (vm.s)
 const PTE_R: i64 = 1 << 1;
 const PTE_W: i64 = 1 << 2;
+const PTE_X: i64 = 1 << 3;
 const PTE_U: i64 = 1 << 4;
+const PTE_A: i64 = 1 << 6;
+const PTE_D: i64 = 1 << 7;
 const PTE_SHARED: i64 = 1 << 8;         // the screen's, not the program's
 
+const CAUSE_FETCH_PAGE_FAULT: i64 = 12;
 const CAUSE_LOAD_PAGE_FAULT: i64 = 13;
 const CAUSE_STORE_PAGE_FAULT: i64 = 15;
 
@@ -59,16 +75,28 @@ const FAULT_STACK_OVERFLOW: i64 = 2;    // the stack is too big
 const FAULT_NO_MEMORY: i64 = 3;         // a page, but none is free
 
 static_assert(STACK_MAX % PAGE == 0, "the stack is whole pages");
+static_assert(PAGE % BLOCK == 0, "a page is whole blocks");
 
 // The kernel's functions.
 fn proc_pagetable() -> i64;             // (proc.s)
+fn proc_exe() -> (i64, i64);            // its file: first block, size
 fn vm_walk(root: i64, address: i64, create: i64) -> i64;    // (vm.s)
 fn vm_map_page(root: i64, address: i64, flags: i64) -> i64;
 fn vm_flush();
+fn page_alloc() -> i64;                 // (page.s)
+fn page_free(page: i64);
+fn fs_lock();                           // (fs.s)
+fn fs_unlock();
+fn fat_get(block: i64) -> i64;
+fn is_data_block(block: i64) -> i64;
+fn disk_read(block: i64, buf: i64);     // (disk.s)
 
 // page_fault: trap_handler's question, for a program's page fault: can we
 // make that address work? cause: scause, address: stval.
 fn page_fault(cause: i64, address: i64) -> i64 {
+    if address >= USER_BASE && address < file_end() {
+        return file_page(address);      // Its file: code, or its data.
+    }
     if cause != CAUSE_LOAD_PAGE_FAULT && cause != CAUSE_STORE_PAGE_FAULT {
         return FAULT_BAD;               // (Running code on the stack: no.)
     }
@@ -81,12 +109,17 @@ fn page_fault(cause: i64, address: i64) -> i64 {
     return stack_page(address);
 }
 
+// mapped: is there a page at that address, in that page table?
+fn mapped(root: i64, page: i64) -> bool {
+    entry: i64 = vm_walk(root, page, 0);
+    return entry != 0 && (*(entry as *i64) & PTE_V) != 0;
+}
+
 // stack_page: map the stack's page at that address, if it isn't yet.
 fn stack_page(address: i64) -> i64 {
     root: i64 = proc_pagetable();
     page: i64 = address & ~(PAGE - 1);
-    entry: i64 = vm_walk(root, page, 0);
-    if entry != 0 && (*(entry as *i64) & PTE_V) != 0 {
+    if mapped(root, page) {
         return FAULT_BAD;               // It's there: the fault was another
     }                                   // (a page with no right to that).
     if vm_map_page(root, page, PTE_R | PTE_W | PTE_U) != 0 {
@@ -96,19 +129,113 @@ fn stack_page(address: i64) -> i64 {
     return FAULT_FIXED;                 // processor kept that answer.
 }
 
-// stack_range: for check_user_range (proc.s): the stack's pages from
-// address to address + length (all in the stack: it checked), mapped if
-// they aren't yet. -> false if memory ran out.
-fn stack_range(address: i64, length: i64) -> bool {
+// file_end: the end of the room for the running program's file: its last
+// page's end. (At least a page: proc_spawn's heap starts there.)
+fn file_end() -> i64 {
+    first: i64 = 0;
+    size: i64 = 0;
+    first, size = proc_exe();
+    if size == 0 {
+        return USER_BASE + PAGE;
+    }
+    return USER_BASE + ((size + PAGE - 1) & ~(PAGE - 1));
+}
+
+// file_page: the page of the program's file at that address, read from
+// the disk and mapped (step 74).
+fn file_page(address: i64) -> i64 {
+    root: i64 = proc_pagetable();
+    page: i64 = address & ~(PAGE - 1);
+    if mapped(root, page) {
+        return FAULT_BAD;               // (No fault can happen in a page
+    }                                   // it has: it may do anything there.)
+    memory: i64 = page_alloc();         // Zeros: past the end of the file,
+    if memory == 0 {                    // what's left of the last page.
+        return FAULT_NO_MEMORY;
+    }
+    first: i64 = 0;
+    size: i64 = 0;
+    first, size = proc_exe();
+    read_part(first, page - USER_BASE, size, memory);
+    entry: i64 = vm_walk(root, page, 1);    // Its entry (a table, perhaps).
+    if entry == 0 {
+        page_free(memory);
+        return FAULT_NO_MEMORY;
+    }
+    *(entry as *i64) = (memory >> 12) << 10 | PTE_R | PTE_W | PTE_X | PTE_U
+                        | PTE_V | PTE_A | PTE_D;
+    vm_flush();
+    return FAULT_FIXED;
+}
+
+// read_part: the page of a file at offset (a multiple of PAGE), into
+// memory: its 8 blocks, or fewer at the end. first: the first block of its
+// chain, size: the file's size. The file system's lock, meanwhile: the
+// disk wants it, and the chain mustn't change (it can't be freed: see
+// exe_keeps, proc.s).
+fn read_part(first: i64, offset: i64, size: i64, memory: i64) {
+    fs_lock();
+    block: i64 = first;
+    for i: i64 in 0..offset / BLOCK {   // Along the chain, to the block at
+        if is_data_block(block) == 0 {  // offset (the FAT, in memory: no
+            fs_unlock();                // disk read).
+            return;                     // (A damaged chain: zeros.)
+        }
+        block = fat_get(block);
+    }
+    at: i64 = 0;
+    while at < PAGE && offset + at < size && is_data_block(block) != 0 {
+        disk_read(block, memory + at);
+        block = fat_get(block);
+        at += BLOCK;
+    }
+    for i: i64 in size - offset..at {   // The last block's end, past the
+        *((memory + i) as *u8) = 0;     // file's: what was there before.
+    }
+    fs_unlock();
+}
+
+// user_range: for check_user_range (proc.s): the pages from address to
+// address + length (the program's: it checked), there before the kernel
+// touches them. Its stack's (step 73), its file's (step 74); the heap's
+// are there already (sbrk). -> false if memory ran out.
+fn user_range(address: i64, length: i64) -> bool {
+    if length == 0 {
+        return true;
+    }
+    root: i64 = proc_pagetable();
+    end: i64 = file_end();
+    page: i64 = address & ~(PAGE - 1);
+    while page < address + length {
+        if !mapped(root, page) {
+            why: i64 = FAULT_FIXED;
+            if page < end {
+                why = file_page(page);
+            } else if page >= STACK_BOTTOM {
+                why = stack_page(page);
+            }
+            if why != FAULT_FIXED {
+                return false;
+            }
+        }
+        page += PAGE;
+    }
+    return true;
+}
+
+// user_range_mapped: are the pages from address to address + length all
+// there already? For syscall_unlocked (syscall.s): a system call without
+// the kernel lock can't read the disk. If not, it takes the lock, and
+// check_user_range gets them. (A long range: "no", without looking.)
+fn user_range_mapped(address: i64, length: i64) -> bool {
+    if length <= 0 || length > 1 << 20 {
+        return length == 0;
+    }
     root: i64 = proc_pagetable();
     page: i64 = address & ~(PAGE - 1);
     while page < address + length {
-        entry: i64 = vm_walk(root, page, 0);
-        if entry == 0 || (*(entry as *i64) & PTE_V) == 0 {
-            if vm_map_page(root, page, PTE_R | PTE_W | PTE_U) != 0 {
-                return false;
-            }
-            vm_flush();
+        if !mapped(root, page) {
+            return false;
         }
         page += PAGE;
     }

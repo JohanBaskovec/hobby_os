@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 479 tests...
-479/479 passed
+Running 480 tests...
+480/480 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -185,6 +185,10 @@ that grow ([docs/73-stacks-that-grow.md](../docs/73-stacks-that-grow.md)):
 3 MiB deep, a buffer the kernel writes in before the program touched it,
 and a recursion that never ends; `errors/frame_too_big` is now over 1
 MiB; `shell.py` checks `ps`'s MEMORY column.
+`programs/exe_rewrite` tests step 74's programs read as they run
+([docs/74-programs-on-demand.md](../docs/74-programs-on-demand.md)): it
+replaces its own file, then reads a page of it for the first time (its
+stack trace's names, at a panic), from the old blocks, kept for it.
 
 ## When a test fails
 
@@ -340,6 +344,10 @@ on folders, both ways. And (step 44, [docs/44-folders.md](../docs/44-folders.md)
 that the kernel reads a disk of the old layout (2 MiB, a root of 128
 entries), and that `mkfs.py` turns it into a new one, keeping its files
 and folders.
+Step 74 ([docs/74-programs-on-demand.md](../docs/74-programs-on-demand.md)):
+`spin` runs in the background while `cp` replaces its file: `check` counts
+its old blocks as kept for a running program, not lost, and they're freed
+when it's killed.
 
 ```bash
 python3 tests/fs.py
@@ -567,6 +575,10 @@ Step 52 ([docs/52-without-the-lock.md](../docs/52-without-the-lock.md)):
 board, `bench burn -m 1000`: up to 6 copies take pages at once, and each
 gets its own, empty (the page allocator's lock; without it, the list
 breaks at once).
+
+Since step 74, `race` is tried up to three times with the spins running:
+a spin may be asleep for a moment, reading a page of its file from the
+disk, and its hart idle then.
 
 Step 72 ([docs/72-floats.md](../docs/72-floats.md)): on each board, `bench
 fregs`: up to 6 copies of `user/fregs.s` at once fill their floating-point

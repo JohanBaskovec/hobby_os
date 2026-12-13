@@ -12,7 +12,9 @@
 #   0x00000000 - 0x3fffffff   devices   ┐ shared with the kernel's page
 #   0x80000000 - 0xbfffffff   RAM       ┘ table, but WITHOUT the U bit
 #
-#   0x40000000                the program's file, loaded here (R W X U)
+#   0x40000000                the program's file (R W X U): its pages are
+#                             read from the disk when the program touches
+#                             them (step 74: fault.hob)
 #        ...                  then the heap, which grows with sbrk (R W U)
 #   0x7f800000 - 0x7fffffff   the stack, 8 MiB at most (R W U): only its top
 #                             page at first, whose last 128 bytes hold the
@@ -95,7 +97,13 @@
                                 # (step 48)
 .equ P_FREGS,       472         # Its f0-f31 and fcsr, while it's switched
                                 # out (step 72): 33 * 8 bytes
-.equ PROC_SIZE,     736
+.equ P_EXE,         736         # Its file (step 74): the first block of its
+                                # chain on the disk (0: empty, or none)
+.equ P_EXE_SIZE,    744         # ... its size, when the program started
+.equ P_EXE_KEPT,    752         # 1: the file changed since (or is gone),
+                                # its blocks are kept for the program
+                                # (fault.hob reads its pages there)
+.equ PROC_SIZE,     760
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -135,6 +143,9 @@
 .global proc_foreground
 .global proc_pid
 .global proc_pagetable
+.global proc_exe
+.global exe_keeps
+.global proc_kept
 .global proc_files
 .global proc_killed
 .global proc_print_current
@@ -201,7 +212,7 @@ proc_spawn:
     j       fs_locked
 
 locked_spawn:
-    addi    sp, sp, -80
+    addi    sp, sp, -112
     sd      ra, 72(sp)
     sd      s0, 64(sp)
     sd      s1, 56(sp)
@@ -210,7 +221,7 @@ locked_spawn:
     sd      s4, 32(sp)
     sd      s5, 24(sp)
     sd      s6, 16(sp)
-    sd      s7, 8(sp)
+    sd      s7, 8(sp)           # 80(sp): 24 bytes for the file's name
     mv      s0, a0              # s0 = name
     mv      s1, a1              # s1 = arguments
     mv      s2, a2              # s2 = background?
@@ -227,13 +238,18 @@ locked_spawn:
     j       .Lspawn_return
 2:                              # s3 = the slot. It stays UNUSED until the
                                 # end, so the scheduler ignores it meanwhile.
-    # --- 2. Does the file exist, and how big is it? ---
+    # --- 2. Does the file exist? How big is it, where is it? ---
+    # Its first block and its size: since step 74, its pages are read
+    # when the program touches them (fault.hob), from there.
     mv      a0, s0
-    li      a1, 0               # Copy nothing: we only want the size.
-    li      a2, 0
-    call    fs_read
-    bltz    a0, .Lspawn_not_found
-    mv      s4, a0              # s4 = size
+    li      a1, 0               # (Don't create it.)
+    addi    a2, sp, 80          # (Its name: not needed.)
+    call    fs_open_entry
+    bnez    a0, .Lspawn_not_found
+    mv      s4, a2              # s4 = size
+    sd      a1, P_EXE(s3)
+    sd      a2, P_EXE_SIZE(s3)
+    sd      zero, P_EXE_KEPT(s3)
 
     # --- 3. A kernel stack, and a root table copied from the kernel's ---
     call    page_alloc
@@ -253,7 +269,8 @@ locked_spawn:
     addi    t1, t1, 8
     blt     t1, t2, 3b
 
-    # --- 4. Pages for the program's file, rounded up, at least one ---
+    # --- 4. Room for the program's file, rounded up, at least a page ---
+    # None of it is mapped (step 74): the pages come at the first touch.
     li      t0, PAGE_SIZE - 1
     add     s6, s4, t0
     srli    s6, s6, 12
@@ -261,17 +278,7 @@ locked_spawn:
     bnez    s6, 4f
     li      s6, PAGE_SIZE
 4:  li      t0, USER_BASE
-    add     s6, s6, t0          # s6 = end of those pages
-    li      s7, USER_BASE       # s7 = page to map
-5:  bgeu    s7, s6, 6f
-    mv      a0, s5
-    mv      a1, s7
-    li      a2, PTE_R | PTE_W | PTE_X | PTE_U
-    call    vm_map_page
-    bnez    a0, .Lspawn_free_all
-    li      t0, PAGE_SIZE
-    add     s7, s7, t0
-    j       5b
+    add     s6, s6, t0          # s6 = end of that room: the heap's start
 
     # --- 5. The stack's top page, for the arguments ---
     # The others come when the program touches them (step 73: fault.hob).
@@ -323,18 +330,14 @@ locked_spawn:
     addi    a1, s3, P_FILES     # prepared them (step 35; file.hob).
     call    file_inherit
 
-    # --- 7. Load the file and the arguments ---
+    # --- 7. The arguments ---
     # They go to the program's addresses, which only exist in ITS page
     # table: switch to it for a moment. (The kernel is mapped in it too, so
     # we keep running. And the kernel can write to pages marked U because
-    # sstatus.SUM is on.)
+    # sstatus.SUM is on.) Until step 74, the file was read here, whole.
     ld      t0, P_SATP(s3)
     csrw    satp, t0
     sfence.vma zero, zero
-    mv      a0, s0
-    li      a1, USER_BASE
-    mv      a2, s4
-    call    fs_read
     li      t0, USER_TOP - ARGS_SIZE
     li      t2, ARGS_SIZE - 1   # At most 127 characters, then the 0.
 10: lbu     t1, 0(s1)
@@ -427,7 +430,7 @@ locked_spawn:
     ld      s5, 24(sp)
     ld      s6, 16(sp)
     ld      s7, 8(sp)
-    addi    sp, sp, 80
+    addi    sp, sp, 112
     ret
 
 # A new process starts here, on its first turn, with sp = its trap frame.
@@ -876,7 +879,8 @@ proc_sleep_ms:
 proc_exit:
     mv      s0, a0
     call    files_exit          # Close its files (step 35): that may write
-    mv      a0, s0              # to the disk, so it comes first.
+    call    exe_exit            # to the disk, so it comes first. Its file's
+    mv      a0, s0              # blocks too, if they were kept (step 74).
     li      t0, SSTATUS_SIE
     csrc    sstatus, t0
     mv      s0, a0              # s0 = exit code, all 64 bits (Unix keeps
@@ -1247,6 +1251,100 @@ proc_pid:
     ld      a0, P_PID(t0)
     ret
 
+# -----------------------------------------------------------------------------
+# A PROGRAM'S FILE, while it runs (step 74). Its pages are read from the
+# disk when it touches them (fault.hob), from the chain of blocks P_EXE
+# says. If the file changes meanwhile ("hobc hobc.hob": the compiler
+# writes its own file), or is removed, the program still needs the old
+# contents: so the file system doesn't free that chain (free_chain, fs.s,
+# asks exe_keeps first). The new contents go to new blocks. The old ones
+# are freed when the last program using them ends (exe_exit). Unix does
+# the same with a file a program has open: removed from its folder, it
+# stays on the disk until it's closed.
+# -----------------------------------------------------------------------------
+
+# proc_exe: -> a0 = the running program's file: its first block (0: none,
+# or empty), a1 = its size
+proc_exe:
+    ld      t0, H_PROC(tp)
+    ld      a0, P_EXE(t0)
+    ld      a1, P_EXE_SIZE(t0)
+    ret
+
+# exe_keeps: a0 = the first block of a chain the file system is about to
+# free -> a0 = 1 if a program runs from it: then it's KEPT (P_EXE_KEPT, for
+# all of them), and not freed; 0 if not. With the file system's lock.
+exe_keeps:
+    mv      t3, a0
+    li      a0, 0
+    beqz    t3, 3f              # (An empty file: no chain.)
+    la      t0, proc_table
+    li      t1, PROC_SIZE * MAX_PROCS
+    add     t1, t0, t1
+1:  ld      t2, P_STATE(t0)     # Running, ready or sleeping: not a zombie,
+    li      t4, READY           # or a free slot.
+    beq     t2, t4, 2f
+    li      t4, SLEEPING
+    bne     t2, t4, 4f
+2:  ld      t2, P_EXE(t0)
+    bne     t2, t3, 4f
+    li      a0, 1
+    sd      a0, P_EXE_KEPT(t0)
+4:  addi    t0, t0, PROC_SIZE
+    bltu    t0, t1, 1b
+3:  ret
+
+# exe_exit: the running program ends (proc_exit). Its file's blocks, if
+# they were kept for it, are freed now, unless another program still runs
+# from them.
+exe_exit:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    ld      t0, H_PROC(tp)
+    ld      s0, P_EXE(t0)       # s0 = its chain
+    ld      t1, P_EXE_KEPT(t0)
+    sd      zero, P_EXE(t0)     # Not ours any more.
+    sd      zero, P_EXE_KEPT(t0)
+    beqz    s0, 3f
+    beqz    t1, 3f              # Its file is still there: nothing to free.
+    la      t0, proc_table      # Another program, running from it?
+    li      t1, PROC_SIZE * MAX_PROCS
+    add     t1, t0, t1
+1:  ld      t2, P_STATE(t0)
+    beqz    t2, 2f
+    ld      t2, P_EXE(t0)
+    beq     t2, s0, 3f          # Yes: it frees them, when it ends.
+2:  addi    t0, t0, PROC_SIZE
+    bltu    t0, t1, 1b
+    call    fs_lock             # We were the last: free them, as the file
+    mv      a0, s0              # system would have (through the journal,
+    call    free_chain          # at fs_unlock).
+    call    fs_unlock
+3:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# proc_kept: a0 = a slot's number (0 to 7) -> a0 = the first block of the
+# chain kept for its program, or 0. For check.hob: those blocks are in no
+# file any more, but they aren't lost.
+proc_kept:
+    li      t0, MAX_PROCS
+    bgeu    a0, t0, 1f
+    li      t0, PROC_SIZE
+    mul     t0, a0, t0
+    la      t1, proc_table
+    add     t1, t1, t0
+    ld      t0, P_STATE(t1)
+    beqz    t0, 1f
+    ld      t0, P_EXE_KEPT(t1)
+    beqz    t0, 1f
+    ld      a0, P_EXE(t1)
+    ret
+1:  li      a0, 0
+    ret
+
 # proc_pagetable: -> a0 = the running process's root page table
 proc_pagetable:
     ld      t0, H_PROC(tp)
@@ -1564,8 +1662,10 @@ proc_sbrk:
 #           (or if the length is 0: then nothing will be touched), 0 if not
 #
 # The stack's pages that aren't there yet are mapped (step 73: fault.hob,
-# stack_range): the kernel is about to touch them, and mustn't fault. If
-# memory runs out for them, the answer is 0 too.
+# user_range), and the file's are read (step 74): the kernel is about to
+# touch them, and mustn't fault. If memory runs out for them, the answer
+# is 0 too. That may sleep (the disk): never call it without the kernel
+# lock, or with a spinlock held.
 #
 # The CPU protects the kernel from a program's own loads and stores. But
 # when a program passes an address to a system call, it's the KERNEL that
@@ -1586,10 +1686,8 @@ check_user_range:
     bltu    a0, t1, 1f
     li      t1, USER_TOP
     bgtu    t0, t1, 1f
-    tail    stack_range         # Yes: its pages, mapped (1, or 0 if no
-2:  li      a0, 1               # memory was left for them).
-    ret
-1:  li      a0, 0
+2:  tail    user_range          # Yes: its pages, there (1, or 0 if no
+1:  li      a0, 0               # memory was left for them).
     ret
 
 .section .rodata

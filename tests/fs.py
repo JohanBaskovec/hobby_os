@@ -181,6 +181,25 @@ def session(image):
             "a program in a folder isn't found from the root")
         run("ls progs/paths", re.compile(r"  paths +\d+ bytes   \(first block \d+\)\n"),
             "ls of a file")
+
+        # Step 74: a program's file replaced while it runs. Its pages are
+        # read as it touches them, from its file's blocks: those are kept
+        # for it, in no file, until it ends (exe_keeps, proc.s).
+        out = m.command("spin > dots.txt &") or ""
+        found = re.match(r"\[started in the background: pid (\d+)\]\n$", out)
+        check("spin in the background", bool(found), True)
+        pid = found.group(1) if found else "?"
+        run("cp hello spin", re.compile(r"\d+ bytes copied.\n"), "cp over the running program's file")
+        out = m.command("check") or ""
+        check("check: its old blocks are kept, not lost",
+              bool(re.search(r"^check: \d+ blocks kept for running programs\n", out, re.M))
+              and out.endswith("check: no problems\n"), True)
+        m.command(f"kill {pid}")
+        m.expect(rb"exited with code 255\]\r\n")
+        out = m.command("check") or ""
+        check("...freed when it ends", "kept" not in out and out.endswith("check: no problems\n"),
+              True)
+        run("spin", "Hello from Hob!\n", "the new spin")
     finally:
         m.stop()
 
@@ -198,7 +217,7 @@ def main():
         open(far, "w").write(FAR_S)
         data = os.path.join(tmp, "data.txt")
         open(data, "w").write("the data\n")
-        mkfs(image, [os.path.join(BUILD, f) for f in ("hello", "cp", "hobc", "asm", "cat")]
+        mkfs(image, [os.path.join(BUILD, f) for f in ("hello", "cp", "hobc", "asm", "cat", "spin")]
              + [STD, HELLO_TXT, os.path.join(ROOT, "user", "user.ld"),
                 data, f"progs/paths.hob={paths}", f"progs/far.s={far}"])
         session(image)

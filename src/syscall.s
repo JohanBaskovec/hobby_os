@@ -132,7 +132,9 @@
 #   6   sbrk    the program's own page table and memory, and pages from the
 #               page allocator, which has its own lock now (page.s);
 #   22  getcwd  the program's own current folder (only chdir, which the
-#               program itself calls, changes it).
+#               program itself calls, changes it). Unless its buffer's
+#               pages aren't all there yet: reading one from the disk
+#               (step 74) needs the lock. Then it takes it.
 #
 # trap_entry asks syscall_unlocked first, before it takes the kernel lock:
 # if the call is one of those, it runs at once, and the program goes on
@@ -144,6 +146,7 @@
 # are all the kernel lock's.
 # -----------------------------------------------------------------------------
 .equ LOCK_FREE,         0x400060    # Bits 5, 6 and 22: uptime, sbrk, getcwd
+.equ SYS_GETCWD,        22
 
 # syscall_unlocked: a0 = the trap frame of a system call. If it's one of
 # those, run it -> a0 = 1; else -> a0 = 0, and nothing done.
@@ -157,7 +160,20 @@ syscall_unlocked:
     beqz    t1, 1f
     addi    sp, sp, -16
     sd      ra, 8(sp)
-    ld      t0, F_SEPC(a0)      # Resume after the ecall (as trap_handler
+    li      t1, SYS_GETCWD      # getcwd writes in the program's memory:
+    bne     t0, t1, 2f          # are its pages there (step 74)? Reading
+    sd      a0, 0(sp)           # one from the disk needs the lock.
+    ld      a1, F_A1(a0)
+    ld      a0, F_A0(a0)
+    call    user_range_mapped   # (fault.hob)
+    mv      t0, a0
+    ld      a0, 0(sp)
+    bnez    t0, 2f
+    ld      ra, 8(sp)           # No: with the lock, then.
+    addi    sp, sp, 16
+    li      a0, 0
+    ret
+2:  ld      t0, F_SEPC(a0)      # Resume after the ecall (as trap_handler
     addi    t0, t0, 4           # does).
     sd      t0, F_SEPC(a0)
     call    syscall_handle

@@ -37,6 +37,7 @@ const MAX_BLOCKS: i64 = 8192;           // fs.s: a FAT of 32 blocks at most
 const MAX_FOLDERS: i64 = 256;           // folders waiting to be read
 const SHOWN: i64 = 20;                  // problems shown at most
 const LOST_SHOWN: i64 = 8;              // lost blocks shown at most
+const MAX_PROCS: i64 = 8;               // the process table's slots (proc.s)
 
 // The work: one page (size_of(Work) is under 4096).
 struct Work {
@@ -59,6 +60,7 @@ fn page_alloc() -> i64;
 fn page_free(page: i64);
 fn console_write(text: i64, length: i64);
 fn print_dec(n: i64);
+fn proc_kept(slot: i64) -> i64;         // (proc.s, step 74)
 
 // check_command: the shell's "check" (with the lock: fs_check).
 fn check_command(args: i64) -> i64 {
@@ -90,6 +92,15 @@ fn check_command(args: i64) -> i64 {
     while w.waiting > 0 {               // Then each folder found, and the
         w.waiting -= 1;                 // folders found in those...
         check_folder(w, w.folders[w.waiting]);
+    }
+    kept: i64 = 0;                      // The blocks of programs whose file
+    for slot: i64 in 0..MAX_PROCS {     // changed while they ran (step 74):
+        kept += check_kept(w, proc_kept(slot));     // in no file, but not
+    }                                               // lost.
+    if kept > 0 {
+        check_print("check: ");
+        check_count(kept, " block kept for a running program\n",
+                    " blocks kept for running programs\n");
     }
     check_lost(w);
 
@@ -239,6 +250,20 @@ fn check_chain(w: *Work, e: i64, length: i64, first: i64) -> (i64, bool) {
         b = next;
     }
     return count, true;
+}
+
+// check_kept: the chain kept for a running program (step 74), from its
+// first block (0: none): its blocks, seen. -> how many (0 if another
+// program has the same, seen already).
+fn check_kept(w: *Work, first: i64) -> i64 {
+    count: i64 = 0;
+    b: i64 = first;
+    while b >= w.data_start && b < w.blocks && !check_seen(w, b) {
+        check_mark(w, b);
+        count += 1;
+        b = fat_get(b);
+    }
+    return count;
 }
 
 // check_lost: the blocks marked used in the FAT that no chain went through.
