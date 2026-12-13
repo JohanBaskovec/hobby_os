@@ -1,3 +1,4 @@
+// A structure can be a function's only result, not one of several.
 struct Point { x: i64, y: i64, }
-fn f() -> Point {}
+fn f() -> (Point, i64) {}
 fn main() -> i64 { return 0; }

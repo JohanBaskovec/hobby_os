@@ -1,0 +1,2 @@
+lit_array.hob:5:20: error: an array field can't be given in a literal: set its elements afterwards
+[exited with code 1]

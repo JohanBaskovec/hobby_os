@@ -1,0 +1,6 @@
+// for-each over arrays of arrays: an array isn't copied.
+grid: [2][3]i64;
+fn main() -> i64 {
+    for row: [3]i64 in grid { }
+    return 0;
+}

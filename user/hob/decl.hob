@@ -423,7 +423,10 @@ fn decl_function() {
         expect(T_COLON, "expected a parameter: name: type");
         type: i64 = parse_type();
         no_array_here(type);
-        scan_words[param] = type_words(type);       // (A slice: 2.)
+        scan_words[param] = type_words(type);       // (A slice: 2. A
+        if is_struct(type) {                        // structure: in the
+            scan_words[param] = 0;                  // frame, a copy.)
+        }
         regs += type_words(type);
         if regs > MAX_REGS {
             report_error("too many parameters: 8 registers' worth at most (a slice takes 2; use a structure)", line, col);
@@ -453,6 +456,14 @@ fn decl_function() {
         if !kernel_part {                   // functions, in assembly.
             tok_error("a function without a body is the kernel's: only in a part of the kernel (hobc -k)");
         }
+        for i: i64 in 0..count {            // (Assembly knows nothing of
+            if is_struct(g.ptypes[i]) {     // our copies: step 60.)
+                tok_error("a function in assembly can't take or give a structure: use a pointer");
+            }
+        }
+        if g.results == 1 && is_struct(g.rtypes[0]) {
+            tok_error("a function in assembly can't take or give a structure: use a pointer");
+        }
         g.value = OUTSIDE;
         lex_next();
         return;
@@ -466,11 +477,11 @@ fn bad_main() {
 }
 
 // no_array_here: the type just read, for a parameter or a result. An array
-// or a structure can't be passed or returned: it can be big, and copying it
-// silently would be slow. A slice (a[..]) or a pointer (&s) can.
+// can't be passed or returned: use a slice (a[..]). A structure can, since
+// step 60: it's copied (expr.hob, "Structures as values").
 fn no_array_here(type: i64) {
-    if is_aggregate(type) {
-        tok_error("an array or a structure can't be passed or returned: use a slice (a[..]) or a pointer (&s)");
+    if is_array(type) {
+        tok_error("an array can't be passed or returned: use a slice (a[..]), or put it in a structure");
     }
 }
 
@@ -490,6 +501,9 @@ fn skip_results(types: []i64) -> i64 {
     while true {
         type: i64 = parse_type();
         no_array_here(type);
+        if is_struct(type) {
+            tok_error("a structure can be a function's only result, not one of several");
+        }
         regs += type_words(type);
         if regs > MAX_REGS {
             too_many_results();
@@ -579,7 +593,7 @@ scan_words: [SCAN_MAX]i64;          // the registers its type needs: 1, 2 for
                                     // a slice; 0: it can't be in registers
 scan_address: [SCAN_MAX]bool;       // its address is taken: &x
 scan_loop: [SCAN_DEPTH]i64;         // each { open: a loop's? (0, T_WHILE,
-                                    // T_FOR)
+                                    // T_FOR; -1: a structure's literal)
 
 // A for loop's end is a hidden variable (stmt.hob): it can go in a register
 // too. Its name is made of dots, one per for loop it's in: no variable can
@@ -602,6 +616,7 @@ fn scan_body() {
                                             // keyword and its {
     header_dots: bool = false;              // a .. in a for's header (not
     brackets: i64 = 0;                      // in [ ]): a..b, not a slice
+    literals: i64 = 0;                      // structure literals open
     declared: i64 = -1;                     // a name just declared (x:)
     bracket: i64 = -1;                      // a name declared with a [
     prev: i64 = T_LPAREN;                   // the two tokens before this one
@@ -622,11 +637,8 @@ fn scan_body() {
             scan_words[declared] = 1;       // structure's name: no.
             if kind == T_FOR || kind == T_WHILE {   // (A loop's name: not a
                 scan_words[declared] = 0;           // variable.)
-            } else if kind == T_NAME {
-                g: *Global = find_global(tok.text);
-                if g != null && g.kind == Sym.structure {
-                    scan_words[declared] = 0;
-                }
+            } else if kind == T_NAME && is_struct_name(tok.text) {
+                scan_words[declared] = 0;
             } else if kind == T_LBRACKET {
                 scan_words[declared] = 0;
                 bracket = declared;
@@ -640,7 +652,13 @@ fn scan_body() {
         if level > 4 {
             level = 4;
         }
-        if kind == T_LBRACE {
+        if kind == T_LBRACE && prev == T_NAME && is_struct_name(prev_text) {
+            depth += 1;                     // A literal, Point { x: 1 }: its
+            if depth < SCAN_DEPTH {         // x: isn't a variable (step 60).
+                scan_loop[depth] = -1;
+            }
+            literals += 1;
+        } else if kind == T_LBRACE {
             depth += 1;
             if depth < SCAN_DEPTH {
                 scan_loop[depth] = header;
@@ -659,7 +677,9 @@ fn scan_body() {
             }
             header = 0;
         } else if kind == T_RBRACE {
-            if depth < SCAN_DEPTH && scan_loop[depth] != 0 {
+            if depth < SCAN_DEPTH && scan_loop[depth] == -1 {
+                literals -= 1;
+            } else if depth < SCAN_DEPTH && scan_loop[depth] != 0 {
                 loops -= 1;
                 if scan_loop[depth] == T_FOR {
                     fors -= 1;
@@ -682,7 +702,7 @@ fn scan_body() {
             } else if brackets == 0 {
                 header_dots = true;
             }
-        } else if kind == T_COLON && prev == T_NAME {   // A declaration: x:
+        } else if kind == T_COLON && prev == T_NAME && literals == 0 {  // x:
             i: i64 = scan_find(prev_text);
             if i < 0 {                      // (A new name. If it's not new,
                 i = scan_add(prev_text);    // it was counted already.)
@@ -705,6 +725,12 @@ fn scan_body() {
         prev_text = tok.text;
         lex_next();
     }
+}
+
+// is_struct_name: is it a structure's name?
+fn is_struct_name(name: []const u8) -> bool {
+    g: *Global = find_global(name);
+    return g != null && g.kind == Sym.structure;
 }
 
 // scan_hidden: a hidden variable of a for loop, read each time round.

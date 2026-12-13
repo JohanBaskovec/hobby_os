@@ -1,0 +1,6 @@
+// The fields are separated by commas.
+struct Point { x: i64, y: i64, }
+fn main() -> i64 {
+    p: Point = Point { x: 1 y: 2 };
+    return 0;
+}

@@ -1282,6 +1282,68 @@ fn emit_add_imm(reg: i64, n: i64) {
     }
 }
 
+// --- Structures as values (step 60) -----------------------------------------
+//
+// A structure's value is its address (in a0), as before. What's new: it can
+// be COPIED, whole. q = p; copies p's bytes into q's; f(p) gives f a copy (f
+// changes its own, not ours); return p; copies p into the caller's place.
+//
+// emit_copy: emit the copy of a value of that type from the address in src
+// to the address in dst. They mustn't be t0, t1 or t2: the copy uses them.
+// It goes by the type's alignment (8 bytes at a time for a structure with
+// an i64 or a pointer, 1 for one of u8s): the loads and stores are aligned.
+//
+// Up to 16 of them: one after another.
+//
+//   ld t0, 0(src); sd t0, 0(dst); ld t0, 8(src); sd t0, 8(dst)...
+//
+// More: a loop.
+//
+//   li   t1, 0                  the offset
+// loop:
+//   add  t2, src, t1
+//   ld   t0, 0(t2)
+//   add  t2, dst, t1
+//   sd   t0, 0(t2)
+//   addi t1, t1, 8
+//   li   t2, size
+//   blt  t1, t2, loop
+fn emit_copy(type: i64, dst: i64, src: i64) {
+    size: i64 = type_size(type);
+    unit: i64 = type_align(type);
+    load: i64 = loads_unsigned[size_index(unit)];
+    store: i64 = stores[size_index(unit)];
+    if size <= 16 * unit {
+        offset: i64 = 0;
+        while offset < size {
+            emit_i(load, T0, src, offset);
+            emit_s(store, T0, dst, offset);
+            offset += unit;
+        }
+        return;
+    }
+    emit_i(ADDI, T1, ZERO, 0);
+    start: i64 = code_pos;
+    emit_r(ADD, T2, src, T1);
+    emit_i(load, T0, T2, 0);
+    emit_r(ADD, T2, dst, T1);
+    emit_s(store, T0, T2, 0);
+    emit_i(ADDI, T1, T1, unit);
+    emit_li(T2, size);
+    emit_b(BLT, T1, T2, start - code_pos);
+}
+
+// emit_frame_addr: rd = s0 + at (a place in the frame: addi, or li and add
+// if it's far).
+fn emit_frame_addr(rd: i64, at: i64) {
+    if imm_fits(at) {
+        emit_i(ADDI, rd, S0, at);
+    } else {
+        emit_li(rd, at);
+        emit_r(ADD, rd, S0, rd);
+    }
+}
+
 // compile_field: s.len, s.ptr, s.field, p.field (the current token is the .)
 //
 //   a slice     .len is in a1 (mv a0, a1); .ptr is in a0
@@ -1449,7 +1511,11 @@ fn compile_name(e: *Expr) {
             set_expr(e, g.rtypes[0], false, 0, Place.value);
         }
         case .structure {
-            tok_error("this is a structure's name, a type: it has no value (size_of(T) gives its size)");
+            if lex_peek() != T_LBRACE {
+                tok_error("this is a structure's name, a type: it has no value (size_of(T) gives its size; Name { field: value } makes one)");
+            }
+            compile_literal(g);
+            set_expr(e, g.type, false, 0, Place.value);
         }
         case .enumeration {                 // An enumeration's value:
             lex_next();                     // Color.red, a constant.
@@ -1469,6 +1535,120 @@ fn compile_name(e: *Expr) {
         }
     }
 }
+
+// compile_literal: a structure's literal, Point { x: 1, y: 2 } (the
+// current token is its name) -> a0 = its address
+//
+// It's made in a new place in the frame, zeroed first (a field not given is
+// 0, false, null or empty), then each field given is stored:
+//
+//   li   a0, 1                  x: 1
+//   sd   a0, -32(s0)            in the place, at x's offset
+//   ...
+//   addi a0, s0, -24            a field not given: 0
+//   sd   zero, 0(a0)
+//   addi a0, s0, -32            its address: the literal's value
+//
+// A field that's a structure is copied in; one that's an array can't be
+// given (no array values).
+fn compile_literal(g: *Global) {
+    type: i64 = g.type;
+    lex_next();                             // (the name)
+    lex_next();                             // ({)
+    at: i64 = slot_alloc(type_size(type));
+    first: i64 = lit_count;                 // (The fields given, to find one
+    while tok.kind != T_RBRACE {            // given twice.)
+        if tok.kind != T_NAME {
+            tok_error("expected a field's name: Name { field: value, ... }");
+        }
+        f: *Field = find_field(g, tok.text);
+        if f == null {
+            type_error("", type, " has no field with this name", 0, tok.line, tok.col);
+        }
+        for i: i64 in first..lit_count {
+            if lit_given[i] == f {
+                tok_error("this field is given twice");
+            }
+        }
+        if lit_count >= MAX_LIT_FIELDS {
+            tok_error("too many fields in literals inside each other (256 at most)");
+        }
+        lit_given[lit_count] = f;
+        lit_count += 1;
+        if is_array(f.type) {
+            tok_error("an array field can't be given in a literal: set its elements afterwards");
+        }
+        lex_next();                         // (name)
+        expect(T_COLON, "expected : and the field's value");
+        compile_expr_to(f.type);
+        if is_struct(f.type) {              // a0 = its address: copied.
+            emit_frame_addr(A1, at + f.offset);
+            emit_copy(f.type, A1, A0);
+        } else if imm_fits(at + f.offset + 8) {     // a0 (and a1): stored,
+            from: i64 = A0;                         // from s0 (or the
+            if type_words(f.type) == 1 {            // variable's register:
+                from = a0_source();                 // sd s1, -24(s0)).
+            }
+            access_at(f.type, from, S0, at + f.offset, Access.store);
+        } else {                            // (Far: from t1.)
+            emit_frame_addr(T1, at + f.offset);
+            emit_store_at(f.type, A0, T1);
+        }
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();                         // (,)  (one after the last is
+    }                                       // fine)
+    for i: i64 in g.first..g.first + g.nfields {    // The fields not
+        given: bool = false;                        // given: zeros.
+        for k: i64 in first..lit_count {
+            if lit_given[k] == &fields[i] {
+                given = true;
+            }
+        }
+        if !given {
+            emit_frame_addr(A0, at + fields[i].offset);
+            emit_zero_type(fields[i].type);
+        }
+    }
+    lit_count = first;
+    expect(T_RBRACE, "expected , or } after a field's value");
+    emit_frame_addr(A0, at);
+    fresh_slot = at;                        // (A new value, in a place of
+    fresh_end = code_pos;                   // its own: a declaration can
+}                                           // take it.)
+
+// fresh_slot, fresh_end: a call giving a structure, or a literal, has just
+// made its value in that place in the frame, and its code ends at fresh_end.
+// p: Point = Point { ... }; makes p that place: nothing to copy.
+fresh_slot: i64;
+fresh_end: i64;
+
+// emit_zero_type: the value of that type at the address in a0 = zeros (its
+// bytes exactly). a0 changes.
+fn emit_zero_type(type: i64) {
+    size: i64 = type_size(type);
+    unit: i64 = type_align(type);
+    store: i64 = stores[size_index(unit)];
+    if size <= 16 * unit {
+        offset: i64 = 0;
+        while offset < size {
+            emit_s(store, ZERO, A0, offset);
+            offset += unit;
+        }
+        return;
+    }
+    emit_li(T1, size);                      // A loop.
+    start: i64 = code_pos;
+    emit_s(store, ZERO, A0, 0);
+    emit_i(ADDI, A0, A0, unit);
+    emit_i(ADDI, T1, T1, -unit);
+    emit_b(BNE, T1, ZERO, start - code_pos);
+}
+
+const MAX_LIT_FIELDS: i64 = 256;
+lit_given: [MAX_LIT_FIELDS]*Field;  // the fields given, in the literals
+lit_count: i64;                     // being compiled
 
 err_call_lparen: []const u8 = "a function can only be called: expected ( after its name";
 err_enum_dot: []const u8 = "an enumeration's value is written Name.value: expected .";
@@ -1571,6 +1751,11 @@ fn compile_call(g: *Global) -> i64 {
         tmp_restore();
     } else {
         tmp_save();
+        if g.results == 1 && is_struct(g.rtypes[0]) {   // A structure: its
+            size: i64 = type_size(g.rtypes[0]);         // place, in our frame;
+            fresh_slot = slot_alloc(size);              // t2 = its address
+            emit_frame_addr(T2, fresh_slot);            // (step 60).
+        }
         if calls_count >= MAX_CALLS {       // Remember this jal, to patch it
             tok_error("too many calls in this program (16384 at most)");
         }                                   // later.
@@ -1580,6 +1765,9 @@ fn compile_call(g: *Global) -> i64 {
         c.function = g;
         emit_j(JAL, RA, 0);
         tmp_restore();
+        if g.results == 1 && is_struct(g.rtypes[0]) {
+            fresh_end = code_pos;           // (A new value: see fresh_slot.)
+        }
     }
     return g.results;
 }

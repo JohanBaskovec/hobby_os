@@ -1,2 +1,2 @@
-struct_result.hob:2:17: error: an array or a structure can't be passed or returned: use a slice (a[..]) or a pointer (&s)
+struct_result.hob:3:17: error: a structure can be a function's only result, not one of several
 [exited with code 1]

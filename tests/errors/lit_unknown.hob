@@ -1,0 +1,6 @@
+// A field the structure doesn't have.
+struct Point { x: i64, y: i64, }
+fn main() -> i64 {
+    p: Point = Point { x: 1, z: 2 };
+    return 0;
+}

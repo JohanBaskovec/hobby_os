@@ -1,0 +1,154 @@
+import "std";
+// Structures as values (step 60): copied whole, passed, returned, written
+// as literals.
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+struct Rect {
+    min: Point,
+    max: Point,
+    name: []const u8,
+}
+
+struct Small {                          // 1-byte fields: copied byte by byte
+    a: u8,
+    b: u8,
+    c: u8,
+}
+
+struct Big {                            // 40 words: copied by a loop
+    words: [40]i64,
+    tag: u8,
+}
+
+fn print_point(p: Point) {
+    print("(");
+    print_int(p.x);
+    print(",");
+    print_int(p.y);
+    print(")");
+}
+
+// add: a new Point, from two (copies: a and b are f's own).
+fn add(a: Point, b: Point) -> Point {
+    a.x += b.x;                         // a is a copy: the caller's is
+    a.y += b.y;                         // unchanged
+    return a;
+}
+
+fn make_rect(w: i64, h: i64) -> Rect {
+    return Rect { min: Point { x: 0, y: 0 }, max: Point { x: w, y: h }, name: "box" };
+}
+
+fn area(r: Rect) -> i64 {
+    return (r.max.x - r.min.x) * (r.max.y - r.min.y);
+}
+
+fn grow(b: Big) -> Big {
+    for i: i64 in 0..40 {
+        b.words[i] += 1;
+    }
+    b.tag += 1;
+    return b;
+}
+
+fn swap_small(s: Small) -> Small {
+    return Small { a: s.c, b: s.b, c: s.a };
+}
+
+struct Huge {                           // 2.4 KiB: far from s0, past 12 bits
+    words: [300]i64,
+    at: Point,
+}
+
+fn shift(h: Huge, n: i64) -> Huge {
+    pad: [100]i64;                      // (pushes things further still)
+    pad[99] = n;
+    h.words[299] += pad[99];
+    h.at = Point { x: h.at.x + n, y: h.at.y };
+    return h;
+}
+
+points: [3]Point;
+
+fn main() -> i64 {
+    p: Point = Point { x: 1, y: 2 };
+    q: Point = p;                       // a copy
+    q.x = 10;
+    print_point(p);                     // (1,2): p didn't change
+    print_point(q);                     // (10,2)
+    print("\n");
+
+    r: Point = add(p, q);
+    print_point(r);                     // (11,4)
+    print_point(p);                     // (1,2) still
+    print("\n");
+
+    p = add(add(p, p), Point { x: 100, y: 0 });     // calls in calls
+    print_point(p);                     // (102,4)
+    print("\n");
+
+    rect: Rect = make_rect(3, 4);
+    print_int(area(rect));              // 12
+    print(" ");
+    print(rect.name);
+    print(" ");
+    print_int(make_rect(5, 6).max.y);   // 6: a field of a result
+    print("\n");
+
+    z: Point = Point { y: 7 };          // x not given: 0
+    print_point(z);
+    z = Point { x: 5, y: 6, };          // (a comma after the last is fine)
+    print_point(z);
+    print("\n");
+
+    points[1] = Point { x: 3, y: 4 };   // into an array's element
+    points[2] = points[1];
+    points[2].y = 40;
+    for pt: Point in points {           // a copy each time round
+        print_point(pt);
+        pt.x = 99;                      // (changes the copy only)
+    }
+    print_point(points[0]);
+    print("\n");
+
+    rp: *Rect = &rect;
+    *rp = make_rect(7, 8);              // through a pointer
+    print_int(area(rect));              // 56
+    rect.max = Point { x: 10, y: 10 };  // a field that's a structure
+    print(" ");
+    print_int(area(rect));              // 100
+    print("\n");
+
+    s: Small = swap_small(Small { a: 'a', b: 'b', c: 'c' });
+    print_char(s.a);
+    print_char(s.b);
+    print_char(s.c);
+    print("\n");
+
+    big: Big;
+    big.words[39] = 5;
+    big2: Big = grow(big);
+    print_int(big.words[39]);           // 5
+    print(" ");
+    print_int(big2.words[39]);          // 6
+    print(" ");
+    print_int(big2.words[0]);           // 1
+    print(" ");
+    print_int(big2.tag as i64);         // 1
+    print("\n");
+
+    h: Huge = Huge { at: Point { x: 1, y: 2 } };
+    h.words[299] = 10;
+    h2: Huge = shift(shift(h, 5), 7);
+    print_int(h.words[299]);            // 10
+    print(" ");
+    print_int(h2.words[299]);           // 22
+    print(" ");
+    print_point(h2.at);                 // (13,2)
+    print("\n");
+    return 0;
+}

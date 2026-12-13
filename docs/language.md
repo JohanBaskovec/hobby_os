@@ -386,13 +386,34 @@ own structure), an array, a slice, another structure. A structure can't
 contain itself, directly or through another one: its size would be
 infinite. Structures can be declared in any order, and in any file.
 
-In the core, structures follow the arrays' rules:
+Since step 60, a structure is a value, like a number (an array still isn't):
 
-- they're passed around by pointer: copying a whole structure with `=`, or
-  passing or returning one, comes later;
-- a local structure starts with zeros; a global one can have a value, its
-  fields in order: `origin: Point = { 0, 0 };`;
-- `==` doesn't compare them: compare the fields.
+```
+fn add(a: Point, b: Point) -> Point {      // a and b are copies
+    return Point { x: a.x + b.x, y: a.y + b.y };
+}
+
+p: Point = Point { x: 1, y: 2 };    // a literal: fields by name
+q: Point = p;                       // a copy: changing q leaves p alone
+z: Point = Point { y: 7 };          // a field not given is 0
+p = add(p, q);
+```
+
+- `=` copies the whole structure, byte for byte (`ld`/`sd`, or a loop for
+  a big one);
+- a parameter is a copy: the function changes its own, not the caller's.
+  (Its address goes in a register; the function copies it into its frame);
+- a function can give one structure as its only result: the caller gives
+  it a place (its address in `t2`), and the function copies its value
+  there;
+- `for p: Point in points` copies each element in turn;
+- a local structure without `=` starts with zeros; a global one can have a
+  value, its fields in order: `origin: Point = { 0, 0 };`;
+- `==` doesn't compare them: compare the fields. A function in assembly
+  can't take or give one: give it a pointer.
+
+A copy has a cost, proportional to the size: for a big structure, `*Point`
+is still the way, and changes the original.
 
 Arrays and slices of structures work like any others:
 
@@ -406,8 +427,8 @@ many: []Point = (alloc(100 * size_of(Point)).ptr as *Point)[0..100];
 
 `some[i]` is at `some.ptr + i * size_of(Point)`: the compiler multiplies the
 index by the element's size (a shift when the size is a power of two).
-Because copying a structure comes later, the core doesn't allow
-`q: Point = some[0];`: use `&some[0]` or the fields.
+`q: Point = some[0];` copies the element; `p: *Point = &some[0];` points
+to it.
 
 ### Enumerations (step 56)
 
@@ -624,7 +645,6 @@ Once the compiler compiles itself, in roughly this order:
 
 - **Constant expressions**: `const HALF: i64 = BUF_SIZE / 2;` (the core only
   takes a number).
-- **Copying structures** with `=`, and structure values written in place.
 - **Function pointers**, for tables like the shell's commands.
 - **Tagged unions** (a value that is one of several kinds, and knows
   which).

@@ -1,0 +1,6 @@
+// A literal's fields are written name: value.
+struct Point { x: i64, y: i64, }
+fn main() -> i64 {
+    p: Point = Point { x = 1 };
+    return 0;
+}

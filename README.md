@@ -155,6 +155,7 @@ Each step has a lesson in `docs/`:
 | 57 | `for x: T in s`: each element of a slice or an array, or a pointer to each; loops with names, for `break` and `continue` | [docs/57-for-each-and-loop-names.md](docs/57-for-each-and-loop-names.md) |
 | 58 | `defer`: a statement run when its block is left (its end, `return`, `break`, `continue`), compiled again at each way out from the lexer's saved state; interrupts restored once in `net.hob` | [docs/58-defer.md](docs/58-defer.md) |
 | 59 | `try`: a function's last result is its error (negative, or a "why not" text); `try f(...)` gives the other results, or passes the error on; in the kernel's files and `dns.hob` | [docs/59-try.md](docs/59-try.md) |
+| 60 | Structures as values: copied with `=`, passed, returned (the caller's place in `t2`), literals `Point { x: 1, y: 2 }`, `for` by value; in `words.hob` | [docs/60-struct-values.md](docs/60-struct-values.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -386,7 +387,7 @@ assembled.
   - [x] 57. `for x in slice`; `break` and `continue` that name their loop
   - [x] 58. `defer`
   - [x] 59. `try`: passing an error up in one word
-  - [ ] 60. Structures as values: copied, passed, returned, written in place
+  - [x] 60. Structures as values: copied, passed, returned, written in place
   - [ ] 61. Constant expressions, and tables computed at compile time
   - [ ] 62. Tagged unions and `match`
   - [ ] 63. Function pointers

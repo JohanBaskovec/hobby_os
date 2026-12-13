@@ -1,0 +1,7 @@
+// An array field can't be given in a literal.
+struct Buf { bytes: [8]u8, len: i64, }
+fn main() -> i64 {
+    a: [8]u8;
+    b: Buf = Buf { bytes: a, len: 0 };
+    return 0;
+}

@@ -1,2 +1,0 @@
-for_each_struct.hob:4:12: error: an array or a structure isn't copied: go through them with a pointer, *Point
-[exited with code 1]

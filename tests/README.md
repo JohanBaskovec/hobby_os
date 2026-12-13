@@ -17,11 +17,11 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 346 tests...
-346/346 passed
+Running 353 tests...
+353/353 passed
 python3 tests/asm.py
-Running 60 assembler tests...
-60/60 passed
+Running 62 assembler tests...
+62/62 passed
 python3 tests/boot.py
 ok   loads the kernel
 ...
@@ -123,6 +123,9 @@ exit code 255: `programs/switch.hob` ends with a value no case has,
 ([docs/57-for-each-and-loop-names.md](../docs/57-for-each-and-loop-names.md)),
 `programs/defer.hob` and `errors/defer_*` step 58's `defer`, and
 `programs/try.hob` and `errors/try_*` step 59's `try`.
+`programs/struct_values.hob` and `errors/lit_*` test step 60's
+structures as values
+([docs/60-struct-values.md](../docs/60-struct-values.md)).
 
 ## When a test fails
 

@@ -1,7 +1,9 @@
+// Copying a structure into one of another type: an error.
 struct Point { x: i64, y: i64, }
+struct Size { w: i64, h: i64, }
 fn main() -> i64 {
     a: Point;
-    b: Point;
+    b: Size;
     a = b;
     return 0;
 }

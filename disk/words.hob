@@ -38,27 +38,22 @@ fn add(t: *Table, word: []const u8) {
     if t.used == MAX_WORDS {
         return;                 // full: the rest isn't counted
     }
-    w: *Word = &t.words[t.used];
-    w.text = word;
-    w.count = 1;
+    t.words[t.used] = Word { text: word, count: 1 };    // (step 60)
     t.used += 1;
 }
 
 // sort: the most frequent first. An insertion sort: each word moves back
-// past the ones less frequent than it. (A structure can't be copied whole
-// yet: its fields are, one by one.)
+// past the ones less frequent than it. (A structure is copied whole: step
+// 60.)
 fn sort(t: *Table) {
     for i: i64 in 1..t.used {
-        text: []const u8 = t.words[i].text;
-        count: i64 = t.words[i].count;
+        w: Word = t.words[i];
         j: i64 = i;
-        while j > 0 && t.words[j - 1].count < count {
-            t.words[j].text = t.words[j - 1].text;
-            t.words[j].count = t.words[j - 1].count;
+        while j > 0 && t.words[j - 1].count < w.count {
+            t.words[j] = t.words[j - 1];
             j -= 1;
         }
-        t.words[j].text = text;
-        t.words[j].count = count;
+        t.words[j] = w;
     }
 }
 

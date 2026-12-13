@@ -161,6 +161,8 @@ fn compile_function_twice() {
 //   ld   s0, 0(sp)            the caller's frame pointer, back
 //   addi sp, sp, 16
 //   jalr zero, 0(ra)          return
+ret_slot: i64;                      // where t2 is kept: the address for a
+                                    // structure the function gives
 fn compile_function() {
     lex_next();                             // (fn)
     g: *Global = find_global(tok.text);     // Its entry, from the first pass.
@@ -185,6 +187,7 @@ fn compile_function() {
     defers_count = 0;                       // (No defers yet: step 58.)
     block_depth = 0;
     defer_loops = -1;
+    fresh_end = -1;                         // (No new structure yet: 60.)
     lex_next();                             // (name)
     locals_reset();                         // Which locals go in registers:
     for i: i64 in g.regs_first..g.regs_first + g.regs_count {   // the first
@@ -213,10 +216,22 @@ fn compile_function() {
         saved_slots[k] = slot_alloc(8);     // locals will use: the caller
         emit_s(SD, reg_number(k), S0, saved_slots[k]);  // expects them
     }                                                   // unchanged.
+    ret_slot = 0;                           // A structure to give: t2 has
+    if g.results == 1 && is_struct(g.rtypes[0]) {   // the address where
+        ret_slot = slot_alloc(8);           // (step 60). Kept: the copies
+        emit_frame_addr(T0, ret_slot);      // below use t2.
+        emit_s(SD, T2, T0, 0);
+    }
     reg: i64 = 0;                           // Store each parameter: its
     for i: i64 in 0..g.params {             // registers, in order (a slice
-        type: i64 = emit_store_var(param_entries[i], null, A0 + reg);   // takes
-        reg += type_words(type);                                        // 2).
+        p: *Local = param_entries[i];       // takes 2). A structure: a0 is
+        if is_struct(p.type) {              // its address: copied into the
+            emit_frame_addr(T3, p.offset);  // frame (step 60).
+            emit_copy(p.type, T3, A0 + reg);
+        } else {
+            _ = emit_store_var(p, null, A0 + reg);
+        }
+        reg += type_words(p.type);
     }
 
     expect(T_LBRACE, "expected {");         // The body.
@@ -530,8 +545,8 @@ fn compile_for_each(name: []const u8, type: i64, tline: i64, tcol: i64, stype: i
             type_error("a []const's elements can't be changed: no pointer to them, x: ", elem, "", 0, tline, tcol);
         }
         by_address = true;
-    } else if is_aggregate(elem) {
-        type_error("an array or a structure isn't copied: go through them with a pointer, *", elem, "", 0, tline, tcol);
+    } else if is_array(elem) {
+        type_error("an array isn't copied: go through them with a pointer, *", elem, "", 0, tline, tcol);
     }
     size: i64 = type_size(elem);
     if kind == TypeKind.array {             // a1 = the end: a0 + the size
@@ -573,6 +588,13 @@ fn compile_for_each(name: []const u8, type: i64, tline: i64, tcol: i64, stype: i
     at: i64 = a0_source();
     if by_address {
         _ = emit_store_var(x, null, at);
+    } else if is_struct(elem) {             // A structure: copied into x
+        if at == A0 {                       // (step 60).
+            emit_mv(A1, A0);
+            at = A1;
+        }
+        _ = var_access(x, null, Access.address, 0);
+        emit_copy(elem, A0, at);
     } else if x.reg != 0 && x.reg2 == 0 {   // (A register: straight into it.)
         emit_load_at(elem, x.reg, at);
     } else {
@@ -1253,6 +1275,12 @@ fn compile_return() {
     lex_next();
     if n == 1 {
         words = type_words(cur_func.rtypes[0]);
+        if is_struct(cur_func.rtypes[0]) {  // A structure: copied to where
+            emit_frame_addr(A1, ret_slot);  // the caller said (step 60):
+            emit_i(LD, A1, A1, 0);          // a0 = that address.
+            emit_copy(cur_func.rtypes[0], A1, A0);
+            emit_mv(A0, A1);
+        }
     }
     emit_return(words);
 }
@@ -1435,8 +1463,28 @@ fn compile_declaration() {
     if count == 1 {                         // One variable.
         type: i64 = decl_types[0];
         if is_aggregate(type) {             // x: [N]T;  p: Point;  zeroed.
-            if tok.kind == T_ASSIGN {       // No = here.
-                tok_error("an array or a structure starts with zeros: set its elements or fields one by one");
+            if tok.kind == T_ASSIGN {       // p: Point = e;  a copy (step 60).
+                if is_array(type) {
+                    tok_error("an array starts with zeros: set its elements one by one (or put it in a structure, which can be copied)");
+                }
+                lex_next();
+                compile_expr_to(type);      // a0 = e's address
+                if decl_names[0].len != 0 && code_pos == fresh_end {
+                    used: i64 = frame_used; // A new value (a call's, a
+                    max: i64 = frame_max;   // literal's): p takes its
+                    l: *Local = local_add(decl_names[0], type);     // place.
+                    frame_used = used;
+                    frame_max = max;
+                    l.offset = fresh_slot;
+                    fresh_end = -1;
+                } else if decl_names[0].len != 0 {
+                    emit_mv(A1, A0);        // Otherwise: a copy.
+                    l: *Local = local_add(decl_names[0], type);
+                    _ = var_access(l, null, Access.address, 0);
+                    emit_copy(type, A0, A1);
+                }
+                expect(T_SEMICOLON, "expected ;");
+                return;
             }
             if decl_names[0].len != 0 {
                 emit_zero_local(local_add(decl_names[0], type));
@@ -1484,8 +1532,14 @@ fn compile_declaration() {
 //   addi t1, t1, -1
 //   bne t1, zero, loop
 fn emit_zero_local(l: *Local) {
-    size: i64 = (type_size(l.type) + 7) & -8;   // (its slot)
     _ = var_access(l, null, Access.address, 0);   // a0 = its address
+    emit_zero(type_size(l.type));
+}
+
+// emit_zero: the size bytes at the address in a0 (a slot in the frame: its
+// size rounded up to 8 is free) = 0. a0 changes.
+fn emit_zero(size: i64) {
+    size = (size + 7) & -8;                 // (its slot)
     if size <= 64 {                         // Small: one sd per 8 bytes.
         offset: i64 = 0;
         while offset < size {
@@ -1625,8 +1679,17 @@ fn compile_assign() {
     }
     type: i64 = e.type;
     if tok.kind == T_ASSIGN {               // place = e. Not a whole array.
-        if is_aggregate(type) {
-            tok_error("an array or a structure can't be assigned whole: copy its elements or fields");
+        if is_array(type) {
+            tok_error("an array can't be assigned whole: copy its elements (or put it in a structure, which can be)");
+        }
+        if is_struct(type) {                // A structure: a copy (step 60).
+            lex_next();                     // (=)
+            to_address(&e);                 // a0 = the place's address: keep
+            tmp_push(A0);                   // it
+            compile_expr_to(type);          // a0 = e's
+            emit_copy(type, tmp_pop(A1), A0);
+            expect(T_SEMICOLON, "expected ;");
+            return;
         }
         lex_next();                         // (=)
         if e.place != Place.variable {

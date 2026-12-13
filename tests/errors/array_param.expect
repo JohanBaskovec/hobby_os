@@ -1,2 +1,2 @@
-array_param.hob:1:15: error: an array or a structure can't be passed or returned: use a slice (a[..]) or a pointer (&s)
+array_param.hob:1:15: error: an array can't be passed or returned: use a slice (a[..]), or put it in a structure
 [exited with code 1]

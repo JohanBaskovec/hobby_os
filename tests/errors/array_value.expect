@@ -1,2 +1,2 @@
-array_value.hob:2:15: error: an array or a structure starts with zeros: set its elements or fields one by one
+array_value.hob:2:15: error: an array starts with zeros: set its elements one by one (or put it in a structure, which can be copied)
 [exited with code 1]

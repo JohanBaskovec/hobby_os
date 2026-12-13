@@ -1,2 +1,2 @@
-struct_param.hob:2:14: error: an array or a structure can't be passed or returned: use a slice (a[..]) or a pointer (&s)
+struct_param.hob:7:7: error: expected Point, found Size
 [exited with code 1]

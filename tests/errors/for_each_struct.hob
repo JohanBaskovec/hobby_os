@@ -1,6 +1,0 @@
-struct Point { x: i64, y: i64 }
-points: [2]Point;
-fn main() -> i64 {
-    for p: Point in points { }
-    return 0;
-}

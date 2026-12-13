@@ -1,2 +1,2 @@
-struct_assign.hob:5:7: error: an array or a structure can't be assigned whole: copy its elements or fields
+struct_assign.hob:7:9: error: expected Point, found Size
 [exited with code 1]
