@@ -194,6 +194,7 @@ Each step has a lesson in `docs/`:
 | 86 | TCP's half-close: `shutdown(fd)` sends FIN and keeps reading until the other end's; a socket its program still holds isn't freed under it. nc tells the other end when your input ends | [docs/86-half-close.md](docs/86-half-close.md) |
 | 87 | `fork()`: a copy of the running program, its memory shared copy on write (heap and stack too, now), its registers, its descriptors; the child gets 0, the parent its PID | [docs/87-fork.md](docs/87-fork.md) |
 | 88 | Read-only code: hobc's programs start with a header, their data apart, their code from a page boundary on; the kernel maps it R X, never W, and a store there kills the program. (And a hobc bug: a slice of a constant pointer) | [docs/88-read-only-code.md](docs/88-read-only-code.md) |
+| 89 | A chat server: `chat`, one program serving up to 4 connections with `poll`, lines that arrive in pieces, names, `/who`, and its own console; newcomers wait while it's full | [docs/89-chat.md](docs/89-chat.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -486,7 +487,7 @@ assembled.
   - [x] 86. TCP half-close: `shutdown`
   - [x] 87. `fork`
   - [x] 88. Read-only code
-  - [ ] 89. A chat server
+  - [x] 89. A chat server
   - [ ] 90. `uniq`, `sort -k`, `wc -l`
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

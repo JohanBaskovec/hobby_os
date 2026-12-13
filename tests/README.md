@@ -258,6 +258,10 @@ left.
 ([docs/88-read-only-code.md](../docs/88-read-only-code.md)): the header
 hobc writes, with and without data; stores to the code, from the program
 and from a forked child, kill it; `read` into a string is refused.
+`tests/net.py` tests `chat` (step 89,
+[docs/89-chat.md](../docs/89-chat.md)) with five connections at once: names,
+lines in pieces, the console's lines, a fifth client let in when one
+leaves, and Ctrl-D.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

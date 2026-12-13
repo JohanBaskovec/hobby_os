@@ -1,0 +1,337 @@
+// chat: a chat server. Each line one of you types reaches all the others.
+//
+//     chat              on port 7000
+//     chat 7100         on another
+//
+// Connect with nc: from another hobby_os, or from your computer (QEMU
+// forwards port 7000: see docs/79-nc.md). Lines that start with / are
+// commands:
+//
+//     /nick alice       your name, instead of guest3
+//     /who              who's here
+//     /quit             leave (closing the connection does too)
+//
+// What you type on chat's own console goes to everyone, from "server".
+// Ctrl-D there: the server says goodbye, and stops.
+//
+// One program, one loop, as nc (step 85): poll says which of its
+// descriptors has something: the listening socket (a newcomer), a client
+// (a line, or its end), or the console. Unix servers did the same with
+// select, for decades, before threads were cheap. (docs/89-chat.md)
+import "std";
+
+const PORT: i64 = 7000;
+const CLIENTS: i64 = 4;                 // 8 descriptors: 0, 1, 2, the
+                                        // listening socket, and 4 clients.
+const NAME_MAX: i64 = 15;
+const LINE_MAX: i64 = 200;              // longer: cut
+
+struct Client {
+    fd: i64,                            // 0: a free place (0 is our input,
+    name: [NAME_MAX]u8,                 // never a client)
+    name_len: i64,
+    line: [LINE_MAX]u8,                 // a line, until its \n arrives
+    line_len: i64,
+}
+
+// Text: a message being written, before it's sent.
+struct Text {
+    bytes: [512]u8,
+    len: i64,
+}
+
+fn Text.add(t: *Text, s: []const u8) {
+    n: i64 = s.len;
+    if n > t.bytes.len - t.len {
+        n = t.bytes.len - t.len;
+    }
+    copy(t.bytes[t.len..t.len + n], s[0..n]);
+    t.len += n;
+}
+
+fn Text.add_int(t: *Text, n: i64) {
+    digits: [20]u8;
+    t.add(digits[0..format_int(digits[..], n)]);
+}
+
+fn Text.text(t: *Text) -> []const u8 {
+    return t.bytes[0..t.len];
+}
+
+clients: [CLIENTS]Client;
+guests: i64;                            // newcomers so far: guest1, guest2...
+
+fn main(args: []u8) -> i64 {
+    port: i64 = PORT;
+    if args.len > 0 {
+        ok: bool = false;
+        port, ok = parse_int(args);
+        if !ok || port <= 0 || port > 65535 {
+            print_error("Usage: chat [port]\n");
+            return 2;
+        }
+    }
+    server: i64 = tcp_listen(port);
+    if server < 0 {
+        print_error("chat: ");
+        print_error(error_text(server));
+        print_error("\n");
+        return 1;
+    }
+    t: Text;
+    t.add("Chat on port ");
+    t.add_int(port);
+    t.add(". What you type goes to everyone; Ctrl-D stops.\n");
+    print(t.text());
+
+    watched: [2 + CLIENTS]i64;          // What poll watches, and who
+    who: [2 + CLIENTS]i64;              // each one is: a client's place,
+    input_open: bool = true;            // -1 the listening socket, -2 our
+    buf: [512]u8;                       // input.
+    while true {
+        count: i64 = 0;
+        if free_place() >= 0 {          // Full: newcomers wait, connected,
+            watched[count] = server;    // until someone leaves.
+            who[count] = -1;
+            count += 1;
+        }
+        if input_open {
+            watched[count] = STDIN;
+            who[count] = -2;
+            count += 1;
+        }
+        for i: i64 in 0..CLIENTS {
+            if clients[i].fd != 0 {
+                watched[count] = clients[i].fd;
+                who[count] = i;
+                count += 1;
+            }
+        }
+        if !input_open && count == 0 {
+            break;
+        }
+        ready: i64 = poll(watched[0..count], -1);
+        if ready < 0 {
+            print_error("chat: poll: ");
+            print_error(error_text(ready));
+            print_error("\n");
+            return 1;
+        }
+        for k: i64 in 0..count {
+            if (ready >> k) & 1 == 0 {
+                continue;
+            }
+            if who[k] == -1 {
+                fd: i64 = accept(server);
+                if fd >= 0 {
+                    join(fd);
+                }
+            } else if who[k] == -2 {
+                n: i64 = read(STDIN, buf[..]);
+                if n <= 0 {             // Ctrl-D: the end.
+                    input_open = false;
+                    goodbye();
+                    _ = close(server);
+                    return 0;
+                }
+                say_from_server(buf[0..n]);
+            } else {
+                c: *Client = &clients[who[k]];
+                n: i64 = read(c.fd, buf[..]);
+                if n <= 0 {             // Gone (or an error: the same).
+                    leave(c);
+                } else {
+                    take(c, buf[0..n]);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// free_place: a free place for a client -> its index, or -1.
+fn free_place() -> i64 {
+    for i: i64 in 0..CLIENTS {
+        if clients[i].fd == 0 {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn name(c: *Client) -> []const u8 {
+    return c.name[0..c.name_len];
+}
+
+// join: a newcomer, on fd. Named guest1, guest2...
+fn join(fd: i64) {
+    c: *Client = &clients[free_place()];    // (Watched only if there's one.)
+    c.fd = fd;
+    c.line_len = 0;
+    guests += 1;
+    t: Text;
+    t.add("guest");
+    t.add_int(guests);
+    c.name_len = t.len;
+    copy(c.name[..], t.text());
+    t.len = 0;
+    t.add("* ");
+    t.add(name(c));
+    t.add(" joined\n");
+    send_all(t.text(), c);
+    t.len = 0;
+    t.add("Welcome, ");
+    t.add(name(c));
+    t.add(". ");
+    add_who(&t, c);
+    t.add("Commands: /nick name, /who, /quit\n");
+    _ = write(c.fd, t.text());
+}
+
+// leave: a client goes (it closed, or said /quit).
+fn leave(c: *Client) {
+    _ = close(c.fd);
+    c.fd = 0;
+    t: Text;
+    t.add("* ");
+    t.add(name(c));
+    t.add(" left\n");
+    send_all(t.text(), c);
+}
+
+// take: bytes from a client: whole lines are said, the rest waits for its
+// end. (A line can arrive in pieces: TCP sends a stream, not lines.)
+fn take(c: *Client, bytes: []const u8) {
+    for b: u8 in bytes {
+        if b == '\n' {
+            line: []const u8 = c.line[0..c.line_len];
+            c.line_len = 0;
+            said(c, line);
+            if c.fd == 0 {              // (It left: /quit.)
+                return;
+            }
+        } else if b != '\r' && c.line_len < LINE_MAX {
+            c.line[c.line_len] = b;
+            c.line_len += 1;
+        }
+    }
+}
+
+// said: a whole line from a client: a command, or a message for the
+// others.
+fn said(c: *Client, line: []const u8) {
+    if line.len == 0 {
+        return;
+    }
+    t: Text;
+    if line[0] != '/' {                 // A message: "alice: hello".
+        t.add(name(c));
+        t.add(": ");
+        t.add(line);
+        t.add("\n");
+        send_all(t.text(), c);
+        return;
+    }
+    command: []const u8 = "";
+    rest: []const u8 = "";
+    command, rest = split_word(line);
+    if equal(command, "/nick") {
+        new_name: []const u8 = "";
+        more: []const u8 = "";
+        new_name, more = split_word(rest);
+        if new_name.len == 0 || new_name.len > NAME_MAX || more.len > 0 {
+            _ = write(c.fd, "A name: 1 to 15 letters, no spaces: /nick alice\n");
+            return;
+        }
+        if taken(new_name) {
+            _ = write(c.fd, "That name is taken.\n");
+            return;
+        }
+        t.add("* ");
+        t.add(name(c));
+        t.add(" is now ");
+        t.add(new_name);
+        t.add("\n");
+        copy(c.name[..], new_name);
+        c.name_len = new_name.len;
+        send_all(t.text(), null);       // Everyone, the new name too.
+    } else if equal(command, "/who") {
+        add_who(&t, c);
+        _ = write(c.fd, t.text());
+    } else if equal(command, "/quit") {
+        _ = write(c.fd, "Bye.\n");
+        leave(c);
+    } else {
+        _ = write(c.fd, "Commands: /nick name, /who, /quit\n");
+    }
+}
+
+// add_who: "Here: alice, bob." -- the others, for c.
+fn add_who(t: *Text, c: *Client) {
+    n: i64 = 0;
+    for i: i64 in 0..CLIENTS {
+        if clients[i].fd != 0 && &clients[i] != c {
+            if n == 0 {
+                t.add("Here: ");
+            } else {
+                t.add(", ");
+            }
+            t.add(name(&clients[i]));
+            n += 1;
+        }
+    }
+    if n == 0 {
+        t.add("Nobody else is here");
+    }
+    t.add(".\n");
+}
+
+fn taken(new_name: []const u8) -> bool {
+    for i: i64 in 0..CLIENTS {
+        if clients[i].fd != 0 && equal(name(&clients[i]), new_name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// send_all: text, to every client but one (but: null for none), and to
+// our console.
+fn send_all(text: []const u8, but: ?*Client) {
+    print(text);
+    for i: i64 in 0..CLIENTS {
+        c: *Client = &clients[i];
+        if c.fd != 0 && c != but {
+            _ = write(c.fd, text);
+        }
+    }
+}
+
+// say_from_server: what was typed on our console: "server: ...", a line
+// at a time.
+fn say_from_server(bytes: []const u8) {
+    start: i64 = 0;
+    for i: i64 in 0..bytes.len {
+        if bytes[i] == '\n' {
+            if i > start {
+                t: Text;
+                t.add("server: ");
+                t.add(bytes[start..i]);
+                t.add("\n");
+                send_all(t.text(), null);
+            }
+            start = i + 1;
+        }
+    }
+}
+
+// goodbye: Ctrl-D on our console: everyone is told, and let go.
+fn goodbye() {
+    send_all("* The server is closing. Bye.\n", null);
+    for i: i64 in 0..CLIENTS {
+        if clients[i].fd != 0 {
+            _ = close(clients[i].fd);
+            clients[i].fd = 0;
+        }
+    }
+}

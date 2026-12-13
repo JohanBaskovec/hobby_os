@@ -23,7 +23,8 @@ Two networks:
   it loses segments, sends them out of order, and keeps its window small.
 
 And (step 46) logging in: remote, login and sh, on QEMU's network, through
-a port it forwards, as you would with nc.
+a port it forwards, as you would with nc. And (step 89) chat: five
+connections from here at once, and chat's own console.
 """
 
 import functools
@@ -50,7 +51,7 @@ HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("host", "udp", "get", "serve", "remote", "login", "sh", "ps", "spin",
-                      "cat", "wc", "nc")]
+                      "cat", "wc", "nc", "chat")]
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16       # TCP's flags
 OUR_MAC = bytes.fromhex("525400123456")         # QEMU's card, by default
 BROADCAST = b"\xff" * 6
@@ -326,6 +327,7 @@ def user_network(image, www):
         user_tcp(m, web, www)
         user_remote(m, login)
         user_nc(m, talk)
+        user_chat(m, talk)
     finally:
         m.stop()
 
@@ -617,6 +619,79 @@ def user_nc(m, talk):
     check("...again (the port was given back), and Ctrl-C: nc stopped, "
           "the connection closed", out is not None and shown is not None
           and rest is not None and gone == b"", (out, shown, rest, gone))
+
+
+def user_chat(m, talk):
+    """Step 89: chat, a server for several connections at once (poll)."""
+    out = m.command("chat x")
+    check("chat x: usage", out == "Usage: chat [port]\n[exited with code 2]\n", out)
+    m.send("chat\r")
+    out = m.expect(rb"Ctrl-D stops\.\r\n")
+    check("chat: listening on port 7000", out is not None, out)
+    help = "Commands: /nick name, /who, /quit\n"
+
+    def joins():
+        s = socket.create_connection(("127.0.0.1", talk), timeout=10)
+        return s, receive(s, help.encode())
+
+    def hears(name, s, expected, seconds=10):
+        got = receive(s, expected.encode(), seconds) if expected else receive(s, b"\n", seconds)
+        check(f"  ...{name}: {expected!r}", got == expected, got)
+
+    a, got = joins()
+    check("  a first one: welcome, guest1",
+          got == "Welcome, guest1. Nobody else is here.\n" + help, got)
+    b, got = joins()
+    check("  a second one: guest2, told who's here",
+          got == "Welcome, guest2. Here: guest1.\n" + help, got)
+    hears("guest1 hears", a, "* guest2 joined\n")
+    a.sendall(b"/nick alice\n")
+    hears("/nick: guest1 hears", a, "* guest1 is now alice\n")
+    hears("guest2 too", b, "* guest1 is now alice\n")
+    b.sendall(b"hel")                   # A line in two pieces.
+    time.sleep(0.3)
+    b.sendall(b"lo\r\n")
+    hears("a line in two pieces: alice hears it once", a, "guest2: hello\n")
+    a.sendall(b"/who\n")
+    hears("/who", a, "Here: guest2.\n")
+    b.sendall(b"/nick alice\n")
+    hears("/nick alice again", b, "That name is taken.\n")
+    m.send("hi all\r")                  # Typed on chat's console.
+    hears("the server's console: alice hears it", a, "server: hi all\n")
+    hears("guest2 too", b, "server: hi all\n")
+    hears("but not their own lines: guest2 heard nothing else", b, "", 0.5)
+
+    c, got = joins()                    # 4: full.
+    d, got = joins()
+    check("  4 clients: the most", got == "Welcome, guest4. Here: alice, guest2, guest3.\n"
+          + help, got)
+    e = socket.create_connection(("127.0.0.1", talk), timeout=10)
+    hears("a fifth one waits, connected", e, "", 1)
+    hears("alice hears guest3 and guest4 join", a, "* guest3 joined\n* guest4 joined\n")
+    hears("guest2 too", b, "* guest3 joined\n* guest4 joined\n")
+    b.sendall(b"/quit\n")
+    got = receive(b, b"never")          # Up to the end: closed.
+    check("  /quit: bye, and the connection closes", got == "Bye.\n", got)
+    got = receive(e, help.encode())
+    check("  ...then the fifth one is let in",
+          got == "Welcome, guest5. Here: alice, guest3, guest4.\n" + help, got)
+    hears("alice hears it all", a, "* guest2 left\n* guest5 joined\n")
+    c.close()                           # Gone without a word.
+    hears("a connection closed: alice hears it", a, "* guest3 left\n")
+
+    m.send("\x04")                      # Ctrl-D on chat's console.
+    rest = m.wait_prompt(0)
+    ends = [receive(s, b"never") for s in (a, d, e)]
+    bye = "* The server is closing. Bye.\n"
+    check("Ctrl-D: chat ends, everyone is told, every connection closed",
+          rest is not None and b"exited" not in rest and ends == [
+              bye, "* guest2 left\n* guest5 joined\n* guest3 left\n" + bye,
+              "* guest3 left\n" + bye], (rest, ends))
+    log = rest or b""
+    check("...and its console showed it all", b"guest2: hello\r\n" in log
+          and b"* guest1 is now alice\r\n" in log and b"* guest3 left\r\n" in log, log)
+    for s in (a, b, c, d, e):
+        s.close()
 
 
 def receive(s, end, seconds=10):

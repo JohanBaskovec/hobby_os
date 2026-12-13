@@ -79,7 +79,7 @@ LOADER_SRCS:= src/boot.s src/boot.ld src/boot.args
 #    the disk too, and so does user/edit.s, the editor of step 9, before it
 #    was written in Hob.
 HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
-              cat grep head sort tee host udp get serve nc time \
+              cat grep head sort tee host udp get serve nc chat time \
               ls mkdir rm echo pwd sh ps \
               remote login burn bench
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
