@@ -161,7 +161,7 @@ fn parse_type() -> i64 {
         lex_next();
         return TY_F64;
     }
-    g: ?*Global = find_global(tok.text);    // A structure's name, or an
+    g: ?*Global = tok_global();             // A structure's name, or an
     if g == null || g.kind != Sym.structure && g.kind != Sym.enumeration {
         bad_type();                         // enumeration's?
     }

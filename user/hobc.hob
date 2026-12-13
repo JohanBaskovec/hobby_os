@@ -115,7 +115,7 @@ fn main(args: []u8) -> i64 {
         patch_j(rt_call_main_offset, (find_global("_tests") as *Global).value);
         test_trace_names();                 // _tests instead (step 71).
     } else if !kernel_part {                // The runtime's call of main:
-        patch_j(rt_call_main_offset, (find_global("main") as *Global).value);   // "jal
+        patch_j(rt_call_main_offset, (find_in_file("main", 0) as *Global).value);   // "jal
     }                                       // ra, main".
     data_finish();                          // The strings, after the code.
     if !kernel_part {                       // The calls, for a panic's

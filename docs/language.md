@@ -161,10 +161,15 @@ fn add(a: i64, b: i64) -> i64 {  // a function
   enumerations' values, but no variables and no calls. The constants it
   uses can be anywhere: further down, in another file. One that needs
   itself (`A = B + 1`, `B = A * 2`) is an error.
-- **Names** are global across all files for now. Namespaces (`io.print`)
-  come later. A local (a parameter, a variable) can hide a global of
-  *another* file: a library's `fn f(name: ...)` keeps working in a program
-  with a global called `name`.
+- **Names** belong to their file (step 76). Two files can declare the
+  same name; `io.print` is io.hob's (the file's name without its folder
+  and `.hob`, as imported). A plain name is the current file's, or else
+  the only other file's that has it; if several have it, say which. A
+  variable or a global of the same name as a file wins: `p.x` is a field
+  even with a `p.hob`. A local (a parameter, a variable) can hide a global
+  of *another* file: a library's `fn f(name: ...)` keeps working in a
+  program with a global called `name`. A program's `main` is its main
+  file's.
 - Comments start with `//` and go to the end of the line. There are no
   `/* */` comments.
 - Statements end with `;`.
@@ -854,7 +859,11 @@ for a moment, then exit, and the kernel takes everything back.
 
 Once the compiler compiles itself, in roughly this order:
 
-- **Namespaces**: `import "io";` then `io.print(...)`.
+- **Namespaces** (done: step 76; see
+  [docs/76-namespaces.md](76-namespaces.md)): `import "io";` then
+  `io.print(...)`. Each file has its own names; a plain name that several
+  other files have is an error. A file sees every file's names, not only
+  those it imports, and there's no `import ... as`.
 - **Floating point** (done: step 72, `f64`; see
   [docs/72-floats.md](72-floats.md)). How it went, against the plan:
   - **The kernel** turns the floating-point unit on (the `FS` field of

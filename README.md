@@ -179,6 +179,7 @@ Each step has a lesson in `docs/`:
 | 73 | Stacks that grow: one page at the start, the others mapped at a page fault, up to 8 MiB; "stack overflow"; `fault.hob`; a frame of 1 MiB; `ps` shows each program's memory | [docs/73-stacks-that-grow.md](docs/73-stacks-that-grow.md) |
 | 74 | Programs read from the disk as they run: a page of the file at its first touch; a file replaced while its program runs keeps its old blocks until the program ends; `check` counts them | [docs/74-programs-on-demand.md](docs/74-programs-on-demand.md) |
 | 75 | Copies of a program share their file's pages, marked COW: a write copies the page; `check_user_write` for the kernel's writes; `ps` counts a shared page's share | [docs/75-copy-on-write.md](docs/75-copy-on-write.md) |
+| 76 | Namespaces: each file has its own names, `io.print` is io.hob's; a plain name is the file's own, or the only file's that has it; the lexer reads `io.print` as one name | [docs/76-namespaces.md](docs/76-namespaces.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -443,6 +444,12 @@ assembled.
   - [x] 73. Stacks that grow
   - [x] 74. Programs read from the disk as they run
   - [x] 75. Copies of a program share their pages: copy on write
+- [ ] 76-80. Hob grows again
+  - [x] 76. Namespaces: `io.print`
+  - [ ] 77. `f32`
+  - [ ] 78. Generics
+  - [ ] 79. Network programs
+  - [ ] 80. A program rewritten with the new features
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

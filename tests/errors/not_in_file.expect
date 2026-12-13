@@ -1,0 +1,4 @@
+not_in_file.hob:4:21: error: lib_left.hob has no such name
+    return lib_left.nothing();
+                    ^
+[exited with code 1]

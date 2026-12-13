@@ -1815,6 +1815,9 @@ fn check_new_name() -> bool {
     if is_underscore() {
         return true;
     }
+    if tok.in_file != 0 {                   // (io.x: x: i64; step 76.)
+        tok_error("a new variable's name can't be another file's: write it without the file's name and the dot");
+    }
     if name_taken(tok.text) {
         tok_error(err_used);
     }
@@ -1888,7 +1891,7 @@ fn is_function_name() -> bool {
     kind: Sym = Sym.none;
     l: ?*Local = null;
     g: ?*Global = null;
-    kind, l, g = find_name(tok.text);
+    kind, l, g = tok_name();
     return kind == Sym.function || kind == Sym.builtin;
 }
 
@@ -1910,8 +1913,8 @@ fn value_call() -> *Global {
 
 // find_function: the current token must be a function's name -> its entry
 fn find_function() -> *Global {
-    if tok.kind == T_NAME && find_local(tok.text) == null {
-        g: ?*Global = find_global(tok.text);
+    if tok.kind == T_NAME && (tok.in_file != 0 || find_local(tok.text) == null) {
+        g: ?*Global = tok_global();
         if g != null && (g.kind == Sym.function || g.kind == Sym.builtin) {
             return g;
         }
@@ -2077,7 +2080,7 @@ fn is_type_dot() -> bool {
     kind: Sym = Sym.none;
     l: ?*Local = null;
     g: ?*Global = null;
-    kind, l, g = find_name(tok.text);
+    kind, l, g = tok_name();
     return (kind == Sym.structure || kind == Sym.enumeration) && lex_peek() == T_DOT;
 }
 
@@ -2087,7 +2090,7 @@ fn find_variable() -> (?*Local, ?*Global) {
     kind: Sym = Sym.none;
     l: ?*Local = null;
     g: ?*Global = null;
-    kind, l, g = find_name(tok.text);
+    kind, l, g = tok_name();
     switch kind {
         case .local, .global { }
         case .none { unknown_name(); }

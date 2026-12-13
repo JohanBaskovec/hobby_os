@@ -1,0 +1,4 @@
+ambiguous_name.hob:5:11: error: this name is declared in lib_left.hob and in lib_right.hob: say which, lib_left.name or lib_right.name
+    print(name());
+          ^
+[exited with code 1]

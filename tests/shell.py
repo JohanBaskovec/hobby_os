@@ -401,10 +401,10 @@ def main():
         # Step 75: copies of a program share the pages of its file. ps
         # counts a page shared by 3 copies as a third, for each.
         def spins(count):             # (A spin just started may not show
-            for _ in range(20):       # yet: ps again.)
+            for _ in range(20):       # yet: ps again. Running: "hart 2".)
                 out = m.command("ps") or ""
                 found = [int(k) for k in re.findall(
-                    r"^ +\d+  \S+ +(\d+)K  spin  \(background\)$", out, re.M)]
+                    r"^ +\d+  (?:hart \d|\S+) +(\d+)K  spin  \(background\)$", out, re.M)]
                 if len(found) == count:
                     break
                 time.sleep(0.2)

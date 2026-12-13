@@ -8,7 +8,9 @@
 //   sym_init()                    empty tables, plus the built-ins
 //   sym_add_global(kind, name)    a new global name -> its entry
 //   find_global(name)             -> its entry, or null
-//   find_name(name)               -> what it is, and its entry
+//   find_in_file(name, file)      -> the entry of that file's, or null
+//   tok_global()                  the current token's global, or null
+//   tok_name()                    what it is, and its entry
 //   name_taken(name)              -> can't a new local have it?
 //
 //   locals_reset()                a new function: no locals yet
@@ -20,6 +22,12 @@
 // The globals are found with a hash table (since step 22: see the end of
 // lexer.hob). The locals and a structure's fields are few: a loop over
 // them, comparing names, is fast enough.
+//
+// Since step 76, two files can declare the same name: each file has its
+// own, and io.print is io.hob's. The hash table finds the newest entry of
+// a name; each entry links to the one before it, of another file (same).
+// A plain name is the current file's, or else the only other file's that
+// has it; when several have it, the program must say which: io.print.
 //
 // (Translated from the assembly compiler's symbols.s in step 18.)
 
@@ -93,6 +101,8 @@ struct Global {
     // reg_pool, chosen by decl.hob)
     regs_first: i64,
     regs_count: i64,
+    same: i64,              // the entry of the same name in another file,
+                            // declared before: its index + 1 (0: none)
 }
 
 // A local variable, or a parameter: in the function's stack frame, or in a
@@ -147,6 +157,7 @@ reg_used: i64;                      // the registers they take: s1, s2...
 fn sym_init() {
     globals_count = 0;
     global_slots = slot_table(GLOBAL_SLOTS);    // (on the heap: lexer.hob)
+    lex_qualify = qualify;                  // (io.print: step 76.)
     g: *Global = sym_add_global(Sym.builtin, "syscall");
     g.value = BUILTIN_SYSCALL;
     g.params = 5;
@@ -188,24 +199,26 @@ fn csr_builtin(name: []const u8, value: i64) {
 }
 
 // sym_add_global: a new global name -> its entry (all its other fields at
-// 0). A name declared twice is an error, reported at the current token.
+// 0). A name declared twice in a file is an error, reported at the current
+// token; in two files, it's two names (step 76): std.print, and yours.
 fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
-    old: ?*Global = find_global(name);
-    if old != null {                // Declared twice: in this file, or another?
-        if old.file != lex_file && old.file >= 0 {
-            msg_len = 0;            // "...already declared in std.hob"
-            append_text("this name is already declared in ");
-            append_text(lex_file_name(old.file));
-            tok_error(msg_text());
-        }
+    if tok.in_file != 0 {           // (io.x: x: i64; it isn't io.hob's.)
+        tok_error("a new name can't be another file's: write it without the file's name and the dot");
+    }
+    if find_in_file(name, lex_file) != null {
         tok_error("this name is already declared");
+    }
+    if find_in_file(name, -1) != null {
+        tok_error("this name is built in: it can't be declared");
     }
     if globals_count >= MAX_GLOBALS {
         tok_error("too many functions, constants and globals (1024 at most)");
     }
     g: *Global = &globals[globals_count];
+    slot: i64 = text_slot_global(name);
+    g.same = global_slots[slot];    // (Another file's, or 0.)
     globals_count += 1;
-    global_slots[text_slot_global(name)] = globals_count;  // (index + 1)
+    global_slots[slot] = globals_count;     // (index + 1)
     g.kind = kind;                  // Fill it in, and clear the rest.
     g.name = name;
     g.value = 0;
@@ -229,13 +242,87 @@ fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
     return g;
 }
 
-// find_global: -> the entry of the global of that name, or null
+// find_global: -> the entry of the global of that name, or null: the
+// current file's, or a built-in, or else the only other file's that has
+// it. (null too if several have it: tok_global tells.)
 fn find_global(name: []const u8) -> ?*Global {
     n: i64 = global_slots[text_slot_global(name)];
-    if n == 0 {
+    other: ?*Global = null;
+    others: i64 = 0;
+    while n != 0 {                  // Each file's, newest first.
+        g: *Global = &globals[n - 1];
+        if g.file == lex_file || g.file == -1 {
+            return g;
+        }
+        other = g;
+        others += 1;
+        n = g.same;
+    }
+    if others != 1 {
         return null;
     }
-    return &globals[n - 1];
+    return other;
+}
+
+// find_in_file: -> the entry of that file's global of that name (-1: a
+// built-in), or null
+fn find_in_file(name: []const u8, file: i64) -> ?*Global {
+    n: i64 = global_slots[text_slot_global(name)];
+    while n != 0 {
+        g: *Global = &globals[n - 1];
+        if g.file == file {
+            return g;
+        }
+        n = g.same;
+    }
+    return null;
+}
+
+// tok_global: the global the current token names, or null. io.print:
+// io.hob's print. print: find_global's; if several other files have one,
+// the program must say which: an error.
+fn tok_global() -> ?*Global {
+    if tok.in_file != 0 {
+        g: ?*Global = find_in_file(tok.text, tok.in_file - 1);
+        if g == null {              // "io.hob has no such name"
+            msg_len = 0;
+            append_text(lex_file_name(tok.in_file - 1));
+            append_text(" has no such name");
+            tok_error(msg_text());
+        }
+        return g;
+    }
+    g: ?*Global = find_global(tok.text);
+    n: i64 = global_slots[text_slot_global(tok.text)];
+    if g == null && n != 0 {        // Several files have it: which one?
+        first: *Global = &globals[n - 1];
+        second: *Global = &globals[first.same - 1];
+        msg_len = 0;                // "...declared in a.hob and in b.hob:
+        append_text("this name is declared in ");   // say which: a.name
+        append_text(lex_file_name(second.file));    // or b.name"
+        append_text(" and in ");
+        append_text(lex_file_name(first.file));
+        append_text(": say which, ");
+        append_text(lex_namespace_name(second.file));
+        append_text(".");
+        append_text(tok.text);
+        append_text(" or ");
+        append_text(lex_namespace_name(first.file));
+        append_text(".");
+        append_text(tok.text);
+        tok_error(msg_text());
+    }
+    return g;
+}
+
+// qualify: lex_qualify, for the compiler (step 76): is name, before a dot,
+// a file's name (io.print)? -> the file's number + 1, or 0. A variable or a
+// global of that name wins: p.x is a field, even with a p.hob.
+fn qualify(name: []const u8) -> i64 {
+    if find_local(name) != null || global_slots[text_slot_global(name)] != 0 {
+        return 0;
+    }
+    return lex_namespace(name) + 1;
 }
 
 // text_slot_global: like text_slot (lexer.hob), for the globals' names:
@@ -251,14 +338,17 @@ fn text_slot_global(name: []const u8) -> i64 {
     }
 }
 
-// find_name: what a name is: .local (and its entry), or the global's kind
-// (and its entry), or .none if the name isn't declared.
-fn find_name(name: []const u8) -> (Sym, ?*Local, ?*Global) {
-    l: ?*Local = find_local(name);
+// tok_name: what the current token names: .local (and its entry), or the
+// global's kind (and its entry), or .none if the name isn't declared.
+fn tok_name() -> (Sym, ?*Local, ?*Global) {
+    l: ?*Local = null;
+    if tok.in_file == 0 {           // (io.x isn't a local.)
+        l = find_local(tok.text);
+    }
     if l != null {
         return Sym.local, l, null;
     }
-    g: ?*Global = find_global(name);
+    g: ?*Global = tok_global();
     if g != null {
         return g.kind, null, g;
     }
@@ -275,11 +365,7 @@ fn name_taken(name: []const u8) -> bool {
     if find_local(name) != null {
         return true;
     }
-    g: ?*Global = find_global(name);
-    if g == null {
-        return false;
-    }
-    return g.file == -1 || g.file == lex_file;
+    return find_in_file(name, lex_file) != null || find_in_file(name, -1) != null;
 }
 
 // --- Structures' fields ------------------------------------------------------
@@ -342,6 +428,10 @@ fn find_method(s: *Global, name: []const u8) -> ?*Global {
     key: []const u8 = method_name(s, name);
     if key.len == 0 {
         return null;
+    }
+    m: ?*Global = find_in_file(key, s.file);    // (Most often in the
+    if m != null {                              // type's file. Step 76.)
+        return m;
     }
     return find_global(key);
 }

@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 481 tests...
-481/481 passed
+Running 484 tests...
+484/484 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -194,6 +194,12 @@ stack trace's names, at a panic), from the old blocks, kept for it.
 itself shares its pages, writes to them, and the kernel too, and ends;
 the parent's are as they were. `shell.py` checks that 3 `spin`s share
 their pages (`ps`).
+`programs/namespaces` tests step 76's namespaces
+([docs/76-namespaces.md](../docs/76-namespaces.md)), with
+`programs/lib_left.hob` and `programs/lib_right.hob`, which declare the
+same names: `lib_left.name`, each file's own inside it, std's `print`
+hidden by the program's; `errors/ambiguous_name`, `errors/not_in_file`
+and `errors/new_name_qualified` are the mistakes.
 
 ## When a test fails
 

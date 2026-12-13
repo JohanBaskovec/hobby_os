@@ -1,0 +1,4 @@
+new_name_qualified.hob:3:9: error: a new variable's name can't be another file's: write it without the file's name and the dot
+    std.x: i64 = 3;
+        ^
+[exited with code 1]

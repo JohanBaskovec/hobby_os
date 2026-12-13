@@ -1,0 +1,51 @@
+// Namespaces (step 76): lib_left.hob and lib_right.hob declare the same
+// names. Each file has its own, and lib_left.name is lib_left.hob's. A
+// plain name is this file's, or else the only file's that has it.
+import "std";
+import "lib_left";
+import "lib_right";
+
+fn print(n: i64) {                      // Mine: std.hob has a print too.
+    std.print_int(n);                   // (std's own calls of print are
+    std.print("\n");                    // std's.)
+}
+
+fn main() -> i64 {
+    std.print(lib_left.name());
+    std.print(" ");
+    std.print(lib_right.hello());
+    std.print(" ");
+    std.print(lib_left.hello());        // lib_left's name, inside.
+    std.print("\n");
+    print(lib_left.SIDE * 10 + lib_right.SIDE);
+    print(only_left());                 // Only lib_left.hob has it.
+
+    lib_left.calls += 100;              // Globals: each file's.
+    print(lib_left.calls);              // 2 calls, + 100
+    print(lib_right.calls);
+
+    p: lib_left.Point = lib_left.Point { x: 3, y: 4 };
+    q: lib_right.Point = lib_right.Point { x: 3, y: 4, z: 5 };
+    print(p.sum());                     // Each Point's methods.
+    print(q.sum());
+    print(lib_right.Point.sum(&q));
+    print(size_of(lib_left.Point) * 10 + size_of(lib_right.Point));
+
+    c: lib_right.Color = lib_right.Color.red;
+    if c == lib_right.Color.red {
+        std.print("lib_right's red\n");
+    }
+    f: fn() -> []const u8 = lib_right.name;
+    std.print(f());
+    std.print("\n");
+    print(shadow());
+    return 0;
+}
+
+// A variable wins: here, std is a Point, and std.x its field. And calls
+// is a local: two files have a calls, but a local hides both.
+fn shadow() -> i64 {
+    std: lib_left.Point = lib_left.Point { x: 40, y: 2 };
+    calls: i64 = 0;
+    return std.x + std.y + calls;
+}

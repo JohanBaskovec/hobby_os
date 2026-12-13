@@ -120,7 +120,7 @@ fn decl_pass() {
     if kernel_part || test_mode {           // (A part of the kernel doesn't:
         return;                             // the kernel calls its functions.
     }                                       // Nor tests: the runner's first.)
-    m: ?*Global = find_global("main");      // A program needs main.
+    m: ?*Global = find_in_file("main", 0);  // A program needs main.
     if m == null || m.kind != Sym.function {
         lex_select(0);                      // (Reported at the end of the
         lex_next();                         // main file, where it could go.)
@@ -717,7 +717,7 @@ fn decl_function() {
     g.results = skip_results(g.rtypes[..]); // The results, and their types.
     g.never = results_never;                // (-> !: step 66.)
 
-    if equal(g.name, "main") {              // main: fn main() -> i64, or
+    if equal(g.name, "main") && lex_file == 0 { // main: fn main() -> i64, or
         if g.results != 1 || g.rtypes[0] != TY_I64 {    // fn main(args: []u8)
             bad_main();                                 // -> i64.
         }
@@ -1023,7 +1023,8 @@ fn scan_body() {
                 }
             }
             declared = i;
-        } else if kind == T_NAME && prev != T_DOT {     // (Not a field.)
+        } else if kind == T_NAME && prev != T_DOT && tok.in_file == 0 {
+                                            // (Not a field, nor io.x.)
             i: i64 = scan_find(tok.text);
             if i >= 0 {
                 scan_weight[i] += 1 << (3 * level);
@@ -1341,7 +1342,7 @@ fn parse_init(type: i64, offset: i64) {
         }
         expect(T_RBRACE, err_rbrace_init);
     } else if kind == TypeKind.function && tok.kind == T_NAME {
-        g: ?*Global = find_global(tok.text);    // A function: its address, at
+        g: ?*Global = tok_global();             // A function: its address, at
         if g == null || g.kind != Sym.function {    // the end (step 63).
             tok_error("expected a function's name, or null");
         }

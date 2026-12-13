@@ -282,7 +282,8 @@ fn is_comparison(kind: i64) -> bool {
 
 fn compile_cmp() -> (i64, bool, i64) {
     tested: ?*Local = null;                 // p == null, p != null: p (step
-    if tok.kind == T_NAME && (lex_peek() == T_EQ || lex_peek() == T_NE) {  // 66)
+    if tok.kind == T_NAME && tok.in_file == 0   // 66; io.p: not a local)
+            && (lex_peek() == T_EQ || lex_peek() == T_NE) {
         tested = find_local(tok.text);
     }
     ltype: i64 = 0;
@@ -1892,7 +1893,10 @@ fn compile_primary(e: *Expr) {
 //   size_of(T)           a constant too: the type's size
 //   a function           a call, which must give exactly one value
 fn compile_name(e: *Expr) {
-    l: ?*Local = find_local(tok.text);
+    l: ?*Local = null;
+    if tok.in_file == 0 {                   // (io.x: io.hob's, not a local.)
+        l = find_local(tok.text);
+    }
     if l != null {                          // A local variable: a place.
         if const_mode && type_kind(l.type) != TypeKind.array {  // (An
                                             // array's .len is: step 69.)
@@ -1904,7 +1908,7 @@ fn compile_name(e: *Expr) {
         e.global = null;
         return;
     }
-    g: ?*Global = find_global(tok.text);
+    g: ?*Global = tok_global();
     if g == null {
         unknown_name();
     }

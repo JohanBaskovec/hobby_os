@@ -1,0 +1,30 @@
+// For namespaces.hob (step 76): the same names as lib_right.hob, each
+// file with its own.
+import "std";
+
+const SIDE: i64 = 1;
+calls: i64;
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+fn Point.sum(p: *Point) -> i64 {
+    return p.x + p.y;
+}
+
+enum Color { red, green }
+
+fn name() -> []const u8 {
+    calls += 1;                         // Its own calls: lib_left.calls.
+    return "left";
+}
+
+fn hello() -> []const u8 {
+    return name();                      // Its own name: this file's.
+}
+
+fn only_left() -> i64 {
+    return 7;
+}

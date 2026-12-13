@@ -150,6 +150,8 @@ struct Token {
     bytes: []const u8,      // a string: its bytes, escapes decoded
     line: i64,              // where it is in the file, from 1
     col: i64,
+    in_file: i64,           // io.print: one name, print, of the file io.hob:
+                            // its number + 1 (0: a plain name; step 76)
 }
 
 tok: Token;                 // the current token
@@ -158,6 +160,12 @@ prev_end: i64;              // after it (step 67)
 peeked: Token;              // the one after it, if peek_valid
 peek_valid: bool;
 
+// lex_qualify: is this name, followed by a dot and a name, a file's (io in
+// io.print)? -> the file's number + 1, or 0: it isn't (p.x: a field). The
+// compiler knows, and sets it (step 76): a variable called io is a
+// variable. Without it (the tokens program), there are no such names.
+lex_qualify: fn([]const u8) -> i64 = null;
+
 fn copy_token(to: *Token, from: *Token) {
     to.kind = from.kind;
     to.text = from.text;
@@ -165,6 +173,7 @@ fn copy_token(to: *Token, from: *Token) {
     to.bytes = from.bytes;
     to.line = from.line;
     to.col = from.col;
+    to.in_file = from.in_file;
 }
 
 // --- Files -------------------------------------------------------------------
@@ -268,6 +277,34 @@ fn lex_find_file(name: []const u8) -> i64 {
         }
     }
     return -1;
+}
+
+// lex_namespace: the number of the file whose name, without its folder and
+// ".hob", is that one ("io": io.hob, /io.hob or lib/io.hob), or -1. The
+// name a file's things go by: io.print (step 76).
+fn lex_namespace(name: []const u8) -> i64 {
+    for i: i64 in 0..files_count {
+        if equal(lex_namespace_name(i), name) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// lex_namespace_name: a file's name without its folder and ".hob".
+fn lex_namespace_name(number: i64) -> []const u8 {
+    name: []const u8 = files[number].name;
+    start: i64 = 0;
+    for i: i64 in 0..name.len {
+        if name[i] == '/' {
+            start = i + 1;
+        }
+    }
+    end: i64 = name.len;
+    if end - start > 4 && equal(name[end - 4..], ".hob") {
+        end -= 4;
+    }
+    return name[start..end];
 }
 
 fn lex_file_name(number: i64) -> []const u8 {
@@ -452,6 +489,7 @@ fn read_token() {
     tok.col = pos - lex_line_start + 1;
     tok.value = 0;
     tok.bytes = src[0..0];
+    tok.in_file = 0;
     kind: i64 = 0;
     c: u8 = src[pos];
 
@@ -466,6 +504,20 @@ fn read_token() {
             pos += 1;
         }
         kind = find_keyword(src[start..pos]);
+        if kind == T_NAME && src[pos] == '.' && is_letter(src[pos + 1])
+                && lex_qualify != null {    // io.print: one name, print,
+            file: i64 = lex_qualify(src[start..pos]);   // io.hob's (step 76)?
+            after: i64 = pos + 1;
+            while is_letter(src[after]) || is_digit(src[after]) {
+                after += 1;
+            }
+            if file > 0 && find_keyword(src[pos + 1..after]) == T_NAME {
+                tok.in_file = file;
+                start = pos + 1;            // (Its text: print. Where it
+                tok.col = start - lex_line_start + 1;   // is: there too.)
+                pos = after;
+            }
+        }
     } else if is_digit(c) && float_ahead(pos) {
         pos = lex_float(pos);           // 3.14 (step 72)
         kind = T_FLOAT;
