@@ -266,6 +266,11 @@ leaves, and Ctrl-D.
 ([docs/90-uniq.md](../docs/90-uniq.md)): `sort -k` (as bytes, as numbers,
 reversed, a missing field), `uniq` and its `-c`, `-d`, `-u`, in pipes, and
 `wc -l`, `-w`, `-c`.
+`tests/screen.py` tests the mouse (step 91,
+[docs/91-mouse.md](../docs/91-mouse.md)), moved and clicked from QMP:
+found at boot, ignored by the console, and in `sketch` its pointer, what
+the pointer covered coming back, a drag that draws, the right button and
+the wheel, a click; `programs/no_screen`, the mouse without the screen.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

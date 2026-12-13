@@ -32,10 +32,18 @@
 // are the keyboard's, not characters: KEY_A is the A key, with or without
 // Shift. When the program ends, however it ends, the shell's text comes
 // back. Ctrl-C still stops it. (docs/33-graphics.md)
+//
+// The mouse (step 91): gfx_mouse says where the pointer is, and its
+// buttons come with the keys, BTN_LEFT down, -BTN_LEFT up... Nothing
+// draws the pointer but the program: gfx_pointer_show draws it, keeping
+// what was under it, and gfx_pointer_hide puts that back. Hide it before
+// drawing, show it after. gfx_damage notes a rectangle that changed, and
+// gfx_flush_damage shows them all. (docs/91-mouse.md)
 
 const SYS_SCREEN: i64 = 9;
 const SYS_FLUSH: i64 = 10;
 const SYS_KEY_EVENT: i64 = 11;
+const SYS_MOUSE: i64 = 33;
 
 // The keys' codes (Linux's), for gfx_key.
 const KEY_ESC: i64 = 1;
@@ -65,10 +73,29 @@ const KEY_UP: i64 = 103;
 const KEY_LEFT: i64 = 105;
 const KEY_RIGHT: i64 = 106;
 const KEY_DOWN: i64 = 108;
-const KEY_COUNT: i64 = 128;     // codes below this: enough for an array
+const BTN_LEFT: i64 = 272;      // The mouse's buttons, as keys (91)
+const BTN_RIGHT: i64 = 273;
+const BTN_MIDDLE: i64 = 274;
+const BTN_WHEEL_UP: i64 = 336;  // The wheel: a click is a button that
+const BTN_WHEEL_DOWN: i64 = 337;    // goes down and up.
+const KEY_COUNT: i64 = 512;     // codes below this: enough for an array
+
+const MOUSE_LEFT: i64 = 1;      // gfx_mouse's buttons: the ones held
+const MOUSE_RIGHT: i64 = 2;
+const MOUSE_MIDDLE: i64 = 4;
+const POINTER_W: i64 = 12;      // the pointer's picture
+const POINTER_H: i64 = 19;
+const DAMAGE: i64 = 8;          // rectangles noted before a flush
 
 const CHAR_W: i64 = 6;          // a character's cell, at scale 1: 5 pixels
 const CHAR_H: i64 = 8;          // and a column of space
+
+struct GfxRect {
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+}
 
 struct ScreenInfo {             // what system call 9 fills in
     pixels: i64,
@@ -80,6 +107,33 @@ screen: []u32;                  // the pixels
 screen_width: i64;
 screen_height: i64;
 gfx_font: [12][]const u8;       // 8 characters each
+gfx_under: [POINTER_W * POINTER_H]u32;  // what the pointer covers
+gfx_pointer_x: i64;
+gfx_pointer_y: i64;
+gfx_pointer_on: bool;           // it's drawn
+gfx_damaged: [DAMAGE]GfxRect;
+gfx_damages: i64;
+gfx_pointer: [_][]const u8 = {    // X black, o white, . what's under it
+    "X...........",
+    "XX..........",
+    "XoX.........",
+    "XooX........",
+    "XoooX.......",
+    "XooooX......",
+    "XoooooX.....",
+    "XooooooX....",
+    "XoooooooX...",
+    "XooooooooX..",
+    "XoooooooooX.",
+    "XooooooXXXXX",
+    "XoooXooX....",
+    "XooXXooX....",
+    "XoX..XooX...",
+    "XX...XooX...",
+    "X.....XooX..",
+    "......XooX..",
+    ".......XX...",
+};
 
 // gfx_open: take the screen. -> false if there's none (make run has no
 // screen: make screen has one), or another program has it.
@@ -108,6 +162,97 @@ fn gfx_flush_rect(x: i64, y: i64, w: i64, h: i64) {
 // up), or 0 (nothing happened).
 fn gfx_key() -> i64 {
     return syscall(SYS_KEY_EVENT, 0, 0, 0, 0);
+}
+
+// gfx_mouse: where the pointer is, and the buttons held (MOUSE_LEFT...).
+// x is -1 if there's no mouse.
+fn gfx_mouse() -> (i64, i64, i64) {
+    m: i64 = syscall(SYS_MOUSE, 0, 0, 0, 0);
+    if m < 0 {
+        return -1, -1, 0;
+    }
+    return m & 0xffff, (m >> 16) & 0xffff, m >> 32;
+}
+
+// gfx_pointer_show: draw the pointer, its tip at (x, y), and keep what
+// was there.
+fn gfx_pointer_show(x: i64, y: i64) {
+    gfx_pointer_hide();
+    for row: i64 in 0..POINTER_H {
+        for col: i64 in 0..POINTER_W {
+            px: i64 = x + col;
+            py: i64 = y + row;
+            if px < screen_width && py < screen_height {
+                p: *u32 = &screen[py * screen_width + px];
+                gfx_under[row * POINTER_W + col] = *p;
+                c: u8 = gfx_pointer[row][col];
+                if c == 'X' {
+                    *p = 0x000000;
+                } else if c == 'o' {
+                    *p = 0xffffff;
+                }
+            }
+        }
+    }
+    gfx_pointer_x = x;
+    gfx_pointer_y = y;
+    gfx_pointer_on = true;
+    gfx_damage(x, y, POINTER_W, POINTER_H);
+}
+
+// gfx_pointer_hide: put back what the pointer covered.
+fn gfx_pointer_hide() {
+    if !gfx_pointer_on {
+        return;
+    }
+    for row: i64 in 0..POINTER_H {
+        for col: i64 in 0..POINTER_W {
+            px: i64 = gfx_pointer_x + col;
+            py: i64 = gfx_pointer_y + row;
+            if px < screen_width && py < screen_height {
+                screen[py * screen_width + px] = gfx_under[row * POINTER_W + col];
+            }
+        }
+    }
+    gfx_pointer_on = false;
+    gfx_damage(gfx_pointer_x, gfx_pointer_y, POINTER_W, POINTER_H);
+}
+
+// gfx_damage: a rectangle that changed, to show at the next
+// gfx_flush_damage. When there are too many, they become one: the
+// smallest that holds them all.
+fn gfx_damage(x: i64, y: i64, w: i64, h: i64) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    if gfx_damages == DAMAGE {
+        left: i64 = x;
+        top: i64 = y;
+        right: i64 = x + w;
+        bottom: i64 = y + h;
+        for i: i64 in 0..DAMAGE {
+            r: *GfxRect = &gfx_damaged[i];
+            left = gfx_min(left, r.x);
+            top = gfx_min(top, r.y);
+            right = gfx_max(right, r.x + r.w);
+            bottom = gfx_max(bottom, r.y + r.h);
+        }
+        gfx_damages = 0;
+        x = left;
+        y = top;
+        w = right - left;
+        h = bottom - top;
+    }
+    gfx_damaged[gfx_damages] = GfxRect { x: x, y: y, w: w, h: h };
+    gfx_damages += 1;
+}
+
+fn gfx_flush_damage() {
+    for i: i64 in 0..gfx_damages {
+        r: *GfxRect = &gfx_damaged[i];
+        gfx_flush_rect(r.x, r.y, r.w, r.h);
+    }
+    gfx_damages = 0;
 }
 
 fn gfx_clear(color: u32) {

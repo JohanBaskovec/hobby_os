@@ -87,12 +87,16 @@
 #   32  fork        -                            the child's PID, 0 in the
 #                                                child, or < 0 (proc_fork,
 #                                                step 87)
+#   33  mouse       -                            x | y << 16 | buttons << 32,
+#                                                or -1 (no mouse, or not the
+#                                                program that has the
+#                                                screen: step 91)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
 # to 28 (step 45), for that shell: proc.s does them. (Since step 45, a
 # Spawn also says the new program's group, and if it gets the keyboard.)
-# 9 to 11 are in display.s. 12 to 17 (step 35, 41, 42) work on FILE
+# 9 to 11 and 33 are in display.s. 12 to 17 (step 35, 41, 42) work on FILE
 # DESCRIPTORS: file.hob does the work. Errors 11 and 12 are theirs: no
 # free descriptor, and a descriptor that isn't open (or not that way). A
 # socket's descriptor (step 41) is read and written like a file's: read
@@ -114,7 +118,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         33
+.equ SYS_COUNT,         34
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -787,7 +791,7 @@ syscall_table:
     .dword sys_pipe, sys_chdir, sys_getcwd, sys_list
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
-    .dword proc_fork
+    .dword proc_fork, display_mouse
 
 root_path_text: .asciz "/"
 

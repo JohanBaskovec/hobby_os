@@ -629,6 +629,184 @@ fn kbd_layout(shift: bool) -> []const u8 {
     return "\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
 }
 
+// --- The mouse (step 91) -------------------------------------------------------------
+//
+// The same kind of device as the keyboard, with other events. QEMU's
+// "tablet" says where the pointer IS (EV_ABS: absolute), as a drawing
+// tablet or a touch screen would: an x and a y from 0 to 32767, whatever
+// the screen's size. (A mouse says how far it MOVED, EV_REL, and can't
+// follow the host's pointer as it leaves and comes back into the window.)
+// Its buttons are keys: EV_KEY with codes of their own, BTN_LEFT...
+//
+// We keep where the pointer is, in pixels, for the program that has the
+// screen to ask (display_mouse). Its buttons and its wheel go to that
+// program as key events, in the keyboard's ring: one queue, so a click and
+// a key that come together stay in order.
+
+const EV_REL: i64 = 2;
+const EV_ABS: i64 = 3;
+const ABS_X: i64 = 0;
+const ABS_Y: i64 = 1;
+const REL_WHEEL: i64 = 8;
+const INPUT_CFG_ABS_INFO: i64 = 0x12;   // select: an axis's range
+const BTN_LEFT: i64 = 272;
+const BTN_RIGHT: i64 = 273;
+const BTN_MIDDLE: i64 = 274;
+const BTN_WHEEL_UP: i64 = 336;          // BTN_GEAR_UP: QEMU's wheel, as
+const BTN_WHEEL_DOWN: i64 = 337;        // buttons (or EV_REL REL_WHEEL)
+const SCREEN_W: i64 = 1024;             // as display.s
+const SCREEN_H: i64 = 768;
+
+struct Mouse {
+    dev: Device,
+    events: [QUEUE_SIZE]InputEvent,
+    x: i64,                             // where the pointer is, in pixels
+    y: i64,
+    buttons: i64,                       // 1: left, 2: right, 4: middle
+    max_x: i64,                         // the device's range: 0 to max
+    max_y: i64,
+    name: [64]u8,
+}
+
+// mouse_init: find a pointer with absolute axes. -> its interrupt, or 0.
+fn mouse_init(m: *Mouse) -> i64 {
+    base: i64 = 0;
+    for slot: i64 in 0..VIRTIO_SLOTS {
+        b: i64 = VIRTIO_FIRST + slot * VIRTIO_SLOT_SIZE;
+        if vio_read(b, VIO_MAGIC) == VIRTIO_MAGIC_VALUE && vio_read(b, VIO_VERSION) == 2
+            && vio_read(b, VIO_DEVICE_ID) == VIRTIO_ID_INPUT && mouse_has_axis(b, ABS_X) {
+            base = b;
+            break;
+        }
+    }
+    if base == 0 {
+        return 0;
+    }
+    m.max_x = mouse_range(base, ABS_X);  // (Before it starts: reading the
+    m.max_y = mouse_range(base, ABS_Y);  // configuration is fine then too.)
+    if !virtio_start(&m.dev, base) {
+        return 0;
+    }
+    n: i64 = kbd_config(base, INPUT_CFG_ID_NAME, 0);
+    if n > m.name.len - 1 {
+        n = m.name.len - 1;
+    }
+    for i: i64 in 0..n {
+        m.name[i] = *((base + VIO_CONFIG + INPUT_CFG_DATA + i) as *u8);
+    }
+    m.name[n] = 0;
+    m.x = SCREEN_W / 2;
+    m.y = SCREEN_H / 2;
+    q: *Queue = m.dev.queue;
+    for i: i64 in 0..QUEUE_SIZE {
+        q.desc[i].addr = &m.events[i] as u64;
+        q.desc[i].len = size_of(InputEvent) as u32;
+        q.desc[i].flags = DESC_F_WRITE;
+        virtio_submit(&m.dev, i);
+    }
+    return m.dev.irq;
+}
+
+// mouse_has_axis: does this input device have this absolute axis? The
+// same list of bits as kbd_has_key's, for EV_ABS.
+fn mouse_has_axis(base: i64, axis: i64) -> bool {
+    if kbd_config(base, INPUT_CFG_EV_BITS, EV_ABS) <= axis / 8 {
+        return false;
+    }
+    bits: u8 = *((base + VIO_CONFIG + INPUT_CFG_DATA + axis / 8) as *u8);
+    return bits & (1 << (axis % 8)) as u8 != 0;
+}
+
+// mouse_range: an axis's largest value. Its answer: min, max, fuzz, flat
+// and resolution, 32 bits each. 32767 if it doesn't say.
+fn mouse_range(base: i64, axis: i64) -> i64 {
+    if kbd_config(base, INPUT_CFG_ABS_INFO, axis) < 8 {
+        return 32767;
+    }
+    max: i64 = *((base + VIO_CONFIG + INPUT_CFG_DATA + 4) as *u32) as i64;
+    if max <= 0 {
+        return 32767;
+    }
+    return max;
+}
+
+fn mouse_name(m: *Mouse) -> *u8 {
+    return &m.name[0];
+}
+
+// mouse_interrupt: the mouse has events. k: the keyboard, whose ring the
+// buttons go to.
+fn mouse_interrupt(m: *Mouse, k: *Keyboard) {
+    vio_write(m.dev.base, VIO_INT_ACK, vio_read(m.dev.base, VIO_INT_STATUS));
+    while true {
+        id: i64, _: i64 = virtio_take(&m.dev);
+        if id < 0 {
+            return;
+        }
+        e: *InputEvent = &m.events[id];
+        mouse_event(m, k, e.type as i64, e.code as i64, e.value as i32 as i64);
+        virtio_submit(&m.dev, id);
+    }
+}
+
+// mouse_event: one event from the mouse.
+fn mouse_event(m: *Mouse, k: *Keyboard, type: i64, code: i64, value: i64) {
+    if type == EV_ABS && code == ABS_X {
+        m.x = mouse_scale(value, m.max_x, SCREEN_W);
+    } else if type == EV_ABS && code == ABS_Y {
+        m.y = mouse_scale(value, m.max_y, SCREEN_H);
+    } else if type == EV_KEY && code >= BTN_LEFT && code <= BTN_MIDDLE {
+        bit: i64 = 1 << (code - BTN_LEFT);
+        if value != 0 {
+            m.buttons |= bit;
+        } else {
+            m.buttons &= ~bit;
+        }
+        mouse_push(k, code, value != 0);
+    } else if type == EV_KEY && (code == BTN_WHEEL_UP || code == BTN_WHEEL_DOWN) {
+        mouse_push(k, code, value != 0);
+    } else if type == EV_REL && code == REL_WHEEL && value != 0 {
+        wheel: i64 = BTN_WHEEL_UP;      // A click of the wheel: a button
+        if value < 0 {                  // that goes down and up.
+            wheel = BTN_WHEEL_DOWN;
+        }
+        mouse_push(k, wheel, true);
+        mouse_push(k, wheel, false);
+    }
+}
+
+// mouse_scale: from the device's 0..max to the screen's 0..size - 1. QEMU
+// went the other way rounding down (x * max / size): we round up, and get
+// the pixel back.
+fn mouse_scale(value: i64, max: i64, size: i64) -> i64 {
+    if value <= 0 {
+        return 0;
+    }
+    p: i64 = (value * size + max - 1) / max;
+    if p > size - 1 {
+        return size - 1;
+    }
+    return p;
+}
+
+// mouse_push: a button, for the program that has the screen (if one has).
+fn mouse_push(k: *Keyboard, code: i64, down: bool) {
+    if !k.raw {
+        return;
+    }
+    value: i64 = 0;
+    if down {
+        value = 1;
+    }
+    kbd_raw_event(k, code, value);
+}
+
+// mouse_state_of: where the pointer is and the buttons held, in one number:
+// x | y << 16 | buttons << 32 (display_mouse's answer).
+fn mouse_state_of(m: *Mouse) -> i64 {
+    return m.x | m.y << 16 | m.buttons << 32;
+}
+
 // --- The network card (step 39) ------------------------------------------------
 //
 // virtio's network card has two queues: 0 to receive, 1 to transmit. We

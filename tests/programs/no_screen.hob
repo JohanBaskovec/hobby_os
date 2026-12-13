@@ -11,6 +11,9 @@ fn main() -> i64 {
     print("\n");
     print_int(gfx_key());                                       // no keys
     print("\n");
+    mx: i64, _: i64, _: i64 = gfx_mouse();                      // no mouse
+    print_int(mx);                                              // (step 91)
+    print("\n");
     if !gfx_open() {
         print("gfx_open: no screen\n");
     }

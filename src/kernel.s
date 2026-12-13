@@ -132,9 +132,10 @@ _start:
     la      a0, msg_tables
     call    uart_puts
 
-    # --- 4b. The screen (step 31) and the keyboard (step 32) ---------------------
+    # --- 4b. The screen (step 31), the keyboard (step 32), the mouse (step 91) ---
     call    display_init        # A GPU? Then everything printed shows on it.
     call    keyboard_init       # A keyboard? plic_init routes its interrupt.
+    call    mouse_start         # A mouse? The same (step 91).
     call    net_init            # A network card? The same (step 39).
 
     # --- 5. Start the timer and device interrupts ------------------------------

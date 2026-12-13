@@ -134,13 +134,15 @@ MACHINE    := -machine virt -bios default -m $(MEM) -smp $(SMP) -kernel $(BOOT) 
 #   make run QEMU_EXTRA="-object filter-dump,id=d,netdev=net0,file=net.pcap"
 QEMU_EXTRA ?=
 QEMU_FLAGS := $(MACHINE) -nographic $(QEMU_EXTRA)
-# make screen: the same machine with a screen (a virtio GPU, step 31) and a
-# keyboard (step 32), in the next two virtio slots, shown in a window.
+# make screen: the same machine with a screen (a virtio GPU, step 31), a
+# keyboard (step 32) and a mouse (a tablet, step 91), in free virtio slots,
+# shown in a window.
 # -serial mon:stdio: the serial port (and QEMU's Ctrl-A commands) stay in
 # the terminal.
 SCREEN_FLAGS := $(MACHINE) -serial mon:stdio \
               -device virtio-gpu-device,bus=virtio-mmio-bus.1 \
-              -device virtio-keyboard-device,bus=virtio-mmio-bus.2 $(QEMU_EXTRA)
+              -device virtio-keyboard-device,bus=virtio-mmio-bus.2 \
+              -device virtio-tablet-device,bus=virtio-mmio-bus.4 $(QEMU_EXTRA)
 
 .PHONY: all run screen dump disasm kernel-out test fuzz seed newdisk clean
 

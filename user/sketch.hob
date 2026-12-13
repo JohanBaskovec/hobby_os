@@ -1,15 +1,17 @@
-// sketch.hob - draw with the arrow keys (step 33)
+// sketch.hob - draw with the arrow keys (step 33), or the mouse (step 91)
 //
 //     hobby> sketch
 //
 // Hold the arrows to draw (two at once go diagonally), Space for the next
-// colour, C to clear the page, Esc to quit. A first program that draws on
-// the screen itself, with gfx.hob: it needs make screen.
+// colour, C to clear the page, Esc to quit. With the mouse: hold the left
+// button to draw, the right button or the wheel for another colour. A
+// first program that draws on the screen itself, with gfx.hob: it needs
+// make screen.
 //
 // It runs in FRAMES, like a game: about 50 times a second it reads the
 // keys that went down or up since the last frame, moves the pen if an
-// arrow is held, draws, and shows only the part of the screen that
-// changed. Then it sleeps until the next frame.
+// arrow is held or the mouse moved, draws, and shows only the parts of the
+// screen that changed. Then it sleeps until the next frame.
 
 import "std";
 import "gfx";
@@ -26,6 +28,8 @@ colors: [_]u32 = { 0x1d3557, 0xe63946, 0x2a9d8f, 0xf4a261, 0x6a4c93 };
 color: i64;                             // an index in colors
 x: i64;                                 // the pen's top left corner
 y: i64;
+mouse_x: i64;                           // where the pointer is (-1: no
+mouse_y: i64;                           // mouse)
 
 fn main() -> i64 {
     if !gfx_open() {
@@ -35,13 +39,28 @@ fn main() -> i64 {
     x = (screen_width - PEN) / 2;
     y = (screen_height + BAR_H - PEN) / 2;
     new_page();
+    start_x: i64, start_y: i64, _: i64 = gfx_mouse();  // The pointer:
+    mouse_x = start_x;                          // where it is (the pen
+    mouse_y = start_y;                          // stays put).
     next: i64 = uptime();
     while true {
-        if !read_keys() {
-            break;
-        }
         old_x: i64 = x;
         old_y: i64 = y;
+        mx: i64, my: i64, _: i64 = gfx_mouse();
+        moved: bool = mx >= 0 && (mx != mouse_x || my != mouse_y);
+        if moved {                      // The pen follows the pointer.
+            gfx_pointer_hide();
+            x = clamp(mx - PEN / 2, 0, screen_width - PEN);
+            y = clamp(my - PEN / 2, BAR_H, screen_height - PEN);
+            mouse_x = mx;
+            mouse_y = my;
+        }
+        if !read_keys() {               // (A click: a dot where the
+            break;                      // pointer is now.)
+        }
+        if moved && held[BTN_LEFT] {    // Held: it draws.
+            line(old_x, old_y, x, y);
+        }
         if held[KEY_LEFT] {
             x -= STEP;
         }
@@ -56,14 +75,14 @@ fn main() -> i64 {
         }
         x = clamp(x, 0, screen_width - PEN);
         y = clamp(y, BAR_H, screen_height - PEN);
-        if x != old_x || y != old_y {
-            // A line from the old place to the new: the pen at each step.
-            // (STEP is less than PEN: the squares overlap, no gaps.)
-            gfx_rect(x, y, PEN, PEN, colors[color]);
-            left: i64 = min(x, old_x);
-            top: i64 = min(y, old_y);
-            gfx_flush_rect(left, top, max(x, old_x) - left + PEN, max(y, old_y) - top + PEN);
+        if !moved && (x != old_x || y != old_y) {
+            gfx_pointer_hide();         // (STEP is less than PEN: the
+            line(old_x, old_y, x, y);   // squares overlap, no gaps.)
         }
+        if mouse_x >= 0 && !gfx_pointer_on {
+            gfx_pointer_show(mouse_x, mouse_y);
+        }
+        gfx_flush_damage();
         next += FRAME_MS;               // The next frame, on time: sleep
         wait: i64 = next - uptime();    // what's left of this one.
         if wait > 0 {
@@ -88,11 +107,17 @@ fn read_keys() -> bool {
             held[key] = true;
             if key == KEY_ESC {
                 return false;
-            } else if key == KEY_SPACE {
+            } else if key == KEY_SPACE || key == BTN_RIGHT || key == BTN_WHEEL_DOWN {
                 color = (color + 1) % colors.len;
+                draw_bar();
+            } else if key == BTN_WHEEL_UP {
+                color = (color + colors.len - 1) % colors.len;
                 draw_bar();
             } else if key == KEY_C {
                 new_page();
+            } else if key == BTN_LEFT {     // A dot, even without moving.
+                gfx_pointer_hide();
+                line(x, y, x, y);
             }
         }
     }
@@ -100,20 +125,41 @@ fn read_keys() -> bool {
 }
 
 fn new_page() {
+    gfx_pointer_hide();
     gfx_clear(PAPER);
     draw_bar();
     gfx_rect(x, y, PEN, PEN, colors[color]);
     gfx_flush();
 }
 
+// line: the pen from (x0, y0) to (x1, y1), a square every 2 pixels or
+// less: they overlap, no gaps.
+fn line(x0: i64, y0: i64, x1: i64, y1: i64) {
+    steps: i64 = max(abs(x1 - x0), abs(y1 - y0)) / 2 + 1;
+    for i: i64 in 0..steps + 1 {
+        gfx_rect(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps, PEN, PEN, colors[color]);
+    }
+    left: i64 = min(x0, x1);
+    top: i64 = min(y0, y1);
+    gfx_damage(left, top, max(x0, x1) - left + PEN, max(y0, y1) - top + PEN);
+}
+
+fn abs(n: i64) -> i64 {
+    if n < 0 {
+        return -n;
+    }
+    return n;
+}
+
 // draw_bar: the title, the help, and the colour.
 fn draw_bar() {
+    gfx_pointer_hide();
     gfx_rect(0, 0, screen_width, BAR_H, BAR);
     gfx_text(12, 12, "sketch", PAPER, 2);
-    gfx_text(120, 16, "arrows: draw   space: colour   c: clear   esc: quit", PAPER, 1);
+    gfx_text(120, 16, "arrows or mouse: draw   space or right button: colour   c: clear   esc: quit", PAPER, 1);
     gfx_rect(screen_width - 40, 8, 24, 24, PAPER);
     gfx_rect(screen_width - 37, 11, 18, 18, colors[color]);
-    gfx_flush_rect(0, 0, screen_width, BAR_H);
+    gfx_damage(0, 0, screen_width, BAR_H);
 }
 
 fn clamp(n: i64, low: i64, high: i64) -> i64 {

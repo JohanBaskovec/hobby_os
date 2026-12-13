@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """screen.py - test the screen (step 31), the keyboard (step 32), the
-screen and keys for programs (step 33), and a game (step 34).
+screen and keys for programs (step 33), a game (step 34), and the mouse
+(step 91).
 
     python3 tests/screen.py         (make test runs it too)
 
@@ -19,9 +20,12 @@ compares each cell with src/font.s's characters). It checks:
 - a program that draws (sketch, step 33): its pixels, the keys it gets
   as they go down and up, Esc and Ctrl-C giving the shell its text back,
   one program at a time;
+- the mouse (step 91): found at boot, its pointer in sketch, drawing with
+  the left button held, the right button and the wheel, a click;
 - the game, rally (step 34): its title, a game between two players, the
   computer's paddle;
-- a kernel without a GPU or a keyboard: "Screen: none", "Keyboard: none".
+- a kernel without a GPU, a keyboard or a mouse: "Screen: none",
+  "Keyboard: none", "Mouse: none".
 """
 
 import os
@@ -49,6 +53,8 @@ GFX = os.path.join(ROOT, "disk", "gfx.hob")
 BAR, PAPER, BLUE, RED = (0x1d, 0x35, 0x57), (0xf4, 0xf0, 0xe6), (0x1d, 0x35, 0x57), (0xe6, 0x39, 0x46)
 PEN_X, PEN_Y = (1024 - 6) // 2, (768 + 40 - 6) // 2     # where the pen starts
 SWATCH = (1024 - 28, 20)                                # the colour, top right
+GREEN = (0x2a, 0x9d, 0x8f)                              # the third colour
+WHITE, BLACK = (0xff, 0xff, 0xff), (0, 0, 0)            # the pointer's
 
 # rally's colours, and where things are (user/rally.hob).
 R_BAND, R_LEFT, R_RIGHT, R_BALL = (0x0b, 0x18, 0x26), (0xff, 0x6b, 0x6b), (0x4e, 0xcd, 0xc4), \
@@ -186,6 +192,11 @@ def main():
         # The keyboard (step 32).
         check("the keyboard, found at boot",
               "Keyboard: QEMU Virtio Keyboard" in (m.boot_text or ""), m.boot_text or "")
+        check("the mouse, found at boot",
+              "Mouse: QEMU Virtio Tablet" in (m.boot_text or ""), m.boot_text or "")
+        m.click(300, 300)               # Without a program on the screen:
+        out = m.type_command("echo still")  # nothing happens.
+        check("the mouse: the console ignores it", out == "still\n", out or "")
         text = "Hello, World! 1+2=3 (a_b) {x|y} ~`'\"<>?/\\;:[]@#$%^&*-"
         out = m.type_command("echo " + quote(text))
         screen = m.screen_text()
@@ -260,6 +271,23 @@ def main():
         check("sketch: Space, the next colour", wait_pixel(m, *SWATCH, RED))
         m.press("c")
         check("sketch: C clears the page", wait_pixel(m, PEN_X + 30, PEN_Y + 3, PAPER))
+
+        # The mouse (step 91): sketch draws its pointer, and draws with it.
+        m.move(300, 200)
+        check("sketch: the mouse's pointer",
+              wait_pixel(m, 301, 203, WHITE) and pixel(m, 300, 200) == BLACK)
+        m.drag([(300, 200), (450, 200), (600, 200), (600, 350), (600, 500)])
+        check("sketch: the left button held draws",
+              wait_pixel(m, 450, 200, RED) and pixel(m, 600, 350) == RED
+              and pixel(m, 450, 350) == PAPER)
+        check("sketch: the pointer moves, what it covered comes back",
+              wait_pixel(m, 601, 503, WHITE) and pixel(m, 305, 210) == PAPER)
+        m.click(700, 600, "right")
+        check("sketch: the right button, the next colour", wait_pixel(m, *SWATCH, GREEN))
+        m.click(700, 600, "wheel-up")
+        check("sketch: the wheel, the colour before", wait_pixel(m, *SWATCH, RED))
+        m.click(200, 600)
+        check("sketch: a click, a dot", wait_pixel(m, 198, 598, RED))   # (Beside the pointer.)
         m.press("esc")
         m.wait_prompt(start)
         screen = m.screen_text()
@@ -344,6 +372,8 @@ def main():
               "Screen: none (make screen adds one)" in (m.boot_text or ""), m.boot_text or "")
         check("no keyboard: the serial port only",
               "Keyboard: none (make screen adds one)" in (m.boot_text or ""), m.boot_text or "")
+        check("no mouse", "Mouse: none (make screen adds one)" in (m.boot_text or ""),
+              m.boot_text or "")
         m.stop()
     finally:
         shutil.rmtree(tmp)

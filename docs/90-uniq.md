@@ -139,5 +139,6 @@ How many files, the three biggest, and each fruit with its count.
 
 ## Next
 
-This was the last of the ten steps planned after step 80. What's next is
-yours to choose: the exercises of the last lessons are a good list.
+This was the last of the ten steps planned after step 80. Next, a new
+series: a desktop, with windows, a taskbar and a start menu. It starts
+with what every window needs: a mouse.

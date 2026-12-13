@@ -196,6 +196,7 @@ Each step has a lesson in `docs/`:
 | 88 | Read-only code: hobc's programs start with a header, their data apart, their code from a page boundary on; the kernel maps it R X, never W, and a store there kills the program. (And a hobc bug: a slice of a constant pointer) | [docs/88-read-only-code.md](docs/88-read-only-code.md) |
 | 89 | A chat server: `chat`, one program serving up to 4 connections with `poll`, lines that arrive in pieces, names, `/who`, and its own console; newcomers wait while it's full | [docs/89-chat.md](docs/89-chat.md) |
 | 90 | `uniq` (`-c`, `-d`, `-u`), `sort -k` (by a line's Nth word on, with `-n` too) and `wc -l` (`-w`, `-c`): small tools for pipes, `sort \| uniq -c \| sort -n -r` | [docs/90-uniq.md](docs/90-uniq.md) |
+| 91 | A mouse: QEMU's virtio tablet, where the pointer is (system call 33) and its buttons and wheel as key events; programs draw the pointer, `gfx_pointer_show`/`hide`; `sketch` draws with it | [docs/91-mouse.md](docs/91-mouse.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -492,6 +493,14 @@ assembled.
   - [x] 88. Read-only code
   - [x] 89. A chat server
   - [x] 90. `uniq`, `sort -k`, `wc -l`
+- [ ] 91-97. A desktop
+  - [x] 91. A mouse
+  - [ ] 92. A font for windows
+  - [ ] 93. A desktop: windows to drag, a taskbar, a clock
+  - [ ] 94. Windows: focus, resize, minimize, maximize, close
+  - [ ] 95. A start menu
+  - [ ] 96. Buttons, and a calculator
+  - [ ] 97. A text editor in a window
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

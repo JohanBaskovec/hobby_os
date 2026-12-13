@@ -41,10 +41,11 @@ TIMEOUT = 30            # seconds for one command, at most
 PROMPT = re.compile(rb"(hobby|sh)(:/[^\r\n>]*)?> ")   # "hobby> ", or "hobby:/src> "
                                                     # in a folder; or sh's (step 45)
 
-# The screen and the keyboard, in the slots after the disk's (make screen
-# adds the same).
+# The screen, the keyboard and the mouse (a tablet, step 91), in slots
+# after the disk's (make screen adds the same).
 SCREEN_DEVICES = ["-device", "virtio-gpu-device,bus=virtio-mmio-bus.1",
-                  "-device", "virtio-keyboard-device,bus=virtio-mmio-bus.2"]
+                  "-device", "virtio-keyboard-device,bus=virtio-mmio-bus.2",
+                  "-device", "virtio-tablet-device,bus=virtio-mmio-bus.4"]
 
 # The keys of a US keyboard, by QEMU's names: {character: (key, shift?)}.
 KEYS = {" ": ("spc", False)}
@@ -60,6 +61,7 @@ for _c in "abcdefghijklmnopqrstuvwxyz":
 # How src/screen.hob draws characters: cells of 12 x 18 pixels, each pixel
 # of the font a 2 x 2 square, the grid centred on the screen.
 CELL_W, CELL_H = 12, 18
+SCREEN_W, SCREEN_H = 1024, 768
 FOREGROUND, BACKGROUND = (0xd8, 0xd8, 0xd0), (0x10, 0x18, 0x20)
 
 
@@ -249,6 +251,42 @@ class Machine:
         for name in reversed(names):
             self.key(name, down=False)
             time.sleep(0.01)
+
+    def move(self, x, y):
+        """Move the mouse's pointer to the pixel (x, y). The tablet's axes
+        go from 0 to 32767, whatever the screen's size: QEMU's windows turn
+        a pixel into that the same way."""
+        self.qmp("input-send-event", events=[
+            {"type": "abs", "data": {"axis": "x", "value": x * 32767 // SCREEN_W}},
+            {"type": "abs", "data": {"axis": "y", "value": y * 32767 // SCREEN_H}}])
+
+    def button(self, down=True, name="left"):
+        """Press (or release) a mouse button: "left", "right", "middle",
+        or "wheel-up", "wheel-down"."""
+        self.qmp("input-send-event", events=[
+            {"type": "btn", "data": {"down": down, "button": name}}])
+
+    def click(self, x, y, name="left"):
+        """Move to (x, y) and click there."""
+        self.move(x, y)
+        time.sleep(0.05)
+        self.button(True, name)
+        time.sleep(0.05)
+        self.button(False, name)
+        time.sleep(0.05)
+
+    def drag(self, points, name="left", pause=0.05):
+        """Press the button at the first point, move through the others,
+        let go at the last."""
+        self.move(*points[0])
+        time.sleep(pause)
+        self.button(True, name)
+        for x, y in points[1:]:
+            time.sleep(pause)
+            self.move(x, y)
+        time.sleep(pause)
+        self.button(False, name)
+        time.sleep(pause)
 
     def type_text(self, text):
         """Type text on the keyboard (US layout), key by key: with Shift

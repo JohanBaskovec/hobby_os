@@ -46,6 +46,7 @@
 .global display_take
 .global display_present
 .global display_key
+.global display_mouse
 .global display_release
 
 # -----------------------------------------------------------------------------
@@ -376,6 +377,29 @@ display_key:
     li      a0, 0
     bne     t0, t1, 1f
     call    keyboard_event
+1:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# -----------------------------------------------------------------------------
+# display_mouse: system call 33, mouse(): where the pointer is, for the
+# program that has the screen (step 91). Its buttons come as key events.
+#   returns a0 = x | y << 16 | buttons << 32 (1: left, 2: right, 4: middle),
+#   or -1 (no mouse, or not the program that has the screen)
+# -----------------------------------------------------------------------------
+display_mouse:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    proc_pid
+    la      t0, graphics_pid
+    ld      t0, 0(t0)
+    mv      t1, a0
+    li      a0, -1
+    bne     t0, t1, 1f
+    la      t0, mouse_irq
+    ld      t0, 0(t0)
+    beqz    t0, 1f
+    call    mouse_where
 1:  ld      ra, 8(sp)
     addi    sp, sp, 16
     ret

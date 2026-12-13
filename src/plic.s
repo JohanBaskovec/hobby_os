@@ -39,8 +39,8 @@
 .global plic_handle_interrupt
 
 # -----------------------------------------------------------------------------
-# plic_init: route UART, disk and keyboard interrupts to us, enable external
-# interrupts.
+# plic_init: route UART, disk, keyboard, network and mouse interrupts to
+# us, enable external interrupts.
 # -----------------------------------------------------------------------------
 plic_init:
     li      t1, 1
@@ -68,7 +68,16 @@ plic_init:
     sw      t1, 0(t3)
     sll     t3, t1, t0
     or      t2, t2, t3
-5:  ld      t5, H_ID(tp)        # t5 = our context: 2 * id + 1
+5:  la      t0, mouse_irq       # The mouse's (step 91).
+    ld      t0, 0(t0)
+    beqz    t0, 6f
+    slli    t3, t0, 2
+    li      t4, PLIC_PRIORITY
+    add     t3, t3, t4
+    sw      t1, 0(t3)
+    sll     t3, t1, t0
+    or      t2, t2, t3
+6:  ld      t5, H_ID(tp)        # t5 = our context: 2 * id + 1
     slli    t5, t5, 1
     addi    t5, t5, 1
     li      t0, ENABLE_STEP
@@ -114,8 +123,13 @@ plic_handle_interrupt:
     j       3f
 5:  la      t1, net_irq
     ld      t1, 0(t1)
-    bne     s0, t1, 3f
+    bne     s0, t1, 6f
     call    net_card_interrupt
+    j       3f
+6:  la      t1, mouse_irq
+    ld      t1, 0(t1)
+    bne     s0, t1, 3f
+    call    mouse_irq_handler
 
 3:  call    plic_claim_address
     sw      s0, 0(t0)           # "Complete": we're done with this device.

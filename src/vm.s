@@ -66,7 +66,7 @@
 
 .equ UART_BASE,     0x10000000
 .equ VIRTIO0,       0x10001000  # The virtio devices' registers: the disk,
-.equ VIRTIO_SLOTS,  8           # then (step 31) the GPU, the keyboard
+.equ VIRTIO_SLOTS,  8           # then (step 31) the GPU, the keyboard...
 .equ PLIC_BASE,     0x0c000000
 .equ PLIC_SIZE,     0x400000    # 4 MiB covers all the PLIC registers we use
 
