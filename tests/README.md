@@ -308,7 +308,7 @@ python3 tests/sleeps.py
 
 ## Power cuts
 
-[`crash.py`](crash.py) tests step 53
+[`crash.py`](crash.py) tests steps 53 and 54
 ([docs/53-pulling-the-plug.md](../docs/53-pulling-the-plug.md)): the
 shell's `powercut n` lets n more writes reach the disk, then stops the
 machine, and `check` says what that broke. It counts the writes of four
@@ -320,7 +320,16 @@ entry pointing to blocks the FAT says are free (a cut after write 2 of
 `write` and `mkdir`), lost blocks (after write 1 of `rm`), no file at all
 (in the middle of replacing one). Then the damage spreading to the next
 file written, and `check` on disks broken on purpose, one way at a time.
-About 30 seconds.
+
+Since step 54 ([docs/54-journal.md](../docs/54-journal.md)) the file
+system has a journal, and the same cuts (276 of them now: the journal
+doubles the writes) must break nothing: before the journal's header is
+written, the old file system; from then on, the new one, finished from
+the journal at the next boot, which says so. Then `tools/mkfs.py`
+finishing a change itself, the boot loader reading the root folder and
+the FAT through the journal (`cp k2 kernel`, cut right after the header
+of its last change), and a disk without a journal (the old layout)
+written directly. About 45 seconds.
 
 ```bash
 python3 tests/crash.py

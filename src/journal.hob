@@ -1,0 +1,191 @@
+// journal.hob - the file system's journal (step 54)
+//
+// A part of the kernel, in Hob (hobc -k). A change to the file system
+// (creating a file, deleting one, making a folder...) writes several
+// blocks: an entry in a folder, the FAT. Step 53 cut the power between
+// two of those writes, and found the file system broken. The JOURNAL
+// makes each change whole, or not at all.
+//
+// While the change is made, its blocks don't go to the disk: they stay
+// here, in memory (journal_write). Reading one of them gives what was
+// written here (journal_read): the change sees itself. When it's done
+// (the last fs_unlock, fs.s), journal_commit writes it, in four steps:
+//
+//   1. the blocks, into the journal on the disk: blocks 50, 51... (the
+//      superblock says where);
+//   2. the journal's first block, its HEADER: how many blocks, and where
+//      each one goes. This one write is the change: before it, the disk
+//      holds the old file system, whole; after it, the new one, whole,
+//      once the journal is copied to its places;
+//   3. the blocks, to their places;
+//   4. the header again, with 0 blocks: done.
+//
+// After a power cut, the next boot reads the header (journal_init): 0
+// blocks, nothing to do, whether the cut came before step 2 or after step
+// 4. Some blocks: the cut came after the change was decided, before it
+// was all in its places. Do step 3 again, then 4. Doing it twice is fine:
+// the same blocks, the same places.
+//
+// Only the file system's own blocks go through it (folders, the FAT).
+// Files' contents go to the disk directly, before the header: into
+// blocks no file had, until the change gives them to one. (fs.s takes
+// care of that: a block freed during a change is free only after it.)
+//
+// A block written twice in one change takes one place here: the second
+// write replaces the first. Writing a file writes the FAT twice when it
+// replaces another (fs_flush, after the old one is deleted, then after
+// the new one is written): the journal holds it once.
+//
+// The Journal lives in fs.s, which passes it: kernel code in Hob has no
+// globals. (docs/54-journal.md)
+
+const SLOTS: i64 = 64;                  // blocks in a change, at most
+const SECTOR: i64 = 512;
+
+struct Journal {
+    start: i64,                         // the header's block (0: no journal)
+    used: i64,                          // the blocks of the change being made:
+    target: [SLOTS]i64,                 // where each one goes,
+    data: [32768]u8,                    // and what (SLOTS x 512 bytes)
+    header: [512]u8,                    // the header, read or about to be written
+    changes: i64,                       // changes written through it,
+    blocks: i64,                        // and their blocks
+}
+
+// The kernel's functions.
+fn disk_read(block: i64, buf: i64);
+fn disk_write(block: i64, buf: i64);
+
+// journal_init: fs_init found a journal of blocks blocks, the header at
+// start (0 blocks: none, an older disk). Finish the change a power cut
+// interrupted, if any. -> how many blocks it put in place; or -1 if bytes,
+// the room fs.s reserved for the Journal, isn't its size; -2 if the
+// header makes no sense (fs.s stops the kernel: better than writing
+// blocks who knows where).
+fn journal_init(j: *Journal, bytes: i64, start: i64, blocks: i64, count: i64) -> i64 {
+    if bytes != size_of(Journal) {
+        return -1;
+    }
+    j.used = 0;
+    j.start = 0;
+    if blocks < SLOTS + 1 {             // No journal, or a smaller one than
+        return 0;                       // we need: write directly.
+    }
+    j.start = start;
+    disk_read(start, &j.header as i64);
+    n: i64 = journal_get(j, 0);
+    if n == 0 {
+        return 0;
+    }
+    if n > SLOTS {
+        return -2;
+    }
+    for i: i64 in 0..n {
+        target: i64 = journal_get(j, i + 1);
+        if target == 0 || target >= count || (target >= start && target <= start + SLOTS) {
+            return -2;
+        }
+    }
+    for i: i64 in 0..n {                // Step 3 again: each block in its
+        target: i64 = journal_get(j, i + 1);    // place.
+        disk_read(start + 1 + i, &j.data as i64);
+        disk_write(target, &j.data as i64);
+    }
+    journal_put(j, 0, 0);               // Step 4: done.
+    disk_write(start, &j.header as i64);
+    return n;
+}
+
+// journal_write: a block of the file system, for the change being made.
+// Into the journal, in memory; to the disk at the end (journal_commit).
+// -> false if the change has too many blocks (fs.s stops the kernel).
+fn journal_write(j: *Journal, block: i64, buf: i64) -> bool {
+    if j.start == 0 {                   // (No journal: as before step 54.)
+        disk_write(block, buf);
+        return true;
+    }
+    slot: i64 = journal_find(j, block);
+    if slot < 0 {
+        if j.used == SLOTS {
+            return false;
+        }
+        slot = j.used;
+        j.target[slot] = block;
+        j.used += 1;
+    }
+    journal_copy(journal_data(j, slot), buf);
+    return true;
+}
+
+// journal_read: a block of the change being made? -> true, and buf holds it,
+// if so (disk_read asks first).
+fn journal_read(j: *Journal, block: i64, buf: i64) -> bool {
+    slot: i64 = journal_find(j, block);
+    if slot < 0 {
+        return false;
+    }
+    journal_copy(buf, journal_data(j, slot));
+    return true;
+}
+
+// journal_commit: the change is done (the file system's lock is let go):
+// write it, in its four steps.
+fn journal_commit(j: *Journal) {
+    n: i64 = j.used;
+    if n == 0 {
+        return;
+    }
+    for i: i64 in 0..n {                // 1. Into the journal.
+        disk_write(j.start + 1 + i, journal_data(j, i));
+    }
+    journal_put(j, 0, n);               // 2. The header: the change is made.
+    for i: i64 in 0..n {
+        journal_put(j, i + 1, j.target[i]);
+    }
+    disk_write(j.start, &j.header as i64);
+    for i: i64 in 0..n {                // 3. In their places.
+        disk_write(j.target[i], journal_data(j, i));
+    }
+    journal_put(j, 0, 0);               // 4. Done.
+    disk_write(j.start, &j.header as i64);
+    j.used = 0;
+    j.changes += 1;
+    j.blocks += n;
+}
+
+// journal_find: the slot of a block in the change being made, or -1.
+fn journal_find(j: *Journal, block: i64) -> i64 {
+    for i: i64 in 0..j.used {
+        if j.target[i] == block {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn journal_data(j: *Journal, slot: i64) -> i64 {
+    return &j.data as i64 + slot * SECTOR;
+}
+
+// The header: 32-bit numbers. The first, how many blocks; then where
+// each one goes.
+fn journal_get(j: *Journal, i: i64) -> i64 {
+    return (*((&j.header as i64 + i * 4) as *u32)) as i64;
+}
+
+fn journal_put(j: *Journal, i: i64, value: i64) {
+    *((&j.header as i64 + i * 4) as *u32) = value as u32;
+}
+
+// journal_copy: 512 bytes, 8 at a time if both addresses allow it.
+fn journal_copy(to: i64, from: i64) {
+    if (to | from) % 8 == 0 {
+        for i: i64 in 0..SECTOR / 8 {
+            *((to + i * 8) as *i64) = *((from + i * 8) as *i64);
+        }
+    } else {
+        for i: i64 in 0..SECTOR {
+            *((to + i) as *u8) = *((from + i) as *u8);
+        }
+    }
+}

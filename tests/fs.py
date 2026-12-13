@@ -212,9 +212,10 @@ def main():
         check("a folder isn't limited", m.command("write d/x y"), "Wrote 2 bytes to d/x\n")
         m.stop()
 
-        # A full disk: one block left.
+        # A full disk: one block left. (Contents from block 114, since step
+        # 54: the journal takes 49 to 113.)
         big = os.path.join(tmp, "big")
-        open(big, "wb").write(b"x" * (8192 - 49 - 1) * 512)
+        open(big, "wb").write(b"x" * (8192 - 114 - 1) * 512)
         mkfs(image, [big])
         m = Machine(image)
         check("mkdir on a full disk", m.command("mkdir d"), "Not enough free space on the disk.\n")

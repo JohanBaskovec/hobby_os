@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""crash.py - pull the plug on the file system (step 53).
+"""crash.py - pull the plug on the file system (steps 53 and 54).
 
     python3 tests/crash.py          (make test runs it too)
 
@@ -8,22 +8,29 @@ machine stops, as if unplugged. "check" reads the whole file system and
 says what's broken. This checks both, then pulls the plug on four
 changes to the file system, after each of their writes in turn: a cut
 after 0 writes, after 1, after 2... For each, it boots again, runs
-"check" and "ls", and compares with what the change's writes predict:
+"check" and "ls", and compares with what the journal (step 54) promises:
+the change whole, or not at all.
 
-- "write new.txt hello": its block, its entry, then the FAT (32 blocks).
-  Cut after the entry, before the FAT: the entry points to a block the
-  FAT says is free. Before or after that: no damage.
-- "mkdir new": the same.
-- "rm hobbyfs.txt": the entry cleared, then the FAT. Cut between: its 4
-  blocks are used, in no file: lost.
-- "write hello.txt bye", over the old one: the old one deleted (entry,
-  FAT), then the new one written (block, entry, FAT). Cut after the old
-  one's entry: lost blocks. Then, until the new entry: no damage, but no
-  hello.txt at all, neither the old nor the new. Cut after the new
-  entry: the free block again.
+Each change writes its file's contents, if any, directly; then its
+blocks (folders, the FAT) into the journal; then the journal's header,
+which IS the change; then the blocks in their places; then the header,
+cleared. So a cut before the header leaves the old file system, and a
+cut after it the new one: the next boot finishes the change from the
+journal, and says so. Never anything broken, never anything else:
 
-And that the damage spreads: after the cut in mkdir, the next file
-written gets the folder's block, which the FAT said was free.
+- "write new.txt hello": no new.txt, or new.txt with "hello";
+- "mkdir new": no folder new, or an empty one;
+- "rm hobbyfs.txt": hobbyfs.txt as it was, or none;
+- "write hello.txt bye", over the old one: the old hello.txt, or the new
+  one. (Step 53: from the moment the old one was deleted, none at all.)
+
+Then: a cut in the middle of mkdir, then a file written (step 53: it got
+the folder's block, and the damage spread); tools/mkfs.py finishing a
+change itself, on a disk the power cut in the middle of one; the boot
+loader reading the root folder and the FAT through the journal, when a
+change to "kernel" is decided but not in place yet; and a disk without
+a journal (the 2 MiB layout), whose changes go to the disk directly, as
+before.
 
 "check" itself is also tried on disks broken on purpose, here, one way
 at a time: a size its chain doesn't match, a chain that loops, a block
@@ -42,11 +49,15 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-from machine import Machine, MKFS, TIMEOUT      # tools/machine.py
+from machine import Machine, KERNEL, MKFS, TIMEOUT      # tools/machine.py
 
 FILES = [os.path.join(ROOT, "disk", f) for f in ("hello.txt", "hobbyfs.txt")]
 CAT = os.path.join(ROOT, "build", "user", "cat")
+CP = os.path.join(ROOT, "build", "user", "cp")
+LOADER = os.path.join(ROOT, "build", "boot")
 CUT = b"[powercut: the power is out]"
+FINISHED = re.compile(r"File system: a change the power cut, finished from the journal "
+                      r"\((\d+) blocks\)")
 WORKERS = 3                             # machines at once
 
 failed = 0
@@ -95,9 +106,21 @@ def problems(out):
     return "\n".join(lines[:-2])
 
 
+def stopped(m):
+    """The machine stopped by itself: let it go."""
+    if m.p.poll() is None:
+        m.stop()
+    else:
+        try:
+            m.p.stdin.close()
+        except OSError:
+            pass
+
+
 def cut(image, n, command):
     """Boot, "powercut n", then the command: the machine must stop. Boot
-    again: -> (check's problems, ls's names, cat's output for hello.txt), or a
+    again: -> (how many blocks the boot finished from the journal (0 if
+    none), check's problems, ls's names, cat's output for hello.txt), or a
     string saying what went wrong."""
     m = Machine(image)
     try:
@@ -113,75 +136,48 @@ def cut(image, n, command):
         if CUT not in m.out + rest:
             return f"no power cut: {(m.out + rest)[-200:]!r}"
     finally:
-        if m.p.poll() is None:
-            m.stop()
-        else:
-            try:
-                m.p.stdin.close()
-            except OSError:
-                pass
+        stopped(m)
     m = Machine(image)
     try:
+        finished = FINISHED.search(m.boot_text or "")
         found = problems(m.command("check"))
         if found is None:
             return "check: an odd output"
         ls = m.command("ls")
         cat = m.command("cat hello.txt")
-        return found, names(ls), cat
+        return int(finished.group(1)) if finished else 0, found, names(ls), cat
     finally:
         m.stop()
 
 
-# The four changes: the command, its writes, and what each cut should
-# leave: a function of n -> (a regular expression for check's problems, ""
-# for none; the names that must be in ls, and those that must not).
-LOST_HOBBYFS = r"check: 4 blocks used, in no file \(lost\): \d+ \d+ \d+ \d+"
+HELLO = open(FILES[0]).read()
 
-
-def expect_write(n):
-    if n == 2:
-        return r"check: new.txt: block \d+ is free in the FAT, but in its chain", {"new.txt"}, set()
-    return "", ({"new.txt"} if n > 2 else set()), (set() if n > 2 else {"new.txt"})
-
-
-def expect_mkdir(n):
-    if n == 2:
-        return r"check: new: block \d+ is free in the FAT, but in its chain", {"new"}, set()
-    return "", ({"new"} if n > 2 else set()), (set() if n > 2 else {"new"})
-
-
-def expect_rm(n):
-    if n == 0:
-        return "", {"hobbyfs.txt"}, set()
-    if n == 1:
-        return LOST_HOBBYFS, set(), {"hobbyfs.txt"}
-    return "", set(), {"hobbyfs.txt"}
-
-
-def expect_replace(n):
-    if n == 0:
-        return "", {"hello.txt"}, set()
-    if n == 1:
-        return r"check: 1 block used, in no file \(lost\): \d+", set(), {"hello.txt"}
-    if n < 35:
-        return "", set(), {"hello.txt"}            # Neither the old nor the new.
-    if n == 35:
-        return r"check: hello.txt: block \d+ is free in the FAT, but in its chain", \
-            {"hello.txt"}, set()
-    return "", {"hello.txt"}, set()
-
-
+# The four changes: the command; its writes; the one that makes it (the
+# header): a cut after that many writes or more leaves the new file
+# system; the blocks it puts in the journal; and a function: the change
+# made or not -> (the names ls must show, those it mustn't, what cat
+# hello.txt must say).
 CHANGES = [
-    ("write new.txt hello", 34, expect_write),
-    ("mkdir new", 34, expect_mkdir),
-    ("rm hobbyfs.txt", 33, expect_rm),
-    ("write hello.txt bye", 67, expect_replace),
+    # 1 for the contents, 33 into the journal (the entry's folder block,
+    # the FAT's 32), the header, 33 in place, the header.
+    ("write new.txt hello", 69, 35, 33,
+     lambda made: ({"new.txt"}, set()) if made else (set(), {"new.txt"})),
+    # The new folder's block too: 34.
+    ("mkdir new", 70, 35, 34,
+     lambda made: ({"new"}, set()) if made else (set(), {"new"})),
+    # Nothing to write first: the entry's block and the FAT, 33.
+    ("rm hobbyfs.txt", 68, 34, 33,
+     lambda made: (set(), {"hobbyfs.txt"}) if made else ({"hobbyfs.txt"}, set())),
+    # The old one deleted, the new one written: the same folder block and
+    # the same FAT, twice each, once each in the journal.
+    ("write hello.txt bye", 69, 35, 33,
+     lambda made: ({"hello.txt"}, set())),
 ]
 
 
 def pulled(base, tmp):
     print("-- each change, its writes counted")
-    for command, count, _ in CHANGES:
+    for command, count, _, _, _ in CHANGES:
         m = Machine(copy(base, tmp, "count.img"))
         try:
             before = writes(m)
@@ -192,64 +188,147 @@ def pulled(base, tmp):
         finally:
             m.stop()
 
-    for command, count, expect in CHANGES:
+    for command, count, header, blocks, expect in CHANGES:
         print(f"-- {command}: the power cut after each of its {count} writes")
         jobs = {}
         with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
             for n in range(count):
                 jobs[n] = pool.submit(cut, copy(base, tmp, f"cut{n}.img"), n, command)
-        broken = []
+        wrong = []
         for n in range(count):
             got = jobs[n].result()
-            pattern, present, absent = expect(n)
             if isinstance(got, str):
                 check(f"  cut after {n} writes", False, got)
+                wrong.append(n)
                 continue
-            found, listed, cat = got
-            ok = (re.fullmatch(pattern, found) is not None if pattern else found == "") \
-                and present <= listed and not (absent & listed)
-            if command.startswith("write hello.txt") and "hello.txt" in listed and not pattern:
-                ok = ok and cat == ("bye\n" if n > 35 else open(FILES[0]).read())
+            finished, found, listed, cat = got
+            made = n >= header
+            present, absent = expect(made)
+            ok = found == "" and present <= listed and not (absent & listed) \
+                and finished == (blocks if made else 0)
+            if "hello.txt" in listed:
+                ok = ok and cat == ("bye\n" if made and command.endswith("bye") else HELLO)
             if not ok:
-                check(f"  cut after {n} writes", False, (found, sorted(listed), cat))
-            if found:
-                broken.append(n)
-        check(f"  ...{count} cuts, as predicted; broken after: {broken}", True)
+                check(f"  cut after {n} writes", False, (finished, found, sorted(listed), cat))
+                wrong.append(n)
+        check(f"  ...before write {header}: as if nothing happened; after: the change, "
+              f"finished at boot from the journal ({blocks} blocks)", not wrong, wrong)
         for n in range(count):
             os.remove(os.path.join(tmp, f"cut{n}.img"))
 
 
-def spreads(base, tmp):
-    print("-- the damage spreads")
-    image = copy(base, tmp, "spread.img")
+def after_a_cut(base, tmp):
+    print("-- a cut, then more changes")
+    image = copy(base, tmp, "after.img")
     got = cut(image, 2, "mkdir d")
-    check("  a cut in mkdir d: d's block free in the FAT",
-          not isinstance(got, str) and re.fullmatch(
-              r"check: d: block \d+ is free in the FAT, but in its chain", got[0]), got)
+    check("  a cut after write 2 of mkdir d: no d, nothing broken",
+          not isinstance(got, str) and got[1] == "" and "d" not in got[2], got)
     m = Machine(image)
     try:
         m.command("write x hello")
+        m.command("mkdir d")
+        m.command("write d/y hi")
         out = problems(m.command("check"))
-        check("  then a new file gets that block: x's is in another chain too",
-              out is not None and re.fullmatch(
-                  r"check: x: block \d+ is in another chain too \(or twice in this one\)", out),
-              out)
+        check("  then x, d and d/y written: nothing broken (step 53: x got d's block)",
+              out == "", out)
         out = m.command("ls d")
-        check("  ...and d shows x's contents as an entry", (out or "").startswith("  hello\n"), out)
+        check("  ...d holds y", names(out) == {"y"}, out)
+    finally:
+        m.stop()
+
+    print("-- mkfs.py finishes a change too")
+    image = copy(base, tmp, "mkfs.img")
+    got = cut(image, 40, "write new.txt hello")         # (Into its places.)
+    check("  a cut after write 40 of write new.txt hello: finished at boot",
+          not isinstance(got, str) and got[0] == 33, got)
+    image = copy(base, tmp, "mkfs.img")
+    m = Machine(image)
+    try:
+        m.command("powercut 40")
+        m.send("write new.txt hello\r")
+        m.p.wait(timeout=TIMEOUT)
+    finally:
+        stopped(m)
+    out = subprocess.run([sys.executable, MKFS, image, "other.txt=" + FILES[0]],
+                         capture_output=True, text=True).stdout
+    check("  mkfs.py on that disk: it finishes the change first",
+          "finished from the journal (33 blocks)" in out, out)
+    m = Machine(image)
+    try:
+        check("  ...so the boot finds nothing to finish",
+              not FINISHED.search(m.boot_text or ""), m.boot_text)
+        out = problems(m.command("check"))
+        check("  ...nothing broken", out == "", out)
+        ls = names(m.command("ls"))
+        check("  ...new.txt and other.txt", {"new.txt", "other.txt"} <= ls, ls)
+        out = m.command("cat new.txt")
+        check("  ...new.txt says hello", out == "hello\n", out)
+    finally:
+        m.stop()
+
+    print("-- the boot loader reads through the journal")
+    image = os.path.join(tmp, "loader.img")
+    subprocess.check_call([sys.executable, MKFS, "--new", image, CP, "k2=" + KERNEL],
+                          stdout=subprocess.DEVNULL)
+    m = Machine(copy(image, tmp, "count.img"))
+    try:
+        before = writes(m)
+        m.command("cp k2 kernel")
+        after = writes(m)
+    finally:
+        m.stop()
+    # cp's last change, closing the file: its entry and the FAT, 33 blocks.
+    # Cut right after its header: decided, nothing in place.
+    n = after - before - 34
+    m = Machine(image)
+    try:
+        m.command(f"powercut {n}")
+        m.send("cp k2 kernel\r")
+        m.p.wait(timeout=TIMEOUT)
+    finally:
+        stopped(m)
+    m = Machine(image, boot=LOADER)
+    try:
+        text = m.boot_text or ""
+        check(f"  a cut after write {n} of cp k2 kernel: the loader finds kernel, whole",
+              f"Loading kernel ({os.path.getsize(KERNEL)} bytes)" in text, text)
+        found = FINISHED.search(text)
+        check("  ...and the kernel it loaded finishes the change (33 blocks)",
+              found and found.group(1) == "33", text)
+        out = problems(m.command("check"))
+        check("  ...nothing broken", out == "", out)
+    finally:
+        m.stop()
+
+    print("-- a disk without a journal")
+    image = os.path.join(tmp, "old.img")
+    subprocess.check_call([sys.executable, MKFS, "--new", "--old-layout", image] + FILES + [CAT],
+                          stdout=subprocess.DEVNULL)
+    m = Machine(image)
+    try:
+        before = writes(m)
+        m.command("write new.txt hello")
+        after = writes(m)
+        check("  write new.txt hello: 18 writes, directly (contents, entry, a FAT of 16)",
+              None not in (before, after) and after - before == 18, (before, after))
+        out = problems(m.command("check"))
+        check("  ...nothing broken", out == "", out)
+        out = m.command("cat new.txt")
+        check("  ...new.txt says hello", out == "hello\n", out)
     finally:
         m.stop()
 
 
 def layout(data):
-    """The superblock: (fat_start, dir_start, data_start)."""
-    _, _, fat_start, _, dir_start, _, data_start = struct.unpack_from("<8s6I", data, 0)
-    return fat_start, dir_start, data_start
+    """The superblock: (fat_start, dir_start, dir_blocks)."""
+    _, _, fat_start, _, dir_start, dir_blocks = struct.unpack_from("<8s5I", data, 0)
+    return fat_start, dir_start, dir_blocks
 
 
 def entry(data, name):
     """The offset of a root entry, by name."""
-    _, dir_start, data_start = layout(data)
-    for at in range(dir_start * 512, data_start * 512, 32):
+    _, dir_start, dir_blocks = layout(data)
+    for at in range(dir_start * 512, (dir_start + dir_blocks) * 512, 32):
         if data[at:at + 24].split(b"\0")[0] == name.encode():
             return at
     raise KeyError(name)
@@ -336,14 +415,14 @@ def main():
             check("  powercut x: how to use it", (out or "").startswith("Usage: powercut [n]"), out)
             out = m.command("powercut 100")
             check("  powercut 100", out == "powercut: after 100 more disk writes\n", out)
-            m.command("write a.txt hello")      # (34 writes)
+            m.command("write a.txt hello")      # (69 writes)
             out = m.command("powercut")
-            check("  ...a file written: 66 to go", out == "powercut: after 66 more disk writes\n", out)
+            check("  ...a file written: 31 to go", out == "powercut: after 31 more disk writes\n", out)
         finally:
             m.stop()
 
         pulled(base, tmp)
-        spreads(base, tmp)
+        after_a_cut(base, tmp)
         broken_on_purpose(base, tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

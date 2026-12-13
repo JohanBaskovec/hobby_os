@@ -24,6 +24,13 @@
 #   4. Read its blocks, following the FAT, straight to 0x80200000.
 #   5. Reset the disk, so the kernel finds it as OpenSBI left it, and jump.
 #
+# Since step 54, the file system has a journal (src/journal.hob): after a
+# power cut, a change may be decided (in the journal's header) but only
+# half in its places. The kernel finishes it when it boots; but we read
+# the disk before the kernel: the root folder and the FAT. So we read
+# those through the journal: a block its header lists, we read from the
+# journal. (The kernel's contents never go through it: read as they are.)
+#
 # Everything the loader uses lives near HIGH: its code, then the virtio
 # queue, a block buffer, the request header and the stack. Nothing is in
 # .data or .bss: the whole loader is one section, copied in one go.
@@ -39,6 +46,8 @@
 .equ BUFFER,    HIGH + 0x2000   # One block, for the superblock, root, FAT
 .equ HEADER,    HIGH + 0x2200   # A request's header (16 bytes)
 .equ STATUS,    HIGH + 0x2210   # A request's status byte
+.equ JOURNAL,   HIGH + 0x2400   # The journal's header (one block), and
+.equ JOURNAL_AT, HIGH + 0x2600  # where the journal starts (8 bytes)
 .equ STACK_TOP, HIGH + 0x4000
 
 # --- The virtio disk (see src/disk.s for the whole story) --------------------
@@ -70,6 +79,9 @@
 .equ SB_FAT_START,  12          # Superblock fields (32 bits each)
 .equ SB_DIR_START,  20
 .equ SB_DIR_BLOCKS, 24
+.equ SB_LOG_START,  32          # The journal (step 54): its first block,
+.equ SB_LOG_BLOCKS, 36          # and how many (0: none)
+.equ LOG_SLOTS,     64          # A change in it: 64 blocks at most
 .equ ENTRY_SIZE,    32          # An entry: name (24 bytes, "" for
 .equ E_FIRST,       24          # a free entry), first block (16 bits),
 .equ E_TYPE,        26          # type (8 bits: 0 = file, 1 = folder),
@@ -112,6 +124,8 @@ moved:                          # From here on, we run at HIGH.
     call    disk_init
 
     # --- 3. The superblock, then the root folder ------------------------------
+    li      t0, JOURNAL         # No change in the journal, until we read
+    sw      zero, 0(t0)         # its header.
     li      a0, 0
     call    read_buffer
     li      t0, BUFFER
@@ -123,6 +137,19 @@ moved:                          # From here on, we run at HIGH.
     lwu     s3, SB_DIR_START(t0)    # s3 = the root block being read
     lwu     s4, SB_DIR_BLOCKS(t0)
     add     s4, s4, s3              # s4 = the block after the root
+    lwu     a0, SB_LOG_START(t0)    # The journal's header, if there's one.
+    lwu     t1, SB_LOG_BLOCKS(t0)
+    beqz    t1, 1f
+    li      t2, JOURNAL_AT
+    sd      a0, 0(t2)
+    li      a1, JOURNAL
+    call    read_block
+    li      t0, JOURNAL         # (A header that makes no sense: ignored.
+    lwu     t1, 0(t0)           # The kernel will stop on it.)
+    li      t2, LOG_SLOTS
+    bleu    t1, t2, 1f
+    sw      zero, 0(t0)
+1:
 
 .Lnext_dir_block:
     la      a0, msg_no_kernel
@@ -292,10 +319,24 @@ disk_init:
 # read_block: read a block of the disk.
 #   a0 = the block (a HobbyFS block is a disk sector: 512 bytes)
 #   a1 = where to put it
-# read_buffer: the same, to BUFFER.
+# read_buffer: the same, to BUFFER, for the file system's own blocks:
+# through the journal (step 54). If its header lists the block, it's read
+# from the journal: the newest version, maybe not in its place yet.
 # -----------------------------------------------------------------------------
 read_buffer:
     li      a1, BUFFER
+    li      t0, JOURNAL
+    lwu     t1, 0(t0)           # t1 = blocks in the journal's change
+    li      t2, 0               # t2 = the one we look at
+1:  bgeu    t2, t1, read_block  # Not there: read it as it is.
+    addi    t2, t2, 1
+    slli    t3, t2, 2
+    add     t3, t3, t0
+    lwu     t3, 0(t3)           # Where it goes...
+    bne     t3, a0, 1b
+    li      t0, JOURNAL_AT      # ...ours: read it from the journal, block
+    ld      a0, 0(t0)           # start + its number (1, 2...).
+    add     a0, a0, t2
 read_block:
     li      t0, HEADER          # The header: type 0 = read, a reserved
     sw      zero, 0(t0)         # word, the sector.

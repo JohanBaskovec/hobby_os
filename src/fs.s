@@ -15,7 +15,8 @@
 #                        type (8 bits): 0 = a file, 1 = a folder
 #                        (8 bits unused, 0)
 #                        size in bytes (32 bits; 0 for a folder)
-#   blocks 49-8191   file contents, and the other folders
+#   blocks 49-8191   file contents, and the other folders (since step 54:
+#                    the journal first, see below)
 #
 # A file is a CHAIN of blocks: its entry gives the first one, and the FAT
 # says which one comes next, until 0xFFFF:
@@ -48,6 +49,16 @@
 # Since step 51 the file system has a lock of its own, which a process
 # keeps while it sleeps, waiting for the disk: see fs_lock below.
 #
+# Since step 54, a change to the file system is whole or not at all, even
+# when the power goes out in its middle: its blocks (folders, the FAT) go
+# through a JOURNAL (journal.hob), written to the disk when the change is
+# done, at the last fs_unlock. The superblock says where the journal is:
+#
+#   blocks 49-113    the journal: a header, then 64 blocks (tools/mkfs.py)
+#   blocks 114-8191  file contents, and the other folders
+#
+# (An older disk has no journal: the changes go to the disk directly.)
+#
 # Numbers on this disk are little-endian, like RISC-V (unlike the device
 # tree), so plain lhu/lwu instructions read them.
 # =============================================================================
@@ -66,6 +77,9 @@
 .equ SB_DIR_START,      20
 .equ SB_DIR_BLOCKS,     24
 .equ SB_DATA_START,     28
+.equ SB_LOG_START,      32      # The journal (step 54): its first block,
+.equ SB_LOG_BLOCKS,     36      # and how many (0: none)
+.equ JOURNAL_BYTES,     33824   # size_of(Journal), journal.hob: it checks
 
 # Entry fields (offsets)
 .equ ENTRY_SIZE,        32
@@ -120,6 +134,7 @@
 .global fs_owner
 .global fs_check                # The shell's "check" (step 53)
 .global fs_layout
+.global journal                 # For disk.s (step 54)
 
 # -----------------------------------------------------------------------------
 # THE FILE SYSTEM'S LOCK (step 51)
@@ -177,18 +192,52 @@ fs_lock:
     addi    sp, sp, 32
     ret
 
-# fs_unlock: one level less. At the last one, the lock is free: wake up
-# whoever waits for it.
+# fs_unlock: one level less. At the last one, the change made with the
+# lock, if any, is done: write it, through the journal (step 54). Then the
+# lock is free: wake up whoever waits for it.
 fs_unlock:
     la      t0, fs_depth
     ld      t1, 0(t0)
     addi    t1, t1, -1
-    sd      t1, 0(t0)
-    bnez    t1, 1f
+    bnez    t1, 2f
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    la      a0, journal         # (With the lock still: the disk wants it.)
+    call    journal_commit
+    la      t0, fs_freed        # The blocks freed by the change are free
+    li      t1, MAX_FAT_BLOCKS * BLOCK_SIZE / 16  # now. (1 KiB: one bit
+    add     t1, t0, t1                            # per block.)
+1:  sd      zero, 0(t0)
+    addi    t0, t0, 8
+    bltu    t0, t1, 1b
+    la      t0, fs_depth
+    sd      zero, 0(t0)
     la      a0, fs_owner
     sd      zero, 0(a0)
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
     j       wakeup              # (It returns to our caller.)
-1:  ret
+2:  sd      t1, 0(t0)
+    ret
+
+# fs_meta_write: write a block of the file system itself (a folder's, the
+# FAT's): through the journal, with the change being made (step 54).
+# Files' contents go to the disk directly (disk_write).
+#   a0 = the block, a1 = the buffer
+fs_meta_write:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, journal
+    call    journal_write
+    beqz    a0, .Ljournal_full
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+.Ljournal_full:
+    la      a0, msg_journal_full
+    call    panic
 
 # -----------------------------------------------------------------------------
 # fs_locked: call a function with the lock held: take it, call, let it go.
@@ -312,7 +361,8 @@ transfer_blocks:
     ret
 
 # -----------------------------------------------------------------------------
-# fs_flush: write the in-memory FAT back to the disk.
+# fs_flush: write the in-memory FAT back to the disk (through the journal,
+# step 54).
 # -----------------------------------------------------------------------------
 fs_flush:
     addi    sp, sp, -16
@@ -322,7 +372,7 @@ fs_flush:
     la      t0, fs_fat_blocks
     ld      a1, 0(t0)
     la      a2, fs_fat
-    la      a3, disk_write
+    la      a3, fs_meta_write
     call    transfer_blocks
     ld      ra, 8(sp)
     addi    sp, sp, 16
@@ -376,6 +426,28 @@ fs_init:
     la      t2, fs_data_start
     sd      t1, 0(t2)
 
+    # The journal (step 54): a change the power cut in its middle? Finish
+    # it, before reading anything else.
+    la      a0, journal
+    li      a1, JOURNAL_BYTES
+    lwu     a2, SB_LOG_START(t0)
+    lwu     a3, SB_LOG_BLOCKS(t0)
+    la      t1, fs_block_count
+    ld      a4, 0(t1)
+    call    journal_init
+    li      t0, -1
+    beq     a0, t0, .Ljournal_size
+    li      t0, -2
+    beq     a0, t0, .Ljournal_broken
+    beqz    a0, 1f
+    sd      a0, 0(sp)
+    la      a0, msg_replayed_1  # "File system: a change the power cut,
+    call    uart_puts           # finished from the journal (34 blocks)"
+    ld      a0, 0(sp)
+    call    print_dec
+    la      a0, msg_replayed_2
+    call    uart_puts
+1:
     # Load the FAT into memory.
     la      t0, fs_fat_start
     ld      a0, 0(t0)
@@ -405,6 +477,13 @@ fs_init:
 .Lunsupported:
     la      a0, msg_unsupported
     call    uart_puts
+    j       .Linit_done
+.Ljournal_size:
+    la      a0, msg_journal_size
+    call    panic
+.Ljournal_broken:
+    la      a0, msg_journal_broken
+    call    panic
 .Linit_done:
     ld      ra, 8(sp)
     addi    sp, sp, 16
@@ -445,37 +524,58 @@ is_data_block:
     ret
 
 # count_free_blocks: -> a0 = number of free blocks
+# (Not counting the blocks freed by the change being made: free only once
+# it's written, step 54.)
 count_free_blocks:
     la      t0, fs_data_start
     ld      t0, 0(t0)           # t0 = block number
     la      t1, fs_block_count
     ld      t1, 0(t1)
     la      t2, fs_fat
+    la      t5, fs_freed
     li      a0, 0
 1:  bgeu    t0, t1, 2f
     slli    t3, t0, 1
     add     t3, t3, t2
     lhu     t3, 0(t3)
     bnez    t3, 3f
-    addi    a0, a0, 1           # Entry 0: free.
+    srli    t3, t0, 3           # Entry 0: free... unless freed just now.
+    add     t3, t3, t5
+    lbu     t3, 0(t3)
+    andi    t4, t0, 7
+    srl     t3, t3, t4
+    andi    t3, t3, 1
+    bnez    t3, 3f
+    addi    a0, a0, 1
 3:  addi    t0, t0, 1
     j       1b
 2:  ret
 
 # alloc_block: find a free block and mark it as the end of a chain.
 #   -> a0 = the block, or 0 if the disk is full
+# Not one freed by the change being made (step 54): it may still be a
+# file's, if the power goes out before the change is written. A new
+# file's contents go to the disk directly: never over an old file's.
 alloc_block:
     la      t0, fs_data_start
     ld      t0, 0(t0)
     la      t1, fs_block_count
     ld      t1, 0(t1)
     la      t2, fs_fat
+    la      t5, fs_freed
 1:  bgeu    t0, t1, 2f
     slli    t3, t0, 1
     add     t3, t3, t2
     lhu     t4, 0(t3)
+    bnez    t4, 4f
+    srli    t4, t0, 3           # Free: freed just now?
+    add     t4, t4, t5
+    lbu     t4, 0(t4)
+    andi    t6, t0, 7
+    srl     t4, t4, t6
+    andi    t4, t4, 1
     beqz    t4, 3f
-    addi    t0, t0, 1
+4:  addi    t0, t0, 1
     j       1b
 3:  li      t4, FAT_END
     sh      t4, 0(t3)
@@ -499,7 +599,16 @@ free_chain:
     mv      s1, a0              # s1 = the next block
     mv      a0, s0
     li      a1, 0
-    call    fat_set             # This block is free now.
+    call    fat_set             # This block is free now: once the change
+    srli    t0, s0, 3           # is written (fs_freed, step 54).
+    la      t1, fs_freed
+    add     t0, t0, t1
+    lbu     t1, 0(t0)
+    andi    t2, s0, 7
+    li      t3, 1
+    sll     t3, t3, t2
+    or      t1, t1, t3
+    sb      t1, 0(t0)
     mv      s0, s1
     j       1b
 2:  ld      ra, 24(sp)
@@ -896,7 +1005,7 @@ delete_entry:
     sd      zero, 24(s0)
     mv      a0, s1
     la      a1, fs_dirbuf
-    call    disk_write
+    call    fs_meta_write
     call    fs_flush
     ld      ra, 24(sp)
     ld      s0, 16(sp)
@@ -926,7 +1035,7 @@ fill_entry:
     bnez    t2, 1b
     mv      a0, a1
     la      a1, fs_dirbuf
-    call    disk_write
+    call    fs_meta_write
     ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
@@ -1327,7 +1436,7 @@ locked_update_entry:
     sw      s4, E_SIZE(t0)
     mv      a0, s0
     la      a1, fs_dirbuf
-    call    disk_write
+    call    fs_meta_write
     call    fs_flush
     li      a0, FS_OK
 3:  ld      ra, 40(sp)
@@ -1544,7 +1653,7 @@ locked_mkdir:
     call    clear_buffer
     mv      a0, s0
     la      a1, fs_buf
-    call    disk_write
+    call    fs_meta_write
     mv      a0, s1
     mv      a1, s2
     mv      a2, s0
@@ -1617,6 +1726,11 @@ msg_folders:        .asciz " folders, "
 msg_kib_free:       .asciz " KiB free\r\n"
 msg_not_hobbyfs:    .asciz "File system: the disk isn't formatted with HobbyFS\r\n"
 msg_unsupported:    .asciz "File system: HobbyFS, but too big for this kernel\r\n"
+msg_replayed_1:     .asciz "File system: a change the power cut, finished from the journal ("
+msg_replayed_2:     .asciz " blocks)\r\n"
+msg_journal_size:   .asciz "fs: JOURNAL_BYTES isn't size_of(Journal) (journal.hob)"
+msg_journal_broken: .asciz "fs: the journal's header makes no sense"
+msg_journal_full:   .asciz "fs: a change of more than 64 blocks: too big for the journal"
 msg_indent:         .asciz "  "
 msg_bytes:          .asciz " bytes"
 msg_folder:         .asciz "folder"
@@ -1662,6 +1776,9 @@ fs_super:       .space BLOCK_SIZE
 fs_buf:         .space BLOCK_SIZE               # For one block of a file
 fs_dirbuf:      .space BLOCK_SIZE               # For one block of a folder
 fs_fat:         .space MAX_FAT_BLOCKS * BLOCK_SIZE   # In-memory copy of the FAT
+fs_freed:       .space MAX_FAT_BLOCKS * BLOCK_SIZE / 16  # A bit per block: freed
+                                                # by the change being made (step 54)
+journal:        .space JOURNAL_BYTES            # journal.hob's Journal (step 54)
 fs_path:        .space PATH_MAX + 1             # A normalized path
 fs_name:        .space NAME_MAX + 1             # A name, while walking
 fs_last:        .space NAME_MAX + 1             # The name to create

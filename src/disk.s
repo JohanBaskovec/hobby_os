@@ -243,22 +243,49 @@ disk_init:
 # processes must not use the disk, or the cache, at once. (Before the
 # scheduler starts, only one process runs: no need.)
 # -----------------------------------------------------------------------------
+#
+# Since step 54, a read asks the file system's journal first: a block of
+# the change being made is there, newer than on the disk.
+# -----------------------------------------------------------------------------
 disk_read:
-    la      t2, cache_read
-    j       1f
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      a0, 16(sp)
+    sd      a1, 8(sp)
+    call    disk_check_lock
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, journal         # In the change being made? (fs.s's journal)
+    call    journal_read
+    bnez    a0, 1f
+    ld      a1, 16(sp)          # No: the cache, or the disk.
+    ld      a2, 8(sp)
+    la      a0, block_cache
+    call    cache_read
+1:  ld      ra, 24(sp)
+    addi    sp, sp, 32
+    ret
+
 disk_write:
-    la      t2, cache_write
-1:  la      t0, disk_sleeps
+    mv      t2, ra
+    call    disk_check_lock
+    mv      ra, t2
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, block_cache
+    j       cache_write
+
+# disk_check_lock: stop the kernel if we don't hold the file system's lock.
+# (Only t0 and t1 change.)
+disk_check_lock:
+    la      t0, disk_sleeps
     ld      t0, 0(t0)
-    beqz    t0, 2f
+    beqz    t0, 1f
     la      t0, fs_owner        # Do we hold the lock?
     ld      t0, 0(t0)
     ld      t1, H_PROC(tp)
     bne     t0, t1, .Lno_lock_panic
-2:  mv      a2, a1
-    mv      a1, a0
-    la      a0, block_cache
-    jr      t2
+1:  ret
 
 # cmd_cache: the shell's "cache" (cache.hob prints).
 cmd_cache:

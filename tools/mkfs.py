@@ -34,13 +34,22 @@ HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
                          type (8 bits): 0 = file, 1 = folder; then 8 bits, 0
                          size in bytes (32 bits; 0 for a folder)
                      an entry whose name starts with a 0 byte is free
-    blocks 49-8191   file contents, and the other folders: chains of
+    blocks 49-113    the journal (step 54): a header (how many blocks,
+                     and where each goes: 32-bit numbers), then 64 blocks
+    blocks 114-8191  file contents, and the other folders: chains of
                      blocks of entries like the root's (see src/fs.s)
 
+The superblock: "HOBBYFS\0", then 32-bit numbers: the number of blocks,
+the FAT's first block and its size, the root's, the first block for
+contents, the journal's first block and its size (0: no journal).
+
 The disk is 4 MiB since step 44 (2 MiB before, with a root of 128 entries:
-blocks 1-16, 17-24, 25-4095). The kernel and the boot loader read the
-layout from the superblock, so they read both. Given a disk of the old
-layout, this makes a new one, with the same files and folders.
+blocks 1-16, 17-24, 25-4095), with a journal since step 54. The kernel
+and the boot loader read the layout from the superblock, so they read
+all of them. Given a disk of an older layout, this makes a new one, with
+the same files and folders. Given a disk whose journal holds a change
+(the power went out while hobby_os wrote it), it finishes the change
+first, as hobby_os would when booting.
 
 --old-layout makes a new disk of the old layout: for seed/kernel, which
 the build boots first (tools/hobbuild.py, tools/asmbuild.py). It comes from
@@ -57,9 +66,13 @@ FAT_START = 1
 FAT_BLOCKS = BLOCK_COUNT * 2 // BLOCK_SIZE          # 32
 DIR_START = FAT_START + FAT_BLOCKS                  # 33
 DIR_BLOCKS = 16                                     # 256 entries
-DATA_START = DIR_START + DIR_BLOCKS                 # 49
-LAYOUT = (BLOCK_COUNT, FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START)
-OLD_LAYOUT = (4096, 1, 16, 17, 8, 25)               # 2 MiB, until step 44
+LOG_START = DIR_START + DIR_BLOCKS                  # 49: the journal
+LOG_BLOCKS = 65                                     # its header, 64 blocks
+DATA_START = LOG_START + LOG_BLOCKS                 # 114
+LAYOUT = (BLOCK_COUNT, FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START,
+          LOG_START, LOG_BLOCKS)
+OLD_LAYOUT = (4096, 1, 16, 17, 8, 25, 0, 0)         # 2 MiB, until step 44
+SUPER = "<8s8I"                                     # The superblock
 ENTRY_SIZE = 32
 ENTRY = "<24sHBxI"          # name, first block, type, (unused), size
 PER_BLOCK = BLOCK_SIZE // ENTRY_SIZE                # 16
@@ -74,28 +87,48 @@ class Disk:
             self.use_layout(layout)
             self.image = bytearray(self.count * BLOCK_SIZE)
             self.fat = [0] * self.count
-            for block in range(self.data_start):    # Superblock, FAT and
-                self.fat[block] = END_OF_CHAIN      # root: never free.
+            for block in range(self.data_start):    # Superblock, FAT, root
+                self.fat[block] = END_OF_CHAIN      # and journal: never free.
             return
         self.image = bytearray(open(path, "rb").read())
-        magic, *layout = struct.unpack_from("<8sIIIIII", self.image, 0)
-        count, fat_start, fat_blocks, dir_start, dir_blocks, data_start = layout
+        magic, *layout = struct.unpack_from(SUPER, self.image, 0)
+        count, fat_start, fat_blocks, dir_start, dir_blocks, data_start, log_start, log_blocks \
+            = layout
         if (magic != b"HOBBYFS\0" or len(self.image) != count * BLOCK_SIZE
                 or fat_blocks * BLOCK_SIZE // 2 < count
                 or not fat_start < dir_start < data_start <= count):
             sys.exit(f"{path} isn't a HobbyFS disk made by this tool "
                      "(use --new to start over)")
         self.use_layout(layout)
+        if log_blocks:
+            self.replay(path)
         self.fat = list(struct.unpack_from(f"<{count}H", self.image,
                                            fat_start * BLOCK_SIZE))
 
     def use_layout(self, layout):
-        (self.count, self.fat_start, self.fat_blocks, self.dir_start,
-         self.dir_blocks, self.data_start) = self.layout = tuple(layout)
+        (self.count, self.fat_start, self.fat_blocks, self.dir_start, self.dir_blocks,
+         self.data_start, self.log_start, self.log_blocks) = self.layout = tuple(layout)
         self.root = self.dir_start          # A folder is known by its first block.
 
+    def replay(self, path):
+        """A change in the journal (src/journal.hob): put its blocks in their
+        places, as hobby_os does when it boots, and clear the header."""
+        header = self.log_start * BLOCK_SIZE
+        n = struct.unpack_from("<I", self.image, header)[0]
+        if n == 0:
+            return
+        if n >= self.log_blocks:
+            sys.exit(f"{path}: its journal's header makes no sense")
+        targets = struct.unpack_from(f"<{n}I", self.image, header + 4)
+        for i, target in enumerate(targets):
+            at = (self.log_start + 1 + i) * BLOCK_SIZE
+            self.image[target * BLOCK_SIZE:(target + 1) * BLOCK_SIZE] = \
+                self.image[at:at + BLOCK_SIZE]
+        struct.pack_into("<I", self.image, header, 0)
+        print(f"{path}: a change the power cut, finished from the journal ({n} blocks)")
+
     def save(self, path):
-        struct.pack_into("<8sIIIIII", self.image, 0, b"HOBBYFS", *self.layout)
+        struct.pack_into(SUPER, self.image, 0, b"HOBBYFS", *self.layout)
         struct.pack_into(f"<{self.count}H", self.image,
                          self.fat_start * BLOCK_SIZE, *self.fat)
         with open(path, "wb") as f:

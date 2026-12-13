@@ -149,6 +149,7 @@ Each step has a lesson in `docs/`:
 | 51 | A disk that sleeps: the file system's own lock (a recursive sleep lock), the disk waited for without the kernel lock, a woken process run at once; names on the stack; `tests/sleeps.py` | [docs/51-disk-sleeps.md](docs/51-disk-sleeps.md) |
 | 52 | System calls without the big lock: `uptime`, `sbrk`, `getcwd` skip it; the page allocator's own spinlock; `burn -l`, `burn -m` | [docs/52-without-the-lock.md](docs/52-without-the-lock.md) |
 | 53 | Pulling the plug: `powercut` (the power goes out after n disk writes), `check` (is the file system whole?, in Hob); what a crash breaks, cut after cut; `tests/crash.py` | [docs/53-pulling-the-plug.md](docs/53-pulling-the-plug.md) |
+| 54 | A journal: the file system's blocks written to the disk twice, first into a journal, then a header that decides; replayed at boot, by `mkfs.py` and read through by the boot loader; file contents directly, never into blocks freed by the change | [docs/54-journal.md](docs/54-journal.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -243,9 +244,11 @@ blocks, linked by a File Allocation Table, the design of the FAT file system
 used by USB sticks and SD cards, minus folders, long names and dates. It's
 small enough to understand in an afternoon, handles fragmentation for free,
 and a Python script on your computer can prepare a disk with your own files.
-Like the real FAT, it doesn't survive a crash well: a power cut in the
-middle of a change can leave the folders and the FAT disagreeing (step 53
-shows it, and `check` finds it).
+Like the real FAT, it didn't survive a crash well: a power cut in the
+middle of a change could leave the folders and the FAT disagreeing (step
+53 shows it, and `check` finds it). Since step 54 it has a journal, as
+ext4 and NTFS do: each change is written there first, then in its
+places, so a power cut leaves it whole or not at all.
 
 **Scheduling: round robin, and a kernel that is never preempted.** Programs
 take turns, switched by the timer 100 times per second, so a program that
@@ -363,7 +366,7 @@ assembled.
 - [ ] 53-55. A file system that survives a crash:
   - [x] 53. Pulling the plug: `powercut`, and `check`, which finds the
     damage
-  - [ ] 54. A journal: every change to the file system whole, or not at
+  - [x] 54. A journal: every change to the file system whole, or not at
     all
   - [ ] 55. The journal's cost: writing less
 
