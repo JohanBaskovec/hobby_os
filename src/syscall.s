@@ -84,6 +84,9 @@
 #                   ever, 0: just look)          (file_poll, step 85)
 #   31  shutdown    a0 = a TCP socket's fd       0, or < 0: FIN, but the
 #                                                socket still reads (86)
+#   32  fork        -                            the child's PID, 0 in the
+#                                                child, or < 0 (proc_fork,
+#                                                step 87)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -111,7 +114,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         32
+.equ SYS_COUNT,         33
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -784,6 +787,7 @@ syscall_table:
     .dword sys_pipe, sys_chdir, sys_getcwd, sys_list
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
+    .dword proc_fork
 
 root_path_text: .asciz "/"
 

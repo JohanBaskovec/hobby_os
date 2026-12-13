@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 516 tests...
-516/516 passed
+Running 517 tests...
+517/517 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -248,6 +248,12 @@ built on `poll`, and a line left half typed when nc ends.
 ([docs/86-half-close.md](../docs/86-half-close.md)): `shutdown` of what
 isn't a TCP connection; `tests/net.py` checks that nc's input ending
 reaches the other end (FIN), whose answer nc still prints.
+`programs/fork` tests step 87 ([docs/87-fork.md](../docs/87-fork.md)):
+what a child sees and writes of its parent's memory (globals, heap, stack,
+a float), a pipe between them, a grandchild, 200 children each writing
+1 MiB (a page lost each time would show), a new copy of the program
+that mustn't get the pages the parent wrote, and forks until no slot is
+left.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

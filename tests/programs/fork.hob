@@ -1,0 +1,134 @@
+// fork (step 87): a copy of the running program. Its memory is the
+// parent's, copy on write: what one writes, the other doesn't see.
+import "std";
+
+total: i64 = 100;                           // A global: in the file's pages.
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print(": ");
+    print_int(n);
+    print("\n");
+}
+
+fn main(args: []u8) -> i64 {
+    if equal(args, "fresh") {               // Another copy, from the disk:
+        show("a new copy's total", total);  // its own total, as the file
+        return 0;                           // says.
+    }
+    total = 101;
+    heap: []u8 = alloc(10000);              // On the heap: 3 pages.
+    heap[5000] = 'p';
+    local: [4]i64;                          // On the stack.
+    local[2] = 22;
+    root: f64 = sqrt(2.0);                  // In a float register.
+
+    pid: i64 = fork();
+    if pid == 0 {                           // The child: the same values...
+        show("child sees total", total);
+        show("child sees the heap", heap[5000] as i64);
+        show("child sees local", local[2]);
+        show("child: root * root * 100", (root * root * 100.0 + 0.5) as i64);
+        total = 1;                          // ...that it changes for itself.
+        heap[5000] = 'c';
+        local[2] = 33;
+        return 7;
+    }
+    show("the child's exit code", wait(pid));
+    show("parent's total", total);          // Unchanged.
+    show("parent's heap", heap[5000] as i64);
+    show("parent's local", local[2]);
+
+    // A pipe from the child to the parent, made before fork: both have
+    // both ends. The read end sees the end only when every copy of the
+    // write end is closed: the child's (when it ends) and ours.
+    p: [2]i64;
+    _ = pipe(&p);
+    pid = fork();
+    if pid == 0 {
+        _ = close(p[0]);
+        _ = write(p[1], "through the pipe\n");
+        return 0;
+    }
+    _ = close(p[1]);
+    buf: [64]u8;
+    got: i64 = 0;
+    n: i64 = read(p[0], buf[..]);
+    while n > 0 {
+        got += n;
+        print(buf[0..n]);
+        n = read(p[0], buf[..]);
+    }
+    show("bytes, then the end", got);
+    _ = wait(pid);
+
+    // A child that forks: a grandchild. Each waits for its own.
+    pid = fork();
+    if pid == 0 {
+        g: i64 = fork();
+        if g == 0 {
+            print("grandchild\n");
+            return 3;
+        }
+        return wait(g) + 1;
+    }
+    show("child + grandchild", wait(pid));
+
+    // Many children, one after the other, each writing all of a 1 MiB
+    // block: 256 pages copied each time, 200 MiB in all. With 128 MiB of
+    // memory, a page lost each time would show.
+    big: []u8 = alloc(1 << 20);
+    sum: i64 = 0;
+    for i: i64 in 0..200 {
+        pid = fork();
+        if pid == 0 {
+            for j: i64 in 0..big.len / 4096 {
+                big[j * 4096] = 1;
+            }
+            return i;
+        }
+        sum += wait(pid);
+    }
+    show("200 children, their codes added up", sum);
+    show("big is still ours, untouched", big[4096] as i64);
+    big[4096] = 5;                          // Ours alone now: no copy.
+    show("written", big[4096] as i64);
+
+    // A new copy of the program shares its file's pages with us, those we
+    // haven't written. Not total's: we wrote it, before fork made it COW.
+    _ = wait(spawn("fork fresh", STDIN, STDOUT));
+
+    // Until there's no slot left: each child waits for its pipe's end.
+    _ = pipe(&p);
+    pids: [8]i64;
+    count: i64 = 0;
+    err: i64 = 0;
+    while err == 0 && count < pids.len {
+        pid = fork();
+        if pid == 0 {
+            _ = close(p[1]);                // Else it would wait for itself.
+            n = read(p[0], buf[..]);
+            return 40 + n;                  // 40: the end, nothing read.
+        }
+        if pid < 0 {
+            err = pid;
+        } else {
+            pids[count] = pid;
+            count += 1;
+        }
+    }
+    print("fork: ");
+    print(error_text(err));
+    print("\n");
+    _ = close(p[1]);                        // The end, for all of them.
+    all_40: bool = count > 0;
+    for i: i64 in 0..count {
+        if wait(pids[i]) != 40 {
+            all_40 = false;
+        }
+    }
+    if all_40 {
+        print("the children saw the pipe's end, and stopped\n");
+    }
+    return 0;
+}

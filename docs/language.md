@@ -910,6 +910,7 @@ It's [`disk/std.hob`](../disk/std.hob):
 | `uptime() -> i64`, `sleep(ms: i64)` | the time since boot, a pause (milliseconds) |
 | `poll(fds: []i64, ms: i64) -> i64` | wait until one of the descriptors can be read without waiting, `ms` at most (-1: for ever): a bit for each that can (step 85) |
 | `shutdown(fd: i64) -> i64` | a TCP connection: we have nothing more to send (FIN), but still read (step 86) |
+| `fork() -> i64` | a copy of this program, running: 0 in the copy (the child), its PID here, for `wait` (step 87) |
 
 `math.hob` (`import "math"`, step 72) is for floats:
 

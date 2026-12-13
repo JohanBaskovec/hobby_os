@@ -56,8 +56,12 @@
 // writable, and the others keep theirs. (Or, if nobody else has it any
 // more, the page itself becomes writable.) No count of who has a page:
 // the 8 slots' page tables say it, at the same address in each (sharers).
+//
+// Step 87: fork. The child gets ALL of the parent's pages that way
+// (fork_pages): its heap's and its stack's too, written or not. COW, in
+// both. The first to write one gets a copy; the last one has it alone.
 // (docs/73-stacks-that-grow.md, docs/74-programs-on-demand.md,
-// docs/75-copy-on-write.md)
+// docs/75-copy-on-write.md, docs/87-fork.md)
 
 const PAGE: i64 = 4096;
 const BLOCK: i64 = 512;                 // a block of the disk
@@ -111,10 +115,11 @@ fn disk_read(block: i64, buf: i64);     // (disk.s)
 // page_fault: trap_handler's question, for a program's page fault: can we
 // make that address work? cause: scause, address: stval.
 fn page_fault(cause: i64, address: i64) -> i64 {
-    if address >= USER_BASE && address < file_end() {
-        if cause == CAUSE_STORE_PAGE_FAULT && cow(proc_pagetable(), address) {
-            return cow_copy(address);   // A write to a shared page (75).
-        }
+    if cause == CAUSE_STORE_PAGE_FAULT && address >= USER_BASE && address < USER_TOP
+            && cow(proc_pagetable(), address) {
+        return cow_copy(address);       // A write to a shared page (75): of
+    }                                   // the file, or anywhere since fork
+    if address >= USER_BASE && address < file_end() {   // (step 87).
         return file_page(address);      // Its file: code, or its data.
     }
     if cause != CAUSE_LOAD_PAGE_FAULT && cause != CAUSE_STORE_PAGE_FAULT {
@@ -203,7 +208,9 @@ fn cow(root: i64, address: i64) -> bool {
 
 // shared_page: another copy of the same program (the same file, the same
 // size), running, that has this page unwritten -> its address in memory,
-// or 0. (Not written: a page is the same in every copy until then.)
+// or 0. (Not written: a page is the same in every copy until then. A
+// program that forked, or was forked, has COW pages it wrote: proc_slot
+// says it has no file, so it's never asked. Step 87.)
 fn shared_page(root: i64, page: i64) -> i64 {
     first: i64 = 0;
     size: i64 = 0;
@@ -248,7 +255,9 @@ fn sharers(root: i64, page: i64, memory: i64) -> i64 {
 // cow_copy: the running program writes to a page of its file that it
 // hasn't written yet (marked COW). If other copies of the program have it
 // too, it gets a copy of its own; if not, it's its own already. Either
-// way, writable now, and COW no more.
+// way, writable now, and COW no more. (Since step 87, any page of a
+// program that forked, or was forked, can be COW: its heap's, its
+// stack's. It keeps its other rights: X only for the file's pages.)
 fn cow_copy(address: i64) -> i64 {
     root: i64 = proc_pagetable();
     page: i64 = address & ~(PAGE - 1);
@@ -264,10 +273,47 @@ fn cow_copy(address: i64) -> i64 {
         }
         memory = copy;
     }
-    *entry = (memory >> 12) << 10 | PTE_R | PTE_W | PTE_X | PTE_U | PTE_V
-             | PTE_A | PTE_D;
+    *entry = (memory >> 12) << 10 | (*entry & (PTE_R | PTE_X | PTE_U)) | PTE_W
+             | PTE_V | PTE_A | PTE_D;
     vm_flush();
     return FAULT_FIXED;
+}
+
+// fork_pages: for proc_fork (proc.s, step 87): the child's page table
+// (child: its root, with the kernel's entries only) gets all of the
+// parent's pages, at the same addresses: the same pages, not copies. Both
+// lose the right to write them, and both mark them COW: the first to
+// write one gets a copy (cow_copy, which sharers tells whether someone
+// else still has it). The screen's pages stay the parent's: it borrows
+// them, and the screen is lent to one program. -> false if memory ran out
+// for the child's tables (the caller frees them: vm_free_user, which
+// frees no page that someone else has).
+fn fork_pages(parent: i64, child: i64) -> bool {
+    top: i64 = *((parent + 8) as *i64);
+    if (top & PTE_V) == 0 {
+        return true;
+    }
+    middle: i64 = (top >> 10) << 12;    // As user_memory: the level 1
+    for i: i64 in 0..512 {              // table, then each level 0 table.
+        m: i64 = *((middle + 8 * i) as *i64);
+        if (m & PTE_V) != 0 {
+            bottom: i64 = (m >> 10) << 12;
+            for j: i64 in 0..512 {
+                e: *i64 = (bottom + 8 * j) as *i64;
+                if (*e & PTE_V) != 0 && (*e & PTE_U) != 0 && (*e & PTE_SHARED) == 0 {
+                    *e = (*e & ~PTE_W) | PTE_COW;
+                    into: i64 = vm_walk(child, USER_BASE + (i << 21) + (j << 12), 1);
+                    if into == 0 {
+                        vm_flush();
+                        return false;
+                    }
+                    *(into as *i64) = *e;
+                }
+            }
+        }
+    }
+    vm_flush();                         // The parent's TLB forgets "W".
+    return true;
 }
 
 // page_shared: for vm_free_user (vm.s), freeing an ended program's pages:

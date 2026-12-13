@@ -181,6 +181,21 @@ fn file_inherit(t: *Files, fds: i64) {
     }
 }
 
+// file_fork: a forked process's descriptors (step 87): the same as its
+// parent's, each File with one more descriptor pointing to it. A file
+// open in both is one File: one position, which both move. from, to: the
+// addresses of their 8.
+fn file_fork(from: i64, to: i64) {
+    theirs: []i64 = (from as *i64)[0..FD_COUNT];
+    mine: []i64 = (to as *i64)[0..FD_COUNT];
+    for i: i64 in 0..FD_COUNT {
+        mine[i] = theirs[i];
+        if mine[i] != 0 {
+            (mine[i] as *File).refs += 1;
+        }
+    }
+}
+
 // file_spawn: the next process's standard input and output (step 36): a
 // File the shell opened, or 0 for the console.
 fn file_spawn(t: *Files, input: i64, output: i64) {

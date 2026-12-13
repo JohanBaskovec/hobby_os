@@ -1,0 +1,18 @@
+child sees total: 101
+child sees the heap: 112
+child sees local: 22
+child: root * root * 100: 200
+the child's exit code: 7
+parent's total: 101
+parent's heap: 112
+parent's local: 22
+through the pipe
+bytes, then the end: 17
+grandchild
+child + grandchild: 4
+200 children, their codes added up: 19900
+big is still ours, untouched: 0
+written: 5
+a new copy's total: 100
+fork: too many programs running
+the children saw the pipe's end, and stopped

@@ -103,7 +103,9 @@
 .equ P_EXE_KEPT,    752         # 1: the file changed since (or is gone),
                                 # its blocks are kept for the program
                                 # (fault.hob reads its pages there)
-.equ PROC_SIZE,     760
+.equ P_FORKED,      760         # 1: it forked, or was forked (step 87):
+                                # its COW pages aren't all its file's
+.equ PROC_SIZE,     768
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -120,6 +122,8 @@
 .equ DETACHED,      1           # P_DETACHED's values
 .equ DETACHED_QUIET, 2
 .equ ERR_NO_CHILD,  21          # wait: not one of the caller's programs
+.equ ERR_NO_MEMORY, 14          # fork: (as std.hob)
+.equ ERR_TOO_MANY_PROGRAMS, 22
 
 .equ CHAN_TIMER,    1           # "Sleeping until P_WAKE" (not an address)
 .equ NAME_SIZE,     24
@@ -127,6 +131,7 @@
 .section .text
 .global proc_init
 .global proc_spawn
+.global proc_fork
 .global proc_wait
 .global proc_wait_child
 .global proc_group
@@ -253,6 +258,7 @@ locked_spawn:
     sd      a1, P_EXE(s3)
     sd      a2, P_EXE_SIZE(s3)
     sd      zero, P_EXE_KEPT(s3)
+    sd      zero, P_FORKED(s3)
 
     # --- 3. A kernel stack, and a root table copied from the kernel's ---
     call    page_alloc
@@ -434,6 +440,179 @@ locked_spawn:
     ld      s6, 16(sp)
     ld      s7, 8(sp)
     addi    sp, sp, 112
+    ret
+
+# -----------------------------------------------------------------------------
+# proc_fork: the fork system call (step 87): a new process, the running
+# program's CHILD, that's a copy of it. Not a program from the disk: this
+# one, as it is now, its memory, its registers, its descriptors. Both
+# return from the same system call: the parent with the child's PID, the
+# child with 0. That's how each knows which it is.
+#   returns a0 = the child's PID, or -ERR_TOO_MANY_PROGRAMS, -ERR_NO_MEMORY
+#
+# Its memory isn't copied: fork_pages (fault.hob) gives it the same pages,
+# copy on write, in both. Most children write few of them.
+#
+# With the file system's lock, like proc_spawn: a proc_spawn sleeping on
+# the disk holds a slot that's still UNUSED. (Waiting for the lock, we may
+# sleep: schedule() keeps our float registers, and gives them back.)
+# -----------------------------------------------------------------------------
+proc_fork:
+    la      t6, locked_fork
+    j       fs_locked
+
+locked_fork:
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    ld      s0, H_PROC(tp)      # s0 = the parent: us
+
+    # --- 1. A free slot ---
+    la      s1, proc_table
+    li      t1, PROC_SIZE * MAX_PROCS
+    add     t1, s1, t1
+1:  ld      t0, P_STATE(s1)
+    beqz    t0, 2f              # UNUSED
+    addi    s1, s1, PROC_SIZE
+    bltu    s1, t1, 1b
+    li      a0, -ERR_TOO_MANY_PROGRAMS
+    j       .Lfork_return
+2:                              # s1 = the child's slot
+
+    # --- 2. A kernel stack, and a root table copied from the kernel's ---
+    call    page_alloc
+    beqz    a0, .Lfork_no_memory
+    sd      a0, P_KSTACK(s1)
+    call    page_alloc
+    beqz    a0, .Lfork_free_stack
+    mv      s2, a0              # s2 = the child's root table
+    la      t0, kernel_pagetable
+    ld      t0, 0(t0)
+    li      t1, 0
+    li      t2, PAGE_SIZE
+3:  add     t3, t0, t1
+    ld      t4, 0(t3)
+    add     t3, s2, t1
+    sd      t4, 0(t3)
+    addi    t1, t1, 8
+    blt     t1, t2, 3b
+
+    # --- 3. The parent's pages, shared: copy on write ---
+    li      t0, 1               # From now on, its COW pages may be pages
+    sd      t0, P_FORKED(s0)    # it wrote: not its file's (proc_slot).
+    ld      a0, P_PAGETABLE(s0)
+    mv      a1, s2
+    call    fork_pages          # (fault.hob)
+    beqz    a0, .Lfork_free_all
+
+    # --- 4. The slot: the parent's, mostly ---
+    sd      s2, P_PAGETABLE(s1)
+    srli    t0, s2, 12
+    li      t1, SATP_SV39
+    or      t0, t0, t1
+    sd      t0, P_SATP(s1)
+    ld      t0, P_BRK(s0)       # Its heap's end,
+    sd      t0, P_BRK(s1)
+    ld      t0, P_MAPPED(s0)
+    sd      t0, P_MAPPED(s1)
+    ld      t0, P_EXE(s0)       # the file it runs from (fault.hob reads
+    sd      t0, P_EXE(s1)       # its pages there: those that neither
+    ld      t0, P_EXE_SIZE(s0)  # has touched yet),
+    sd      t0, P_EXE_SIZE(s1)
+    ld      t0, P_EXE_KEPT(s0)
+    sd      t0, P_EXE_KEPT(s1)
+    ld      t0, P_GROUP(s0)     # its group: Ctrl-C stops both,
+    sd      t0, P_GROUP(s1)
+    ld      t0, P_CATCH(s0)     # and whether Ctrl-C is a key.
+    sd      t0, P_CATCH(s1)
+    li      t0, 0               # The name (24 bytes) and the current
+4:  add     t1, s0, t0          # folder (128): 8 bytes at a time.
+    ld      t2, P_NAME(t1)
+    add     t1, s1, t0
+    sd      t2, P_NAME(t1)
+    addi    t0, t0, 8
+    li      t1, NAME_SIZE
+    blt     t0, t1, 4b
+    li      t0, 0
+4:  add     t1, s0, t0
+    ld      t2, P_CWD(t1)
+    add     t1, s1, t0
+    sd      t2, P_CWD(t1)
+    addi    t0, t0, 8
+    li      t1, CWD_SIZE
+    blt     t0, t1, 4b
+    sd      zero, P_KILLED(s1)
+    sd      zero, P_CHAN(s1)
+    sd      zero, P_WAKE(s1)
+    sd      zero, P_EXIT(s1)
+    sd      zero, P_DETACHED(s1)    # The parent waits for it (or ends).
+    ld      t0, P_PID(s0)
+    sd      t0, P_PARENT(s1)
+    li      t0, 1               # The child too.
+    sd      t0, P_FORKED(s1)
+    addi    a0, s0, P_FILES     # Its descriptors: the parent's.
+    addi    a1, s1, P_FILES
+    call    file_fork           # (file.hob)
+
+    # --- 5. A trap frame: the parent's, but a0 = 0 ---
+    # The parent's is at the top of its kernel stack: it's in this system
+    # call. Its sepc is past the ecall already: both go on from there.
+    ld      t0, P_KSTACK(s0)
+    li      t1, PAGE_SIZE - FRAME_SIZE
+    add     t0, t0, t1          # t0 = the parent's frame
+    ld      s2, P_KSTACK(s1)
+    add     s2, s2, t1          # s2 = the child's
+    li      t1, 0
+5:  add     t2, t0, t1
+    ld      t3, 0(t2)
+    add     t2, s2, t1
+    sd      t3, 0(t2)
+    addi    t1, t1, 8
+    li      t2, FRAME_SIZE
+    blt     t1, t2, 5b
+    sd      zero, F_A0(s2)      # fork() -> 0, for the child.
+    mv      a0, s1              # Its float registers: ours, still in the
+    call    fregs_save          # processor (the kernel doesn't use them).
+
+    # --- 6. A context: its first turn is a return from the system call ---
+    addi    t0, s1, P_CONTEXT
+    addi    t1, t0, CONTEXT_SIZE
+6:  sd      zero, 0(t0)
+    addi    t0, t0, 8
+    bltu    t0, t1, 6b
+    la      t0, proc_first_run
+    sd      t0, P_CONTEXT + C_RA(s1)
+    sd      s2, P_CONTEXT + C_SP(s1)
+
+    # --- 7. A PID, and it's ready ---
+    la      t0, next_pid
+    ld      a0, 0(t0)
+    addi    t1, a0, 1
+    sd      t1, 0(t0)
+    sd      a0, P_PID(s1)
+    li      t0, READY
+    sd      t0, P_STATE(s1)
+    call    harts_nudge
+    ld      a0, P_PID(s1)
+    j       .Lfork_return
+
+.Lfork_free_all:                # Out of memory halfway: undo it. (Our own
+    mv      a0, s2              # pages stay COW: harmless. The first write
+    call    vm_free_user        # to one finds nobody else has it.)
+.Lfork_free_stack:
+    ld      a0, P_KSTACK(s1)
+    call    page_free
+    sd      zero, P_KSTACK(s1)
+.Lfork_no_memory:
+    li      a0, -ERR_NO_MEMORY
+.Lfork_return:
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    addi    sp, sp, 48
     ret
 
 # A new process starts here, on its first turn, with sp = its trap frame.
@@ -1341,7 +1520,9 @@ exe_exit:
 # proc_slot: a0 = a slot's number (0 to 7) -> a0 = the page table of the
 # program running there (0: none, or a zombie, or the kernel's shell), a1 =
 # the first block of its file, a2 = its size. For fault.hob: copies of a
-# program share their file's pages (step 75).
+# program share their file's pages (step 75). (Not those of a program
+# that forked, or was forked: its COW pages may be pages it wrote. Then
+# a1 = 0, as if it had no file. Step 87.)
 proc_slot:
     li      t0, MAX_PROCS
     bgeu    a0, t0, 1f
@@ -1357,7 +1538,10 @@ proc_slot:
 2:  ld      a0, P_PAGETABLE(t1)
     ld      a1, P_EXE(t1)
     ld      a2, P_EXE_SIZE(t1)
-    ret
+    ld      t0, P_FORKED(t1)
+    beqz    t0, 3f
+    li      a1, 0
+3:  ret
 1:  li      a0, 0
     li      a1, 0
     li      a2, 0

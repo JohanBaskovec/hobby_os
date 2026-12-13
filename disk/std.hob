@@ -35,6 +35,7 @@ const SYS_PROCESSES: i64 = 28;
 const SYS_HARTS: i64 = 29;
 const SYS_POLL: i64 = 30;
 const SYS_SHUTDOWN: i64 = 31;
+const SYS_FORK: i64 = 32;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -404,6 +405,14 @@ fn spawn_detached(command: []const u8, input: i64, output: i64) -> i64 {
 // wait: wait for a program we spawned to end -> its exit code.
 fn wait(pid: i64) -> i64 {
     return syscall(SYS_WAIT, pid, 0, 0, 0);
+}
+
+// fork: a copy of this program, running (step 87): its memory, its
+// variables, its descriptors, as they are now. Both go on from here: in
+// the copy (the CHILD), fork returns 0; here, the child's PID, for wait.
+// < 0: no copy (no free slot, no memory).
+fn fork() -> i64 {
+    return syscall(SYS_FORK, 0, 0, 0, 0);
 }
 
 // --- Jobs (step 45) -------------------------------------------------------------
