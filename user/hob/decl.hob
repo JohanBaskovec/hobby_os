@@ -739,6 +739,7 @@ fn decl_function() {
         expect(T_COLON, "expected a parameter: name: type");
         type: i64 = parse_type();
         no_array_here(type);
+        scan_float_mark(param, is_float(type));     // (Step 84.)
         scan_words[param] = type_words(type);       // (A slice: 2. A
         if is_struct(type) {                        // structure: in the
             scan_words[param] = 0;                  // frame, a copy.)
@@ -1660,6 +1661,8 @@ scan_weight: [SCAN_MAX]i64;         // how often it appears (8x in a loop...)
 scan_words: [SCAN_MAX]i64;          // the registers its type needs: 1, 2 for
                                     // a slice; 0: it can't be in registers
 scan_address: [SCAN_MAX]bool;       // its address is taken: &x
+scan_float: [SCAN_MAX]i64;          // declared: 1 only as f64 or f32 (an fs
+                                    // register, step 84); 2 otherwise too
 scan_loop: [SCAN_DEPTH]i64;         // each { open: a loop's? (0, T_WHILE,
                                     // T_FOR; -1: a structure's literal)
 
@@ -1722,6 +1725,7 @@ fn scan_body() {
         }
         if declared >= 0 {                  // x: T. The type's start: a
             scan_words[declared] = 1;       // structure's name: no.
+            scan_float_mark(declared, kind == T_NAME && is_float_name(tok.text));
             if kind == T_FOR || kind == T_WHILE {   // (A loop's name: not a
                 scan_words[declared] = 0;           // variable.)
             } else if kind == T_NAME && is_struct_name(tok.text) {
@@ -1827,6 +1831,23 @@ fn is_generic_type(name: []const u8) -> bool {
     return g != null && g.kind == Sym.generic_type;
 }
 
+// scan_float_mark: the name at i is declared, as a float or not. Only a
+// name that is never anything else gets an fs register (step 84).
+fn scan_float_mark(i: i64, float: bool) {
+    if i < 0 {
+        return;
+    }
+    if !float {
+        scan_float[i] = 2;
+    } else if scan_float[i] == 0 {
+        scan_float[i] = 1;
+    }
+}
+
+fn is_float_name(name: []const u8) -> bool {
+    return equal(name, "f64") || equal(name, "f32");
+}
+
 // scan_hidden: a hidden variable of a for loop, read each time round.
 fn scan_hidden(name: []const u8, level: i64) {
     i: i64 = scan_find(name);
@@ -1862,6 +1883,7 @@ fn scan_add(name: []const u8) -> i64 {
     scan_weight[i] = 1;
     scan_words[i] = 0;
     scan_address[i] = false;
+    scan_float[i] = 0;
     return i;
 }
 
@@ -1905,6 +1927,7 @@ fn choose_registers(g: *Global) {
         }
         reg_pool[reg_pool_count] = scan_names[best];
         reg_pool_words[reg_pool_count] = scan_words[best];
+        reg_pool_float[reg_pool_count] = scan_float[best] == 1;
         reg_pool_count += 1;
         g.regs_count += 1;
         left -= scan_words[best];

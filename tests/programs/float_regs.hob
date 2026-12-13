@@ -1,0 +1,105 @@
+// Floats in float registers (step 84): variables in fs1-fs11, results
+// waiting in ft2-ft5, and sqrt, built in. Each line checks a corner.
+import "std";
+import "math";
+
+fn show(name: []const u8, x: f64) {
+    print(name);
+    print(" ");
+    print_float(x, 4);
+    print("\n");
+}
+
+fn half(x: f64) -> f64 {                    // Uses fs registers itself:
+    a: f64 = x;                             // they must come back
+    b: f64 = 0.5;                           // unchanged to the caller.
+    return a * b;
+}
+
+fn fact(n: f64) -> f64 {                    // Recursion: each call keeps
+    if n <= 1.0 {                           // its n.
+        return 1.0;
+    }
+    k: f64 = n;
+    return k * fact(n - 1.0);
+}
+
+fn sum4(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    return a + b * 10.0 + c * 100.0 + d * 1000.0;
+}
+
+fn many() -> f64 {                          // 14 floats and 3 integers:
+    a: f64 = 1.0;                           // some go in the frame.
+    b: f64 = 2.0;
+    c: f64 = 3.0;
+    d: f64 = 4.0;
+    e: f64 = 5.0;
+    f: f64 = 6.0;
+    g: f64 = 7.0;
+    h: f64 = 8.0;
+    i: f64 = 9.0;
+    j: f64 = 10.0;
+    k: f64 = 11.0;
+    l: f64 = 12.0;
+    m: f64 = 13.0;
+    n: f64 = 14.0;
+    p: i64 = 1;
+    q: i64 = 2;
+    r: i64 = 3;
+    for t: i64 in 0..3 {
+        a += b; b += c; c += d; d += e; e += f; f += g; g += h;
+        h += i; i += j; j += k; k += l; l += m; m += n;
+        p += q + r;
+    }
+    return a + b + c + d + e + f + g + h + i + j + k + l + m + n + p as f64;
+}
+
+fn main() -> i64 {
+    x: f64 = 3.0;
+    y: f64 = 4.0;
+    show("hypot", sqrt(x * x + y * y));
+    z: f64 = x;
+    show("kept across a call", half(y) + z + x);
+    show("fact(10)", fact(10.0));
+    show("arguments", sum4(x * 1.0, y, x + y, -x));
+    show("nested", ((x + y) * (x - (y * (x + (y * (x - y)))))) / (x * (y + x)));
+    show("a call inside", x * y + half(x * y + half(y)));
+    show("many", many());
+    if x < y && !(y < x) && x != y && x == 3.0 {
+        show("compared", 1.0);
+    }
+    x += 0.5;
+    x *= 2.0;
+    x -= y / 8.0;
+    show("op=", x);
+    show("negated", -x + -(-y));
+    n: i64 = x as i64;
+    w: f64 = n as f64 * 1.5;
+    show("converted", w + (x as f32) as f64);
+    total: f64 = 0.0;
+    values: [4]f64;
+    values[0] = 1.5;
+    values[1] = 2.5;
+    values[2] = -1.0;
+    values[3] = 0.25;
+    for v: f64 in values[..] {
+        total += v * v;
+    }
+    show("a slice", total);
+    {
+        s: f64 = 2.0;                       // s as an f64 here...
+        show("block", s * s);
+    }
+    {
+        s: i64 = 7;                         // ...and an i64 here: it
+        print_int(s * s);                   // stays out of the fs
+        print("\n");                        // registers.
+    }
+    small: f32 = 2.0;
+    small = sqrt(small) * sqrt(small);      // An f32's sqrt: fsqrt.s.
+    show("f32", small as f64);
+    show("sqrt(2)", sqrt(2.0));
+    show("sqrt(-1)", sqrt(-1.0));
+    show("sqrt(0.25 * 9)", sqrt(0.25 * 9.0));
+    return 0;
+}

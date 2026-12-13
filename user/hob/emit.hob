@@ -155,12 +155,17 @@ const FCVT_L_D: i64 = 0xc2201053;   // fcvt.l.d rd, fs, rtz: to an i64,
 const FCVT_LU_D: i64 = 0xc2301053;  // toward zero (rm = 1); to a u64
 const FMV_X_D: i64 = 0xe2000053;    // fmv.x.d rd, fs: the bits, unchanged
 const FMV_D_X: i64 = 0xf2000053;    // fmv.d.x fd, rs
+const FSGNJ_D: i64 = 0x22000053;    // fsgnj.d fd, fs, fs: fs (fmv.d: 84)
+const FSQRT_D: i64 = 0x5a007053;    // fsqrt.d fd, fs (step 84)
+const FLD: i64 = 0x00003007;        // fld fd, offset(rs): 8 bytes into an f
+const FSD: i64 = 0x00003027;        // register; fsd: out of one (84)
 const FCVT_S_D: i64 = 0x40107053;   // fcvt.s.d fd, fs: an f64 to the nearest
 const FCVT_D_S: i64 = 0x42000053;   // f32; fcvt.d.s: exact (step 77)
 // The same operations on f32s (step 77): bit 25 is 0 instead of 1 (the
 // "fmt" field: 00 single, 01 double). fop gives an f32's.
 const FT0: i64 = 0;                 // the f registers used: f0, f1
 const FT1: i64 = 1;
+const FT2: i64 = 2;                 // ft2-ft5: float temporaries (step 84)
 
 const LUI: i64 = 0x00000037;
 const AUIPC: i64 = 0x00000017;
@@ -343,7 +348,10 @@ fn emit_li(rd: i64, value: i64) {
         emit_i(ADDI, rd, ZERO, value);
     } else if value == sign_extend_32(value) {
         emit_lui_addiw(rd, value);
-    } else {
+    } else if value & 0xffffffff == 0 {             // The lower half 0 (most
+        emit_lui_addiw(rd, value >> 32);            // floats: 4.0 is
+        emit_i(SLLI, rd, rd, 32);                   // 0x4010000000000000):
+    } else {                                        // the upper half, moved up.
         emit_lui_addiw(rd, value >> 32);            // the upper half...
         emit_i(SLLI, rd, rd, 32);                   // ...moved up...
         emit_lui_addiw(T1, sign_extend_32(value));  // ...the lower half in t1...

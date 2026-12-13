@@ -189,6 +189,7 @@ Each step has a lesson in `docs/`:
 | 81 | Generic structures: `struct List[T]`, `List[i64]` a structure of its own, laid out when it's first written; methods `fn List[T].push`, made for each instance that calls them | [docs/81-generic-structures.md](docs/81-generic-structures.md) |
 | 82 | Private names: one that starts with `_` is its file's own; `import "lexer" as lx;`, a file's name of our choice, in the file that says it | [docs/82-private-names.md](docs/82-private-names.md) |
 | 83 | Unused code left out: hobc walks the calls from `main` and keeps only the functions it reaches (hello: 11,911 bytes, now 1,381) | [docs/83-unused-code.md](docs/83-unused-code.md) |
+| 84 | Floats in float registers: a float variable in `fs1`-`fs11`, operands read where they are, results waiting in `ft2`-`ft5`; `sqrt` built in (`fsqrt.d`). The Mandelbrot loop: 68 instructions a round, now 23 | [docs/84-float-registers.md](docs/84-float-registers.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -471,7 +472,7 @@ assembled.
   - [x] 81. Generic structures: `List[T]`
   - [x] 82. Private names, and `import ... as`
   - [x] 83. Unused code left out
-  - [ ] 84. Floats kept in float registers, and `sqrt`
+  - [x] 84. Floats kept in float registers, and `sqrt`
   - [ ] 85. `poll`: waiting for several descriptors at once
   - [ ] 86. TCP half-close: `shutdown`
   - [ ] 87. `fork`

@@ -801,6 +801,7 @@ shorter, too.
 | `csr_read(N)` | a control register (step 70): `csrr`; `N`, its number, a constant 0 to `0xfff` (returns an `i64`) |
 | `csr_write(N, v)`, `csr_set(N, bits)`, `csr_clear(N, bits)` | `csrw`, `csrs`, `csrc`. A program can only read the counters (`cycle`, `time`, `instret`: `0xc00`-`0xc02`); the rest are the kernel's |
 | `expect(condition)` | in a test, with `hobc -t` only (step 71): if the condition is false, the test fails, with this line |
+| `sqrt(x)` | the square root of an `f64` or an `f32`, of the same type (step 84): `fsqrt.d` or `fsqrt.s`, exact |
 
 ### Compile errors
 
@@ -914,7 +915,7 @@ It's [`disk/std.hob`](../disk/std.hob):
 |----------|------|
 | `print_float(x: f64, decimals: i64)` | write a float: `3.1416`, `nan`, `inf`, `1.50e20` |
 | `format_float(to: []u8, x: f64, decimals: i64) -> i64` | the same into `to`: how many bytes |
-| `sqrt(x: f64) -> f64`, `floor(x: f64) -> f64`, `abs(x: f64) -> f64` | (`sqrt` by Newton's method: can be one bit off) |
+| `floor(x: f64) -> f64`, `abs(x: f64) -> f64` | (`sqrt(x)` is built in since step 84: `fsqrt.d`, exact; for an f32 too) |
 | `is_nan(x: f64) -> bool` | is it NaN? |
 | `PI`, `E` | constants |
 
@@ -945,9 +946,11 @@ Once the compiler compiles itself, in roughly this order:
     `sstatus`) and saves `f0`-`f31` and `fcsr` for each process (264
     bytes), when it switches programs. Saving only a "dirty" unit is left
     as an exercise.
-  - **The compiler** keeps an `f64` in an integer register, as its bits,
-    and uses the floating-point registers only to compute: no second set
-    of registers to manage yet.
+  - **The compiler** kept an `f64` in an integer register, as its bits,
+    and used the floating-point registers only to compute. Since step 84
+    a float variable lives in `fs1`-`fs11`, and the operations take their
+    operands from there and keep intermediate results in `ft2`-`ft5`
+    ([docs/84-float-registers.md](84-float-registers.md)).
   - **Printing** is simple and slightly inexact (`math.hob`); literals are
     read exactly, with big integers.
   - **Division by zero** follows IEEE 754, as the processor does:

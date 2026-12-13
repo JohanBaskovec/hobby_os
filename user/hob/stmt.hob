@@ -265,7 +265,7 @@ fn compile_function() {
     }
     locals_reset();                         // Which locals go in registers:
     for i: i64 in g.regs_first..g.regs_first + g.regs_count {   // the first
-        reg_assign(reg_pool[i], reg_pool_words[i]);             // pass chose
+        reg_assign(reg_pool[i], reg_pool_words[i], reg_pool_float[i]); // chose
     }                                                           // them.
     if !is_test {                           // (A test has none.)
         lex_next();                         // (()
@@ -290,8 +290,12 @@ fn compile_function() {
     emit_nop();
     for k: i64 in 0..reg_used {             // Save the s registers the
         saved_slots[k] = slot_alloc(8);     // locals will use: the caller
-        emit_s(SD, reg_number(k), S0, saved_slots[k]);  // expects them
-    }                                                   // unchanged.
+        if reg_k_float[k] {                 // expects them unchanged. (Or
+            emit_s(FSD, reg_number(k), S0, saved_slots[k]); // fs ones: 84.)
+        } else {
+            emit_s(SD, reg_number(k), S0, saved_slots[k]);
+        }
+    }
     args_slot: i64 = 0;                     // Parameters past a7: t1 has
     if param_words(g) > MAX_REGS {          // their address (step 65). Kept:
         args_slot = slot_alloc(8);          // the copies below use t1.
@@ -392,7 +396,11 @@ fn emit_nop() {
 // emit_epilogue: the code of a return (see compile_function)
 fn emit_epilogue() {
     for k: i64 in 0..reg_used {
-        emit_i(LD, reg_number(k), S0, saved_slots[k]);
+        if reg_k_float[k] {
+            emit_i(FLD, reg_number(k), S0, saved_slots[k]);
+        } else {
+            emit_i(LD, reg_number(k), S0, saved_slots[k]);
+        }
     }
     emit_i(ADDI, SP, S0, 0);
     emit_i(LD, RA, SP, 8);
@@ -758,7 +766,8 @@ fn compile_for_each(name: []const u8, type: i64, tline: i64, tcol: i64, stype: i
         }
         _ = var_access(x, null, Access.address, 0);
         emit_copy(elem, A0, at);
-    } else if x.reg != 0 && x.reg2 == 0 {   // (A register: straight into it.)
+    } else if x.reg != 0 && x.reg2 == 0 && !x.freg {    // (A register:
+                                            // straight into it.)
         emit_load_at(elem, x.reg, at);
     } else {
         emit_load_at(elem, A0, at);

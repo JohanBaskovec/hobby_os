@@ -51,6 +51,7 @@ const BUILTIN_CSR_WRITE: i64 = -4;  // N, the control register's number,
 const BUILTIN_CSR_SET: i64 = -5;    // is in the instruction
 const BUILTIN_CSR_CLEAR: i64 = -6;
 const BUILTIN_EXPECT: i64 = -7;     // expect(condition), in tests (step 71)
+const BUILTIN_SQRT: i64 = -8;       // sqrt(x), an f64 or an f32: fsqrt (84)
 
 const MAX_GLOBALS: i64 = 2048;      // (1024 until step 78: hobc's own
 const GLOBAL_SLOTS: i64 = 4096;     // names came close) twice as many: at
@@ -120,6 +121,7 @@ struct Local {
     offset: i64,            // where: s0 + offset (negative)
     type: i64,
     reg: i64,               // or in this register (s1-s11); 0: in the frame
+    freg: bool,             // reg is fs1-fs11: a float's (step 84)
     reg2: i64,              // a slice: its length's register
     wide: i64,              // its declared type: type is *T instead of ?*T
                             // where it's known not to be null (step 66)
@@ -145,11 +147,14 @@ fields: [MAX_FIELDS]Field;
 fields_count: i64;
 reg_pool: [REG_POOL][]const u8;     // every function's names for registers
 reg_pool_words: [REG_POOL]i64;      // (and how many: 2 for a slice)
+reg_pool_float: [REG_POOL]bool;     // (a float's: an fs register, step 84)
 reg_pool_count: i64;
 reg_names: [11][]const u8;          // the function being compiled: the names
 reg_first: [11]i64;                 // whose locals go in registers, and in
 reg_second: [11]i64;                // which (a slice: its length in the
 reg_count: i64;                     // second; 0 for one register)
+reg_float: [11]bool;                // fs1... rather than s1... (step 84)
+reg_k_float: [11]bool;              // (the same, by register: s1, s2...)
 reg_used: i64;                      // the registers they take: s1, s2...
 
 // sym_init: empty the tables, and add the built-in functions:
@@ -190,6 +195,12 @@ fn sym_init() {
     csr_builtin("csr_write", BUILTIN_CSR_WRITE);
     csr_builtin("csr_set", BUILTIN_CSR_SET);
     csr_builtin("csr_clear", BUILTIN_CSR_CLEAR);
+    g = sym_add_global(Sym.builtin, "sqrt"); // (Step 84.)
+    g.value = BUILTIN_SQRT;
+    g.params = 1;
+    g.results = 1;
+    g.ptypes[0] = TY_F64;
+    g.rtypes[0] = TY_F64;
     if test_mode {                          // (Otherwise expect is a name
         g = sym_add_global(Sym.builtin, "expect");  // like any other: hobc
         g.value = BUILTIN_EXPECT;           // has one.)
@@ -592,8 +603,15 @@ fn locals_reset() {
 
 // reg_assign: from now on, a local with that name goes in the next register
 // (if its type fits: see local_add); words = 2: in the next two (a slice).
-fn reg_assign(name: []const u8, words: i64) {
+//
+// float: a float's name (step 84): the register is fs1, fs2... (f9, f18...:
+// the same numbers as s1, s2..., in the other register file).
+fn reg_assign(name: []const u8, words: i64, float: bool) {
     reg_names[reg_count] = name;
+    reg_float[reg_count] = float;
+    for w: i64 in 0..words {                // (Each register it takes.)
+        reg_k_float[reg_used + w] = float;
+    }
     reg_first[reg_count] = reg_number(reg_used);
     reg_second[reg_count] = 0;
     if words == 2 {
@@ -634,10 +652,19 @@ fn local_add(name: []const u8, type: i64) -> *Local {
     l.wide = type;
     l.reg = 0;
     l.reg2 = 0;
+    l.freg = false;
     l.offset = 0;
     if !is_aggregate(type) {
         for i: i64 in 0..reg_count {
             if equal(reg_names[i], name) {
+                if reg_float[i] {           // An fs register: for a float
+                    if is_float(type) {     // only (step 84).
+                        l.reg = reg_first[i];
+                        l.freg = true;
+                        return l;
+                    }
+                    break;                  // (Anything else: in the frame.)
+                }
                 if !is_slice(type) {        // One word: the first register.
                     l.reg = reg_first[i];
                     return l;

@@ -861,10 +861,8 @@ fn float_binop(op: i64, push_at: i64, line: i64, col: i64) -> i64 {
     }
     l: i64 = 0;
     r: i64 = 0;
-    l, r = float_operands(push_at);
-    emit_r(fop(FMV_D_X, type), FT0, l, 0);
-    emit_r(fop(FMV_D_X, type), FT1, r, 0);
-    emit_r(fop(instr, type), FT0, FT0, FT1);
+    l, r = float_operands(push_at, type);
+    emit_r(fop(instr, type), FT0, l, r);
     emit_r(fop(FMV_X_D, type), A0, FT0, 0);
     return type;
 }
@@ -943,24 +941,156 @@ fn f32_constant(bits: i64, line: i64, col: i64) -> i64 {
 
 // float_operands: both sides of an operation on f64s in registers (a
 // constant's bits with li: no immediate form) -> their registers.
-fn float_operands(push_at: i64) -> (i64, i64) {
+fn float_operands(push_at: i64, type: i64) -> (i64, i64) {
     lconst: bool = bo_left.constant;
     rconst: bool = bo_right.constant;
     if lconst && rconst {                   // (Nothing pushed, nothing in a0.)
         emit_li(T0, bo_left.value);
-        emit_li(A0, bo_right.value);
-        return T0, A0;
-    }
-    if rconst {                             // Not an immediate: in t0.
-        tmp_unpush(push_at, 1);
-        l: i64 = a0_source();
+        emit_r(fop(FMV_D_X, type), FT0, T0, 0);
         emit_li(T0, bo_right.value);
-        return l, T0;
+        emit_r(fop(FMV_D_X, type), FT1, T0, 0);
+        return FT0, FT1;
     }
-    l: i64 = 0;
-    r: i64 = 0;
-    l, r = place_operands(lconst, bo_left.value, rconst, bo_right.value, push_at);
+    if rconst {                             // The left side is in a0: no
+        tmp_unpush(push_at, 1);             // push after all.
+        l: i64 = float_source(type, FT0);
+        emit_li(T0, bo_right.value);
+        r: i64 = other_ft(l);
+        emit_r(fop(FMV_D_X, type), r, T0, 0);
+        return l, r;
+    }
+    r: i64 = float_source(type, FT1);       // The right side: in a0.
+    l: i64 = other_ft(r);
+    if lconst {
+        emit_li(T0, bo_left.value);
+        emit_r(fop(FMV_D_X, type), l, T0, 0);
+    } else {                                // The left side: a temporary.
+        l = tmp_pop_float(type, l);
+    }
     return l, r;
+}
+
+// other_ft: a scratch f register that isn't f: ft0, or ft1 if f is ft0.
+fn other_ft(f: i64) -> i64 {
+    if f == FT0 {
+        return FT1;
+    }
+    return FT0;
+}
+
+// float_source: the f register that holds a0's float (of that type), like
+// a0_source for integers (step 84). If the last instruction only copied an
+// f register into a0 (fmv.x.d a0, ft0 after an operation, or fmv.x.d a0,
+// fs1 for a variable), it's taken back: the value is used where it is ->
+// that register. Otherwise a0's bits go into the scratch one:
+// fmv.d.x scratch, a0 -> scratch.
+fn float_source(type: i64, scratch: i64) -> i64 {
+    from: i64 = fmv_to_a0(type);
+    if from >= 0 {
+        code_pos -= 4;
+        return from;
+    }
+    emit_r(fop(FMV_D_X, type), scratch, A0, 0);
+    return scratch;
+}
+
+// fmv_to_a0: if the last instruction is fmv.x.d a0, f (fmv.x.w for an f32)
+// and no jump lands after it -> f; else -1.
+fn fmv_to_a0(type: i64) -> i64 {
+    if code_pos < 4 || label_pos == code_pos {
+        return -1;
+    }
+    word: i64 = get_word(code_pos - 4);
+    if word & ~(31 << 15) != fop(FMV_X_D, type) | (A0 << 7) {
+        return -1;
+    }
+    return (word >> 15) & 31;
+}
+
+// float_into: an fs register (a variable's) = the float of that type in
+// the integer register reg. After an operation, its result is put there
+// directly (step 84):
+//
+//   fadd.d ft0, fs1, ft1           fadd.d fs2, fs1, ft1
+//   fmv.x.d a0, ft0           ->
+//   fmv.d.x fs2, a0
+//
+// (Only ft0, a scratch: an fs register's value may still be needed.)
+fn float_into(fd: i64, reg: i64, type: i64) {
+    from: i64 = -1;
+    if reg == A0 {
+        from = fmv_to_a0(type);
+    }
+    if from < 0 {
+        emit_r(fop(FMV_D_X, type), fd, reg, 0);
+        return;
+    }
+    code_pos -= 4;                          // (No fmv.x.d.)
+    if from == FT0 && writes_ft0() {
+        set_rd(code_pos - 4, fd);
+        return;
+    }
+    emit_r(fop(FSGNJ_D, type), fd, from, from);     // fmv.d fd, from
+}
+
+// writes_ft0: does the last instruction compute ft0 (a float operation,
+// with no jump landing after it)?
+fn writes_ft0() -> bool {
+    if code_pos < 4 || label_pos == code_pos {
+        return false;
+    }
+    word: i64 = get_word(code_pos - 4);
+    what: i64 = (word >> 27) & 31;          // (fcmp, fcvt to an integer and
+    return word & 0x7f == 0x53 && (word >> 7) & 31 == FT0   // fmv.x.d write
+        && what != 0x14 && what != 0x18 && what != 0x1c;    // an x register.)
+}
+
+// tmp_push_float: if a0 was just copied from a float register (fmv.x.d a0,
+// f), make temporary k that float register instead (step 84) -> true. A
+// variable's fs register: it is the temporary. ft0, an operation's result:
+// the operation writes ft2 + k instead (or ft0 is copied there).
+fn tmp_push_float(k: i64) -> bool {
+    word: i64 = 0;
+    if code_pos >= 4 {
+        word = get_word(code_pos - 4);
+    }
+    from: i64 = fmv_to_a0(TY_F64);          // (An fmv.x.d, or an fmv.x.w:
+    if from < 0 {                           // an f32's.)
+        from = fmv_to_a0(TY_F32);
+    }
+    if from != FT0 && from != S1 && (from < S2 || from > S2 + 9) {
+        return false;                       // (Not ft0, nor fs1-fs11.)
+    }
+    code_pos -= 4;
+    tmp_retargeted[k] = code_pos;           // (To put it back: tmp_unpush.)
+    tmp_removed[k] = word;
+    tmp_reg[k] = 0;
+    tmp_fword[k] = word & ~(31 << 7);
+    tmp_freg[k] = from;
+    if from == FT0 {
+        tmp_freg[k] = FT2 + k;
+        tmp_fword[k] = (word & ~(31 << 7) & ~(31 << 15)) | (FT2 + k) << 15;
+        if writes_ft0() {
+            tmp_fop_at[k] = code_pos - 4;
+            set_rd(code_pos - 4, FT2 + k);
+        } else {
+            emit_r(word & 0x02000000 | FSGNJ_D & ~0x02000000, FT2 + k, FT0, FT0);
+        }
+    }
+    return true;
+}
+
+// tmp_pop_float: the top temporary, a float of that type, in a float
+// register -> it: where it waits (step 84), or scratch, its bits put there.
+fn tmp_pop_float(type: i64, scratch: i64) -> i64 {
+    k: i64 = tmp_depth - 1;
+    if k < TMP_REGS && tmp_freg[k] != 0 {
+        f: i64 = tmp_freg[k];
+        tmp_drop(1);
+        return f;
+    }
+    emit_r(fop(FMV_D_X, type), scratch, tmp_pop(T0), 0);
+    return scratch;
 }
 
 // float_compare: x == y, x < y... on f64s or f32s (bo_left, bo_right) ->
@@ -970,19 +1100,17 @@ fn float_compare(op: Cmp, push_at: i64, line: i64, col: i64) {
     type: i64 = float_unify(line, col);
     l: i64 = 0;
     r: i64 = 0;
-    l, r = float_operands(push_at);
-    emit_r(fop(FMV_D_X, type), FT0, l, 0);
-    emit_r(fop(FMV_D_X, type), FT1, r, 0);
+    l, r = float_operands(push_at, type);
     switch op {
-        case .eq { emit_r(fop(FEQ_D, type), A0, FT0, FT1); }
+        case .eq { emit_r(fop(FEQ_D, type), A0, l, r); }
         case .ne {
-            emit_r(fop(FEQ_D, type), A0, FT0, FT1);
+            emit_r(fop(FEQ_D, type), A0, l, r);
             emit_i(XORI, A0, A0, 1);
         }
-        case .lt { emit_r(fop(FLT_D, type), A0, FT0, FT1); }
-        case .gt { emit_r(fop(FLT_D, type), A0, FT1, FT0); }
-        case .le { emit_r(fop(FLE_D, type), A0, FT0, FT1); }
-        case .ge { emit_r(fop(FLE_D, type), A0, FT1, FT0); }
+        case .lt { emit_r(fop(FLT_D, type), A0, l, r); }
+        case .gt { emit_r(fop(FLT_D, type), A0, r, l); }
+        case .le { emit_r(fop(FLE_D, type), A0, l, r); }
+        case .ge { emit_r(fop(FLE_D, type), A0, r, l); }
     }
 }
 
@@ -1125,11 +1253,11 @@ fn compile_as() -> (i64, bool, i64) {
 fn float_convert(from: i64, constant: bool, value: i64, to: i64, line: i64, col: i64) {
     materialize(constant, value);
     if is_float(from) && is_float(to) {
-        emit_r(fop(FMV_D_X, from), FT0, A0, 0);
+        f: i64 = float_source(from, FT0);   // (Step 84.)
         if to == TY_F64 {
-            emit_r(FCVT_D_S, FT0, FT0, 0);
+            emit_r(FCVT_D_S, FT0, f, 0);
         } else {
-            emit_r(FCVT_S_D, FT0, FT0, 0);
+            emit_r(FCVT_S_D, FT0, f, 0);
         }
         emit_r(fop(FMV_X_D, to), A0, FT0, 0);
         return;
@@ -1149,11 +1277,11 @@ fn float_convert(from: i64, constant: bool, value: i64, to: i64, line: i64, col:
     if !is_int(to) {
         cant_convert(from, to, line, col);
     }
-    emit_r(fop(FMV_D_X, from), FT0, A0, 0);
+    f: i64 = float_source(from, FT0);       // (Step 84.)
     if is_unsigned_int(to) {
-        emit_r(fop(FCVT_LU_D, from), A0, FT0, 0);
+        emit_r(fop(FCVT_LU_D, from), A0, f, 0);
     } else {
-        emit_r(fop(FCVT_L_D, from), A0, FT0, 0);
+        emit_r(fop(FCVT_L_D, from), A0, f, 0);
     }
     emit_cut(to, A0);
 }
@@ -1211,8 +1339,8 @@ fn compile_unary_any(e: *Expr) {
             } else if constant {            // copies above it. Step 77.)
                 value = value ^ (1 << 63);
             } else {
-                emit_r(fop(FMV_D_X, type), FT0, A0, 0);
-                emit_r(fop(FSGNJN_D, type), FT0, FT0, FT0);
+                f: i64 = float_source(type, FT0);
+                emit_r(fop(FSGNJN_D, type), FT0, f, f);
                 emit_r(fop(FMV_X_D, type), A0, FT0, 0);
             }
         } else {
@@ -2366,6 +2494,9 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
     if g.kind == Sym.builtin && g.value == BUILTIN_EXPECT {
         return compile_expect();            // (Step 71.)
     }
+    if g.kind == Sym.builtin && g.value == BUILTIN_SQRT {
+        return compile_sqrt(g);             // (One instruction: step 84.)
+    }
     if g.kind == Sym.builtin && g.value <= BUILTIN_CSR_READ {
         return compile_csr(g);              // (Not a call: step 70.)
     }
@@ -2642,6 +2773,16 @@ fn var_type(l: ?*Local, g: ?*Global) -> i64 {
 
 // (l or g: the other one is null.)
 fn var_access(l: ?*Local, g: ?*Global, mode: Access, reg: i64) -> i64 {
+    if l != null && l.freg {                // A float in an fs register
+        if mode == Access.load {            // (step 84): its bits into a0.
+            emit_r(fop(FMV_X_D, l.type), A0, l.reg, 0);
+        } else if mode == Access.store {
+            float_into(l.reg, reg, l.type);
+        } else {
+            tok_error("hobc's own bug: the address of a variable in a register");
+        }
+        return l.type;
+    }
     if l != null && l.reg != 0 {            // A local in registers (decl.hob
         if mode == Access.load {            // chose it): just moves.
             if l.reg2 != 0 {                // (A slice: mv a1, s2, first,
@@ -2739,6 +2880,14 @@ fn var_access(l: ?*Local, g: ?*Global, mode: Access, reg: i64) -> i64 {
 // expression can change a local that's in a register: a call doesn't touch
 // s1-s11, see stmt.hob). So the mv is taken back, and the temporary IS s1.
 // A call has nothing to save for it.
+//
+// Since step 84, a float waits in a float register. A variable in fs1 is
+// its own temporary, as s1 is. An operation's result, in ft0, is put in
+// ft2 (ft3... for the next ones): "fmul.d ft2, fs1, fs1" rather than
+// "fmul.d ft0, fs1, fs1; fmv.x.d a0, ft0; mv t3, a0". A float operation
+// takes it from there (tmp_pop_float). Anything else that wants the
+// temporary (a call's argument...) gets its bits in an integer register:
+// tmp_get emits the fmv.x.d then.
 
 const TMP_REGS: i64 = 4;            // t3, t4, t5, t6
 
@@ -2748,6 +2897,10 @@ tmp_retargeted: [4]i64;             // (t3..., or a variable's), the position
 tmp_was: [4]i64;                    // of the instruction retargeted (-1:
 tmp_removed: [4]i64;                // none), and its register before; or
                                     // the mv a0, s1 taken back (0: none)
+tmp_freg: [4]i64;                   // or a float register: fs1..., ft2...
+tmp_fword: [4]i64;                  // (0: none), the fmv.x.d that gets its
+tmp_fop_at: [4]i64;                 // bits (rd 0), and where the operation
+                                    // now writes ft2... (-1: none) (step 84)
 
 fn tmp_push(reg: i64) {
     if tmp_depth < TMP_REGS {
@@ -2755,6 +2908,12 @@ fn tmp_push(reg: i64) {
         tmp_reg[k] = T3 + k;
         tmp_retargeted[k] = -1;
         tmp_removed[k] = 0;
+        tmp_freg[k] = 0;
+        tmp_fop_at[k] = -1;
+        if reg == A0 && tmp_push_float(k) { // A float: in a float register
+            tmp_depth += 1;                 // (step 84).
+            return;
+        }
         source: i64 = reg_source(reg);      // A variable's register, just
         if source != reg {                  // copied into reg? Then it's the
             tmp_reg[k] = source;            // temporary.
@@ -2787,6 +2946,10 @@ fn tmp_push_value(type: i64) {
 // it's on the stack, so are all those above it: it's i words above sp.)
 fn tmp_get(i: i64, scratch: i64) -> i64 {
     k: i64 = tmp_depth - 1 - i;
+    if k < TMP_REGS && tmp_freg[k] != 0 {   // A float's: its bits (84).
+        emit_word(tmp_fword[k] | scratch << 7);
+        return scratch;
+    }
     if k < TMP_REGS {
         return tmp_reg[k];
     }
@@ -2823,6 +2986,9 @@ fn tmp_pop(scratch: i64) -> i64 {
 fn tmp_unpush(at: i64, n: i64) {
     for i: i64 in 0..n {
         k: i64 = tmp_depth - 1 - i;
+        if k < TMP_REGS && tmp_fop_at[k] >= 0 {     // (The operation: ft0
+            set_rd(tmp_fop_at[k], FT0);             // again. Step 84.)
+        }
         if k < TMP_REGS && tmp_removed[k] != 0 {    // Put it back: the mv
             put_word(tmp_retargeted[k], tmp_removed[k]);    // taken back...
         } else if k < TMP_REGS && tmp_retargeted[k] >= 0 {
@@ -2913,11 +3079,17 @@ fn tmp_to_save() -> i64 {
         n = TMP_REGS;
     }
     for k: i64 in 0..n {
-        if tmp_reg[k] >= T3 {               // (t3-t6 are 28-31: above the
-            return n;                       // s registers.)
+        if tmp_reg[k] >= T3 || tmp_in_ft(k) {   // (t3-t6 are 28-31: above
+            return n;                           // the s registers.)
         }
     }
     return 0;
+}
+
+// tmp_in_ft: is temporary k in ft2-ft5? (Saved around a call, as t3-t6
+// are. fs1-fs11 are a variable's: the function called keeps them.)
+fn tmp_in_ft(k: i64) -> bool {
+    return tmp_freg[k] >= FT2 && tmp_freg[k] < FT2 + TMP_REGS;
 }
 
 fn tmp_save() {
@@ -2927,7 +3099,9 @@ fn tmp_save() {
     }
     emit_i(ADDI, SP, SP, -8 * n);
     for k: i64 in 0..n {
-        if tmp_reg[k] >= T3 {
+        if tmp_in_ft(k) {
+            emit_s(FSD, tmp_freg[k], SP, k * 8);
+        } else if tmp_reg[k] >= T3 {
             emit_s(SD, tmp_reg[k], SP, k * 8);
         }
     }
@@ -2939,7 +3113,9 @@ fn tmp_restore() {
         return;
     }
     for k: i64 in 0..n {
-        if tmp_reg[k] >= T3 {
+        if tmp_in_ft(k) {
+            emit_i(FLD, tmp_freg[k], SP, k * 8);
+        } else if tmp_reg[k] >= T3 {
             emit_i(LD, tmp_reg[k], SP, k * 8);
         }
     }
@@ -3189,6 +3365,29 @@ fn compile_expect() -> i64 {
     call_site(line);
     tmp_restore();
     return 0;
+}
+
+// compile_sqrt: sqrt(x), the square root of an f64 or an f32: the
+// processor's, fsqrt.d (or fsqrt.s), exact. Its result has x's type: g's
+// result type is set to it, for the caller to read (step 84).
+fn compile_sqrt(g: *Global) -> i64 {
+    expect(T_LPAREN, err_call_lparen);
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    type: i64 = 0;
+    constant: bool = false;
+    value: i64 = 0;
+    type, constant, value = compile_expr();
+    if !is_float(type) {
+        type_error("sqrt takes an f64 or an f32, not ", type, "", 0, line, col);
+    }
+    materialize(constant, value);
+    f: i64 = float_source(type, FT0);
+    emit_r(fop(FSQRT_D, type), FT0, f, 0);
+    emit_r(fop(FMV_X_D, type), A0, FT0, 0);
+    expect(T_RPAREN, "expected ) after sqrt's argument");
+    g.rtypes[0] = type;
+    return 1;
 }
 
 fn compile_csr(g: *Global) -> i64 {

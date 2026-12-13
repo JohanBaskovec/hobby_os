@@ -1,0 +1,4 @@
+sqrt_int.hob:5:17: error: sqrt takes an f64 or an f32, not i64
+    return sqrt(n) as i64;
+                ^
+[exited with code 1]

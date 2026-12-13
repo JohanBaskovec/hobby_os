@@ -1,0 +1,6 @@
+import "std";
+
+fn main() -> i64 {
+    n: i64 = 16;
+    return sqrt(n) as i64;
+}

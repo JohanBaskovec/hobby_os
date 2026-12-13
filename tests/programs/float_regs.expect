@@ -1,0 +1,18 @@
+hypot 5.0000
+kept across a call 8.0000
+fact(10) 3628800.0000
+arguments -2257.0000
+nested 2.3333
+a call inside 19.0000
+many 838.0000
+compared 1.0000
+op= 6.5000
+negated -2.5000
+converted 15.5000
+a slice 9.5625
+block 4.0000
+49
+f32 2.0000
+sqrt(2) 1.4142
+sqrt(-1) nan
+sqrt(0.25 * 9) 1.5000

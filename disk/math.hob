@@ -6,9 +6,9 @@
 //
 // Written in Hob, with + - * / and comparisons: what the compiler gives
 // f64s. Simple, not the best: a printed number is rounded with a float
-// operation (x * 10^decimals + 0.5), which can be off in the last digit,
-// and sqrt can be one bit off. Printing floats exactly takes algorithms
-// like Ryu (2018); the processor has an exact square root, fsqrt.d.
+// operation (x * 10^decimals + 0.5), which can be off in the last digit.
+// Printing floats exactly takes algorithms like Ryu (2018). (sqrt is
+// built in: step 84.)
 
 import "std";
 
@@ -42,27 +42,9 @@ fn floor(x: f64) -> f64 {
     return t;
 }
 
-// sqrt: the square root, by Newton's method: y becomes (y + x / y) / 2,
-// closer each time, until it stops going down.
-fn sqrt(x: f64) -> f64 {
-    if is_nan(x) || x < 0.0 {
-        return 0.0 / 0.0;                   // NaN: no square root
-    }
-    if x == 0.0 || x > BIGGEST {
-        return x;                           // 0, infinity
-    }
-    y: f64 = x;                             // Start above the root: x, or
-    if x < 1.0 {                            // 1 if x < 1.
-        y = 1.0;
-    }
-    while true {
-        next: f64 = (y + x / y) * 0.5;
-        if next >= y {
-            return y;
-        }
-        y = next;
-    }
-}
+// (sqrt was here, by Newton's method, and could be one bit off. Since
+// step 84 it's built into Hob: sqrt(x) is fsqrt.d, the processor's exact
+// square root.)
 
 // format_float: x with decimals digits after the point (0 to 9), rounded,
 // into to -> how many bytes. Past 9e18 (in units of the last digit): with

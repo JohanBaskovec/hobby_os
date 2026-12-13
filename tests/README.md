@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 512 tests...
-512/512 passed
+Running 514 tests...
+514/514 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -233,6 +233,12 @@ kept although only a method call, a global, a local, a generic or a
 `defer` reaches them, and a local named like an imported file (its
 method was once left out); `errors/unused_error` checks that a function
 nothing calls is still checked.
+`programs/float_regs` tests step 84
+([docs/84-float-registers.md](../docs/84-float-registers.md)): float
+variables in `fs` registers across calls and recursion, more floats than
+registers, a name that is an f64 in one block and an i64 in another,
+float temporaries deeper than four and across a call, and the built-in
+`sqrt` on f64s and f32s; `errors/sqrt_int` is `sqrt` of an integer.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

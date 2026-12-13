@@ -18,4 +18,4 @@ nan
 3.25
 inf
 -inf
-sqrt(2) * sqrt(2) - 2 = -4.44e-16
+sqrt(2) * sqrt(2) - 2 = 4.44e-16
