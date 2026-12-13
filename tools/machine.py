@@ -339,12 +339,17 @@ class Machine:
 
     def stop(self):
         try:
-            self.p.stdin.write(b"\x01x")    # Ctrl-A x: QEMU's "quit".
-            self.p.stdin.flush()
+            if self.p.poll() is None:       # (Unless it powered off.)
+                self.p.stdin.write(b"\x01x")    # Ctrl-A x: QEMU's "quit".
+                self.p.stdin.flush()
             self.p.wait(timeout=2)
         except Exception:
             self.p.kill()
             self.p.wait()
+        try:
+            self.p.stdin.close()
+        except Exception:
+            pass
         if self.qmp_socket:
             self.qmp_socket.close()
             shutil.rmtree(self.tmp, ignore_errors=True)

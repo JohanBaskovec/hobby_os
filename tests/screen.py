@@ -23,6 +23,8 @@ compares each cell with src/font.s's characters). It checks:
 - the fonts (step 92): sketch's bar, the pixels the .font files say;
 - the desktop (step 93): windows drawn, raised, dragged, closed; the
   start button, the clock; and date;
+- the start menu (step 95): lit items, submenus, raising a window, a
+  setting, About, Esc, back to the shell, power off;
 - its windows (step 94): minimized, back from the taskbar, maximized and
   back with a double click, resized by an edge and a corner, the pointer
   on an edge;
@@ -206,6 +208,7 @@ def test_desk(m):
           wait_pixel(m, 143, 350, D_ACTIVE))
     m.click(30, 752)
     check("desk: the start button, pressed", wait_pixel(m, 2, 742, D_BLACK))
+    m.press("esc")                      # (Its menu, step 95: closed.)
 
     # Step 94: Welcome is at (140, 340), 420 x 230, alone now. Its buttons:
     # close at x 538, maximize 520, minimize 504; y 346.
@@ -239,6 +242,75 @@ def test_desk(m):
     m.press("ctrl", "c")
     out = (m.wait_prompt(start) or b"").decode(errors="replace")
     check("desk: Ctrl-C, back to the shell", "[exited with code 255]" in out, out)
+
+
+def test_start_menu(m):
+    """The start menu (step 95): its band, items lit under the pointer,
+    submenus, an item that raises a window, a setting, an About window,
+    Esc and a click elsewhere closing it, back to the shell, power off."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    m.click(30, 752)                    # The start button: its menu, above.
+    check("start menu: opens above the start button, its band on the left",
+          text_shown(m, sans, 57, 617, "Programs", D_BLACK)
+          and text_shown(m, sans, 57, 715, "Shut Down", D_BLACK)
+          and pixel(m, 6, 735) == (0, 0, 0x80) and pixel(m, 2, 742) == D_BLACK)
+    slide(m, (170, 620))                # On Programs: lit, its submenu.
+    check("start menu: the item under the pointer is lit, its submenu opens",
+          text_shown(m, sans, 57, 617, "Programs", D_WHITE)
+          and text_shown(m, sans, 222, 613, "Welcome", D_BLACK))
+    slide(m, (330, 620), (330, 615))    # On Welcome, in the submenu.
+    check("start menu: and the submenu's items",
+          text_shown(m, sans, 222, 613, "Welcome", D_WHITE)
+          and text_shown(m, sans, 57, 617, "Programs", D_WHITE))
+    m.click(330, 615)
+    check("start menu: an item: the menus close, Welcome comes to the front",
+          wait_pixel(m, 43, 50, D_ACTIVE) and pixel(m, 6, 700) == D_DESKTOP
+          and pixel(m, 2, 742) == D_WHITE)
+    m.click(30, 752)
+    slide(m, (100, 650), (250, 650), (250, 671))    # Settings, Night desktop.
+    m.click(250, 671)
+    check("start menu: Settings, a desktop of another colour",
+          wait_pixel(m, 5, 5, (0x20, 0x28, 0x48)))
+    m.click(30, 752)
+    m.press("esc")
+    check("start menu: Esc closes it", wait_pixel(m, 6, 700, (0x20, 0x28, 0x48)))
+    m.click(30, 752)
+    m.click(600, 300)                   # Elsewhere: it closes, that's all.
+    check("start menu: a click elsewhere closes it",
+          wait_pixel(m, 6, 700, (0x20, 0x28, 0x48)) and pixel(m, 43, 50) == D_ACTIVE)
+    m.click(30, 752)
+    m.click(100, 683)
+    check("start menu: About hobby_os, a window",
+          text_shown(m, bold, 307, 226, "About hobby_os", D_WHITE))
+    m.click(30, 752)
+    slide(m, (100, 720), (250, 720), (250, 680))    # Shut Down, Back to the shell.
+    m.click(250, 680)
+    out = (m.wait_prompt(start) or b"").decode(errors="replace")
+    check("start menu: Shut Down, back to the shell", "exited" not in out, out)
+
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    m.click(30, 752)
+    slide(m, (100, 720), (250, 720), (250, 724))    # Shut Down, Power off.
+    m.button(True)                      # (It acts as the button goes down:
+    try:                                # there's no QEMU left for the up.)
+        code = m.p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        code = None
+    check("start menu: Power off: QEMU stops", code == 0)
+
+
+def slide(m, *points):
+    """Move the pointer through these points, a pause at each: desk sees
+    where the pointer is once a frame, and must see each."""
+    for x, y in points:
+        m.move(x, y)
+        time.sleep(0.15)
 
 
 def clock_shown(m, sans, t):
@@ -498,6 +570,7 @@ def main():
         m.press("esc")
         m.wait_prompt(start)
         test_desk(m)
+        test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 
         m = Machine(image)

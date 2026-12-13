@@ -94,6 +94,8 @@
 #   34  clock       -                            seconds since 1970-01-01
 #                                                00:00 UTC (the board's
 #                                                clock: step 93)
+#   35  power       a0 = 0: power off, 1:        only if the firmware
+#                   restart                      refused: -1 (step 95)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -121,7 +123,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         35
+.equ SYS_COUNT,         36
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -336,6 +338,26 @@ sys_clock:
     or      t1, t1, t2
     li      t0, 1000000000
     divu    a0, t1, t0          # -> seconds
+    ret
+
+# --- 35: power(how) (step 95) -------------------------------------------------
+# What the shell's shutdown and reboot do, for a program: the desktop's
+# "Shut Down" menu. The disk needs nothing first: the block cache writes
+# through (step 50).
+sys_power:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    bnez    a0, 1f
+    la      a0, msg_power_off
+    call    uart_puts
+    call    sbi_shutdown        # Doesn't return if it worked.
+    j       2f
+1:  la      a0, msg_restart
+    call    uart_puts
+    call    sbi_reboot
+2:  li      a0, -1
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
     ret
 
 # --- 6: sbrk(bytes) ----------------------------------------------------------
@@ -810,7 +832,9 @@ syscall_table:
     .dword sys_pipe, sys_chdir, sys_getcwd, sys_list
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
-    .dword proc_fork, display_mouse, sys_clock
+    .dword proc_fork, display_mouse, sys_clock, sys_power
 
+msg_power_off:  .asciz "Powering off. Bye!\r\n"
+msg_restart:    .asciz "Rebooting...\r\n"
 root_path_text: .asciz "/"
 

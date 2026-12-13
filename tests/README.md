@@ -286,6 +286,11 @@ And step 94's windows ([docs/94-windows.md](../docs/94-windows.md)):
 minimized and back from the taskbar, maximized and restored by a double
 click, resized by an edge and a corner and no smaller than 200 x 100,
 the pointer's shape on an edge.
+Step 95's start menu ([docs/95-start-menu.md](../docs/95-start-menu.md)):
+its items and band, the item under the pointer lit and its submenu
+open, an item that raises a window, a desktop colour from Settings, Esc
+and a click elsewhere closing it, About, back to the shell, and power
+off: QEMU stops.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

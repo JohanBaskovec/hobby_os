@@ -200,6 +200,7 @@ Each step has a lesson in `docs/`:
 | 92 | A font for windows: DejaVu Sans drawn in pixels by FreeType (`tools/mkfont.py`), as text files of `#` and `.`, `sans.font` and `sans_bold.font`; `gfx_font_load`, `f.draw`, `f.width`: letters as wide as they need | [docs/92-fonts.md](docs/92-fonts.md) |
 | 93 | A desktop: `desk`, windows in a list bottom first, each part of the screen painted again from the bottom up inside a clip (`gfx_clip`); drag by the title, click to raise, the X to close; a taskbar with a start button and a clock: QEMU's real-time clock (system call 34), `calendar.hob`, and `date` | [docs/93-desktop.md](docs/93-desktop.md) |
 | 94 | Windows that change: minimize (a taskbar button for each window, in the order they opened), maximize and restore (its button or a double click), resize by its edges and corners, the pointer a double arrow there (pointer shapes with hot spots in gfx.hob); the active window | [docs/94-windows.md](docs/94-windows.md) |
+| 95 | A start menu: menus as data, a stack of open menus, submenus that open on hover, text written upward; a system call to power off or restart | [docs/95-start-menu.md](docs/95-start-menu.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -505,7 +506,7 @@ assembled.
   - [x] 92. A font for windows
   - [x] 93. A desktop: windows to drag, a taskbar, a clock
   - [x] 94. Windows: focus, resize, minimize, maximize, close
-  - [ ] 95. A start menu
+  - [x] 95. A start menu
   - [ ] 96. Buttons, and a calculator
   - [ ] 97. A text editor in a window
 

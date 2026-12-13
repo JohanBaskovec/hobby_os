@@ -1,4 +1,4 @@
-// desk.hob - a desktop: windows, a taskbar, a clock (steps 93 and 94)
+// desk.hob - a desktop: windows, a taskbar, a start menu (steps 93-95)
 //
 //     hobby> desk
 //
@@ -6,7 +6,8 @@
 // to the front. Its buttons minimize it (to its button on the taskbar),
 // maximize it (or double-click its title), close it. Drag its edges or
 // corners to resize it. At the bottom, the taskbar: a start button, a
-// button for each window, and the time. Ctrl-C goes back to the shell.
+// button for each window, and the time. The start button opens a menu:
+// programs, settings, shutting down. Ctrl-C goes back to the shell too.
 // It needs make screen (a screen, a mouse).
 //
 // One program draws everything, the way a window system does: it keeps
@@ -14,14 +15,17 @@
 // it draws, in that part only, the desktop, then each window from the
 // bottom up, then the taskbar. What a window covers gets drawn and then
 // drawn over: simple, and always right. gfx_clip keeps every drawing
-// inside the part. (docs/93-desktop.md, docs/94-windows.md)
+// inside the part. Menus are drawn last, over everything. (docs/93-desktop.md,
+// docs/94-windows.md, docs/95-start-menu.md)
 
 import "std";
 import "gfx";
 
 // The colours: a grey desktop of the late 1990s, its edges lit from the
 // top left.
-const DESKTOP: u32 = 0x008080;
+const TEAL: u32 = 0x008080;             // the desktop's colours (step 95)
+const NIGHT: u32 = 0x202848;
+const SAND: u32 = 0xb8a070;
 const FACE: u32 = 0xc0c0c0;             // buttons, frames, the taskbar
 const LIGHT: u32 = 0xdfdfdf;
 const WHITE: u32 = 0xffffff;
@@ -53,7 +57,56 @@ const MINIMIZE: i64 = 2;
 const DOUBLE_CLICK_MS: i64 = 400;
 const TASK_X: i64 = 68;                 // the taskbar's window buttons
 const TASK_W: i64 = 160;
+
+// Menus (step 95).
+const MENUS: i64 = 4;                   // the start menu and its submenus
+const ITEMS: i64 = 8;                   // items in a menu, at most
+const LEVELS: i64 = 3;                  // menus open at once, at most
+const BAND: i64 = 22;                   // the start menu's band, on its left
+const START_W: i64 = 190;               // the start menu: wide, tall items
+const START_ITEM_H: i64 = 30;
+const SUB_W: i64 = 170;                 // a submenu
+const SUB_ITEM_H: i64 = 22;
+const SEPARATOR_H: i64 = 8;
+const START_MENU: i64 = 0;              // menus' numbers
+const PROGRAMS_MENU: i64 = 1;
+const SETTINGS_MENU: i64 = 2;
+const SHUT_DOWN_MENU: i64 = 3;
+const DO_NOTHING: i64 = 0;              // what an item does
+const DO_WELCOME: i64 = 1;
+const DO_PROCESSES: i64 = 2;
+const DO_ABOUT: i64 = 3;
+const DO_TEAL: i64 = 4;
+const DO_NIGHT: i64 = 5;
+const DO_SAND: i64 = 6;
+const DO_QUIT: i64 = 7;
+const DO_RESTART: i64 = 8;
+const DO_POWER_OFF: i64 = 9;
+const ICON_NONE: i64 = 0;               // its picture
+const ICON_FOLDER: i64 = 1;
+const ICON_SETTINGS: i64 = 2;
+const ICON_HELP: i64 = 3;
+const ICON_COMPUTER: i64 = 4;
+const ICON_WINDOW: i64 = 5;
+const ICON_COLOR: i64 = 6;
 const FRAME_MS: i64 = 20;
+
+struct Item {
+    label: []const u8,                  // "": a separator, a line
+    icon: i64,                          // ICON_...
+    submenu: i64,                       // a menu it opens, or -1
+    action: i64,                        // DO_...
+}
+
+struct Menu {
+    items: [ITEMS]Item,
+    count: i64,
+    x: i64,                             // where it is, when it's open
+    y: i64,
+    w: i64,
+    h: i64,
+    hot: i64,                           // the item under the pointer, or -1
+}
 
 struct Window {
     x: i64,                             // the whole window, frame included
@@ -79,6 +132,11 @@ welcome: [_][]const u8 = {
     "Everything here is drawn by one program, desk, with",
     "gfx.hob. Ctrl-C: back to the shell.",
 };
+about: [_][]const u8 = {
+    "A RISC-V operating system, written from",
+    "scratch in assembly and in Hob, its own",
+    "language. Its desktop: desk.",
+};
 windows: [MAX_WINDOWS]Window;           // bottom first: the last is in front
 count: i64;
 opened: i64;                            // windows ever opened: the next id
@@ -97,6 +155,10 @@ resize_y: i64;
 pressed: i64 = -1;                      // its button pressed (CLOSE...)
 last_click: i64 = -10000;               // when the title was last clicked
 start_down: bool;                       // the start button is pressed
+desktop: u32 = TEAL;
+menus: [MENUS]Menu;
+open: [LEVELS]i64;                      // the menus open: the start menu,
+depth: i64;                             // then submenus. 0: none
 minute: i64 = -1;                       // the clock's, on the screen
 second: i64;                            // the processes', on the screen
 
@@ -113,6 +175,7 @@ fn main() -> i64 {
     }
     sans = s;
     bold = b;
+    make_menus();
     open_window(40, 40, 420, 230, "Welcome", paint_welcome);
     open_window(500, 120, 360, 300, "Processes", paint_processes);
     mx: i64, my: i64, _: i64 = gfx_mouse();
@@ -159,6 +222,8 @@ fn frame() {
             held[key] = true;
             if key == BTN_LEFT {
                 press();
+            } else if key == KEY_ESC && depth > 0 {
+                close_menus();
             }
         } else {
             held[-key] = false;
@@ -190,6 +255,11 @@ fn frame() {
 // hover: the pointer's shape says what a press would do: on a window's
 // edge, resize it.
 fn hover() {
+    if depth > 0 {
+        menu_hover();
+        gfx_set_pointer(POINTER_ARROW);
+        return;
+    }
     shape: i64 = POINTER_ARROW;
     i: i64 = window_at(mouse_x, mouse_y);
     if i >= 0 {
@@ -209,6 +279,10 @@ fn hover() {
 
 // press: the left button went down, where the pointer is.
 fn press() {
+    if depth > 0 {                      // A menu is open: the click is its.
+        menu_press();
+        return;
+    }
     if mouse_y >= screen_height - TASKBAR_H {
         press_taskbar();
         return;
@@ -277,8 +351,7 @@ fn release() {
 // minimizes it.
 fn press_taskbar() {
     if inside(mouse_x, mouse_y, 2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6) {
-        start_down = !start_down;       // (Its menu: step 95.)
-        paint(2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6);
+        open_start_menu();
         return;
     }
     for i: i64 in 0..count {
@@ -351,6 +424,27 @@ fn open_window(x: i64, y: i64, w: i64, h: i64, title: []const u8, paint_inside: 
         id: opened, minimized: false, maximized: false, normal: GfxRect { x: x, y: y, w: w, h: h } };
     count += 1;
     opened += 1;
+}
+
+// show_window: the window with this title to the front, back if it was
+// minimized; or, if there's none, a new one.
+fn show_window(x: i64, y: i64, w: i64, h: i64, title: []const u8, paint_inside: fn(*Window, i64, i64, i64, i64)) {
+    for i: i64 in 0..count {
+        if equal(windows[i].title, title) {
+            windows[i].minimized = false;
+            raise(i);
+            paint_window(count - 1);
+            paint_taskbar();
+            return;
+        }
+    }
+    before: i64 = active();
+    open_window(x, y, w, h, title, paint_inside);
+    if before >= 0 {                    // It loses its blue title.
+        paint_window(before);
+    }
+    paint_window(count - 1);
+    paint_taskbar();
 }
 
 // window_at: the front-most window under (x, y), or -1. Minimized ones
@@ -512,7 +606,7 @@ fn task_button(i: i64) -> (i64, i64, i64, i64) {
 fn paint(x: i64, y: i64, w: i64, h: i64) {
     gfx_pointer_hide();
     gfx_clip(x, y, w, h);
-    gfx_rect(x, y, w, h, DESKTOP);
+    gfx_rect(x, y, w, h, desktop);
     for i: i64 in 0..count {
         win: *Window = &windows[i];
         if !win.minimized && overlaps(win.x, win.y, win.w, win.h, x, y, w, h) {
@@ -521,6 +615,12 @@ fn paint(x: i64, y: i64, w: i64, h: i64) {
     }
     if y + h > screen_height - TASKBAR_H {
         draw_taskbar();
+    }
+    for level: i64 in 0..depth {        // The menus, over everything.
+        m: *Menu = &menus[open[level]];
+        if overlaps(m.x, m.y, m.w, m.h, x, y, w, h) {
+            draw_menu(open[level]);
+        }
     }
     gfx_unclip();
     gfx_damage(x, y, w, h);
@@ -692,6 +792,306 @@ fn mix(a: u32, b: u32, i: i64, n: i64) -> u32 {
     return c;
 }
 
+
+// --- The start menu (step 95) ----------------------------------------------------------
+
+fn make_menus() {
+    add(START_MENU, "Programs", ICON_FOLDER, PROGRAMS_MENU, DO_NOTHING);
+    add(START_MENU, "Settings", ICON_SETTINGS, SETTINGS_MENU, DO_NOTHING);
+    add(START_MENU, "About hobby_os", ICON_HELP, -1, DO_ABOUT);
+    add(START_MENU, "", ICON_NONE, -1, DO_NOTHING);
+    add(START_MENU, "Shut Down", ICON_COMPUTER, SHUT_DOWN_MENU, DO_NOTHING);
+    add(PROGRAMS_MENU, "Welcome", ICON_WINDOW, -1, DO_WELCOME);
+    add(PROGRAMS_MENU, "Processes", ICON_WINDOW, -1, DO_PROCESSES);
+    add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
+    add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
+    add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
+    add(SHUT_DOWN_MENU, "Back to the shell", ICON_NONE, -1, DO_QUIT);
+    add(SHUT_DOWN_MENU, "Restart", ICON_NONE, -1, DO_RESTART);
+    add(SHUT_DOWN_MENU, "Power off", ICON_NONE, -1, DO_POWER_OFF);
+    for i: i64 in 0..MENUS {            // Their sizes. Where they go is
+        m: *Menu = &menus[i];           // decided when they open.
+        m.w = SUB_W;
+        if i == START_MENU {
+            m.w = START_W;
+        }
+        m.h = 6;
+        for j: i64 in 0..m.count {
+            m.h += item_height(i, j);
+        }
+    }
+}
+
+fn add(menu: i64, label: []const u8, icon: i64, submenu: i64, action: i64) {
+    m: *Menu = &menus[menu];
+    m.items[m.count] = Item { label: label, icon: icon, submenu: submenu, action: action };
+    m.count += 1;
+}
+
+fn item_height(menu: i64, i: i64) -> i64 {
+    if menus[menu].items[i].label.len == 0 {
+        return SEPARATOR_H;
+    }
+    if menu == START_MENU {
+        return START_ITEM_H;
+    }
+    return SUB_ITEM_H;
+}
+
+// item_place: where item i of an open menu is: its rectangle. The start
+// menu's leave room for its band.
+fn item_place(menu: i64, i: i64) -> (i64, i64, i64, i64) {
+    m: *Menu = &menus[menu];
+    y: i64 = m.y + 3;
+    for j: i64 in 0..i {
+        y += item_height(menu, j);
+    }
+    x: i64 = m.x + 3;
+    if menu == START_MENU {
+        x += BAND;
+    }
+    return x, y, m.x + m.w - 3 - x, item_height(menu, i);
+}
+
+// item_at: the item of an open menu under (x, y), or -1.
+fn item_at(menu: i64, x: i64, y: i64) -> i64 {
+    for i: i64 in 0..menus[menu].count {
+        ix: i64, iy: i64, iw: i64, ih: i64 = item_place(menu, i);
+        if inside(x, y, ix, iy, iw, ih) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// open_start_menu: above the start button, which stays pressed in while
+// it's open.
+fn open_start_menu() {
+    m: *Menu = &menus[START_MENU];
+    m.x = 2;
+    m.y = screen_height - TASKBAR_H - m.h + 1;
+    m.hot = -1;
+    open[0] = START_MENU;
+    depth = 1;
+    start_down = true;
+    paint(m.x, m.y, m.w, m.h);
+    paint(2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6);
+}
+
+// open_submenu: at this level, to the right of the item that opens it,
+// its first item level with it; moved up if it would go under the
+// taskbar.
+fn open_submenu(level: i64, menu: i64, ix: i64, iy: i64, iw: i64) {
+    m: *Menu = &menus[menu];
+    m.x = ix + iw;
+    m.y = min(iy - 3, screen_height - TASKBAR_H - m.h);
+    m.hot = -1;
+    open[level] = menu;
+    depth = level + 1;
+    paint(m.x, m.y, m.w, m.h);
+}
+
+// close_from: close the menus from this level up. Where they were is
+// painted again: they're gone from the list, so what was under them
+// shows.
+fn close_from(level: i64) {
+    while depth > level {
+        depth -= 1;
+        m: *Menu = &menus[open[depth]];
+        paint(m.x, m.y, m.w, m.h);
+    }
+}
+
+fn close_menus() {
+    close_from(0);
+    start_down = false;
+    paint(2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6);
+}
+
+// menu_hover: the pointer moved, with menus open. The item under it is
+// lit; if it opens a submenu, the submenu opens; the deeper menus that
+// aren't its close. Outside the menus, nothing changes: a submenu stays
+// open while the pointer goes around, as on the old desktops.
+fn menu_hover() {
+    level: i64 = depth - 1;
+    while level >= 0 {
+        menu: i64 = open[level];
+        m: *Menu = &menus[menu];
+        if inside(mouse_x, mouse_y, m.x, m.y, m.w, m.h) {
+            i: i64 = item_at(menu, mouse_x, mouse_y);
+            if i >= 0 && m.items[i].label.len == 0 {
+                i = -1;                 // (A separator: nothing to light.)
+            }
+            if i != m.hot {
+                m.hot = i;
+                paint(m.x, m.y, m.w, m.h);
+            }
+            sub: i64 = -1;
+            if i >= 0 {
+                sub = m.items[i].submenu;
+            }
+            if sub >= 0 && (depth <= level + 1 || open[level + 1] != sub) {
+                close_from(level + 1);
+                ix: i64, iy: i64, iw: i64, _: i64 = item_place(menu, i);
+                open_submenu(level + 1, sub, ix, iy, iw);
+            } else if sub < 0 && i >= 0 {
+                close_from(level + 1);
+            }
+            return;
+        }
+        level -= 1;
+    }
+}
+
+// menu_press: a click, with menus open. On an item: do what it says (an
+// item with a submenu has opened it already). Anywhere else: close them,
+// and that's all the click does.
+fn menu_press() {
+    level: i64 = depth - 1;
+    while level >= 0 {
+        menu: i64 = open[level];
+        m: *Menu = &menus[menu];
+        if inside(mouse_x, mouse_y, m.x, m.y, m.w, m.h) {
+            i: i64 = item_at(menu, mouse_x, mouse_y);
+            if i >= 0 && m.items[i].label.len > 0 && m.items[i].submenu < 0 {
+                action: i64 = m.items[i].action;
+                close_menus();
+                act(action);
+            }
+            return;
+        }
+        level -= 1;
+    }
+    close_menus();
+}
+
+fn act(action: i64) {
+    if action == DO_WELCOME {
+        show_window(40, 40, 420, 230, "Welcome", paint_welcome);
+    } else if action == DO_PROCESSES {
+        show_window(500, 120, 360, 300, "Processes", paint_processes);
+    } else if action == DO_ABOUT {
+        show_window(300, 220, 400, 190, "About hobby_os", paint_about);
+    } else if action == DO_TEAL || action == DO_NIGHT || action == DO_SAND {
+        desktop = action_color(action);
+        paint(0, 0, screen_width, screen_height);
+    } else if action == DO_QUIT {
+        exit(0);
+    } else if action == DO_RESTART {
+        restart();
+    } else if action == DO_POWER_OFF {
+        power_off();
+    }
+}
+
+fn action_color(action: i64) -> u32 {
+    if action == DO_NIGHT {
+        return NIGHT;
+    } else if action == DO_SAND {
+        return SAND;
+    }
+    return TEAL;
+}
+
+// draw_menu: a raised panel, its items, the lit one dark blue. The start
+// menu has a band on its left, the system's name written up it.
+fn draw_menu(menu: i64) {
+    m: *Menu = &menus[menu];
+    raised(m.x, m.y, m.w, m.h, LIGHT, BLACK, WHITE, SHADOW);
+    gfx_rect(m.x + 2, m.y + 2, m.w - 4, m.h - 4, FACE);
+    if menu == START_MENU {
+        vgradient(m.x + 3, m.y + 3, BAND, m.h - 6, ACTIVE_RIGHT, ACTIVE_LEFT);
+        draw_up(bold, m.x + 7, m.y + m.h - 8, "hobby_os", WHITE);
+    }
+    for i: i64 in 0..m.count {
+        it: *Item = &m.items[i];
+        x: i64, y: i64, w: i64, h: i64 = item_place(menu, i);
+        if it.label.len == 0 {          // A separator: a groove.
+            gfx_rect(x + 1, y + 3, w - 2, 1, SHADOW);
+            gfx_rect(x + 1, y + 4, w - 2, 1, WHITE);
+            continue;
+        }
+        color: u32 = BLACK;
+        if i == m.hot {
+            gfx_rect(x, y, w, h, ACTIVE_LEFT);
+            color = WHITE;
+        }
+        text_x: i64 = x + 8;
+        if it.icon != ICON_NONE {
+            draw_icon(it.icon, x + 6, y + (h - 16) / 2, it.action);
+            text_x = x + 30;
+        }
+        _ = sans.draw(text_x, y + (h - sans.height) / 2 + 1, it.label, color);
+        if it.submenu >= 0 {            // A small triangle: more, there.
+            for k: i64 in 0..4 {
+                gfx_rect(x + w - 10 + k, y + h / 2 - 3 + k, 1, 7 - 2 * k, color);
+            }
+        }
+    }
+}
+
+// draw_icon: a 16 x 16 picture, from rectangles.
+fn draw_icon(kind: i64, x: i64, y: i64, action: i64) {
+    if kind == ICON_FOLDER {
+        gfx_rect(x + 1, y + 2, 6, 3, 0x806000);         // its tab
+        gfx_rect(x + 1, y + 4, 14, 10, 0x806000);
+        gfx_rect(x + 2, y + 5, 12, 8, 0xf0d050);
+    } else if kind == ICON_SETTINGS {
+        gfx_rect(x + 1, y + 1, 14, 14, BLACK);          // three sliders
+        gfx_rect(x + 2, y + 2, 12, 12, WHITE);
+        for k: i64 in 0..3 {
+            gfx_rect(x + 3, y + 4 + k * 4, 10, 1, SHADOW);
+            gfx_rect(x + 4 + k * 3, y + 3 + k * 4, 3, 3, 0x0000c0);
+        }
+    } else if kind == ICON_HELP {
+        gfx_rect(x + 3, y + 1, 10, 14, 0x0000c0);       // a blue round:
+        gfx_rect(x + 1, y + 3, 14, 10, 0x0000c0);       // an octagon
+        gfx_rect(x + 2, y + 2, 12, 12, 0x0000c0);
+        _ = bold.draw(x + 5, y + 2, "?", WHITE);
+    } else if kind == ICON_COMPUTER {
+        gfx_rect(x + 1, y + 1, 14, 11, BLACK);          // a screen
+        gfx_rect(x + 2, y + 2, 12, 9, FACE);
+        gfx_rect(x + 3, y + 3, 10, 7, TEAL);
+        gfx_rect(x + 5, y + 12, 6, 1, BLACK);           // its stand
+        gfx_rect(x + 3, y + 13, 10, 2, SHADOW);
+    } else if kind == ICON_WINDOW {
+        gfx_rect(x, y + 1, 16, 14, BLACK);              // a small window
+        gfx_rect(x + 1, y + 2, 14, 12, WHITE);
+        gfx_rect(x + 1, y + 2, 14, 3, ACTIVE_LEFT);
+    } else if kind == ICON_COLOR {
+        gfx_rect(x + 1, y + 1, 14, 14, BLACK);          // a swatch
+        gfx_rect(x + 2, y + 2, 12, 12, action_color(action));
+    }
+}
+
+// draw_up: text written upward, a quarter turn to the left: its first
+// letter's bottom left at (x, y), the letters' tops facing left. Each
+// pixel of the font, (col, row) in its character, goes to (x + row,
+// pen - col).
+fn draw_up(f: *Font, x: i64, y: i64, text: []const u8, color: u32) {
+    pen: i64 = y;
+    for c: u8 in text {
+        g: *Glyph = f.glyph(c);
+        for row: i64 in 0..f.height {
+            for col: i64 in 0..g.width {
+                if f.data[g.rows + row * (g.width + 1) + col] == '#' {
+                    gfx_rect(x + row, pen - g.left - col, 1, 1, color);
+                }
+            }
+        }
+        pen -= g.advance;
+    }
+}
+
+// vgradient: from one colour at the top to the other at the bottom.
+fn vgradient(x: i64, y: i64, w: i64, h: i64, top: u32, bottom: u32) {
+    for i: i64 in 0..h {
+        if y + i >= gfx_clip_top && y + i < gfx_clip_bottom {
+            gfx_rect(x, y + i, w, 1, mix(top, bottom, i, h - 1));
+        }
+    }
+}
+
 // --- What's inside the windows ----------------------------------------------------
 
 fn paint_welcome(w: *Window, x: i64, y: i64, width: i64, height: i64) {
@@ -699,6 +1099,24 @@ fn paint_welcome(w: *Window, x: i64, y: i64, width: i64, height: i64) {
     for i: i64 in 0..welcome.len {
         _ = sans.draw(x + 10, y + 8 + i * 16, welcome[i], BLACK);
     }
+}
+
+// paint_about: what hobby_os is, and how long it has been up.
+fn paint_about(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    gfx_rect(x, y, width, height, FACE);
+    gfx_rect(x + 16, y + 16, 40, 40, LOGO);
+    _ = bold.draw(x + 30, y + 29, "h", WHITE);
+    _ = bold.draw(x + 72, y + 16, "hobby_os", BLACK);
+    for i: i64 in 0..about.len {
+        _ = sans.draw(x + 72, y + 40 + i * 16, about[i], BLACK);
+    }
+    table: [8]Hart;
+    n: i64 = harts(table[..]);
+    buffer: [24]u8;
+    e: i64 = sans.draw(x + 72, y + 100, buffer[0..format_int(buffer[..], n)], BLACK);
+    e = sans.draw(e, y + 100, " harts, up for ", BLACK);
+    e = sans.draw(e, y + 100, buffer[0..format_int(buffer[..], uptime() / 60000)], BLACK);
+    _ = sans.draw(e, y + 100, " minutes", BLACK);
 }
 
 // paint_processes: the processes, as ps shows them, again each second.
