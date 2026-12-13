@@ -1,0 +1,152 @@
+import "std";
+// More than 8 registers' worth of arguments and results (step 65): the
+// words past a7 go through memory.
+
+// 10 arguments: a0-a7, then 2 in memory.
+fn sum10(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64,
+         i: i64, j: i64) -> i64 {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j;
+}
+
+// A slice that starts in a7 and ends in memory, and one past it.
+fn slices(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64,
+          s: []const u8, t: []const u8) -> i64 {
+    print(s);
+    print(" ");
+    print(t);
+    print(" ");
+    return a + b + c + d + e + f + g + s.len + t.len;
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+// A structure past a7: its address, then a copy.
+fn far_point(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64,
+             p: Point, q: *Point) -> i64 {
+    p.x = 100;                          // (A copy: the caller's doesn't change.)
+    q.y = 200;                          // (A pointer: it does.)
+    return a + h + p.y + q.x;
+}
+
+// 12 results: 8 in registers, 4 in memory.
+fn twelve(base: i64) -> (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) {
+    return base, base + 1, base + 2, base + 3, base + 4, base + 5,
+        base + 6, base + 7, base + 8, base + 9, base + 10, base + 11;
+}
+
+// Slices among the results: 5 of them, 10 words.
+fn words5(text: []const u8) -> ([]const u8, []const u8, []const u8, []const u8, []const u8) {
+    a: []const u8 = "";
+    b: []const u8 = "";
+    c: []const u8 = "";
+    d: []const u8 = "";
+    a, text = split_word(text);
+    b, text = split_word(text);
+    c, text = split_word(text);
+    d, text = split_word(text);
+    return a, b, c, d, text;
+}
+
+// Many arguments and results at once, recursively: the slots of each call
+// are its own.
+fn count_down(n: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64,
+              h: i64, i: i64) -> (i64, i64, i64, i64, i64, i64, i64, i64, i64) {
+    if n == 0 {
+        return a, b, c, d, e, f, g, h, i;
+    }
+    r1: i64 = 0;
+    r2: i64 = 0;
+    r9: i64 = 0;
+    r1, r2, _, _, _, _, _, _, r9 = count_down(n - 1, a + 1, b, c, d, e, f, g, h, i + n);
+    return r1, r2, 0, 0, 0, 0, 0, 0, r9;
+}
+
+fn Point.set_all(p: *Point, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64,
+                 h: i64) {
+    p.x = a + b + c + d;
+    p.y = e + f + g + h;
+}
+
+fn main() -> i64 {
+    print_int(sum10(1, 1, 1, 1, 1, 1, 1, 1, 1, 1));     // 55
+    print(" ");
+    print_int(sum10(0, 0, 0, 0, 0, 0, 0, 0, 1, 2));     // 29
+    print(" ");
+    x: i64 = 3;                                         // temporaries around
+    print_int(x * 1000 + sum10(1, 2, 3, 4, 5, 6, 7, 8, 9, sum10(0, 0, 0, 0, 0, 0, 0, 0, 0, 1)));
+    print("\n");
+
+    print_int(slices(1, 1, 1, 1, 1, 1, 1, "abc", "hello"));
+    print("\n");
+
+    p: Point = Point { x: 5, y: 6 };
+    q: Point = Point { x: 7, y: 8 };
+    print_int(far_point(1, 0, 0, 0, 0, 0, 0, 2, p, &q));
+    print(" ");
+    print_int(p.x);
+    print(" ");
+    print_int(q.y);
+    print("\n");
+
+    a: i64 = 0;
+    b: i64 = 0;
+    i: i64 = 0;
+    j: i64 = 0;
+    k: i64 = 0;
+    l: i64 = 0;
+    a, b, _, _, _, _, _, _, i, j, k, l = twelve(10);
+    print_int(a);
+    print(" ");
+    print_int(b);
+    print(" ");
+    print_int(i);
+    print(" ");
+    print_int(j);
+    print(" ");
+    print_int(k);
+    print(" ");
+    print_int(l);
+    print("\n");
+
+    r0: i64, r1: i64, r2: i64, r3: i64, r4: i64, r5: i64, r6: i64, r7: i64,
+        r8: i64, r9: i64, r10: i64, r11: i64 = twelve(100);
+    print_int(r0 + r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8 + r9 + r10 + r11);
+    print("\n");
+
+    w1: []const u8, w2: []const u8, w3: []const u8, w4: []const u8,
+        w5: []const u8 = words5("one two three four five six");
+    print(w5);
+    print("|");
+    print(w4);
+    print("|");
+    print(w1);
+    print("\n");
+
+    c1: i64 = 0;
+    c2: i64 = 0;
+    c9: i64 = 0;
+    c1, c2, _, _, _, _, _, _, c9 = count_down(10, 0, 7, 0, 0, 0, 0, 0, 0, 0);
+    print_int(c1);
+    print(" ");
+    print_int(c2);
+    print(" ");
+    print_int(c9);
+    print("\n");
+
+    f: fn(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64 = sum10;
+    print_int(f(1, 1, 1, 1, 1, 1, 1, 1, 1, 1));         // through a value
+    print(" ");
+    t: fn(i64) -> (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) = twelve;
+    _, _, _, _, _, _, _, _, _, _, _, l = t(1000);
+    print_int(l);
+    print(" ");
+    p.set_all(1, 2, 3, 4, 5, 6, 7, 8);                  // a method: 9 words
+    print_int(p.x);
+    print(" ");
+    print_int(p.y);
+    print("\n");
+    return 0;
+}

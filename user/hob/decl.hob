@@ -569,9 +569,9 @@ fn decl_function() {
         if is_struct(type) {                        // structure: in the
             scan_words[param] = 0;                  // frame, a copy.)
         }
-        regs += type_words(type);
-        if regs > MAX_REGS {
-            report_error("too many parameters: 8 registers' worth at most (a slice takes 2; use a structure)", line, col);
+        regs += type_words(type);           // (Past 8: in memory, step 65.)
+        if count >= MAX_PARAMS {
+            report_error("too many parameters: 16 at most (use a structure)", line, col);
         }
         g.ptypes[count] = type;
         count += 1;
@@ -617,6 +617,9 @@ fn decl_function() {
                 tok_error("a function in assembly can't take or give a structure: use a pointer");
             }
         }
+        if regs > MAX_REGS || result_words(g) > MAX_REGS {  // (Nor of what's
+            tok_error("a function in assembly takes and gives 8 registers' worth at most: a0-a7");
+        }                                   // past a7: step 65.)
         if g.results == 1 && is_struct(g.rtypes[0]) {
             tok_error("a function in assembly can't take or give a structure: use a pointer");
         }
@@ -681,24 +684,22 @@ fn no_array_here(type: i64) {
 // Their types go into types. -> how many
 fn skip_results(types: []i64) -> i64 {
     count: i64 = 0;
-    regs: i64 = 0;
     if tok.kind != T_ARROW {
         return 0;
     }
     lex_next();
     if tok.kind != T_LPAREN {
-        return one_result(types, 0, 0);     // One result.
+        return one_result(types);           // One result.
     }
     lex_next();                             // Several: (T, T, ...)
     while true {
+        if count >= MAX_PARAMS {
+            tok_error("too many results: 16 at most (use a structure)");
+        }
         type: i64 = parse_type();
         no_array_here(type);
         if is_struct(type) {
             tok_error("a structure can be a function's only result, not one of several");
-        }
-        regs += type_words(type);
-        if regs > MAX_REGS {
-            too_many_results();
         }
         types[count] = type;
         count += 1;
@@ -712,18 +713,11 @@ fn skip_results(types: []i64) -> i64 {
 }
 
 // one_result: a single result's type -> 1
-fn one_result(types: []i64, count: i64, regs: i64) -> i64 {
+fn one_result(types: []i64) -> i64 {
     type: i64 = parse_type();
     no_array_here(type);
-    if regs + type_words(type) > MAX_REGS {
-        too_many_results();
-    }
-    types[count] = type;
-    return count + 1;
-}
-
-fn too_many_results() {
-    tok_error("too many results: 8 registers' worth at most (a slice takes 2)");
+    types[0] = type;
+    return 1;
 }
 
 // skip_block: the current token is {: skip to after the matching }.

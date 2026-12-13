@@ -1,0 +1,2 @@
+func_type_params.hob:2:87: error: too many parameters: 16 at most (use a structure)
+[exited with code 1]

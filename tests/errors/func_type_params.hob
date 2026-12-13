@@ -1,0 +1,3 @@
+// A function type: 16 parameters at most too.
+f: fn(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64);
+fn main() -> i64 { return 0; }

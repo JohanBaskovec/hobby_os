@@ -39,7 +39,7 @@ import "expr";
 
 const MAX_JUMPS: i64 = 256;         // pending break/continue jumps
 const MAX_LOOPS: i64 = 64;          // loops inside each other
-const MAX_NAMES: i64 = 8;           // in one declaration: q: i64, r: i64 = f();
+const MAX_NAMES: i64 = 16;          // in one declaration: q: i64, r: i64 = f();
 const MAX_RETURNS: i64 = 256;       // returns in one function, jumping to its
                                     // epilogue (more: their own epilogue)
 
@@ -224,20 +224,31 @@ fn compile_function() {
         saved_slots[k] = slot_alloc(8);     // locals will use: the caller
         emit_s(SD, reg_number(k), S0, saved_slots[k]);  // expects them
     }                                                   // unchanged.
+    args_slot: i64 = 0;                     // Parameters past a7: t1 has
+    if param_words(g) > MAX_REGS {          // their address (step 65). Kept:
+        args_slot = slot_alloc(8);          // the copies below use t1.
+        emit_frame_addr(T0, args_slot);
+        emit_s(SD, T1, T0, 0);
+    }
     ret_slot = 0;                           // A structure to give: t2 has
-    if g.results == 1 && is_struct(g.rtypes[0]) {   // the address where
-        ret_slot = slot_alloc(8);           // (step 60). Kept: the copies
+    if (g.results == 1 && is_struct(g.rtypes[0]))   // the address where
+            || result_words(g) > MAX_REGS { // (step 60); results past a7 too
+        ret_slot = slot_alloc(8);           // (step 65). Kept: the copies
         emit_frame_addr(T0, ret_slot);      // below use t2.
         emit_s(SD, T2, T0, 0);
     }
     reg: i64 = 0;                           // Store each parameter: its
     for i: i64 in 0..g.params {             // registers, in order (a slice
         p: *Local = param_entries[i];       // takes 2). A structure: a0 is
-        if is_struct(p.type) {              // its address: copied into the
-            emit_frame_addr(T3, p.offset);  // frame (step 60).
-            emit_copy(p.type, T3, A0 + reg);
+        from: i64 = A0 + reg;               // its address: copied into the
+        if reg + type_words(p.type) > MAX_REGS {    // frame (step 60).
+            from = param_from_memory(p.type, reg, args_slot);   // (Past a7.)
+        }
+        if is_struct(p.type) {
+            emit_frame_addr(T3, p.offset);
+            emit_copy(p.type, T3, from);
         } else {
-            _ = emit_store_var(p, null, A0 + reg);
+            _ = emit_store_var(p, null, from);
         }
         reg += type_words(p.type);
     }
@@ -278,6 +289,30 @@ fn compile_function() {
         emit_r(SUB, SP, SP, T0);            // rounded up to 4096.
     }
     code_pos = end;
+}
+
+// param_from_memory: a parameter that doesn't fit in a0-a7 (it starts at
+// word `reg` of the parameters): load it into a0 (and a1) -> a0. Those
+// registers are free: the parameters before it are stored already. Its
+// words past a7 are at the address saved at args_slot, one after the
+// other.
+//
+//   ld   t0, -40(s0)       the address (t1, when called)
+//   ld   a0, 8(t0)         the parameter's word (a slice: a1 too)
+//
+// A slice whose first word is a7: mv a0, a7, then a1 from memory.
+fn param_from_memory(type: i64, reg: i64, args_slot: i64) -> i64 {
+    emit_frame_addr(T0, args_slot);
+    emit_i(LD, T0, T0, 0);
+    for k: i64 in 0..type_words(type) {
+        word: i64 = reg + k;
+        if word < MAX_REGS {
+            emit_i(ADDI, A0 + k, A0 + word, 0);
+        } else {
+            emit_i(LD, A0 + k, T0, (word - MAX_REGS) * 8);
+        }
+    }
+    return A0;
 }
 
 // emit_nop: addi zero, zero, 0
@@ -1360,11 +1395,23 @@ fn compile_return() {
                 if count != n {
                     tok_error("not enough values for this function's results");
                 }
+                if words > MAX_REGS {       // Past a7: where t2 said (step
+                    emit_frame_addr(T1, ret_slot);  // 65).
+                    emit_i(LD, T1, T1, 0);
+                    for w: i64 in MAX_REGS..words {
+                        emit_s(SD, tmp_get(words - 1 - w, T0), T1, (w - MAX_REGS) * 8);
+                    }
+                }
                 for i: i64 in 0..words {    // a<i> = the value's word
-                    tmp_load(words - 1 - i, A0 + i);
+                    if i < MAX_REGS {
+                        tmp_load(words - 1 - i, A0 + i);
+                    }
                 }
                 tmp_depth -= words;         // (No need to pop: the epilogue
-                break;                      // sets sp back from s0.)
+                if words > MAX_REGS {       // sets sp back from s0.)
+                    words = MAX_REGS;       // (The defers keep a0-a7.)
+                }
+                break;
             }
             if count >= n {
                 tok_error(err_too_many_values);
@@ -1458,6 +1505,9 @@ fn compile_try_call(n: i64, types: []i64) -> *Global {
     }
     if g.results == 0 || !is_error_type(g.rtypes[g.results - 1]) {
         report_error("try needs a function whose last result is an error: a signed integer (negative) or a []const u8 (not empty)", at_line, at_col);
+    }
+    if result_words(g) > MAX_REGS || result_words(cur_func) > MAX_REGS {
+        report_error("try works with results in registers: 8 registers' worth at most, here and in the function called", line, col);
     }
     etype: i64 = g.rtypes[g.results - 1];   // the error's type
     values: i64 = g.results - 1;            // and how many values before it
@@ -1629,7 +1679,7 @@ fn compile_declaration() {
     for i: i64 in 0..values {               // a0, a1... in them (a slice
         if decl_names[i].len != 0 {         // takes two). (_: nothing to
             l: *Local = local_add(decl_names[i], decl_types[i]);    // store.)
-            _ = emit_store_var(l, null, A0 + reg);
+            _ = emit_store_var(l, null, result_reg(decl_types[i], reg));
         }
         reg += type_words(decl_types[i]);
     }
@@ -2005,8 +2055,9 @@ fn compile_multi_assign() {
     compile_results_call(count, decl_types[..]);
     reg: i64 = 0;                           // Store a0, a1... in them (a slice
     for i: i64 in 0..count {                // takes two).
-        if !skip[i] {
-            _ = emit_store_var(multi_locals[i], multi_globals[i], A0 + reg);
+        if !skip[i] {                       // (Past a7: from memory.)
+            from: i64 = result_reg(cur_results.rtypes[i], reg);
+            _ = emit_store_var(multi_locals[i], multi_globals[i], from);
         }
         reg += type_words(cur_results.rtypes[i]);   // (Its words: from the
     }                                               // function's result.)

@@ -281,6 +281,25 @@ fn same_sig(a: *Global, b: *Global) -> bool {
     return true;
 }
 
+// param_words, result_words: the registers' worth of a function's
+// parameters, of its results. Past 8 (a0-a7), the rest go in memory (step
+// 65). A structure is passed as its address: one.
+fn param_words(g: *Global) -> i64 {
+    words: i64 = 0;
+    for i: i64 in 0..g.params {
+        words += type_words(g.ptypes[i]);
+    }
+    return words;
+}
+
+fn result_words(g: *Global) -> i64 {
+    words: i64 = 0;
+    for i: i64 in 0..g.results {
+        words += type_words(g.rtypes[i]);
+    }
+    return words;
+}
+
 fn is_func(t: i64) -> bool {
     return type_kind(t) == TypeKind.function;
 }
@@ -297,14 +316,12 @@ fn parse_func_type() -> i64 {
     lex_next();                             // (fn)
     expect(T_LPAREN, "expected ( and the parameters' types: fn(i64) -> i64");
     s: Global;
-    regs: i64 = 0;
     while tok.kind != T_RPAREN {
+        if s.params >= MAX_PARAMS {
+            tok_error("too many parameters: 16 at most (use a structure)");
+        }
         type: i64 = parse_type();
         no_array_here(type);
-        regs += type_words(type);
-        if regs > MAX_REGS {
-            tok_error("too many parameters: 8 registers' worth at most");
-        }
         s.ptypes[s.params] = type;
         s.params += 1;
         if tok.kind != T_COMMA {

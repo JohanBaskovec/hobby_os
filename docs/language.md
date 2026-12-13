@@ -499,10 +499,11 @@ _: i64, rem: i64 = divmod(9, 4);    // _ throws a value away
 - Arguments go in registers `a0`...`a7`, results come back in `a0`, `a1`...
   (A slice takes two registers.) It's the RISC-V convention, extended to
   several results.
-- **At most 8 registers' worth** of parameters, and of results: 8 numbers, or
-  4 slices, or a mix. Beyond that, it's a compile error: put the values in a
-  structure and pass a pointer. (Passing the extra ones on the stack is a
-  second mechanism the core compiler doesn't need; it can come later.)
+- **8 registers' worth** of parameters go in `a0`-`a7`, and of results: 8
+  numbers, or 4 slices, or a mix. Past that (step 65), the rest go through
+  memory, a slot of the caller's frame: the arguments' address in `t1`,
+  the results' in `t2`. At most 16 parameters and 16 results. A function in
+  assembly (in the kernel) takes and gives 8 registers' worth at most.
 - A function without `->` returns nothing.
 - **Results can't be dropped silently.** `read_file(name);` alone would
   throw away the error code without anyone noticing: it's a compile error.
@@ -740,8 +741,6 @@ Once the compiler compiles itself, in roughly this order:
     infinity and `0.0 / 0.0` is NaN ("not a number", not even equal to
     itself). Following the standard, as the processor does, is the likely
     answer.
-- **More than 8 registers' worth** of parameters or results, the extra ones
-  passed on the stack.
 - For the kernel: a way to read and write control registers, and to write
   trap entry code.
 - In the OS rather than the language: **stacks that grow**. A program's

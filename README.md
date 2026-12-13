@@ -160,6 +160,7 @@ Each step has a lesson in `docs/`:
 | 62 | Tagged unions: `union Shape { circle: i64, empty }`, made with `Shape.circle(2)`, read with `match` (every variant, or an `else`); the editor's keys | [docs/62-unions-and-match.md](docs/62-unions-and-match.md) |
 | 63 | Functions as values: `fn(i64) -> i64` types, a function's name without `(` is its address, any such value can be called (`jalr`), tables of functions in globals; the shell's commands | [docs/63-function-values.md](docs/63-function-values.md) |
 | 64 | Methods: `fn Point.move_by(p: *Point, ...)`, called `p.move_by(1, 2)` with the address taken for you; on structures, unions and enumerations; `try` on any call; the screen's and the editor's helpers as methods | [docs/64-methods.md](docs/64-methods.md) |
+| 65 | More than 8 registers: arguments and results past `a7` go through slots of the caller's frame (`t1`, `t2` give their address); 16 parameters and 16 results at most | [docs/65-many-args.md](docs/65-many-args.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -401,7 +402,7 @@ assembled.
   - [x] 62. Tagged unions and `match`
   - [x] 63. Function pointers
   - [x] 64. Methods
-  - [ ] 65. More than 8 registers' worth of parameters and results
+  - [x] 65. More than 8 registers' worth of parameters and results
   - [ ] 66. Pointers that can't be null, and `?*T`
   - [ ] 67. Better error messages: the line, a caret, several errors
   - [ ] 68. Stack traces on a panic

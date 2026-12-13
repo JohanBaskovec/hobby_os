@@ -1,0 +1,2 @@
+try_many_results.hob:4:70: error: try works with results in registers: 8 registers' worth at most, here and in the function called
+[exited with code 1]

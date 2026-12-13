@@ -44,7 +44,10 @@ const MAX_LOCALS: i64 = 128;
 const MAX_FIELDS: i64 = 1024;       // the fields of every structure, together
 const MAX_FRAME: i64 = 12288;       // A function's variables can take 12 KiB,
                                     // at most (bigger: a global, or alloc).
-const MAX_REGS: i64 = 8;            // arguments in a0-a7, results too
+const MAX_REGS: i64 = 8;            // arguments in a0-a7, results too (the
+                                    // rest in memory: step 65)
+const MAX_PARAMS: i64 = 16;         // a function's parameters, at most (and
+                                    // its results)
 
 // A global name: a function, a constant, a global variable, a structure, an
 // enumeration, or a built-in.
@@ -64,8 +67,8 @@ struct Global {
     bss: bool,              // a global: in the bss (no value)?
     type: i64,              // a constant's or a global's type; a
                             // structure: the type it is
-    ptypes: [8]i64,         // a function: its parameters' types...
-    rtypes: [8]i64,         // ...and its results'
+    ptypes: [MAX_PARAMS]i64,    // a function: its parameters' types...
+    rtypes: [MAX_PARAMS]i64,    // ...and its results'
     file: i64,              // the file it's declared in (-1: built in)
 
     // A structure (an enumeration: its values, as fields, see Field):
@@ -171,7 +174,7 @@ fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
     g.results = 0;
     g.bss = false;
     g.type = 0;
-    for i: i64 in 0..8 {
+    for i: i64 in 0..MAX_PARAMS {
         g.ptypes[i] = 0;
         g.rtypes[i] = 0;
     }

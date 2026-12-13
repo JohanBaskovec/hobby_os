@@ -2053,28 +2053,48 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
         tmp_load(0, A0);
         last = 1;
     }
-    first: i64 = words - last;              // The last argument's registers:
-    if first != 0 {                         // a<first>... (the higher one
-        if last == 2 {                      // first: a0 may go to a1).
-            emit_mv(A0 + first + 1, A1);
+    first: i64 = words - last;              // (The last argument's first
+    args_slot: i64 = 0;                     // word.)
+    if words > MAX_REGS {                   // Past a7 (step 65): in a slot of
+        args_slot = slot_alloc((words - MAX_REGS) * 8);     // our frame, one
+        for w: i64 in MAX_REGS..words {                     // word after the
+            r: i64 = A0 + w - first;        // other. The last argument's: in
+            if w < first {                  // a0 (a1). The others': their
+                r = tmp_get(first - 1 - w, T0);     // temporaries.
+            }
+            store_frame(r, args_slot + (w - MAX_REGS) * 8);
         }
-        emit_mv(A0 + first, A0);
+    }
+    if first != 0 {                         // The last argument's registers:
+        if last == 2 && first + 1 < MAX_REGS {  // a<first>... (the higher
+            emit_mv(A0 + first + 1, A1);    // one first: a0 may go to a1).
+        }
+        if first < MAX_REGS {
+            emit_mv(A0 + first, A0);
+        }
     }
     for i: i64 in 0..first {                // a<i> = the other arguments'
-        tmp_load(first - 1 - i, A0 + i);    // words
+        if i < MAX_REGS {                   // words
+            tmp_load(first - 1 - i, A0 + i);
+        }
     }
     tmp_drop(first);
     if receiver && count == 1 {
         tmp_drop(1);
     }
     if through {
-        f: i64 = tmp_pop(T1);               // The address: on top now.
+        scratch: i64 = T1;                  // (t1 is for the arguments past
+        if words > MAX_REGS {               // a7, if any.)
+            scratch = T0;
+        }
+        f: i64 = tmp_pop(scratch);          // The address: on top now.
         emit_check(f, line, rt_null_offset);
         tmp_save();
         if g.results == 1 && is_struct(g.rtypes[0]) {
             fresh_slot = slot_alloc(type_size(g.rtypes[0]));
             emit_frame_addr(T2, fresh_slot);
         }
+        memory_args_results(g, words, args_slot);
         emit_i(JALR, RA, f, 0);
         tmp_restore();
         if g.results == 1 && is_struct(g.rtypes[0]) {
@@ -2099,6 +2119,7 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
             fresh_slot = slot_alloc(size);              // t2 = its address
             emit_frame_addr(T2, fresh_slot);            // (step 60).
         }
+        memory_args_results(g, words, args_slot);
         if calls_count >= MAX_CALLS {       // Remember this jal, to patch it
             tok_error("too many calls in this program (16384 at most)");
         }                                   // later.
@@ -2117,6 +2138,78 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
 }
 
 err_wrong_args: []const u8 = "wrong number of arguments";
+
+// --- Past a7 (step 65) -------------------------------------------------------
+//
+// Eight registers carry a call's arguments, a0-a7, and its results. The
+// words past them go through memory, in slots of the caller's frame:
+//
+//   the arguments    stored there before the call, t1 = their address. The
+//                    function saves t1 first thing, then loads them as it
+//                    stores its parameters (param_from_memory, stmt.hob).
+//   the results      t2 = where they go (like a structure's, step 60). The
+//                    function's return stores them there; the caller loads
+//                    them from there (result_reg).
+//
+//   f(a, b, c, d, e, f, g, h, i, j):
+//   <a>...<h>, <i>                temporaries; j in a0
+//   sd   t3, -64(s0)              i: past a7, in the slot
+//   sd   a0, -56(s0)              j
+//   mv   a7, t6...                a0-a7 = a...h
+//   addi t1, s0, -64              the slot's address
+//   jal  ra, f
+
+results_slot: i64;                  // the last call's results past a7
+
+// memory_args_results: just before the call to g: t1 = the arguments'
+// slot, t2 = a new one for the results, if they go past a7.
+fn memory_args_results(g: *Global, words: i64, args_slot: i64) {
+    rwords: i64 = result_words(g);
+    if rwords > MAX_REGS {
+        results_slot = slot_alloc((rwords - MAX_REGS) * 8);
+        emit_frame_addr(T2, results_slot);
+    }
+    if words > MAX_REGS {
+        emit_frame_addr(T1, args_slot);
+    }
+}
+
+// result_reg: the call's result of that type, starting at word w of its
+// results: a<w> if it's in registers. If not, load it into a0 (and a1),
+// which must be free (the results before it stored already) -> a0.
+fn result_reg(type: i64, w: i64) -> i64 {
+    if w + type_words(type) <= MAX_REGS {
+        return A0 + w;
+    }
+    for k: i64 in 0..type_words(type) {
+        word: i64 = w + k;
+        if word < MAX_REGS {                // (A slice starting in a7.)
+            emit_i(ADDI, A0 + k, A0 + word, 0);
+        } else {
+            load_frame(A0 + k, results_slot + (word - MAX_REGS) * 8);
+        }
+    }
+    return A0;
+}
+
+// store_frame, load_frame: sd (ld) reg at that offset from s0.
+fn store_frame(reg: i64, at: i64) {
+    if imm_fits(at) {
+        emit_s(SD, reg, S0, at);
+    } else {
+        emit_frame_addr(T1, at);
+        emit_s(SD, reg, T1, 0);
+    }
+}
+
+fn load_frame(reg: i64, at: i64) {
+    if imm_fits(at) {
+        emit_i(LD, reg, S0, at);
+    } else {
+        emit_frame_addr(T1, at);
+        emit_i(LD, reg, T1, 0);
+    }
+}
 
 // resolve_calls: every function's position is known now: patch every jal.
 fn resolve_calls() {

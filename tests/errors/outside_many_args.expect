@@ -1,0 +1,2 @@
+outside_many_args.hob:3:88: error: a function in assembly takes and gives 8 registers' worth at most: a0-a7
+[exited with code 1]
