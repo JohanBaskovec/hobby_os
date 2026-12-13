@@ -993,19 +993,18 @@ fn net_socket_open(n: *Net, protocol: i64, ip: i64, port: i64, local_port: i64) 
         return -ERR_TIMEOUT;            // (No answer to ARP.)
     }
     old: i64 = interrupts_off();        // (The interrupt makes sockets too.)
+    defer interrupts_restore(old);      // (On every way out: step 58.)
     if ip == 0 {
         for i: i64 in 0..SOCKETS {
             s: *Socket = &n.sockets[i];
             if s.protocol == protocol && s.local_port == local_port
                 && (protocol == IP_UDP || s.state == Tcp.listen) {
-                interrupts_restore(old);
                 return -ERR_PORT_TAKEN;
             }
         }
     }
     id: i64 = socket_new(n);
     if id < 0 {
-        interrupts_restore(old);
         return -ERR_TOO_MANY;
     }
     s: *Socket = &n.sockets[id];
@@ -1023,14 +1022,12 @@ fn net_socket_open(n: *Net, protocol: i64, ip: i64, port: i64, local_port: i64) 
     for i: i64 in 0..6 {
         s.mac[i] = mac[i];
     }
-    result: i64 = id;
     if protocol == IP_TCP && ip == 0 {
         s.state = Tcp.listen;
     } else if protocol == IP_TCP {
-        result = tcp_connect(n, s, id);
+        return tcp_connect(n, s, id);
     }
-    interrupts_restore(old);
-    return result;
+    return id;
 }
 
 // tcp_connect: send SYN, and wait for SYN ACK: 1 second, then 2, then 4,
@@ -1074,17 +1071,16 @@ fn net_socket_accept(n: *Net, id: i64) -> i64 {
         return -ERR_BAD_FD;
     }
     old: i64 = interrupts_off();
+    defer interrupts_restore(old);
     while true {
         for i: i64 in 0..SOCKETS {      // One of ours, past its handshake?
             s: *Socket = &n.sockets[i];
             if s.protocol == IP_TCP && s.parent == id + 1 && s.state != Tcp.syn_received {
                 s.parent = 0;           // The program's now.
-                interrupts_restore(old);
                 return i;
             }
         }
         if proc_killed() != 0 {
-            interrupts_restore(old);
             return -1;
         }
         sleep_until(l as i64, 0);
@@ -1101,14 +1097,11 @@ fn net_socket_read(n: *Net, id: i64, buf: i64, length: i64) -> i64 {
     s: *Socket = &n.sockets[id];
     to: []u8 = (buf as *u8)[0..length];
     old: i64 = interrupts_off();        // (Something arriving between our
-    result: i64 = 0;                    // look and our sleep would be lost.)
+    defer interrupts_restore(old);      // look and our sleep would be lost.)
     if s.protocol == IP_TCP {
-        result = tcp_read(n, s, to);
-    } else {
-        result = udp_read(s, to);
+        return tcp_read(n, s, to);
     }
-    interrupts_restore(old);
-    return result;
+    return udp_read(s, to);
 }
 
 fn udp_read(s: *Socket, to: []u8) -> i64 {

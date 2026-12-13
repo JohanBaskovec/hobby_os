@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 328 tests...
-328/328 passed
+Running 336 tests...
+336/336 passed
 python3 tests/asm.py
 Running 60 assembler tests...
 60/60 passed
@@ -120,7 +120,8 @@ exit code 255: `programs/switch.hob` ends with a value no case has,
 `programs/enums.hob` tests enumerations, and the `errors/enum_*` and
 `errors/switch_*` tests what hobc refuses. `programs/for_each.hob` and
 `programs/loop_names.hob` test step 57's loops
-([docs/57-for-each-and-loop-names.md](../docs/57-for-each-and-loop-names.md)).
+([docs/57-for-each-and-loop-names.md](../docs/57-for-each-and-loop-names.md)),
+`programs/defer.hob` and `errors/defer_*` step 58's `defer`.
 
 ## When a test fails
 

@@ -1,0 +1,2 @@
+defer_break.hob:3:17: error: break and continue can't leave a defer's statement
+[exited with code 1]

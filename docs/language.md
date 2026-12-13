@@ -105,7 +105,7 @@ redesigned. Here is what we keep from it, and how.
 | Integer types of unclear size, implicit conversions, `017` is octal | `i8`...`u64`, no implicit conversions, no octal | core |
 | `#include` pastes text, macros leak everywhere | `import` compiles another file; no preprocessor | core (simple) |
 | `switch` falls through, `if (x = 0)` | Assignment is a statement; `switch` without fall-through | core / step 56 |
-| Cleanup with `goto fail` | `defer` | later |
+| Cleanup with `goto fail` | `defer` | step 58 |
 | Errors via `errno` or "return -1 and hope" | Multiple return values | core |
 | Null pointers anywhere | Pointers that can't be null, as a separate type | later |
 | `gets`, `strtok`... | Our own small library, taking slices | core |
@@ -489,6 +489,20 @@ _ = g(x);               // a call, dropping its results on purpose
   }
   ```
 
+#### `defer` (step 58)
+
+```
+f: i64 = open(name);
+defer _ = close(f);         // when this block ends, however it ends
+```
+
+The statement (a simple one, or a block) runs when its block is left: at
+its `}`, a `return` (after the values are computed), a `break` or a
+`continue` that leaves it. Several run the last one first. It sees the
+variables as they are then, but only the names declared before it, and
+it can't leave on its own: no `return`, no `break` out of it, no `defer`
+inside. ([lesson 58](58-defer.md))
+
 #### `switch` (step 56)
 
 ```
@@ -599,7 +613,6 @@ Once the compiler compiles itself, in roughly this order:
 - **Function pointers**, for tables like the shell's commands.
 - **Tagged unions** (a value that is one of several kinds, and knows
   which).
-- **`defer`** for cleanup.
 - **Non-null pointers**: `*T` can't be null, and `?*T` can, with a check
   required before use.
 - **Namespaces**: `import "io";` then `io.print(...)`.

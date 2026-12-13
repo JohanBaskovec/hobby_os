@@ -54,6 +54,7 @@ struct Jump {
 cur_func: *Global;                  // the function being compiled
 loop_depth: i64;
 loop_names: [MAX_LOOPS][]const u8;  // each loop's name ("": none), by depth
+loop_blocks: [MAX_LOOPS]i64;        // and the depth of its body's block
 next_loop_name: []const u8;         // the name of the loop that starts now
 jumps: [MAX_JUMPS]Jump;
 jumps_count: i64;
@@ -181,6 +182,9 @@ fn compile_function() {
     true_count = 0;
     false_count = 0;
     for_depth = 0;
+    defers_count = 0;                       // (No defers yet: step 58.)
+    block_depth = 0;
+    defer_loops = -1;
     lex_next();                             // (name)
     locals_reset();                         // Which locals go in registers:
     for i: i64 in g.regs_first..g.regs_first + g.regs_count {   // the first
@@ -217,6 +221,7 @@ fn compile_function() {
 
     expect(T_LBRACE, "expected {");         // The body.
     compile_statements();
+    defers_leave(0);                        // (Its defers.)
     line: i64 = tok.line;                   // (The line of the closing }.)
     expect(T_RBRACE, err_rbrace);
 
@@ -277,7 +282,10 @@ fn compile_block() {
     count: i64 = 0;
     used: i64 = 0;
     count, used = scope_enter();
+    block_depth += 1;
     compile_statements();
+    defers_leave(block_depth);              // Its defers, at its end.
+    block_depth -= 1;
     expect(T_RBRACE, err_rbrace);
     scope_leave(count, used);
 }
@@ -305,6 +313,7 @@ fn compile_statement() {
         case T_BREAK { compile_break(JumpKind.to_break); }
         case T_CONTINUE { compile_break(JumpKind.to_continue); }
         case T_LBRACE { compile_block(); }
+        case T_DEFER { compile_defer(); }
         case T_STAR, T_LPAREN { compile_assign(); }     // *p = e;  (...)[i] = e;
         else { tok_error("expected a statement"); }
     }
@@ -937,18 +946,30 @@ fn compile_break(kind: JumpKind) {
     if jumps_count >= MAX_JUMPS {
         tok_error("too many break and continue in this loop");
     }
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    lex_next();                             // (break)
+    depth: i64 = loop_depth;
+    if tok.kind == T_NAME {                 // break rows;
+        depth = find_loop(tok.text);
+        lex_next();
+    }
+    if depth <= defer_loops {               // (step 58)
+        report_error("break and continue can't leave a defer's statement", line, col);
+    }
+    expect(T_SEMICOLON, "expected ; (or the name of a loop, then ;)");
+    for i: i64 in 0..defers_count {         // The defers of the blocks it
+        k: i64 = defers_count - 1 - i;      // leaves, the innermost first.
+        if defers[k].depth >= loop_blocks[depth] {
+            emit_defer(k);
+        }
+    }
     j: *Jump = &jumps[jumps_count];
     jumps_count += 1;
     j.at = code_pos;
     j.kind = kind;
-    j.depth = loop_depth;
+    j.depth = depth;
     _ = emit_jump();
-    lex_next();                             // (break)
-    if tok.kind == T_NAME {                 // break rows;
-        j.depth = find_loop(tok.text);
-        lex_next();
-    }
-    expect(T_SEMICOLON, "expected ; (or the name of a loop, then ;)");
 }
 
 // find_loop: a loop's name -> its depth (an error if no loop around here
@@ -992,6 +1013,7 @@ fn loop_enter() -> i64 {
     }
     loop_names[loop_depth] = next_loop_name;
     next_loop_name = "";
+    loop_blocks[loop_depth] = block_depth + 1;  // (its body's)
     return jumps_count;
 }
 
@@ -1016,6 +1038,166 @@ fn loop_leave(saved: i64, to_continue: i64, to_break: i64) {
     loop_depth -= 1;
 }
 
+// --- defer (step 58) ---------------------------------------------------------
+//
+//   f: i64 = open(name);
+//   defer close(f);                 runs when the block ends, however it ends
+//
+// A defer's statement runs when its block is left: at its }, at a return,
+// at a break or a continue that leaves it. Several run in the opposite
+// order: the last one written first, as things are undone in the opposite
+// order they were done. Its statement is a simple one (a call, an
+// assignment), or a block.
+//
+// There's no code to jump to: each way out gets its own copy. hobc remembers
+// where the statement starts (the lexer's state), skips it, and at each way
+// out goes back there to compile it again, then comes back:
+//
+//   {
+//       defer a();
+//       if c {
+//           return;                 a(); jal zero, epilogue
+//       }
+//       b();
+//   }                               a()
+//
+// The statement sees the names there were where it's written: the locals
+// declared after the defer are hidden while it's compiled (hide_from and
+// hide_to, symbols.hob). It can't leave on its own (no return, no break
+// out of it): it's already on the way out.
+
+const MAX_DEFERS: i64 = 32;         // waiting, in the blocks we're in
+
+struct Deferred {
+    at: LexState,                   // where its statement starts
+    depth: i64,                     // the depth of its block
+    locals: i64,                    // how many locals there were then
+    done: bool,                     // compiled at least once
+}
+
+defers: [MAX_DEFERS]Deferred;
+defers_count: i64;
+block_depth: i64;                   // blocks we're in, in the function
+defer_loops: i64;                   // compiling a defer's statement: the
+                                    // loops around it (-1: we aren't)
+
+// compile_defer: defer f(x);  defer { ... }
+fn compile_defer() {
+    if defer_loops >= 0 {
+        tok_error("a defer can't be in a defer's statement");
+    }
+    lex_next();                             // (defer)
+    switch tok.kind {
+        case T_IF, T_WHILE, T_FOR, T_SWITCH, T_RETURN, T_BREAK, T_CONTINUE, T_DEFER {
+            tok_error("defer takes a simple statement or a block: defer close(f);  defer { ... }");
+        }
+        else { }
+    }
+    if defers_count >= MAX_DEFERS {
+        tok_error("too many defers waiting (32 at most)");
+    }
+    d: *Deferred = &defers[defers_count];
+    defers_count += 1;
+    lex_save(&d.at);                        // Remember where it is...
+    d.depth = block_depth;
+    d.locals = locals_count;
+    d.done = false;
+    if tok.kind == T_LBRACE {               // ...and skip it.
+        skip_block();
+        return;
+    }
+    while tok.kind != T_SEMICOLON {
+        if tok.kind == T_EOF || tok.kind == T_LBRACE || tok.kind == T_RBRACE {
+            tok_error("expected ; at the end of the defer's statement");
+        }
+        lex_next();
+    }
+    lex_next();
+}
+
+// emit_defer: compile the statement of defers[k] here.
+fn emit_defer(k: i64) {
+    d: *Deferred = &defers[k];
+    d.done = true;
+    here: LexState;
+    lex_save(&here);                        // Where we are...
+    lex_restore(&d.at);                     // ...then the statement's place.
+    from: i64 = hide_from;
+    to: i64 = hide_to;
+    hide_from = d.locals;                   // (The locals declared after it:
+    hide_to = locals_count;                 // hidden.)
+    count: i64 = 0;
+    used: i64 = 0;
+    count, used = scope_enter();
+    defer_loops = loop_depth;
+    compile_statement();
+    defer_loops = -1;
+    scope_leave(count, used);
+    hide_from = from;
+    hide_to = to;
+    lex_restore(&here);                     // Back.
+}
+
+// defers_leave: the end of a block of that depth: its defers, the last one
+// first, then they're forgotten. If the code can't get here (the block ends
+// with a return...), they ran already; one that never did is compiled all
+// the same, for its errors.
+fn defers_leave(depth: i64) {
+    first: i64 = defers_count;
+    while first > 0 && defers[first - 1].depth >= depth {
+        first -= 1;
+    }
+    reachable: bool = !ends_with_jump();
+    for i: i64 in first..defers_count {
+        k: i64 = defers_count - 1 - (i - first);
+        if reachable || !defers[k].done {
+            emit_defer(k);
+        }
+    }
+    defers_count = first;
+}
+
+// return_defers: a return, its values in a0, a1... (words: how many
+// registers): every defer of the function, the innermost first. The values
+// wait in the frame meanwhile:
+//
+//   sd a0, -40(s0); sd a1, -48(s0)
+//   <the defers>
+//   ld a0, -40(s0); ld a1, -48(s0)
+fn return_defers(words: i64) {
+    used: i64 = frame_used;
+    at: i64 = 0;
+    if words != 0 {
+        at = slot_alloc(words * 8);
+        save_results(words, at, SD);
+    }
+    for i: i64 in 0..defers_count {
+        emit_defer(defers_count - 1 - i);
+    }
+    if words != 0 {
+        save_results(words, at, LD);
+    }
+    frame_used = used;                      // (The slots are free again.)
+}
+
+// save_results: sd (or ld) a0, a1... at that offset from s0, and on.
+fn save_results(words: i64, at: i64, op: i64) {
+    base: i64 = S0;
+    if at < -2048 {                         // Too far for 12 bits: t1 =
+        emit_li(T1, at);                    // the address.
+        emit_r(ADD, T1, S0, T1);
+        base = T1;
+        at = 0;
+    }
+    for i: i64 in 0..words {
+        if op == SD {
+            emit_s(SD, A0 + i, base, at + 8 * i);
+        } else {
+            emit_i(LD, A0 + i, base, at + 8 * i);
+        }
+    }
+}
+
 // compile_return: return;  return x;  return x, y;
 //
 // One value goes in a0 (a slice: a0 and a1). Several are kept as
@@ -1023,6 +1205,9 @@ fn loop_leave(saved: i64, to_continue: i64, to_break: i64) {
 // jump to the epilogue, at the function's end (or the epilogue itself, for
 // a function with more than 256 returns).
 fn compile_return() {
+    if defer_loops >= 0 {
+        tok_error("a return can't be in a defer's statement: it runs on the way out already");
+    }
     lex_next();                             // (return)
     n: i64 = cur_func.results;              // how many values it must give
     count: i64 = 0;
@@ -1063,6 +1248,12 @@ fn compile_return() {
         tok_error("expected ;");
     }
     lex_next();
+    if defers_count != 0 {                  // The defers first (step 58).
+        if n == 1 {
+            words = type_words(cur_func.rtypes[0]);
+        }
+        return_defers(words);
+    }
     if returns_count < MAX_RETURNS {
         returns[returns_count] = emit_jump();
         returns_count += 1;

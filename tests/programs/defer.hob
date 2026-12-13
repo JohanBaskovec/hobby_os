@@ -1,0 +1,145 @@
+import "std";
+// defer (step 58): a statement that runs when its block is left, however.
+
+opened: i64 = 0;
+values: [4]i64 = { 1, 5, 12, 30 };
+
+fn take() -> i64 {
+    opened += 1;
+    return opened;
+}
+
+fn give_back(f: i64) {
+    print("back ");
+    print_int(f);
+    print_char(' ');
+    opened -= 1;
+}
+
+// first_big: a return in the middle; the value is computed before the
+// defers run.
+fn first_big(s: []i64) -> i64 {
+    f: i64 = take();
+    defer give_back(f);
+    for n: i64 in s {
+        if n > 10 {
+            return n * f;
+        }
+    }
+    return -1;
+}
+
+// two: two results, and a slice: kept while the defers run.
+fn two(a: i64) -> (i64, []const u8) {
+    defer print("(two) ");
+    defer a = 0;                            // (too late: a * 2 is computed)
+    return a * 2, "twice";
+}
+
+fn name() -> []const u8 {
+    defer print("[name] ");
+    return "hob";
+}
+
+// big_frame: a frame bigger than 2 KiB: the saved result is far from s0.
+fn big_frame() -> i64 {
+    space: [300]i64;
+    space[299] = 7;
+    defer print("(big) ");
+    return space[299];
+}
+
+fn nothing(n: i64) {
+    defer {                                 // a block
+        print("done ");
+        print_int(n);
+        print_char('\n');
+    }
+    if n == 0 {
+        return;
+    }
+    n = n * 10;                             // seen by the defer: it runs at
+}                                           // the end
+
+fn main() -> i64 {
+    {
+        defer print("a\n");                 // the last one first
+        defer print("b ");
+        print("c ");
+    }
+    print_int(first_big(values[0..4]));     // back 1 12
+    print_char(' ');
+    print_int(first_big(values[0..2]));     // back 1 -1
+    print_char(' ');
+    print_int(opened);                      // 0: each one given back
+    print_char('\n');
+
+    n: i64 = 0;
+    text: []const u8 = "";
+    n, text = two(21);
+    print_int(n);
+    print_char(' ');
+    print(text);
+    print_char(' ');
+    print(name());
+    print_char(' ');
+    print_int(big_frame());
+    print_char('\n');
+    nothing(0);
+    nothing(4);
+
+    // Loops: the body's defers each time round, at a continue, at a break.
+    for i: i64 in 0..5 {
+        defer print_char(';');
+        if i == 1 {
+            continue;
+        }
+        if i == 3 {
+            break;
+        }
+        print_int(i);
+    }
+    print_char('\n');
+
+    // break outer: the defers of both bodies, the inner one's first.
+    outer: for i: i64 in 0..3 {
+        defer print("o ");
+        for j: i64 in 0..3 {
+            defer print("i ");
+            if j == 1 {
+                break outer;
+            }
+            print_int(i * 10 + j);
+            print_char(' ');
+        }
+    }
+    print_char('\n');
+
+    // A loop and a switch in a defer's block; its own break is fine.
+    {
+        defer {
+            for k: i64 in 0..10 {
+                if k == 3 {
+                    break;
+                }
+                switch k {
+                    case 0 { print("zero "); }
+                    else { print_int(k); print_char(' '); }
+                }
+            }
+            print_char('\n');
+        }
+        late: i64 = 5;                      // (declared after the defer:
+        print_int(late);                    // the defer can't see it, and
+        print_char(' ');                    // doesn't need to)
+    }
+
+    // The defer sees the variable as it is at the end.
+    total: i64 = 1;
+    {
+        defer print_int(total);
+        total = 42;
+    }
+    print_char('\n');
+    return 0;
+}

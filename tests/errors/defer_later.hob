@@ -1,0 +1,6 @@
+fn show(n: i64) { }
+fn main() -> i64 {
+    defer show(y);
+    y: i64 = 3;
+    return 0;
+}

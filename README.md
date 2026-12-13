@@ -153,6 +153,7 @@ Each step has a lesson in `docs/`:
 | 55 | The journal's cost: only the FAT's blocks that changed are written (a new file: 69 writes -> 7); `journal`; many changes, then a boot | [docs/55-journal-cost.md](docs/55-journal-cost.md) |
 | 56 | `enum` and `switch`: types whose values have names; no fall-through, every value's case or `else`, compares or a jump table; the compiler's constants become enumerations | [docs/56-enum-and-switch.md](docs/56-enum-and-switch.md) |
 | 57 | `for x: T in s`: each element of a slice or an array, or a pointer to each; loops with names, for `break` and `continue` | [docs/57-for-each-and-loop-names.md](docs/57-for-each-and-loop-names.md) |
+| 58 | `defer`: a statement run when its block is left (its end, `return`, `break`, `continue`), compiled again at each way out from the lexer's saved state; interrupts restored once in `net.hob` | [docs/58-defer.md](docs/58-defer.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -380,7 +381,7 @@ assembled.
   left for later, now that the compiler compiles itself:
   - [x] 56. `enum` and `switch`
   - [x] 57. `for x in slice`; `break` and `continue` that name their loop
-  - [ ] 58. `defer`
+  - [x] 58. `defer`
   - [ ] 59. `try`: passing an error up in one word
   - [ ] 60. Structures as values: copied, passed, returned, written in place
   - [ ] 61. Constant expressions, and tables computed at compile time

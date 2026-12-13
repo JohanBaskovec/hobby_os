@@ -51,6 +51,7 @@ fn main(args: []u8) -> i64 {
     if fd < 0 {
         return fail(url.host, error_text(fd));
     }
+    defer _ = close(fd);                // however we leave (step 58)
     request: [800]u8;
     n: i64 = add(request[..], 0, "GET ");
     n = add(request[..], n, url.path);
@@ -71,7 +72,6 @@ fn main(args: []u8) -> i64 {
     while true {
         got: i64 = read(fd, buf[..]);
         if got < 0 {
-            _ = close(fd);
             return fail(url.host, error_text(got));
         }
         if got == 0 {
@@ -100,7 +100,6 @@ fn main(args: []u8) -> i64 {
             print(buf[i..got]);         // The page.
         }
     }
-    _ = close(fd);
     if matched < 4 {
         return fail(url.host, "that's not an HTTP answer");
     }

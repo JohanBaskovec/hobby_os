@@ -271,12 +271,18 @@ fn find_field(s: *Global, name: []const u8) -> *Field {
 // find_local: -> the entry of the local of that name, or null
 fn find_local(name: []const u8) -> *Local {
     for i: i64 in 0..locals_count {
-        if equal(locals[i].name, name) {
+        if equal(locals[i].name, name) && (i < hide_from || i >= hide_to) {
             return &locals[i];
         }
     }
     return null;
 }
+
+// hide_from, hide_to: the locals find_local doesn't see. While a defer's
+// statement is compiled again (step 58, stmt.hob), the ones declared after
+// the defer: its names are the ones there were where it's written.
+hide_from: i64;
+hide_to: i64;
 
 // --- Locals ------------------------------------------------------------------
 //
