@@ -28,6 +28,8 @@ colors: [_]u32 = { 0x1d3557, 0xe63946, 0x2a9d8f, 0xf4a261, 0x6a4c93 };
 color: i64;                             // an index in colors
 x: i64;                                 // the pen's top left corner
 y: i64;
+sans: ?*Font;                           // the fonts (step 92)
+bold: ?*Font;
 mouse_x: i64;                           // where the pointer is (-1: no
 mouse_y: i64;                           // mouse)
 
@@ -36,6 +38,8 @@ fn main() -> i64 {
         print("sketch: no screen (make screen has one)\n");
         return 1;
     }
+    sans = gfx_font_load("/sans.font");
+    bold = gfx_font_load("/sans_bold.font");
     x = (screen_width - PEN) / 2;
     y = (screen_height + BAR_H - PEN) / 2;
     new_page();
@@ -155,8 +159,16 @@ fn abs(n: i64) -> i64 {
 fn draw_bar() {
     gfx_pointer_hide();
     gfx_rect(0, 0, screen_width, BAR_H, BAR);
-    gfx_text(12, 12, "sketch", PAPER, 2);
-    gfx_text(120, 16, "arrows or mouse: draw   space or right button: colour   c: clear   esc: quit", PAPER, 1);
+    help: []const u8 = "arrows or mouse: draw     space or right button: colour     c: clear     esc: quit";
+    b: ?*Font = bold;                   // The fonts of step 92, if they're
+    t: ?*Font = sans;                   // on the disk.
+    if b != null && t != null {
+        _ = b.draw(12, 14, "sketch", PAPER);
+        _ = t.draw(80, 14, help, PAPER);
+    } else {
+        gfx_text(12, 12, "sketch", PAPER, 2);
+        gfx_text(120, 16, help, PAPER, 1);
+    }
     gfx_rect(screen_width - 40, 8, 24, 24, PAPER);
     gfx_rect(screen_width - 37, 11, 18, 18, colors[color]);
     gfx_damage(0, 0, screen_width, BAR_H);

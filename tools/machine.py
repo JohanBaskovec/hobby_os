@@ -72,6 +72,33 @@ def read_font():
     return {tuple(rows[i * 8:i * 8 + 8]): chr(32 + i) for i in range(len(rows) // 8)}
 
 
+def read_hob_font(path):
+    """A .font file (step 92, tools/mkfont.py): (height, baseline,
+    {character: (advance, left, rows of '#' and '.')})."""
+    lines = open(path).read().split("\n")
+    start = next(i for i, l in enumerate(lines) if l.startswith("font "))
+    height, baseline = map(int, lines[start].split()[1:])
+    chars, i = {}, start + 1
+    while i < len(lines) and lines[i]:
+        _, code, advance, left = lines[i].split()
+        chars[chr(int(code))] = (int(advance), int(left), lines[i + 1:i + 1 + height])
+        i += 1 + height
+    return height, baseline, chars
+
+
+def font_pixels(font, x, y, text):
+    """The pixels gfx.hob's Font.draw sets for this text: a set of (x, y).
+    And where the next character would go."""
+    height, _, chars = font
+    pixels = set()
+    for c in text:
+        advance, left, rows = chars.get(c, chars["?"])
+        for row, line in enumerate(rows):
+            pixels |= {(x + left + col, y + row) for col, p in enumerate(line) if p == "#"}
+        x += advance
+    return pixels, x
+
+
 class Machine:
     """hobby_os running in QEMU, on its own disk image (qemu_args: more
     options for QEMU, as tools/profile.py adds; boot: what QEMU loads, if

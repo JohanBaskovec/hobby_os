@@ -1,0 +1,83 @@
+// Fonts (step 92): gfx.hob reads a .font file, and draws with it. No
+// screen needed: gfx's screen is a slice, and here it's one of ours.
+import "std";
+import "gfx";
+
+fn main() -> i64 {
+    // A font of our own: 3 rows, 'A' and 'j' (whose pixels start one to
+    // the left of the pen).
+    _ = write_file("t.font", "# A test font\n# (comments first)\nfont 3 2\nchar 65 4 0\n.#.\n#.#\n###\nchar 106 2 -1\n..#\n..#\n##.\n");
+    loaded: ?*Font = gfx_font_load("t.font");
+    if loaded == null {
+        print("t.font: not loaded\n");
+        return 1;
+    }
+    f: *Font = loaded;
+    print("height ");
+    print_int(f.height);
+    print(", baseline ");
+    print_int(f.baseline);
+    print("\nwidth of \"AjA\": ");
+    print_int(f.width("AjA"));          // 4 + 2 + 4
+    print("\nwidth of \"B\", not in the font: ");
+    print_int(f.width("B"));            // a space: height / 3
+    print("\n");
+
+    // Drawing, on a screen of 12 x 3 pixels.
+    screen_width = 12;
+    screen_height = 3;
+    screen = (alloc(12 * 3 * 4).ptr as *u32)[0..36];
+    for p: *u32 in screen {
+        *p = 0;
+    }
+    print("draw \"AjA\" at 1 -> ");
+    print_int(f.draw(1, 0, "AjA", 7));
+    print("\n");
+    show();
+    print("at -2 and 9, cut at the edges:\n");
+    for p: *u32 in screen {
+        *p = 0;
+    }
+    _ = f.draw(-2, 0, "A", 7);
+    _ = f.draw(9, 1, "A", 7);
+    show();
+
+    // What isn't a font.
+    bad("no file", "");
+    bad("no font line", "# only comments\n");
+    bad("a bad height", "font x 2\n");
+    bad("a row too short", "font 2 1\nchar 65 3 0\n.#.\n#.\n");
+    bad("rows missing", "font 2 1\nchar 65 3 0\n.#.\n");
+    bad("a code out of range", "font 1 1\nchar 200 3 0\n###\n");
+    bad("a number missing", "font 1 1\nchar 65 3\n###\n");
+    return 0;
+}
+
+// show: the screen's pixels, '#' for a colour, '.' for none.
+fn show() {
+    for y: i64 in 0..screen_height {
+        for x: i64 in 0..screen_width {
+            if screen[y * screen_width + x] != 0 {
+                print("#");
+            } else {
+                print(".");
+            }
+        }
+        print("\n");
+    }
+}
+
+fn bad(what: []const u8, text: []const u8) {
+    name: []const u8 = "bad.font";
+    if text.len == 0 {
+        name = "missing.font";
+    } else {
+        _ = write_file(name, text);
+    }
+    print(what);
+    if gfx_font_load(name) == null {
+        print(": not a font\n");
+    } else {
+        print(": loaded!\n");
+    }
+}

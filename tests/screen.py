@@ -20,6 +20,7 @@ compares each cell with src/font.s's characters). It checks:
 - a program that draws (sketch, step 33): its pixels, the keys it gets
   as they go down and up, Esc and Ctrl-C giving the shell its text back,
   one program at a time;
+- the fonts (step 92): sketch's bar, the pixels the .font files say;
 - the mouse (step 91): found at boot, its pointer in sketch, drawing with
   the left button held, the right button and the wheel, a click;
 - the game, rally (step 34): its title, a game between two players, the
@@ -39,7 +40,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-from machine import Machine, MKFS, HOBC, STD, read_font     # tools/machine.py
+from machine import Machine, MKFS, HOBC, STD, read_font, read_hob_font, font_pixels
 
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SPIN = os.path.join(ROOT, "build", "user", "spin")
@@ -48,6 +49,8 @@ SKETCH = os.path.join(ROOT, "build", "user", "sketch")
 RALLY = os.path.join(ROOT, "build", "user", "rally")
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
+SANS = os.path.join(ROOT, "disk", "sans.font")          # step 92
+SANS_BOLD = os.path.join(ROOT, "disk", "sans_bold.font")
 
 # sketch's colours, and where things are (user/sketch.hob).
 BAR, PAPER, BLUE, RED = (0x1d, 0x35, 0x57), (0xf4, 0xf0, 0xe6), (0x1d, 0x35, 0x57), (0xe6, 0x39, 0x46)
@@ -118,6 +121,19 @@ def wait_pixel(m, x, y, color):
     return False
 
 
+def bar_text(m):
+    """sketch's bar, written with the fonts of step 92: exactly the pixels
+    the .font files say, and none more."""
+    pixels, _ = font_pixels(read_hob_font(SANS_BOLD), 12, 14, "sketch")
+    help_pixels, _ = font_pixels(read_hob_font(SANS), 80, 14, "arrows or mouse: draw     "
+                                 "space or right button: colour     c: clear     esc: quit")
+    pixels |= help_pixels
+    width, _, rgb = m.screenshot()
+    wrong = [(x, y) for y in range(0, 40) for x in range(0, 900)
+             if (tuple(rgb[(y * width + x) * 3:(y * width + x) * 3 + 3]) == PAPER) != ((x, y) in pixels)]
+    check("fonts: sketch's bar, pixel for pixel", not wrong, f"{len(wrong)} pixels differ: {wrong[:5]}")
+
+
 def paddle_top(m, x, color):
     """Where a paddle's top is: the first pixel of its colour, going down
     its column from the court's top (or None)."""
@@ -137,7 +153,8 @@ def main():
         open(escapes, "w").write(ESCAPES_HOB)
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
-        mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, escapes, numbers])
+        mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
+                     escapes, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -263,6 +280,7 @@ def main():
         check("sketch: a program takes the screen",
               wait_pixel(m, 5, 5, BAR) and pixel(m, PEN_X + 3, PEN_Y + 3) == BLUE
               and pixel(m, 100, 300) == PAPER)
+        bar_text(m)
         m.key("right")                  # Held down: the pen moves, 3
         time.sleep(0.4)                 # pixels a frame, until it goes up.
         m.key("right", down=False)

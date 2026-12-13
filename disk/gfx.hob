@@ -39,6 +39,12 @@
 // what was under it, and gfx_pointer_hide puts that back. Hide it before
 // drawing, show it after. gfx_damage notes a rectangle that changed, and
 // gfx_flush_damage shows them all. (docs/91-mouse.md)
+//
+// Fonts (step 92): gfx_text's font is 5 x 8, every character as wide.
+// gfx_font_load reads a font made for windows, its letters as wide as
+// they need: f.draw(x, y, text, color) writes with it, f.width(text) says
+// how wide. "/sans.font" and "/sans_bold.font" are on the disk.
+// (docs/92-fonts.md)
 
 const SYS_SCREEN: i64 = 9;
 const SYS_FLUSH: i64 = 10;
@@ -339,4 +345,158 @@ fn gfx_load_font() {
     gfx_font[9] = "@@FIAAA040<444>0206222B<@@BDHDB0<44444>000JEEAA000FIAAA000>AAA>0";  // hijklmno
     gfx_font[10] = "00NAAN@@00?AA?1100FI@@@000?@>1N088L8896000AAAC=000AAA:4000AAEE:0";  // pqrstuvw
     gfx_font[11] = "00A:4:A000AAA?1>00O248O03448443044444440H44244H0008E2000";            // xyz{|}~
+}
+
+// --- Fonts (step 92) ---------------------------------------------------------
+//
+// A .font file (tools/mkfont.py makes them) is text: comments, then
+// "font HEIGHT BASELINE", then each character, "char CODE ADVANCE LEFT"
+// and HEIGHT rows of '#' (a pixel) and '.' (none). gfx_font_load reads
+// the file and finds where each character's rows are; drawing reads the
+// '#'s there. The file is the font: nothing is copied.
+
+const FONT_FIRST: i64 = 32;             // ' ' to '~'
+const FONT_CHARS: i64 = 95;
+
+struct Glyph {
+    advance: i64,                       // where the next character starts
+    left: i64,                          // where its pixels start, from the pen
+    width: i64,                         // its rows' width
+    rows: i64,                          // its first row, in the file
+}
+
+struct Font {
+    height: i64,                        // a line's height, in pixels
+    baseline: i64,                      // the rows above where letters sit
+    glyphs: [FONT_CHARS]Glyph,
+    data: []u8,                         // the file
+}
+
+// gfx_font_load: read a font -> it, or null if the file can't be read or
+// isn't a font.
+fn gfx_font_load(name: []const u8) -> ?*Font {
+    data: []u8, err: i64 = read_file(name);
+    if err < 0 {
+        return null;
+    }
+    f: *Font = alloc(size_of(Font)).ptr as *Font;
+    f.data = data;
+    pos: i64 = 0;
+    while true {                        // The comments, up to "font".
+        if pos >= data.len {
+            return null;
+        }
+        line: []const u8, next: i64 = gfx_line(data, pos);
+        pos = next;
+        word: []const u8, rest: []const u8 = split_word(line);
+        if equal(word, "font") {
+            n: [2]i64;
+            if !gfx_numbers(rest, n[..]) || n[0] <= 0 {
+                return null;
+            }
+            f.height = n[0];
+            f.baseline = n[1];
+            break;
+        }
+    }
+    for i: i64 in 0..FONT_CHARS {       // A character the file hasn't got:
+        f.glyphs[i].advance = f.height / 3;     // a space.
+    }
+    while pos < data.len {              // "char CODE ADVANCE LEFT", rows.
+        line: []const u8, next: i64 = gfx_line(data, pos);
+        pos = next;
+        word: []const u8, rest: []const u8 = split_word(line);
+        if line.len == 0 {
+            continue;
+        }
+        n: [3]i64;                      // code, advance, left
+        if !equal(word, "char") || !gfx_numbers(rest, n[..])
+            || n[0] < FONT_FIRST || n[0] >= FONT_FIRST + FONT_CHARS {
+            return null;
+        }
+        g: *Glyph = &f.glyphs[n[0] - FONT_FIRST];
+        g.advance = n[1];
+        g.left = n[2];
+        g.rows = pos;
+        first: []const u8, _: i64 = gfx_line(data, pos);
+        g.width = first.len;
+        for row: i64 in 0..f.height {   // Each row as wide as the first.
+            r: []const u8, after: i64 = gfx_line(data, pos);
+            if pos >= data.len || r.len != g.width || after != pos + g.width + 1 {
+                return null;
+            }
+            pos = after;
+        }
+    }
+    return f;
+}
+
+// Font.draw: write text, its top left at (x, y). -> where the next
+// character would go.
+fn Font.draw(f: *Font, x: i64, y: i64, text: []const u8, color: u32) -> i64 {
+    for c: u8 in text {
+        g: *Glyph = f.glyph(c);
+        for row: i64 in 0..f.height {
+            py: i64 = y + row;
+            if py >= 0 && py < screen_height {
+                pixels: []const u8 = f.data[g.rows + row * (g.width + 1)..g.rows + row * (g.width + 1) + g.width];
+                for col: i64 in 0..g.width {
+                    px: i64 = x + g.left + col;
+                    if pixels[col] == '#' && px >= 0 && px < screen_width {
+                        screen[py * screen_width + px] = color;
+                    }
+                }
+            }
+        }
+        x += g.advance;
+    }
+    return x;
+}
+
+// Font.width: how far text goes, in pixels.
+fn Font.width(f: *Font, text: []const u8) -> i64 {
+    w: i64 = 0;
+    for c: u8 in text {
+        w += f.glyph(c).advance;
+    }
+    return w;
+}
+
+// Font.glyph: a character's glyph ('?' for one the font hasn't got).
+fn Font.glyph(f: *Font, c: u8) -> *Glyph {
+    n: i64 = c as i64 - FONT_FIRST;
+    if n < 0 || n >= FONT_CHARS {
+        n = '?' - FONT_FIRST;
+    }
+    return &f.glyphs[n];
+}
+
+// gfx_line: the line that starts at pos (without its '\n'), and where the
+// next one starts.
+fn gfx_line(data: []const u8, pos: i64) -> ([]const u8, i64) {
+    end: i64 = pos;
+    while end < data.len && data[end] != '\n' {
+        end += 1;
+    }
+    return data[pos..end], end + 1;
+}
+
+// gfx_numbers: text's words as numbers (they may start with '-'), as
+// many as numbers holds. -> false if they aren't, or there are more.
+fn gfx_numbers(text: []const u8, numbers: []i64) -> bool {
+    for i: i64 in 0..numbers.len {
+        word: []const u8, rest: []const u8 = split_word(text);
+        text = rest;
+        sign: i64 = 1;
+        if word.len > 0 && word[0] == '-' {
+            sign = -1;
+            word = word[1..];
+        }
+        n: i64, ok: bool = parse_int(word);
+        if !ok {
+            return false;
+        }
+        numbers[i] = sign * n;
+    }
+    return text.len == 0;
 }

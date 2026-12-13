@@ -1,0 +1,18 @@
+height 3, baseline 2
+width of "AjA": 10
+width of "B", not in the font: 1
+draw "AjA" at 1 -> 11
+..#...#.#...
+.#.#..##.#..
+.#####.###..
+at -2 and 9, cut at the edges:
+............
+#.........#.
+#........#.#
+no file: not a font
+no font line: not a font
+a bad height: not a font
+a row too short: not a font
+rows missing: not a font
+a code out of range: not a font
+a number missing: not a font

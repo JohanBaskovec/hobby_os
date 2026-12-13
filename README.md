@@ -197,6 +197,7 @@ Each step has a lesson in `docs/`:
 | 89 | A chat server: `chat`, one program serving up to 4 connections with `poll`, lines that arrive in pieces, names, `/who`, and its own console; newcomers wait while it's full | [docs/89-chat.md](docs/89-chat.md) |
 | 90 | `uniq` (`-c`, `-d`, `-u`), `sort -k` (by a line's Nth word on, with `-n` too) and `wc -l` (`-w`, `-c`): small tools for pipes, `sort \| uniq -c \| sort -n -r` | [docs/90-uniq.md](docs/90-uniq.md) |
 | 91 | A mouse: QEMU's virtio tablet, where the pointer is (system call 33) and its buttons and wheel as key events; programs draw the pointer, `gfx_pointer_show`/`hide`; `sketch` draws with it | [docs/91-mouse.md](docs/91-mouse.md) |
+| 92 | A font for windows: DejaVu Sans drawn in pixels by FreeType (`tools/mkfont.py`), as text files of `#` and `.`, `sans.font` and `sans_bold.font`; `gfx_font_load`, `f.draw`, `f.width`: letters as wide as they need | [docs/92-fonts.md](docs/92-fonts.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -496,7 +497,7 @@ assembled.
   - [x] 90. `uniq`, `sort -k`, `wc -l`
 - [ ] 91-97. A desktop
   - [x] 91. A mouse
-  - [ ] 92. A font for windows
+  - [x] 92. A font for windows
   - [ ] 93. A desktop: windows to drag, a taskbar, a clock
   - [ ] 94. Windows: focus, resize, minimize, maximize, close
   - [ ] 95. A start menu
