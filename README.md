@@ -77,7 +77,9 @@ a boot loader, which loads the file `kernel` from the disk (see
 `hobc mandel.hob`, then `mandel`, draws the Mandelbrot set with floats (see
 [docs/72-floats.md](docs/72-floats.md)).
 `ps` shows how much memory each program has: a few pages, since its stack
-grows as it's used (see [docs/73-stacks-that-grow.md](docs/73-stacks-that-grow.md)).
+grows as it's used (see [docs/73-stacks-that-grow.md](docs/73-stacks-that-grow.md)),
+and its file is read as it runs; `spin &` three times, and the three share
+their pages (see [docs/75-copy-on-write.md](docs/75-copy-on-write.md)).
 hobby_os is on QEMU's network: `ping 10.0.2.2`, and `host example.com`
 asks a DNS server for a name's address (see
 [docs/41-udp.md](docs/41-udp.md)). `get 10.0.2.2:8000/` fetches a page
@@ -176,6 +178,7 @@ Each step has a lesson in `docs/`:
 | 72 | `f64`: literals read exactly with big integers, `+ - * /`, comparisons, `as`; the kernel turns the floating-point unit on and saves each program's registers; asm learns `fld` and `fsd`; `math.hob`, `mandel.hob` | [docs/72-floats.md](docs/72-floats.md) |
 | 73 | Stacks that grow: one page at the start, the others mapped at a page fault, up to 8 MiB; "stack overflow"; `fault.hob`; a frame of 1 MiB; `ps` shows each program's memory | [docs/73-stacks-that-grow.md](docs/73-stacks-that-grow.md) |
 | 74 | Programs read from the disk as they run: a page of the file at its first touch; a file replaced while its program runs keeps its old blocks until the program ends; `check` counts them | [docs/74-programs-on-demand.md](docs/74-programs-on-demand.md) |
+| 75 | Copies of a program share their file's pages, marked COW: a write copies the page; `check_user_write` for the kernel's writes; `ps` counts a shared page's share | [docs/75-copy-on-write.md](docs/75-copy-on-write.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -435,10 +438,10 @@ assembled.
   - [x] 70. Control registers, and the trap handler, in Hob
   - [x] 71. `test` blocks
   - [x] 72. Floating point
-- [ ] 73-75. Memory on demand: the kernel's page faults
+- [x] 73-75. Memory on demand: the kernel's page faults
   - [x] 73. Stacks that grow
   - [x] 74. Programs read from the disk as they run
-  - [ ] 75. Copies of a program share their pages: copy on write
+  - [x] 75. Copies of a program share their pages: copy on write
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

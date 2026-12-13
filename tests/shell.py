@@ -34,7 +34,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "tee", "time",
-                      "ls", "mkdir", "rm", "echo", "pwd", "sh", "ps")]
+                      "ls", "mkdir", "rm", "echo", "pwd", "sh", "ps", "spin")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -397,9 +397,40 @@ def main():
         m.send(CTRL_D)
         out = m.wait_prompt(0)
         check("Ctrl-D: the end of sh's input", out == b"\r\n" and m.prompt == "hobby> ", repr(out))
-        out = m.command("ps")         # (Step 48: "hart 2", the hart running it.)
-        check("...nothing left running", re.fullmatch(
-            r"  PID  STATE      MEMORY  NAME\n    0  hart \d         0K  shell \(kernel\)\n", out or ""), repr(out))
+
+        # Step 75: copies of a program share the pages of its file. ps
+        # counts a page shared by 3 copies as a third, for each.
+        def spins(count):             # (A spin just started may not show
+            for _ in range(20):       # yet: ps again.)
+                out = m.command("ps") or ""
+                found = [int(k) for k in re.findall(
+                    r"^ +\d+  \S+ +(\d+)K  spin  \(background\)$", out, re.M)]
+                if len(found) == count:
+                    break
+                time.sleep(0.2)
+            return found, out
+        pids = []
+        for i in range(3):
+            found = re.match(r"\[started in the background: pid (\d+)\]",
+                             m.command(f"spin > spin{i}.txt &") or "")
+            pids.append(found.group(1) if found else "?")
+            if i == 0:
+                time.sleep(0.3)
+                alone, out1 = spins(1)
+        time.sleep(0.3)
+        three, out3 = spins(3)
+        check("3 spins share their file's pages: each has less memory than one alone",
+              len(alone) == 1 and len(three) == 3 and all(k < alone[0] for k in three),
+              out1 + out3)
+        for pid in pids:
+            m.command(f"kill {pid}")
+        alone = r"  PID  STATE      MEMORY  NAME\n    0  hart \d         0K  shell \(kernel\)\n"
+        for _ in range(20):           # (Their "[exited with code 255]" may
+            time.sleep(0.2)           # come in the middle of an output.)
+            out = m.command("ps")     # (Step 48: "hart 2", the hart running it.)
+            if re.fullmatch(alone, out or ""):
+                break
+        check("...nothing left running", re.fullmatch(alone, out or ""), repr(out))
         m.stop()
     finally:
         shutil.rmtree(tmp)

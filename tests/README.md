@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 480 tests...
-480/480 passed
+Running 481 tests...
+481/481 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -189,6 +189,11 @@ MiB; `shell.py` checks `ps`'s MEMORY column.
 ([docs/74-programs-on-demand.md](../docs/74-programs-on-demand.md)): it
 replaces its own file, then reads a page of it for the first time (its
 stack trace's names, at a panic), from the old blocks, kept for it.
+`programs/cow_share` tests step 75's copy on write
+([docs/75-copy-on-write.md](../docs/75-copy-on-write.md)): a copy of
+itself shares its pages, writes to them, and the kernel too, and ends;
+the parent's are as they were. `shell.py` checks that 3 `spin`s share
+their pages (`ps`).
 
 ## When a test fails
 

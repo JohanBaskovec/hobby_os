@@ -1,0 +1,4 @@
+parent: counter 7, buf untouchd
+child: counter 7, buf // Copie, counter 5
+parent: counter 7, buf untouchd
+9

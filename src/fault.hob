@@ -45,7 +45,19 @@
 // The kernel mustn't fault there, in the middle of its work: so
 // check_user_range (proc.s), which checks every address a program passes,
 // also maps the missing pages in the range, with user_range, here.
-// (docs/73-stacks-that-grow.md, docs/74-programs-on-demand.md)
+//
+// Step 75: copies of a program SHARE its file's pages. Three sh's read
+// the same pages from the same file: one copy in memory is enough, as
+// long as nobody writes to it. So a page of the file is mapped without W,
+// and marked COW (copy on write: a bit of the entry for the OS's use).
+// Another copy of the program that faults there gets the same page
+// (file_page finds it in the others' page tables: shared_page). A STORE
+// to it is a page fault: cow_copy gives the program a copy of its own,
+// writable, and the others keep theirs. (Or, if nobody else has it any
+// more, the page itself becomes writable.) No count of who has a page:
+// the 8 slots' page tables say it, at the same address in each (sharers).
+// (docs/73-stacks-that-grow.md, docs/74-programs-on-demand.md,
+// docs/75-copy-on-write.md)
 
 const PAGE: i64 = 4096;
 const BLOCK: i64 = 512;                 // a block of the disk
@@ -63,6 +75,9 @@ const PTE_U: i64 = 1 << 4;
 const PTE_A: i64 = 1 << 6;
 const PTE_D: i64 = 1 << 7;
 const PTE_SHARED: i64 = 1 << 8;         // the screen's, not the program's
+const PTE_COW: i64 = 1 << 9;            // (step 75) a page of the file, not
+                                        // written: perhaps shared
+const MAX_PROCS: i64 = 8;               // the process table's slots (proc.s)
 
 const CAUSE_FETCH_PAGE_FAULT: i64 = 12;
 const CAUSE_LOAD_PAGE_FAULT: i64 = 13;
@@ -80,6 +95,8 @@ static_assert(PAGE % BLOCK == 0, "a page is whole blocks");
 // The kernel's functions.
 fn proc_pagetable() -> i64;             // (proc.s)
 fn proc_exe() -> (i64, i64);            // its file: first block, size
+fn proc_slot(slot: i64) -> (i64, i64, i64);     // a running program's page
+                                        // table (0: none), file, size
 fn vm_walk(root: i64, address: i64, create: i64) -> i64;    // (vm.s)
 fn vm_map_page(root: i64, address: i64, flags: i64) -> i64;
 fn vm_flush();
@@ -95,6 +112,9 @@ fn disk_read(block: i64, buf: i64);     // (disk.s)
 // make that address work? cause: scause, address: stval.
 fn page_fault(cause: i64, address: i64) -> i64 {
     if address >= USER_BASE && address < file_end() {
+        if cause == CAUSE_STORE_PAGE_FAULT && cow(proc_pagetable(), address) {
+            return cow_copy(address);   // A write to a shared page (75).
+        }
         return file_page(address);      // Its file: code, or its data.
     }
     if cause != CAUSE_LOAD_PAGE_FAULT && cause != CAUSE_STORE_PAGE_FAULT {
@@ -141,31 +161,120 @@ fn file_end() -> i64 {
     return USER_BASE + ((size + PAGE - 1) & ~(PAGE - 1));
 }
 
-// file_page: the page of the program's file at that address, read from
-// the disk and mapped (step 74).
+// file_page: the page of the program's file at that address: another
+// copy's, if one has it, unwritten (step 75); else read from the disk
+// (step 74). Mapped without W, marked COW: a write copies it.
 fn file_page(address: i64) -> i64 {
     root: i64 = proc_pagetable();
     page: i64 = address & ~(PAGE - 1);
     if mapped(root, page) {
-        return FAULT_BAD;               // (No fault can happen in a page
-    }                                   // it has: it may do anything there.)
-    memory: i64 = page_alloc();         // Zeros: past the end of the file,
-    if memory == 0 {                    // what's left of the last page.
-        return FAULT_NO_MEMORY;
+        return FAULT_BAD;               // (A fault in a page it has: a
+    }                                   // write is cow_copy's, so no.)
+    memory: i64 = shared_page(root, page);
+    fresh: bool = memory == 0;
+    if fresh {
+        memory = page_alloc();          // Zeros: past the end of the file,
+        if memory == 0 {                // what's left of the last page.
+            return FAULT_NO_MEMORY;
+        }
+        first: i64 = 0;
+        size: i64 = 0;
+        first, size = proc_exe();
+        read_part(first, page - USER_BASE, size, memory);
     }
-    first: i64 = 0;
-    size: i64 = 0;
-    first, size = proc_exe();
-    read_part(first, page - USER_BASE, size, memory);
     entry: i64 = vm_walk(root, page, 1);    // Its entry (a table, perhaps).
     if entry == 0 {
-        page_free(memory);
+        if fresh {
+            page_free(memory);
+        }
         return FAULT_NO_MEMORY;
     }
-    *(entry as *i64) = (memory >> 12) << 10 | PTE_R | PTE_W | PTE_X | PTE_U
+    *(entry as *i64) = (memory >> 12) << 10 | PTE_R | PTE_X | PTE_U | PTE_COW
                         | PTE_V | PTE_A | PTE_D;
     vm_flush();
     return FAULT_FIXED;
+}
+
+// cow: is the page at that address a page of the file, not written yet?
+fn cow(root: i64, address: i64) -> bool {
+    entry: i64 = vm_walk(root, address & ~(PAGE - 1), 0);
+    return entry != 0 && (*(entry as *i64) & (PTE_V | PTE_COW)) == PTE_V | PTE_COW;
+}
+
+// shared_page: another copy of the same program (the same file, the same
+// size), running, that has this page unwritten -> its address in memory,
+// or 0. (Not written: a page is the same in every copy until then.)
+fn shared_page(root: i64, page: i64) -> i64 {
+    first: i64 = 0;
+    size: i64 = 0;
+    first, size = proc_exe();
+    if first == 0 {
+        return 0;
+    }
+    for slot: i64 in 0..MAX_PROCS {
+        other: i64 = 0;
+        other_first: i64 = 0;
+        other_size: i64 = 0;
+        other, other_first, other_size = proc_slot(slot);
+        if other != 0 && other != root && other_first == first && other_size == size
+                && cow(other, page) {
+            entry: i64 = vm_walk(other, page, 0);
+            return (*(entry as *i64) >> 10) << 12;
+        }
+    }
+    return 0;
+}
+
+// sharers: how many running programs, besides the one whose page table is
+// root (0: none), have that page of memory at that address.
+fn sharers(root: i64, page: i64, memory: i64) -> i64 {
+    count: i64 = 0;
+    for slot: i64 in 0..MAX_PROCS {
+        other: i64 = 0;
+        first: i64 = 0;
+        size: i64 = 0;
+        other, first, size = proc_slot(slot);
+        if other != 0 && other != root {
+            entry: i64 = vm_walk(other, page, 0);
+            if entry != 0 && (*(entry as *i64) & PTE_V) != 0
+                    && (*(entry as *i64) >> 10) << 12 == memory {
+                count += 1;
+            }
+        }
+    }
+    return count;
+}
+
+// cow_copy: the running program writes to a page of its file that it
+// hasn't written yet (marked COW). If other copies of the program have it
+// too, it gets a copy of its own; if not, it's its own already. Either
+// way, writable now, and COW no more.
+fn cow_copy(address: i64) -> i64 {
+    root: i64 = proc_pagetable();
+    page: i64 = address & ~(PAGE - 1);
+    entry: *i64 = vm_walk(root, page, 0) as *i64;
+    memory: i64 = (*entry >> 10) << 12;
+    if sharers(root, page, memory) > 0 {
+        copy: i64 = page_alloc();
+        if copy == 0 {
+            return FAULT_NO_MEMORY;
+        }
+        for i: i64 in 0..PAGE / 8 {     // 4 KiB, 8 bytes at a time.
+            *((copy + 8 * i) as *i64) = *((memory + 8 * i) as *i64);
+        }
+        memory = copy;
+    }
+    *entry = (memory >> 12) << 10 | PTE_R | PTE_W | PTE_X | PTE_U | PTE_V
+             | PTE_A | PTE_D;
+    vm_flush();
+    return FAULT_FIXED;
+}
+
+// page_shared: for vm_free_user (vm.s), freeing an ended program's pages:
+// does a running program have that page of memory, at that address? Then
+// it isn't freed. (The ended one is in no slot any more.)
+fn page_shared(page: i64, memory: i64) -> bool {
+    return sharers(0, page, memory) > 0;
 }
 
 // read_part: the page of a file at offset (a multiple of PAGE), into
@@ -197,7 +306,7 @@ fn read_part(first: i64, offset: i64, size: i64, memory: i64) {
 
 // user_range: for check_user_range (proc.s): the pages from address to
 // address + length (the program's: it checked), there before the kernel
-// touches them. Its stack's (step 73), its file's (step 74); the heap's
+// reads them. Its stack's (step 73), its file's (step 74); the heap's
 // are there already (sbrk). -> false if memory ran out.
 fn user_range(address: i64, length: i64) -> bool {
     if length == 0 {
@@ -223,18 +332,17 @@ fn user_range(address: i64, length: i64) -> bool {
     return true;
 }
 
-// user_range_mapped: are the pages from address to address + length all
-// there already? For syscall_unlocked (syscall.s): a system call without
-// the kernel lock can't read the disk. If not, it takes the lock, and
-// check_user_range gets them. (A long range: "no", without looking.)
-fn user_range_mapped(address: i64, length: i64) -> bool {
-    if length <= 0 || length > 1 << 20 {
-        return length == 0;
+// user_range_write: the same, for check_user_write (proc.s): pages the
+// kernel will write to. A page of the file not written yet (COW) is
+// copied first (step 75): the kernel's store would fault there too.
+fn user_range_write(address: i64, length: i64) -> bool {
+    if !user_range(address, length) {
+        return false;
     }
     root: i64 = proc_pagetable();
     page: i64 = address & ~(PAGE - 1);
     while page < address + length {
-        if !mapped(root, page) {
+        if cow(root, page) && cow_copy(page) != FAULT_FIXED {
             return false;
         }
         page += PAGE;
@@ -242,15 +350,38 @@ fn user_range_mapped(address: i64, length: i64) -> bool {
     return true;
 }
 
-// user_pages: how many pages a program has (root: its page table; 0 for
-// none) -> for ps: its MEMORY. Its file, its heap and its stack: the pages
-// marked U under entry 1 of its root table, the program's part (as
-// vm_free_user frees them). Not the screen's, which it only borrows.
-fn user_pages(root: i64) -> i64 {
+// user_range_ready: are the pages from address to address + length all
+// there already, and writable? For syscall_unlocked (syscall.s): a system
+// call without the kernel lock can't read the disk, or look at the other
+// programs' page tables. If not, it takes the lock, and check_user_write
+// gets them. (A long range: "no", without looking.)
+fn user_range_ready(address: i64, length: i64) -> bool {
+    if length <= 0 || length > 1 << 20 {
+        return length == 0;
+    }
+    root: i64 = proc_pagetable();
+    page: i64 = address & ~(PAGE - 1);
+    while page < address + length {
+        entry: i64 = vm_walk(root, page, 0);
+        if entry == 0 || (*(entry as *i64) & (PTE_V | PTE_W)) != PTE_V | PTE_W {
+            return false;
+        }
+        page += PAGE;
+    }
+    return true;
+}
+
+// user_memory: how much memory a program has (root: its page table; 0
+// for none), in KiB -> for ps: its MEMORY. Its file, its heap and its
+// stack: the pages marked U under entry 1 of its root table, the
+// program's part (as vm_free_user frees them). Not the screen's, which it
+// only borrows. A page shared by 3 copies of the program counts a third
+// (step 75): add up the column, and that's what the programs take.
+fn user_memory(root: i64) -> i64 {
     if root == 0 {
         return 0;                       // The kernel's shell, or a zombie.
     }
-    pages: i64 = 0;
+    bytes: i64 = 0;
     top: i64 = *((root + 8) as *i64);
     if (top & PTE_V) == 0 {
         return 0;
@@ -263,10 +394,15 @@ fn user_pages(root: i64) -> i64 {
             for j: i64 in 0..512 {
                 e: i64 = *((bottom + 8 * j) as *i64);
                 if (e & PTE_V) != 0 && (e & PTE_U) != 0 && (e & PTE_SHARED) == 0 {
-                    pages += 1;
+                    copies: i64 = 1;
+                    if (e & PTE_COW) != 0 {     // Perhaps shared.
+                        page: i64 = USER_BASE + (i << 21) + (j << 12);
+                        copies += sharers(root, page, (e >> 10) << 12);
+                    }
+                    bytes += PAGE / copies;
                 }
             }
         }
     }
-    return pages;
+    return bytes / 1024;
 }

@@ -1,0 +1,49 @@
+// Copies of a program share the pages of its file (step 75): this one
+// starts a copy of itself, "cow_share child", which finds the parent's
+// pages already read, and maps the same ones. Then each writes to a page
+// of the file, a global's value: it gets a copy of its own (copy on
+// write), and the other doesn't see the change. The kernel writes there
+// too (read, into buf): the same. And when the child ends, the pages it
+// shares with the parent stay: the parent still runs there.
+import "std";
+
+counter: i64 = 7;                       // Globals with a value: in the file.
+buf: [8]u8 = { 'u', 'n', 't', 'o', 'u', 'c', 'h', 'd' };
+
+fn main(args: []u8) -> i64 {
+    if equal(args, "child") {
+        print("child: counter ");
+        print_int(counter);             // The parent's page, shared.
+        fd: i64 = open("cow_share.hob", OPEN_READ);
+        _ = read(fd, buf[..]);          // The kernel writes there: a copy
+        _ = close(fd);                  // of its own first.
+        print(", buf ");
+        print(buf[..]);
+        counter = 5;                    // Its own copy: the parent's stays
+        print(", counter ");            // 7.
+        print_int(counter);
+        print("\n");
+        return 0;
+    }
+    print("parent: counter ");
+    print_int(counter);
+    print(", buf ");
+    print(buf[..]);
+    print("\n");
+    pid: i64 = spawn("cow_share child", STDIN, STDOUT);
+    if pid < 0 {
+        return 1;
+    }
+    _ = wait(pid);
+    more: []u8 = alloc(65536);          // New pages, zeroed: if the child's
+    more[0] = 1;                        // end had freed the pages we share
+    print("parent: counter ");          // (our code), they'd be these.
+    print_int(counter);
+    print(", buf ");
+    print(buf[..]);
+    print("\n");
+    counter = 9;                        // Its own: nobody shares it now.
+    print_int(counter);
+    print("\n");
+    return 0;
+}

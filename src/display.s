@@ -272,7 +272,7 @@ display_take:
     beqz    t0, 9f
     mv      a0, s0
     li      a1, 24
-    call    check_user_range
+    call    check_user_write
     mv      t0, a0
     li      a0, -6
     beqz    t0, 9f

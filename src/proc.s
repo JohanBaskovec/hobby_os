@@ -146,6 +146,8 @@
 .global proc_exe
 .global exe_keeps
 .global proc_kept
+.global proc_slot
+.global check_user_write
 .global proc_files
 .global proc_killed
 .global proc_print_current
@@ -1326,6 +1328,31 @@ exe_exit:
     addi    sp, sp, 16
     ret
 
+# proc_slot: a0 = a slot's number (0 to 7) -> a0 = the page table of the
+# program running there (0: none, or a zombie, or the kernel's shell), a1 =
+# the first block of its file, a2 = its size. For fault.hob: copies of a
+# program share their file's pages (step 75).
+proc_slot:
+    li      t0, MAX_PROCS
+    bgeu    a0, t0, 1f
+    li      t0, PROC_SIZE
+    mul     t0, a0, t0
+    la      t1, proc_table
+    add     t1, t1, t0
+    ld      t0, P_STATE(t1)     # Running, ready or sleeping.
+    li      t2, READY
+    beq     t0, t2, 2f
+    li      t2, SLEEPING
+    bne     t0, t2, 1f
+2:  ld      a0, P_PAGETABLE(t1)
+    ld      a1, P_EXE(t1)
+    ld      a2, P_EXE_SIZE(t1)
+    ret
+1:  li      a0, 0
+    li      a1, 0
+    li      a2, 0
+    ret
+
 # proc_kept: a0 = a slot's number (0 to 7) -> a0 = the first block of the
 # chain kept for its program, or 0. For check.hob: those blocks are in no
 # file any more, but they aren't lost.
@@ -1421,9 +1448,8 @@ proc_list:
     add     t1, t1, t0
     ld      a0, 0(t1)
 3:  call    uart_puts
-    ld      a0, P_PAGETABLE(s0) # Its memory (step 73), in KiB: its pages
-    call    user_pages          # (fault.hob) times 4.
-    slli    a0, a0, 2
+    ld      a0, P_PAGETABLE(s0) # Its memory (step 73), in KiB (fault.hob).
+    call    user_memory
     li      a1, 6
     call    print_dec_padded
     la      a0, msg_kib
@@ -1497,8 +1523,7 @@ proc_entries:
     snez    t3, t3
     sd      t3, 48(s0)
     ld      a0, P_PAGETABLE(s3) # Its memory, in KiB (step 73).
-    call    user_pages
-    slli    a0, a0, 2
+    call    user_memory
     sd      a0, 56(s0)
     addi    s0, s0, PS_SIZE
     addi    s1, s1, -1
@@ -1663,7 +1688,9 @@ proc_sbrk:
 #
 # The stack's pages that aren't there yet are mapped (step 73: fault.hob,
 # user_range), and the file's are read (step 74): the kernel is about to
-# touch them, and mustn't fault. If memory runs out for them, the answer
+# touch them, and mustn't fault. check_user_write, for memory the kernel
+# will write to: the same, and the pages of the file it hasn't written yet,
+# perhaps shared with another copy of the program, copied (step 75). If memory runs out for them, the answer
 # is 0 too. That may sleep (the disk): never call it without the kernel
 # lock, or with a spinlock held.
 #
@@ -1673,8 +1700,12 @@ proc_sbrk:
 # check, "please print what's at <kernel address>" would leak kernel
 # memory, and "please read a file into <kernel address>" would overwrite it.
 # -----------------------------------------------------------------------------
+check_user_write:
+    la      t5, user_range_write    # (Step 75: the pages it will write to:
+    j       3f                      # the file's, not written yet, copied.)
 check_user_range:
-    beqz    a1, 2f              # Nothing at all: fine, wherever it is.
+    la      t5, user_range
+3:  beqz    a1, 2f              # Nothing at all: fine, wherever it is.
     add     t0, a0, a1          # t0 = end
     bltu    t0, a0, 1f          # Wrapped around: certainly not OK.
     li      t1, USER_BASE
@@ -1686,8 +1717,8 @@ check_user_range:
     bltu    a0, t1, 1f
     li      t1, USER_TOP
     bgtu    t0, t1, 1f
-2:  tail    user_range          # Yes: its pages, there (1, or 0 if no
-1:  li      a0, 0               # memory was left for them).
+2:  jr      t5                  # Yes: its pages, there (1, or 0 if no
+1:  li      a0, 0                   # memory was left for them).
     ret
 
 .section .rodata

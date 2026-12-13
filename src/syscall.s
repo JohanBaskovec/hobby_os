@@ -99,7 +99,8 @@
 # zero byte, the C way.) Text for write is passed the same way.
 #
 # RULE: never trust what a program passes. Every address is checked with
-# check_user_range before the kernel touches it.
+# check_user_range before the kernel touches it: check_user_write (step
+# 75) if the kernel writes there.
 # =============================================================================
 
 .include "trap.inc"
@@ -161,11 +162,12 @@ syscall_unlocked:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     li      t1, SYS_GETCWD      # getcwd writes in the program's memory:
-    bne     t0, t1, 2f          # are its pages there (step 74)? Reading
-    sd      a0, 0(sp)           # one from the disk needs the lock.
+    bne     t0, t1, 2f          # are its pages there, writable (steps 74,
+    sd      a0, 0(sp)           # 75)? Reading one from the disk, or copying
+                                # a shared one, needs the lock.
     ld      a1, F_A1(a0)
     ld      a0, F_A0(a0)
-    call    user_range_mapped   # (fault.hob)
+    call    user_range_ready    # (fault.hob)
     mv      t0, a0
     ld      a0, 0(sp)
     bnez    t0, 2f
@@ -254,7 +256,7 @@ sys_read_file:
     bnez    a0, 1f              # (An error: return it.)
     mv      a0, s1
     mv      a1, s2
-    call    check_user_range
+    call    check_user_write
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f
@@ -392,8 +394,12 @@ sys_write_fd:
     mv      s3, a3              # s3 = the function
     mv      a0, a1
     mv      a1, a2
+    la      t0, file_read       # read writes in the memory: its pages,
+    beq     s3, t0, 3f          # ready for it (step 75).
     call    check_user_range
-    mv      t0, a0
+    j       4f
+3:  call    check_user_write
+4:  mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 2f
     call    proc_files          # function(table, fds, fd, memory, size)
@@ -482,7 +488,7 @@ sys_pipe:
     sd      s0, 0(sp)
     mv      s0, a0
     li      a1, 16
-    call    check_user_range
+    call    check_user_write
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f
@@ -533,7 +539,7 @@ sys_getcwd:
     sd      s1, 8(sp)
     mv      s0, a0              # s0 = buffer
     mv      s1, a1              # s1 = size
-    call    check_user_range
+    call    check_user_write
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 4f
@@ -577,7 +583,7 @@ sys_list:
     mv      a0, s1
     li      t0, LIST_SIZE
     mul     a1, s2, t0
-    call    check_user_range
+    call    check_user_write
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f
@@ -607,7 +613,7 @@ sys_processes:
     mv      a0, s0
     li      t0, PS_SIZE
     mul     a1, s1, t0
-    call    check_user_range
+    call    check_user_write
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f
@@ -635,7 +641,7 @@ sys_harts:
     mv      a0, s0
     li      t0, HS_SIZE
     mul     a1, s1, t0
-    call    check_user_range
+    call    check_user_write
     mv      t0, a0
     li      a0, -FS_BAD_ADDRESS
     beqz    t0, 1f

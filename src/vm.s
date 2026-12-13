@@ -58,6 +58,9 @@
 .equ PTE_SHARED,    1 << 8      # One of the 2 bits left for the OS: a page a
                                 # program uses but doesn't own (the screen's,
                                 # step 33). vm_free_user doesn't free it.
+.equ PTE_COW,       1 << 9      # The other (step 75): a page of a program's
+                                # file, not written yet, perhaps shared by
+                                # copies of the program (fault.hob).
 
 .equ SATP_SV39,     8 << 60     # satp MODE field: 8 = Sv39
 
@@ -265,15 +268,18 @@ vm_flush:
 # free: the kernel still uses them), plus entry 1, the program's own part
 # (addresses 0x40000000 to 0x7fffffff). We free everything below entry 1:
 # the pages marked U, the level 0 tables, the level 1 table. Then the root.
+# Except (step 75) a page of the program's file that another copy of it
+# has too: fault.hob's page_shared says so.
 # -----------------------------------------------------------------------------
 vm_free_user:
-    addi    sp, sp, -48
+    addi    sp, sp, -64
     sd      ra, 40(sp)
     sd      s0, 32(sp)
     sd      s1, 24(sp)
     sd      s2, 16(sp)
     sd      s3, 8(sp)
     sd      s4, 0(sp)
+    sd      s5, 48(sp)
     mv      s0, a0              # s0 = root table
 
     ld      t0, 8(s0)           # Entry 1 of the root.
@@ -301,8 +307,20 @@ vm_free_user:
     beqz    t1, 1f
     andi    t1, t0, PTE_SHARED  # (Not the screen's.)
     bnez    t1, 1f
-    srli    t0, t0, 10
-    slli    a0, t0, 12
+    srli    t1, t0, 10
+    slli    s5, t1, 12          # s5 = the page
+    andi    t1, t0, PTE_COW     # A page of the program's file, unwritten
+    beqz    t1, 2f              # (step 75)? Another copy of the program may
+                                # have it: then it stays.
+    slli    a0, s2, 21          # Its address: 0x40000000 + 2 MiB * the
+    slli    t0, s4, 12          # level 1 index + 4 KiB * the level 0 one.
+    add     a0, a0, t0
+    li      t0, 0x40000000
+    add     a0, a0, t0
+    mv      a1, s5
+    call    page_shared         # (fault.hob)
+    bnez    a0, 1f
+2:  mv      a0, s5
     call    page_free
 1:  addi    s4, s4, 1
     li      t0, 512
@@ -325,7 +343,8 @@ vm_free_user:
     ld      s2, 16(sp)
     ld      s3, 8(sp)
     ld      s4, 0(sp)
-    addi    sp, sp, 48
+    ld      s5, 48(sp)
+    addi    sp, sp, 64
     ret
 
 # -----------------------------------------------------------------------------
