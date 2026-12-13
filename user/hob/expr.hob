@@ -937,6 +937,9 @@ fn compile_unary_any(e: *Expr) {
         materialize(constant, value);
         emit_check(A0, line, rt_null_offset);   // Not null.
         set_expr(e, pointee(type), false, 0, Place.address);
+    } else if op == T_TRY {                 // try f(...) (step 59, stmt.hob)
+        g: *Global = compile_try_call(1, no_types);
+        set_expr(e, g.rtypes[0], false, 0, Place.value);
     } else if op == T_AMP {                 // &place
         lex_next();
         line = tok.line;                    // (the place's position)
@@ -954,6 +957,9 @@ fn compile_unary_any(e: *Expr) {
         compile_postfix(e);
     }
 }
+
+no_types: []i64;                    // (try in an expression: no types to
+                                    // check: empty)
 
 // to_value: emit what turns an expression into a value.
 //

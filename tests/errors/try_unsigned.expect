@@ -1,0 +1,2 @@
+try_unsigned.hob:3:18: error: try needs a function whose last result is an error: a signed integer (negative) or a []const u8 (not empty)
+[exited with code 1]

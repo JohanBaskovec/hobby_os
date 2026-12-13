@@ -106,7 +106,7 @@ redesigned. Here is what we keep from it, and how.
 | `#include` pastes text, macros leak everywhere | `import` compiles another file; no preprocessor | core (simple) |
 | `switch` falls through, `if (x = 0)` | Assignment is a statement; `switch` without fall-through | core / step 56 |
 | Cleanup with `goto fail` | `defer` | step 58 |
-| Errors via `errno` or "return -1 and hope" | Multiple return values | core |
+| Errors via `errno` or "return -1 and hope" | Multiple return values; `try` to pass an error on | core / step 59 |
 | Null pointers anywhere | Pointers that can't be null, as a separate type | later |
 | `gets`, `strtok`... | Our own small library, taking slices | core |
 
@@ -488,6 +488,21 @@ _ = g(x);               // a call, dropping its results on purpose
       }
   }
   ```
+
+#### `try` (step 59)
+
+```
+f: *File = try file_open_file(t, path, mode);
+n: i64 = n * 10 + try parse_digit(c);
+r: *File, w: *File = try file_pipe(t);
+```
+
+A function's error is its last result: a signed integer (an error when
+negative) or a `[]const u8` (an error when not empty). `try f(...)` gives
+the results before it (a lone integer result: itself), or, on an error,
+returns it from the function we're in, whose last result must be of the
+same type (its other results: zeros). The defers run.
+([lesson 59](59-try.md))
 
 #### `defer` (step 58)
 

@@ -225,10 +225,7 @@ fn file_open(t: *Files, fds: i64, path: i64, mode: i64) -> i64 {
     if fd == FD_COUNT {
         return -ERR_TOO_MANY;
     }
-    f: *File, err: i64 = file_open_file(t, path, mode);
-    if err != 0 {
-        return err;
-    }
+    f: *File = try file_open_file(t, path, mode);  // (step 59)
     mine[fd] = f as i64;
     return fd;
 }
@@ -598,10 +595,7 @@ fn file_pipe_fds(t: *Files, fds: i64, ends: i64) -> i64 {
     if a < 0 || b >= FD_COUNT {
         return -ERR_TOO_MANY;
     }
-    r: *File, w: *File, err: i64 = file_pipe(t);
-    if err != 0 {
-        return err;
-    }
+    r: *File, w: *File = try file_pipe(t);
     mine[a] = r as i64;
     mine[b] = w as i64;
     out: []i64 = (ends as *i64)[0..2];

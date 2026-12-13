@@ -44,10 +44,7 @@ fn dns_resolve(name: []const u8) -> (i64, []const u8) {
         return ip, "";
     }
     answer: [512]u8;
-    size: i64, why: []const u8 = dns_ask(name, DNS_SERVER, DNS_PORT, answer[..]);
-    if why.len > 0 {
-        return 0, why;
-    }
+    size: i64 = try dns_ask(name, DNS_SERVER, DNS_PORT, answer[..]);   // (step 59)
     a: []const u8 = answer[0..size];
     at: i64 = dns_answers(a);
     for i: i64 in 0..dns_get16(a, 6) {

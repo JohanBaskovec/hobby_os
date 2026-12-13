@@ -1,0 +1,129 @@
+import "std";
+// try (step 59): pass an error on, in one word.
+
+// parse_digit: '0'...'9' -> 0...9, or -1.
+fn parse_digit(c: u8) -> i64 {
+    if c < '0' || c > '9' {
+        return -1;
+    }
+    return (c - '0') as i64;
+}
+
+// parse: "123" -> 123, or the first error.
+fn parse(text: []const u8) -> i64 {
+    n: i64 = 0;
+    for c: u8 in text {
+        n = n * 10 + try parse_digit(c);    // in an expression
+    }
+    return n;
+}
+
+// sum: "12+30" -> 42. Errors come up through two functions.
+fn sum(a: []const u8, b: []const u8) -> i64 {
+    return try parse(a) + try parse(b);
+}
+
+// lookup: (a value, why not) -> why is "" when it worked.
+fn lookup(key: i64) -> (i64, []const u8) {
+    if key == 7 {
+        return 0, "seven is unlucky";
+    }
+    return key * 100, "";
+}
+
+fn twice(key: i64) -> (i64, []const u8) {
+    v: i64 = try lookup(key);
+    w: i64 = try lookup(key + 1);
+    return v + w, "";
+}
+
+// three results: two values, then an error code.
+fn divide(a: i64, b: i64) -> (i64, i64, i64) {
+    if b == 0 {
+        return 0, 0, -22;
+    }
+    return a / b, a % b, 0;
+}
+
+fn mixed(a: i64, b: i64) -> ([]const u8, i64) {
+    q: i64, r: i64 = try divide(a, b);      // several values
+    q, r = try divide(q, 2);                // and assigned
+    if r == 0 {
+        return "even", 0;
+    }
+    return "odd", 0;
+}
+
+// The error comes up through a function with a slice first: the error's
+// registers move (a1 -> a2).
+fn name_of(n: i64) -> ([]const u8, i64) {
+    _ = try parse_digit(n as u8);
+    return "ok", 0;
+}
+
+// defers run on try's way out.
+fn guarded(text: []const u8) -> i64 {
+    defer print("(out) ");
+    return try parse(text) * 2;
+}
+
+// try inside a condition, with a defer holding an if.
+fn checked(text: []const u8) -> i64 {
+    defer {
+        if text.len > 2 {
+            print("[long] ");
+        }
+    }
+    if try parse(text) > 100 && text.len > 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn main() -> i64 {
+    print_int(parse("123"));                // 123
+    print_char(' ');
+    print_int(parse("1x3"));                // -1
+    print_char(' ');
+    print_int(sum("12", "30"));             // 42
+    print_char(' ');
+    print_int(sum("12", "3o"));             // -1
+    print_char('\n');
+
+    v: i64 = 0;
+    why: []const u8 = "";
+    v, why = twice(3);
+    print_int(v);                           // 700 (300 + 400)
+    print_char(' ');
+    v, why = twice(6);                      // 7 is unlucky
+    print_int(v);
+    print_char(' ');
+    print(why);
+    print_char('\n');
+
+    s: []const u8 = "";
+    err: i64 = 0;
+    s, err = mixed(20, 5);                  // 4, then 2: even
+    print(s);
+    print_char(' ');
+    s, err = mixed(30, 2);                  // 15, then 7 r 1: odd
+    print(s);
+    print_char(' ');
+    s, err = mixed(1, 0);                   // -22, and an empty slice
+    print_int(err);
+    print_char(' ');
+    print_int(s.len as i64);
+    print_char(' ');
+    s, err = name_of(65);
+    print_int(err);
+    print_char('\n');
+
+    print_int(guarded("21"));
+    print_int(guarded("2!"));
+    print_char('\n');
+    print_int(checked("500"));
+    print_int(checked("5"));
+    print_int(checked("5?5"));
+    print_char('\n');
+    return try parse("4");                  // exit code 4
+}

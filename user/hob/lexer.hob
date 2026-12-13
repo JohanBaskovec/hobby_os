@@ -69,7 +69,8 @@ const T_ENUM: i64 = 32;             // (step 56)
 const T_SWITCH: i64 = 33;
 const T_CASE: i64 = 34;
 const T_DEFER: i64 = 35;            // (step 58)
-const T_LAST_KEYWORD: i64 = 35;
+const T_TRY: i64 = 36;              // (step 59)
+const T_LAST_KEYWORD: i64 = 36;
 
 const T_FIRST_SYMBOL: i64 = 48;
 const T_LPAREN: i64 = 48;           // (
@@ -119,10 +120,10 @@ const T_SHR_ASSIGN: i64 = 90;       // >>=
 // The keywords' and the symbols' texts, in the order of their kinds: the
 // text of kind k is keyword_texts[k - T_FIRST_KEYWORD], or
 // symbol_texts[k - T_FIRST_SYMBOL].
-keyword_texts: [20][]const u8 = {
+keyword_texts: [21][]const u8 = {
     "fn", "struct", "const", "import", "if", "else", "while", "for",
     "in", "return", "break", "continue", "true", "false", "null", "as",
-    "enum", "switch", "case", "defer",
+    "enum", "switch", "case", "defer", "try",
 };
 symbol_texts: [43][]const u8 = {
     "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "..", "->",
@@ -626,7 +627,7 @@ fn report_error(message: []const u8, line: i64, col: i64) {
 
 // --- Hash tables -------------------------------------------------------------
 //
-// Is this name a keyword? The obvious way compares it with each of the 20
+// Is this name a keyword? The obvious way compares it with each of the 21
 // keywords. The compiler does that for every name it reads, and it reads
 // tens of thousands. Worse, it looks up every name among its globals (630
 // of them in hobc), one after another.
@@ -650,7 +651,7 @@ fn report_error(message: []const u8, line: i64, col: i64) {
 // t1), and 1.5 KiB of tables here would push every global after them that
 // far.
 
-const KEYWORD_SLOTS: i64 = 64;      // for 20 keywords
+const KEYWORD_SLOTS: i64 = 64;      // for 21 keywords
 const SYMBOL_SLOTS: i64 = 128;      // for 43 symbols
 
 keyword_slots: []i64;

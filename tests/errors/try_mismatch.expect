@@ -1,0 +1,2 @@
+try_mismatch.hob:3:14: error: try passes the error on: this function's last result must be i64 too
+[exited with code 1]

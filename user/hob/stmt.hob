@@ -314,6 +314,9 @@ fn compile_statement() {
         case T_CONTINUE { compile_break(JumpKind.to_continue); }
         case T_LBRACE { compile_block(); }
         case T_DEFER { compile_defer(); }
+        case T_TRY {
+            tok_error("try gives a value: take it, or drop it with _ = try f(...);");
+        }
         case T_STAR, T_LPAREN { compile_assign(); }     // *p = e;  (...)[i] = e;
         else { tok_error("expected a statement"); }
     }
@@ -1248,10 +1251,16 @@ fn compile_return() {
         tok_error("expected ;");
     }
     lex_next();
-    if defers_count != 0 {                  // The defers first (step 58).
-        if n == 1 {
-            words = type_words(cur_func.rtypes[0]);
-        }
+    if n == 1 {
+        words = type_words(cur_func.rtypes[0]);
+    }
+    emit_return(words);
+}
+
+// emit_return: the values are in a0, a1... (words: how many registers):
+// the defers (step 58), then to the epilogue.
+fn emit_return(words: i64) {
+    if defers_count != 0 {
         return_defers(words);
     }
     if returns_count < MAX_RETURNS {
@@ -1260,6 +1269,113 @@ fn compile_return() {
     } else {
         emit_epilogue();
     }
+}
+
+// --- try (step 59) -----------------------------------------------------------
+//
+//   f: *File = try file_open_file(t, path, mode);
+//
+// is short for
+//
+//   f: *File, err: i64 = file_open_file(t, path, mode);
+//   if err != 0 {
+//       return err;            (and zeros for the other results, if any)
+//   }
+//
+// The called function's LAST result is its error: a signed integer (an
+// error if negative), or a []const u8 (an error if not empty: "why not").
+// try gives the results before it (a function with one integer result:
+// that integer, the error being the value too). The function we're in must
+// have the same type of error as its last result: try passes it on, with
+// zeros for its other results. A return: the defers run.
+//
+//   <the call>                  a0 = the File, a1 = err
+//   bge  a1, zero, ok           (no error)
+//   mv   a0, a1                 the error, in our last result's place
+//   <defers>; jal zero, epilogue
+// ok:
+
+// is_error_type: can a result be an error? A signed integer, or []const u8.
+fn is_error_type(t: i64) -> bool {
+    return is_signed(t) || t == make_type(TypeKind.const_slice, TY_U8, 0);
+}
+
+// compile_try_call: try f(...), the current token being try. n: how many
+// values are taken from it (1 in an expression); types: theirs, to check (or
+// none). -> the function.
+fn compile_try_call(n: i64, types: []i64) -> *Global {
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    if defer_loops >= 0 {
+        tok_error("try can't be in a defer's statement: it may return");
+    }
+    lex_next();                             // (try)
+    g: *Global = find_function();
+    if g.results == 0 || !is_error_type(g.rtypes[g.results - 1]) {
+        tok_error("try needs a function whose last result is an error: a signed integer (negative) or a []const u8 (not empty)");
+    }
+    etype: i64 = g.rtypes[g.results - 1];   // the error's type
+    values: i64 = g.results - 1;            // and how many values before it
+    if values == 0 {                        // (f() -> i64: the value is the
+        values = 1;                         // error too)
+    }
+    if values != n {
+        msg_len = 0;
+        append_text("try gives this call's results but the last: ");
+        append_number(values);
+        append_text(", not ");
+        append_number(n);
+        report_error(msg_text(), tok.line, tok.col);
+    }
+    for i: i64 in 0..n {                    // Their types, as expected?
+        if types.len != 0 && types[i] != 0 && types[i] != g.rtypes[i] {
+            type_error("this function's results have other types: expected ", types[i],
+                ", found ", g.rtypes[i], tok.line, tok.col);
+        }
+    }
+    f: *Global = cur_func;                  // We pass the error on: our last
+    if f.results == 0 || f.rtypes[f.results - 1] != etype {     // result
+        type_error("try passes the error on: this function's last result must be ", etype,
+            " too", 0, line, col);          // must be the same type.
+    }
+    lex_next();                             // (name)
+    _ = compile_call(g);
+
+    words: i64 = 0;                         // The error's registers: after
+    for i: i64 in 0..g.results - 1 {        // the other results'.
+        words += type_words(g.rtypes[i]);
+    }
+    err: i64 = A0 + words;
+    cond_rs1 = err;                         // An integer: negative?
+    cond_rs2 = ZERO;
+    cond_op = BLT;
+    if !is_signed(etype) {                  // A []const u8: its length isn't
+        cond_rs1 = err + 1;                 // 0?
+        cond_op = BNE;
+    }
+    ok: i64 = false_count;
+    emit_cond_jump(false);                  // No error: to ok.
+
+    fwords: i64 = 0;                        // Our results: zeros, then the
+    for i: i64 in 0..f.results - 1 {        // error.
+        fwords += type_words(f.rtypes[i]);
+    }
+    ew: i64 = type_words(etype);
+    if fwords > words {                     // (Up: the highest register
+        for k: i64 in 0..ew {               // first.)
+            emit_i(ADDI, A0 + fwords + ew - 1 - k, err + ew - 1 - k, 0);
+        }
+    } else if fwords < words {              // (Down: the lowest first.)
+        for k: i64 in 0..ew {
+            emit_i(ADDI, A0 + fwords + k, err + k, 0);
+        }
+    }
+    for i: i64 in 0..fwords {
+        emit_li(A0 + i, 0);
+    }
+    emit_return(fwords + ew);
+    patch_false(ok);                        // ok: the values are in a0...
+    return g;
 }
 
 // compile_name_statement: a statement starting with a name. The token after
@@ -1428,6 +1544,10 @@ fn declare_param() -> *Local {
 // giving exactly n results, of these types (0 for "any"): f(...). The code
 // leaves them in a0, a1...
 fn compile_results_call(n: i64, types: []i64) {
+    if tok.kind == T_TRY {                  // q, r = try f(...);  (step 59)
+        cur_results = compile_try_call(n, types);
+        return;
+    }
     g: *Global = find_function();
     cur_results = g;
     if g.results != n {

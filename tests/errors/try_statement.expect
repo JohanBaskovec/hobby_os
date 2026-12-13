@@ -1,0 +1,2 @@
+try_statement.hob:3:5: error: try gives a value: take it, or drop it with _ = try f(...);
+[exited with code 1]

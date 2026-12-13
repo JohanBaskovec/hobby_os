@@ -1,0 +1,6 @@
+fn f() -> (i64, []const u8) { return 1, ""; }
+fn g() -> i64 {
+    x: i64 = try f();
+    return x;
+}
+fn main() -> i64 { return 0; }
