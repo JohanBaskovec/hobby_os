@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""crash.py - pull the plug on the file system (steps 53 and 54).
+"""crash.py - pull the plug on the file system (steps 53 to 55).
 
     python3 tests/crash.py          (make test runs it too)
 
@@ -12,9 +12,9 @@ after 0 writes, after 1, after 2... For each, it boots again, runs
 the change whole, or not at all.
 
 Each change writes its file's contents, if any, directly; then its
-blocks (folders, the FAT) into the journal; then the journal's header,
-which IS the change; then the blocks in their places; then the header,
-cleared. So a cut before the header leaves the old file system, and a
+blocks (folders, the FAT's that changed: step 55) into the journal; then
+the journal's header, which IS the change; then the blocks in their
+places; then the header, cleared. So a cut before the header leaves the old file system, and a
 cut after it the new one: the next boot finishes the change from the
 journal, and says so. Never anything broken, never anything else:
 
@@ -54,6 +54,7 @@ from machine import Machine, KERNEL, MKFS, TIMEOUT      # tools/machine.py
 FILES = [os.path.join(ROOT, "disk", f) for f in ("hello.txt", "hobbyfs.txt")]
 CAT = os.path.join(ROOT, "build", "user", "cat")
 CP = os.path.join(ROOT, "build", "user", "cp")
+CMP = os.path.join(ROOT, "build", "user", "cmp")
 LOADER = os.path.join(ROOT, "build", "boot")
 CUT = b"[powercut: the power is out]"
 FINISHED = re.compile(r"File system: a change the power cut, finished from the journal "
@@ -158,19 +159,19 @@ HELLO = open(FILES[0]).read()
 # made or not -> (the names ls must show, those it mustn't, what cat
 # hello.txt must say).
 CHANGES = [
-    # 1 for the contents, 33 into the journal (the entry's folder block,
-    # the FAT's 32), the header, 33 in place, the header.
-    ("write new.txt hello", 69, 35, 33,
+    # 1 for the contents, 2 into the journal (the entry's folder block,
+    # the FAT's block that changed), the header, 2 in place, the header.
+    ("write new.txt hello", 7, 4, 2,
      lambda made: ({"new.txt"}, set()) if made else (set(), {"new.txt"})),
-    # The new folder's block too: 34.
-    ("mkdir new", 70, 35, 34,
+    # The new folder's block too: 3.
+    ("mkdir new", 8, 4, 3,
      lambda made: ({"new"}, set()) if made else (set(), {"new"})),
-    # Nothing to write first: the entry's block and the FAT, 33.
-    ("rm hobbyfs.txt", 68, 34, 33,
+    # Nothing to write first: the entry's block and the FAT's, 2.
+    ("rm hobbyfs.txt", 6, 3, 2,
      lambda made: (set(), {"hobbyfs.txt"}) if made else ({"hobbyfs.txt"}, set())),
     # The old one deleted, the new one written: the same folder block and
     # the same FAT, twice each, once each in the journal.
-    ("write hello.txt bye", 69, 35, 33,
+    ("write hello.txt bye", 7, 4, 2,
      lambda made: ({"hello.txt"}, set())),
 ]
 
@@ -238,13 +239,13 @@ def after_a_cut(base, tmp):
 
     print("-- mkfs.py finishes a change too")
     image = copy(base, tmp, "mkfs.img")
-    got = cut(image, 40, "write new.txt hello")         # (Into its places.)
-    check("  a cut after write 40 of write new.txt hello: finished at boot",
-          not isinstance(got, str) and got[0] == 33, got)
+    got = cut(image, 5, "write new.txt hello")          # (Into its places.)
+    check("  a cut after write 5 of write new.txt hello: finished at boot",
+          not isinstance(got, str) and got[0] == 2, got)
     image = copy(base, tmp, "mkfs.img")
     m = Machine(image)
     try:
-        m.command("powercut 40")
+        m.command("powercut 5")
         m.send("write new.txt hello\r")
         m.p.wait(timeout=TIMEOUT)
     finally:
@@ -252,7 +253,7 @@ def after_a_cut(base, tmp):
     out = subprocess.run([sys.executable, MKFS, image, "other.txt=" + FILES[0]],
                          capture_output=True, text=True).stdout
     check("  mkfs.py on that disk: it finishes the change first",
-          "finished from the journal (33 blocks)" in out, out)
+          "finished from the journal (2 blocks)" in out, out)
     m = Machine(image)
     try:
         check("  ...so the boot finds nothing to finish",
@@ -268,18 +269,31 @@ def after_a_cut(base, tmp):
 
     print("-- the boot loader reads through the journal")
     image = os.path.join(tmp, "loader.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, CP, "k2=" + KERNEL],
+    subprocess.check_call([sys.executable, MKFS, "--new", image, CP, CMP, "k2=" + KERNEL],
                           stdout=subprocess.DEVNULL)
-    m = Machine(copy(image, tmp, "count.img"))
+    counted = copy(image, tmp, "count.img")
+    m = Machine(counted)
     try:
         before = writes(m)
         m.command("cp k2 kernel")
         after = writes(m)
+        out = m.command("journal")
+        last = re.search(r"the last one, (\d+) blocks", out or "")
+        check("  journal: cp k2 kernel, a change of 3 blocks (the entry's, 2 of the FAT)",
+              last and last.group(1) == "3", out)
     finally:
         m.stop()
-    # cp's last change, closing the file: its entry and the FAT, 33 blocks.
-    # Cut right after its header: decided, nothing in place.
-    n = after - before - 34
+    m = Machine(counted)
+    try:
+        out = problems(m.command("check"))
+        check("  ...booted again: nothing broken", out == "", out)
+        out = m.command("cmp k2 kernel")
+        check("  ...kernel is k2", (out or "").startswith("the same"), out)
+    finally:
+        m.stop()
+    # cp's change: the entry and the FAT, 3 blocks. Cut right after its
+    # header: decided, nothing in place.
+    n = after - before - 4
     m = Machine(image)
     try:
         m.command(f"powercut {n}")
@@ -293,8 +307,8 @@ def after_a_cut(base, tmp):
         check(f"  a cut after write {n} of cp k2 kernel: the loader finds kernel, whole",
               f"Loading kernel ({os.path.getsize(KERNEL)} bytes)" in text, text)
         found = FINISHED.search(text)
-        check("  ...and the kernel it loaded finishes the change (33 blocks)",
-              found and found.group(1) == "33", text)
+        check("  ...and the kernel it loaded finishes the change (3 blocks)",
+              found and found.group(1) == "3", text)
         out = problems(m.command("check"))
         check("  ...nothing broken", out == "", out)
     finally:
@@ -309,12 +323,50 @@ def after_a_cut(base, tmp):
         before = writes(m)
         m.command("write new.txt hello")
         after = writes(m)
-        check("  write new.txt hello: 18 writes, directly (contents, entry, a FAT of 16)",
-              None not in (before, after) and after - before == 18, (before, after))
+        check("  write new.txt hello: 3 writes, directly (contents, entry, a block of the FAT)",
+              None not in (before, after) and after - before == 3, (before, after))
         out = problems(m.command("check"))
         check("  ...nothing broken", out == "", out)
         out = m.command("cat new.txt")
         check("  ...new.txt says hello", out == "hello\n", out)
+        out = m.command("journal")
+        check("  journal: none", (out or "").startswith("Journal: none on this disk"), out)
+    finally:
+        m.stop()
+
+
+def everything_written(base, tmp):
+    """Only the FAT's blocks that changed are written (step 55): if a change
+    to the FAT in memory missed being marked, the disk's FAT would be out of
+    date, and nothing would show it until the next boot."""
+    print("-- many changes, then a boot: the disk's FAT is up to date")
+    image = copy(base, tmp, "many.img")
+    m = Machine(image)
+    try:
+        m.command("mkdir d")
+        for i in range(20):                             # d grows: 2 blocks
+            m.command(f"write d/f{i} file {i}")
+        m.command("cp cat d/c")                         # across the FAT's blocks?
+        m.command("cat hobbyfs.txt > d/h.txt")          # an open file (file.hob)
+        m.command("cat hello.txt >> d/h.txt")
+        m.command("rm d/f3")
+        m.command("write d/f5 again")
+        m.command("rm hello.txt")
+        m.command("mkdir d/e")
+    finally:
+        m.stop()
+    m = Machine(image)
+    try:
+        out = problems(m.command("check"))
+        check("  booted again: nothing broken", out == "", out)
+        ls = names(m.command("ls d"))
+        check("  ...d holds 19 files, c, h.txt and e",
+              ls == {f"f{i}" for i in range(20) if i != 3} | {"c", "h.txt", "e"}, sorted(ls))
+        out = m.command("cat d/h.txt")
+        check("  ...h.txt: hobbyfs.txt then hello.txt",
+              out == open(FILES[1]).read() + open(FILES[0]).read(), out)
+        out = m.command("cmp cat d/c")
+        check("  ...d/c is cat", (out or "").startswith("the same"), out)
     finally:
         m.stop()
 
@@ -399,15 +451,15 @@ def main():
     tmp = tempfile.mkdtemp(prefix="hobby_crash_")
     try:
         base = os.path.join(tmp, "base.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", base] + FILES + [CAT],
+        subprocess.check_call([sys.executable, MKFS, "--new", base] + FILES + [CAT, CMP, CP],
                               stdout=subprocess.DEVNULL)
 
         print("-- check and powercut")
         m = Machine(copy(base, tmp, "first.img"))
         try:
             out = m.command("check")
-            check("  check on a new disk: 3 files, no problems",
-                  re.fullmatch(r"check: 3 files, 0 folders, \d+ blocks free\n"
+            check("  check on a new disk: 5 files, no problems",
+                  re.fullmatch(r"check: 5 files, 0 folders, \d+ blocks free\n"
                                r"check: no problems\n", out or ""), out)
             out = m.command("powercut")
             check("  powercut: off", out == "powercut: off\n", out)
@@ -415,14 +467,19 @@ def main():
             check("  powercut x: how to use it", (out or "").startswith("Usage: powercut [n]"), out)
             out = m.command("powercut 100")
             check("  powercut 100", out == "powercut: after 100 more disk writes\n", out)
-            m.command("write a.txt hello")      # (69 writes)
+            m.command("write a.txt hello")      # (7 writes)
             out = m.command("powercut")
-            check("  ...a file written: 31 to go", out == "powercut: after 31 more disk writes\n", out)
+            check("  ...a file written: 93 to go", out == "powercut: after 93 more disk writes\n", out)
+            out = m.command("journal")
+            check("  journal: where it is, a change of 2 blocks",
+                  out == "Journal: blocks 49 to 113, room for a change of 64 blocks\n"
+                         "Changes: 1 since the boot, 2 blocks; the last one, 2 blocks\n", out)
         finally:
             m.stop()
 
         pulled(base, tmp)
         after_a_cut(base, tmp)
+        everything_written(base, tmp)
         broken_on_purpose(base, tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

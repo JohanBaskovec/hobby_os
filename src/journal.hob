@@ -49,12 +49,15 @@ struct Journal {
     data: [32768]u8,                    // and what (SLOTS x 512 bytes)
     header: [512]u8,                    // the header, read or about to be written
     changes: i64,                       // changes written through it,
-    blocks: i64,                        // and their blocks
+    blocks: i64,                        // and their blocks,
+    last: i64,                          // the last one's (step 55)
 }
 
 // The kernel's functions.
 fn disk_read(block: i64, buf: i64);
 fn disk_write(block: i64, buf: i64);
+fn console_write(text: i64, length: i64);
+fn print_dec(n: i64);
 
 // journal_init: fs_init found a journal of blocks blocks, the header at
 // start (0 blocks: none, an older disk). Finish the change a power cut
@@ -151,6 +154,34 @@ fn journal_commit(j: *Journal) {
     j.used = 0;
     j.changes += 1;
     j.blocks += n;
+    j.last = n;
+}
+
+// journal_command: the shell's "journal" (step 55).
+//     Journal: blocks 49 to 113, room for a change of 64 blocks
+//     Changes: 12 since the boot, 31 blocks; the last one, 2 blocks
+fn journal_command(j: *Journal) {
+    if j.start == 0 {
+        journal_print("Journal: none on this disk (changes go to their places directly)\n");
+        return;
+    }
+    journal_print("Journal: blocks ");
+    print_dec(j.start);
+    journal_print(" to ");
+    print_dec(j.start + SLOTS);
+    journal_print(", room for a change of ");
+    print_dec(SLOTS);
+    journal_print(" blocks\nChanges: ");
+    print_dec(j.changes);
+    journal_print(" since the boot, ");
+    print_dec(j.blocks);
+    journal_print(" blocks; the last one, ");
+    print_dec(j.last);
+    journal_print(" blocks\n");
+}
+
+fn journal_print(text: []const u8) {
+    console_write(text.ptr as i64, text.len);
 }
 
 // journal_find: the slot of a block in the change being made, or -1.

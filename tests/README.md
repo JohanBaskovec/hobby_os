@@ -308,7 +308,7 @@ python3 tests/sleeps.py
 
 ## Power cuts
 
-[`crash.py`](crash.py) tests steps 53 and 54
+[`crash.py`](crash.py) tests steps 53 to 55
 ([docs/53-pulling-the-plug.md](../docs/53-pulling-the-plug.md)): the
 shell's `powercut n` lets n more writes reach the disk, then stops the
 machine, and `check` says what that broke. It counts the writes of four
@@ -329,7 +329,14 @@ the journal at the next boot, which says so. Then `tools/mkfs.py`
 finishing a change itself, the boot loader reading the root folder and
 the FAT through the journal (`cp k2 kernel`, cut right after the header
 of its last change), and a disk without a journal (the old layout)
-written directly. About 45 seconds.
+written directly.
+
+Since step 55 ([docs/55-journal-cost.md](../docs/55-journal-cost.md))
+only the FAT's blocks that changed are written: the cuts are 28 now (7
+writes for a new file). And many changes (a folder that grows, files
+written through `>` and `>>`, deleted ones), then a boot: if a change to
+the FAT in memory weren't marked, the disk's would be out of date, and
+`check` would say so. About 10 seconds.
 
 ```bash
 python3 tests/crash.py

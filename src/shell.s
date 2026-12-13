@@ -894,6 +894,7 @@ commands:
     .dword name_sector,   usage_sector,   desc_sector,   cmd_sector
     .dword name_cache,    name_cache,     desc_cache,    cmd_cache
     .dword name_check,    name_check,     desc_check,    fs_check
+    .dword name_journal,  name_journal,   desc_journal,  fs_journal
     .dword name_powercut, usage_powercut, desc_powercut, cmd_powercut
     .dword name_ps,       name_ps,        desc_ps,       cmd_ps
     .dword name_net,      name_net,       desc_net,      cmd_net
@@ -948,6 +949,8 @@ desc_translate: .asciz "show how an address is translated"
 name_ps:        .asciz "ps"
 name_check:     .asciz "check"
 desc_check:     .asciz "check the file system: is anything broken?"
+name_journal:   .asciz "journal"
+desc_journal:   .asciz "the file system's journal: the changes written through it"
 name_powercut:  .asciz "powercut"
 usage_powercut: .asciz "powercut [n]"
 desc_powercut:  .asciz "the power goes out after n more disk writes"

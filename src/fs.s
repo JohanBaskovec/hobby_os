@@ -79,7 +79,7 @@
 .equ SB_DATA_START,     28
 .equ SB_LOG_START,      32      # The journal (step 54): its first block,
 .equ SB_LOG_BLOCKS,     36      # and how many (0: none)
-.equ JOURNAL_BYTES,     33824   # size_of(Journal), journal.hob: it checks
+.equ JOURNAL_BYTES,     33832   # size_of(Journal), journal.hob: it checks
 
 # Entry fields (offsets)
 .equ ENTRY_SIZE,        32
@@ -133,6 +133,7 @@
 .global fs_locked
 .global fs_owner
 .global fs_check                # The shell's "check" (step 53)
+.global fs_journal              # and "journal" (step 55)
 .global fs_layout
 .global journal                 # For disk.s (step 54)
 
@@ -306,6 +307,9 @@ fs_open_entry:
 fs_update_entry:
     la      t6, locked_update_entry
     j       fs_locked
+fs_journal:                     # The shell's "journal" (step 55; journal.hob
+    la      a0, journal         # prints).
+    j       journal_command
 fs_check:                       # check.hob reads the whole file system:
     la      t6, check_command   # nothing may change meanwhile.
     j       fs_locked
@@ -362,20 +366,36 @@ transfer_blocks:
 
 # -----------------------------------------------------------------------------
 # fs_flush: write the in-memory FAT back to the disk (through the journal,
-# step 54).
+# step 54): the blocks of it that changed since it was last written (step
+# 55). Writing a small file changes an entry or two, in one block of 32:
+# until step 55, all 32 were written, twice with the journal.
 # -----------------------------------------------------------------------------
 fs_flush:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
-    la      t0, fs_fat_start
-    ld      a0, 0(t0)
-    la      t0, fs_fat_blocks
-    ld      a1, 0(t0)
-    la      a2, fs_fat
-    la      a3, fs_meta_write
-    call    transfer_blocks
-    ld      ra, 8(sp)
-    addi    sp, sp, 16
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    la      t0, fs_fat_dirty    # s0 = a bit for each block that changed
+    ld      s0, 0(t0)
+    sd      zero, 0(t0)
+    li      s1, 0               # s1 = which block of the FAT
+1:  beqz    s0, 3f
+    andi    t0, s0, 1
+    beqz    t0, 2f
+    la      t0, fs_fat_start    # This one: block fat_start + s1, from
+    ld      a0, 0(t0)           # fs_fat + 512 x s1.
+    add     a0, a0, s1
+    slli    a1, s1, 9
+    la      t0, fs_fat
+    add     a1, a1, t0
+    call    fs_meta_write
+2:  srli    s0, s0, 1
+    addi    s1, s1, 1
+    j       1b
+3:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
 
 # -----------------------------------------------------------------------------
@@ -502,11 +522,19 @@ fat_get:
     ret
 
 # fat_set: a0 = block, a1 = new FAT entry
+# (Its block of the FAT changed: fs_fat_dirty, step 55.)
 fat_set:
     la      t0, fs_fat
-    slli    a0, a0, 1
-    add     t0, t0, a0
+    slli    t1, a0, 1
+    add     t0, t0, t1
     sh      a1, 0(t0)
+    srli    t1, a0, 8           # 256 entries per block of the FAT
+    li      t2, 1
+    sll     t2, t2, t1
+    la      t0, fs_fat_dirty
+    ld      t1, 0(t0)
+    or      t1, t1, t2
+    sd      t1, 0(t0)
     ret
 
 # is_data_block: a0 = block -> a0 = 1 if it's a valid block for file
@@ -580,6 +608,13 @@ alloc_block:
 3:  li      t4, FAT_END
     sh      t4, 0(t3)
     mv      a0, t0
+    srli    t1, t0, 8           # Its block of the FAT changed (step 55).
+    li      t2, 1
+    sll     t2, t2, t1
+    la      t3, fs_fat_dirty
+    ld      t1, 0(t3)
+    or      t1, t1, t2
+    sd      t1, 0(t3)
     ret
 2:  li      a0, 0
     ret
@@ -1776,6 +1811,8 @@ fs_super:       .space BLOCK_SIZE
 fs_buf:         .space BLOCK_SIZE               # For one block of a file
 fs_dirbuf:      .space BLOCK_SIZE               # For one block of a folder
 fs_fat:         .space MAX_FAT_BLOCKS * BLOCK_SIZE   # In-memory copy of the FAT
+fs_fat_dirty:   .dword 0        # A bit per block of the FAT: changed, not
+                                # written yet (step 55)
 fs_freed:       .space MAX_FAT_BLOCKS * BLOCK_SIZE / 16  # A bit per block: freed
                                                 # by the change being made (step 54)
 journal:        .space JOURNAL_BYTES            # journal.hob's Journal (step 54)

@@ -150,6 +150,7 @@ Each step has a lesson in `docs/`:
 | 52 | System calls without the big lock: `uptime`, `sbrk`, `getcwd` skip it; the page allocator's own spinlock; `burn -l`, `burn -m` | [docs/52-without-the-lock.md](docs/52-without-the-lock.md) |
 | 53 | Pulling the plug: `powercut` (the power goes out after n disk writes), `check` (is the file system whole?, in Hob); what a crash breaks, cut after cut; `tests/crash.py` | [docs/53-pulling-the-plug.md](docs/53-pulling-the-plug.md) |
 | 54 | A journal: the file system's blocks written to the disk twice, first into a journal, then a header that decides; replayed at boot, by `mkfs.py` and read through by the boot loader; file contents directly, never into blocks freed by the change | [docs/54-journal.md](docs/54-journal.md) |
+| 55 | The journal's cost: only the FAT's blocks that changed are written (a new file: 69 writes -> 7); `journal`; many changes, then a boot | [docs/55-journal-cost.md](docs/55-journal-cost.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -364,12 +365,12 @@ assembled.
   - [x] 51. A disk that sleeps: the file system's own lock, the disk
     waited for without the kernel lock
   - [x] 52. System calls without the big lock
-- [ ] 53-55. A file system that survives a crash:
+- [x] 53-55. A file system that survives a crash:
   - [x] 53. Pulling the plug: `powercut`, and `check`, which finds the
     damage
   - [x] 54. A journal: every change to the file system whole, or not at
     all
-  - [ ] 55. The journal's cost: writing less
+  - [x] 55. The journal's cost: writing less
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous
