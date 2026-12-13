@@ -36,6 +36,10 @@
 # so we can pass our addresses as they are.
 #
 # We handle one request at a time, so we always use descriptors 0, 1, 2.
+#
+# Since step 50, disk_read and disk_write go through the block cache
+# (cache.hob): a sector read once stays in memory. disk_device_read and
+# disk_device_write are the device itself.
 # =============================================================================
 
 .include "riscv.inc"
@@ -89,11 +93,15 @@
 .equ BLK_T_OUT,         1       # Request type: write to the disk
 
 .equ SECTOR_SIZE,       512
+.equ CACHE_BYTES,       71728   # size_of(Cache), cache.hob: cache_init checks
 
 .section .text
 .global disk_init
 .global disk_read
 .global disk_write
+.global disk_device_read
+.global disk_device_write
+.global cmd_cache
 .global disk_handle_interrupt
 .global disk_present
 .global disk_sectors
@@ -106,6 +114,11 @@ disk_init:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     sd      s0, 0(sp)
+
+    la      a0, block_cache     # The cache (step 50): is its room right?
+    li      a1, CACHE_BYTES
+    call    cache_init
+    beqz    a0, .Lcache_size_panic
 
     li      s0, VIRTIO0
     lw      t0, VIO_MAGIC(s0)   # Is there a virtio device, version 2,
@@ -209,14 +222,37 @@ disk_init:
     ret
 
 # -----------------------------------------------------------------------------
-# disk_read / disk_write: transfer one 512-byte sector.
+# disk_read / disk_write: read or write one 512-byte sector, through the
+# block cache (step 50: cache_read, cache_write, in cache.hob). A write
+# goes to the disk at once, and to the cache.
+#   a0 = sector number, a1 = address of a 512-byte buffer
+# -----------------------------------------------------------------------------
+disk_read:
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, block_cache
+    j       cache_read
+disk_write:
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, block_cache
+    j       cache_write
+
+# cmd_cache: the shell's "cache" (cache.hob prints).
+cmd_cache:
+    la      a0, block_cache
+    j       cache_command
+
+# -----------------------------------------------------------------------------
+# disk_device_read / disk_device_write: transfer one 512-byte sector, with
+# the device.
 #   a0 = sector number, a1 = address of a 512-byte buffer
 # Wait until the transfer is done. Panic on an error.
 # -----------------------------------------------------------------------------
-disk_read:
+disk_device_read:
     li      a2, BLK_T_IN
     j       disk_request
-disk_write:
+disk_device_write:
     li      a2, BLK_T_OUT
     # Fall through.
 
@@ -310,6 +346,9 @@ disk_request:
 .Lno_disk_panic:
     la      a0, msg_no_disk_panic
     j       panic
+.Lcache_size_panic:
+    la      a0, msg_cache_size
+    j       panic
 .Lio_error_panic:
     la      a0, msg_io_error
     j       panic
@@ -332,6 +371,7 @@ msg_no_disk:        .asciz "Disk: none found\r\n"
 msg_setup_failed:   .asciz "Disk: found, but setting it up failed\r\n"
 msg_no_disk_panic:  .asciz "disk: there is no disk"
 msg_io_error:       .asciz "disk: the device reported an error"
+msg_cache_size:     .asciz "disk: CACHE_BYTES isn't size_of(Cache) (cache.hob)"
 
 .section .bss
 .balign 8
@@ -341,3 +381,5 @@ disk_sectors:   .dword 0        # Disk size in 512-byte sectors
 request_header: .space 16       # type (32 bits), reserved (32), sector (64)
 last_used:      .half 0         # How many completions we've seen
 request_status: .byte 0         # Written by the device: 0 = success
+.balign 8
+block_cache:    .space CACHE_BYTES  # The block cache: cache.hob's Cache

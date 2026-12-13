@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader, the file system, the screen, the keyboard, open files, the shell, the network and the harts
+# Tests for the Hob compiler, the assembler, the boot loader, the file system, the block cache, the screen, the keyboard, open files, the shell, the network and the harts
 
 ```bash
 make test
@@ -30,6 +30,11 @@ python3 tests/fs.py
 ok   mkdir work
 ...
 All the file system tests passed
+python3 tests/cache.py
+-- the cache
+ok     cache: its three lines
+...
+all passed
 python3 tests/screen.py
 ok   the boot messages, printed before the screen was set up
 ...
@@ -255,6 +260,22 @@ and folders.
 
 ```bash
 python3 tests/fs.py
+```
+
+## The block cache
+
+[`cache.py`](cache.py) tests the block cache of step 50
+([docs/50-block-cache.md](../docs/50-block-cache.md)), on a disk with three
+files of 640 KiB (two the same, one with a byte changed). It checks the
+`cache` command's lines; that a file read twice goes to the disk once;
+that a file written twice reads back the second text, in hobby_os and in
+`disk.img` read with `mkfs.py --get` afterwards (writes go through to the
+disk); and that `cmp` of the big files, 1.25 MiB, more than the cache
+holds, still finds them the same, and the changed byte where it is, with
+the cache full, twice.
+
+```bash
+python3 tests/cache.py
 ```
 
 ## The screen and the keyboard

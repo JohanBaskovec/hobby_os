@@ -889,6 +889,7 @@ commands:
     .dword name_write,    usage_write,    desc_write,    cmd_write
     .dword name_rm,       usage_rm,       desc_rm,       cmd_rm
     .dword name_sector,   usage_sector,   desc_sector,   cmd_sector
+    .dword name_cache,    name_cache,     desc_cache,    cmd_cache
     .dword name_ps,       name_ps,        desc_ps,       cmd_ps
     .dword name_net,      name_net,       desc_net,      cmd_net
     .dword name_arp,      usage_arp,      desc_arp,      cmd_arp
@@ -940,6 +941,8 @@ name_translate: .asciz "translate"
 usage_translate:.asciz "translate <addr>"
 desc_translate: .asciz "show how an address is translated"
 name_ps:        .asciz "ps"
+name_cache:     .asciz "cache"
+desc_cache:     .asciz "the block cache: how full it is, its hits and misses"
 name_net:       .asciz "net"
 desc_net:       .asciz "the network card, its address, the ARP cache"
 name_arp:       .asciz "arp"

@@ -1,0 +1,245 @@
+// cache.hob - the block cache (step 50)
+//
+// A part of the kernel, in Hob (hobc -k). Until step 50, every read of a
+// file went to the disk: starting hello read it from the disk, every time,
+// and so did every hobc for std.hob. Each read waits for the device, with
+// the kernel lock held: on several harts, everybody else waits too (step
+// 49 measured it).
+//
+// Now the sectors read stay in memory, 2048 of them (1 MiB): the BLOCK
+// CACHE. disk_read and disk_write (disk.s) come here first:
+//
+//   read:   in the cache? A copy, and no disk at all (a HIT). If not (a
+//           MISS), the disk reads it into the cache, then we copy it.
+//   write:  to the disk at once ("write-through"), and into the cache. The
+//           disk is always up to date: a crash, Ctrl-A X, a reboot, or
+//           mkfs.py reading disk.img never miss a write.
+//
+// When the cache is full, the sector used least recently makes room: the
+// one nobody asked for for the longest time (LRU, "least recently used").
+// What was used a moment ago is likely to be used again soon: the program
+// just started, std.hob, the folder we're in.
+//
+// To find a sector fast, without looking at 2048 slots, each sector has a
+// BUCKET, sector % BUCKETS: a short chain of the slots that hold sectors of
+// that bucket (a hash table). To find the least recently used, the slots
+// are in a list, from the newest to the oldest: a slot used goes to the
+// front, the one to give up is at the back.
+//
+// The memory comes from the page allocator, a page (8 sectors) at a time,
+// as the cache fills up. Without a page, a read goes to the disk directly,
+// as before. Kernel code in Hob has no globals (docs/30-kernel-in-hob.md):
+// the Cache is in disk.s, which passes it.
+// (docs/50-block-cache.md)
+
+const SLOTS: i64 = 2048;                // sectors in the cache: 1 MiB
+const BUCKETS: i64 = 512;               // chains for finding them
+const SECTOR: i64 = 512;
+const PER_PAGE: i64 = 8;                // 4096 / 512
+const PAGES: i64 = 256;                 // SLOTS / PER_PAGE
+
+// Links are slot numbers + 1: 0 means "none", which is what memory holds
+// at start (the kernel clears its .bss).
+struct Cache {
+    sector: [SLOTS]i64,                 // the sector in each slot
+    chain: [SLOTS]i64,                  // the next slot in its bucket's chain
+    newer: [SLOTS]i64,                  // the list, from the newest...
+    older: [SLOTS]i64,                  // ...to the oldest
+    bucket: [BUCKETS]i64,               // the first slot of each chain
+    page: [PAGES]i64,                   // the memory for slots 8n to 8n+7
+    newest: i64,
+    oldest: i64,
+    used: i64,                          // slots used: 0 to used-1
+    hits: i64,                          // reads found in the cache,
+    misses: i64,                        // reads that went to the disk,
+    writes: i64,                        // and writes
+}
+
+// The kernel's functions.
+fn disk_device_read(sector: i64, buf: i64);
+fn disk_device_write(sector: i64, buf: i64);
+fn page_alloc() -> i64;
+fn console_write(text: i64, length: i64);
+fn print_dec(n: i64);
+
+// cache_init: disk.s gives the room it reserved for the Cache, in bytes:
+// is it the size we think? -> true if so (if not, the kernel stops: one of
+// the two files changed without the other).
+fn cache_init(c: *Cache, bytes: i64) -> bool {
+    return bytes == size_of(Cache);
+}
+
+// cache_read: system calls and the file system read a sector (disk_read).
+fn cache_read(c: *Cache, sector: i64, buf: i64) {
+    slot: i64 = cache_find(c, sector);
+    if slot >= 0 {
+        c.hits += 1;
+        cache_use(c, slot);
+        copy_sector(buf, cache_data(c, slot));
+        return;
+    }
+    c.misses += 1;
+    slot = cache_take(c, sector);
+    if slot < 0 {                       // No memory for the cache: the disk,
+        disk_device_read(sector, buf);  // as before.
+        return;
+    }
+    disk_device_read(sector, cache_data(c, slot));
+    copy_sector(buf, cache_data(c, slot));
+}
+
+// cache_write: write a sector (disk_write): to the disk, and into the cache.
+fn cache_write(c: *Cache, sector: i64, buf: i64) {
+    c.writes += 1;
+    disk_device_write(sector, buf);
+    slot: i64 = cache_find(c, sector);
+    if slot >= 0 {
+        cache_use(c, slot);
+    } else {
+        slot = cache_take(c, sector);
+        if slot < 0 {
+            return;
+        }
+    }
+    copy_sector(cache_data(c, slot), buf);
+}
+
+// cache_find: the slot that holds sector, or -1.
+fn cache_find(c: *Cache, sector: i64) -> i64 {
+    s: i64 = c.bucket[sector % BUCKETS];
+    while s != 0 {
+        if c.sector[s - 1] == sector {
+            return s - 1;
+        }
+        s = c.chain[s - 1];
+    }
+    return -1;
+}
+
+// cache_take: a slot for sector, in its bucket's chain, the newest of the
+// list. A new slot while there are some, then the oldest one's. Its data
+// is the caller's to fill. -> the slot, or -1 if there's no memory for it.
+fn cache_take(c: *Cache, sector: i64) -> i64 {
+    slot: i64 = 0;
+    if c.used < SLOTS {
+        slot = c.used;
+        if slot % PER_PAGE == 0 {       // The first slot of a page: the page.
+            p: i64 = page_alloc();
+            if p == 0 {
+                return -1;
+            }
+            c.page[slot / PER_PAGE] = p;
+        }
+        c.used += 1;
+    } else {
+        slot = c.oldest - 1;            // The least recently used: out of
+        cache_unchain(c, slot);         // its chain and of the list.
+        cache_unlist(c, slot);
+    }
+    c.sector[slot] = sector;
+    b: i64 = sector % BUCKETS;          // At the front of its bucket's chain,
+    c.chain[slot] = c.bucket[b];
+    c.bucket[b] = slot + 1;
+    cache_front(c, slot);               // and of the list.
+    return slot;
+}
+
+// cache_use: a slot was used: it goes to the front of the list.
+fn cache_use(c: *Cache, slot: i64) {
+    if c.newest != slot + 1 {
+        cache_unlist(c, slot);
+        cache_front(c, slot);
+    }
+}
+
+// cache_front: put a slot (in no list) at the front: the newest.
+fn cache_front(c: *Cache, slot: i64) {
+    c.newer[slot] = 0;
+    c.older[slot] = c.newest;
+    if c.newest != 0 {
+        c.newer[c.newest - 1] = slot + 1;
+    } else {
+        c.oldest = slot + 1;            // The only one.
+    }
+    c.newest = slot + 1;
+}
+
+// cache_unlist: take a slot out of the list.
+fn cache_unlist(c: *Cache, slot: i64) {
+    n: i64 = c.newer[slot];
+    o: i64 = c.older[slot];
+    if n != 0 {
+        c.older[n - 1] = o;
+    } else {
+        c.newest = o;
+    }
+    if o != 0 {
+        c.newer[o - 1] = n;
+    } else {
+        c.oldest = n;
+    }
+}
+
+// cache_unchain: take a slot out of its bucket's chain.
+fn cache_unchain(c: *Cache, slot: i64) {
+    b: i64 = c.sector[slot] % BUCKETS;
+    if c.bucket[b] == slot + 1 {
+        c.bucket[b] = c.chain[slot];
+        return;
+    }
+    s: i64 = c.bucket[b];
+    while c.chain[s - 1] != slot + 1 {
+        s = c.chain[s - 1];
+    }
+    c.chain[s - 1] = c.chain[slot];
+}
+
+// cache_data: the address of a slot's 512 bytes.
+fn cache_data(c: *Cache, slot: i64) -> i64 {
+    return c.page[slot / PER_PAGE] + slot % PER_PAGE * SECTOR;
+}
+
+// copy_sector: 512 bytes from from to to, 8 at a time if both addresses
+// allow it (a multiple of 8), one at a time if not.
+fn copy_sector(to: i64, from: i64) {
+    if (to | from) % 8 == 0 {
+        for i: i64 in 0..SECTOR / 8 {
+            *((to + i * 8) as *i64) = *((from + i * 8) as *i64);
+        }
+    } else {
+        for i: i64 in 0..SECTOR {
+            *((to + i) as *u8) = *((from + i) as *u8);
+        }
+    }
+}
+
+// cache_command: the shell's "cache": how full it is, and how well it
+// works.
+//     Block cache: 412 of 2048 sectors (206 KiB)
+//     Reads:       1530 found in the cache, 412 from the disk (78%)
+//     Writes:      25, to the disk and the cache
+fn cache_command(c: *Cache) {
+    cache_print("Block cache: ");
+    print_dec(c.used);
+    cache_print(" of ");
+    print_dec(SLOTS);
+    cache_print(" sectors (");
+    print_dec(c.used / 2);
+    cache_print(" KiB)\nReads:       ");
+    print_dec(c.hits);
+    cache_print(" found in the cache, ");
+    print_dec(c.misses);
+    cache_print(" from the disk (");
+    reads: i64 = c.hits + c.misses;
+    if reads == 0 {
+        reads = 1;
+    }
+    print_dec(c.hits * 100 / reads);
+    cache_print("%)\nWrites:      ");
+    print_dec(c.writes);
+    cache_print(", to the disk and the cache\n");
+}
+
+fn cache_print(text: []const u8) {
+    console_write(text.ptr as i64, text.len);
+}

@@ -145,6 +145,7 @@ Each step has a lesson in `docs/`:
 | 47 | Waking the other harts (SBI's HSM), a stack and `tp` for each, parked until an IPI; atomic instructions in `asm`; spinlocks; `harts`, `race` | [docs/47-harts.md](docs/47-harts.md) |
 | 48 | Programs on every hart: a scheduler per hart, the big kernel lock, idle harts nudged; `make test` on 4 harts | [docs/48-big-lock.md](docs/48-big-lock.md) |
 | 49 | Measured: what each hart did (`harts`, system call 29); `burn` and `bench`: computing scales, system calls don't (Amdahl's law); a lost wakeup, a thundering herd, tickless idle harts | [docs/49-measured.md](docs/49-measured.md) |
+| 50 | A block cache: sectors read stay in memory (1 MiB, a hash table, LRU), writes go through; `cache`; `tests/cache.py` | [docs/50-block-cache.md](docs/50-block-cache.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -340,6 +341,11 @@ assembled.
   - [x] 47. Waking the other harts; atomic instructions and spinlocks
   - [x] 48. Programs on every hart: one big lock for the kernel
   - [x] 49. Programs in parallel, measured
+- [ ] 50-52. Taking the big lock apart:
+  - [x] 50. A block cache: the disk read once
+  - [ ] 51. A disk that sleeps: the file system's own lock, the disk
+    waited for without the kernel lock
+  - [ ] 52. System calls without the big lock
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

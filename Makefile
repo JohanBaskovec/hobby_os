@@ -274,6 +274,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 	$(ON_TEST) python3 tests/asm.py $(TESTS)
 	$(ON_TEST) python3 tests/boot.py
 	$(ON_TEST) python3 tests/fs.py
+	$(ON_TEST) python3 tests/cache.py
 	$(ON_TEST) python3 tests/screen.py
 	$(ON_TEST) python3 tests/files.py
 	$(ON_TEST) python3 tests/shell.py
