@@ -61,7 +61,7 @@ const TY_FIRST_MADE: i64 = 16;
 const ARRAY_MAX: i64 = 1073741824;  // the biggest array or structure: 1 GiB
 
 // The kinds of types: basic (i64, bool...), or made of another type.
-enum TypeKind { basic, pointer, array, slice, const_slice, structure, enumeration }
+enum TypeKind { basic, pointer, array, slice, const_slice, structure, enumeration, function }
 
 const MAX_TYPES: i64 = 256;
 
@@ -103,6 +103,9 @@ fn parse_type() -> i64 {
     check_stack();                          // (*****...: each * is a call.)
     counted: bool = type_counted;           // (Only the outermost [ ] can
     type_counted = false;                   // be [_].)
+    if tok.kind == T_FN {                   // fn(...) -> ...: step 63.
+        return parse_func_type();
+    }
     if tok.kind == T_STAR {
         lex_next();                         // *T: a pointer.
         return pointer_to(parse_type());
@@ -216,6 +219,102 @@ fn type_kind(t: i64) -> TypeKind {
 
 fn is_pointer(t: i64) -> bool {
     return type_kind(t) == TypeKind.pointer;
+}
+
+// is_nullable: can it be null? A pointer, or a function (step 63).
+fn is_nullable(t: i64) -> bool {
+    return is_pointer(t) || is_func(t);
+}
+
+// --- Function types (step 63) ------------------------------------------------
+//
+// fn(i64, []const u8) -> bool: the type of a function's address, called
+// through it. Its SIGNATURE (the parameters' and results' types) is kept in
+// a Global entry of its own (not in the table of names), like a function's:
+// so compile_call calls through it with the same code. Two function types
+// with the same signature are the same type: one entry, found by
+// sig_type.
+
+const MAX_SIGS: i64 = 128;
+sigs: [MAX_SIGS]Global;
+sigs_count: i64;
+
+// sig_type: the function type of a signature (s: params, ptypes, results,
+// rtypes; a function's entry, for instance) -> its type
+fn sig_type(s: *Global) -> i64 {
+    for i: i64 in 0..sigs_count {
+        if same_sig(&sigs[i], s) {
+            return make_type(TypeKind.function, &sigs[i] as i64, 0);
+        }
+    }
+    if sigs_count >= MAX_SIGS {
+        tok_error("too many different function types (128 at most)");
+    }
+    n: *Global = &sigs[sigs_count];
+    sigs_count += 1;
+    n.name = "fn";
+    n.params = s.params;
+    n.results = s.results;
+    for i: i64 in 0..s.params {
+        n.ptypes[i] = s.ptypes[i];
+    }
+    for i: i64 in 0..s.results {
+        n.rtypes[i] = s.rtypes[i];
+    }
+    return make_type(TypeKind.function, n as i64, 0);
+}
+
+fn same_sig(a: *Global, b: *Global) -> bool {
+    if a.params != b.params || a.results != b.results {
+        return false;
+    }
+    for i: i64 in 0..a.params {
+        if a.ptypes[i] != b.ptypes[i] {
+            return false;
+        }
+    }
+    for i: i64 in 0..a.results {
+        if a.rtypes[i] != b.rtypes[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn is_func(t: i64) -> bool {
+    return type_kind(t) == TypeKind.function;
+}
+
+// func_sig: a function type -> its signature
+fn func_sig(t: i64) -> *Global {
+    return type_entry(t).elem as *Global;
+}
+
+// parse_func_type: fn(T, T) -> R (the current token is fn) -> its type.
+// The same rules as a function's: 8 registers' worth, no arrays, a
+// structure as the only result.
+fn parse_func_type() -> i64 {
+    lex_next();                             // (fn)
+    expect(T_LPAREN, "expected ( and the parameters' types: fn(i64) -> i64");
+    s: Global;
+    regs: i64 = 0;
+    while tok.kind != T_RPAREN {
+        type: i64 = parse_type();
+        no_array_here(type);
+        regs += type_words(type);
+        if regs > MAX_REGS {
+            tok_error("too many parameters: 8 registers' worth at most");
+        }
+        s.ptypes[s.params] = type;
+        s.params += 1;
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    expect(T_RPAREN, "expected ) after the parameters' types");
+    s.results = skip_results(s.rtypes[..]);
+    return sig_type(&s);
 }
 
 fn is_array(t: i64) -> bool {
@@ -347,7 +446,7 @@ fn type_size(t: i64) -> i64 {
     }
     e: *TypeEntry = type_entry(t);
     switch e.kind {
-        case .pointer { return 8; }
+        case .pointer, .function { return 8; }
         case .structure { return (e.elem as *Global).size; }
         case .array { return e.count * type_size(e.elem); }
         case .enumeration { return type_size(e.count); }    // its integer's
@@ -458,7 +557,7 @@ fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
         return;
     }
     if from == TY_NULL {
-        if !is_pointer(to) {
+        if !is_nullable(to) {
             mismatch(from, to, line, col);
         }
         return;
@@ -523,6 +622,33 @@ fn append_type(t: i64) {
         switch type_kind(t) {
             case .structure, .enumeration { // Its name.
                 append_text(struct_entry(t).name);
+                return;
+            }
+            case .function {                // fn(i64, u8) -> bool
+                s: *Global = func_sig(t);
+                append_text("fn(");
+                for i: i64 in 0..s.params {
+                    if i != 0 {
+                        append_text(", ");
+                    }
+                    append_type(s.ptypes[i]);
+                }
+                append_text(")");
+                if s.results != 0 {
+                    append_text(" -> ");
+                }
+                if s.results > 1 {
+                    append_text("(");
+                }
+                for i: i64 in 0..s.results {
+                    if i != 0 {
+                        append_text(", ");
+                    }
+                    append_type(s.rtypes[i]);
+                }
+                if s.results > 1 {
+                    append_text(")");
+                }
                 return;
             }
             case .pointer { append_text("*"); }

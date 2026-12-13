@@ -1,0 +1,9 @@
+import "std";
+// Calling a null function value: a panic, not a jump to address 0.
+fn main() -> i64 {
+    print("before\n");
+    f: fn() = null;
+    f();
+    print("after\n");
+    return 0;
+}

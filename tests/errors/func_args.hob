@@ -1,0 +1,6 @@
+// The wrong number of arguments, through a value.
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn main() -> i64 {
+    op: fn(i64, i64) -> i64 = add;
+    return op(1);
+}

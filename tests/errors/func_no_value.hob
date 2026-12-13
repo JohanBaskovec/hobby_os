@@ -1,0 +1,7 @@
+// A function value that gives nothing, used as a value.
+fn nothing() {}
+fn main() -> i64 {
+    f: fn() = nothing;
+    x: i64 = f();
+    return 0;
+}

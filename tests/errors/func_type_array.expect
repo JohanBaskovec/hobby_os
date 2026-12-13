@@ -1,0 +1,2 @@
+func_type_array.hob:3:17: error: an array can't be passed or returned: use a slice (a[..]), or put it in a structure
+[exited with code 1]

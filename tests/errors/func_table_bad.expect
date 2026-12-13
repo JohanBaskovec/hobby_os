@@ -1,0 +1,2 @@
+func_table_bad.hob:4:38: error: expected a function's name, or null
+[exited with code 1]

@@ -1,0 +1,5 @@
+// A function type takes no array.
+fn main() -> i64 {
+    f: fn([4]i64) = null;
+    return 0;
+}

@@ -1703,22 +1703,61 @@ fn compile_results_call(n: i64, types: []i64) {
         cur_results = compile_try_call(n, types);
         return;
     }
+    if !is_function_name() && tok.kind == T_NAME {  // Through a value (step
+        line: i64 = tok.line;                       // 63): its results are
+        col: i64 = tok.col;                         // known after.
+        cur_results = value_call();
+        check_results(cur_results, n, types, line, col);
+        return;
+    }
     g: *Global = find_function();
     cur_results = g;
-    if g.results != n {
-        tok_error("this function doesn't give that many results");
-    }
-    for i: i64 in 0..n {                    // Each result's type, as expected?
-        if types[i] != 0 && types[i] != g.rtypes[i] {
-            type_error("this function's results have other types: expected ", types[i],
-                ", found ", g.rtypes[i], tok.line, tok.col);
-        }
-    }
+    check_results(g, n, types, tok.line, tok.col);
     lex_next();                             // (name)
     _ = compile_call(g);
 }
 
+// check_results: does g give n results, of these types (0: any)?
+fn check_results(g: *Global, n: i64, types: []i64, line: i64, col: i64) {
+    if g.results != n {
+        report_error("this function doesn't give that many results", line, col);
+    }
+    for i: i64 in 0..n {                    // Each result's type, as expected?
+        if types[i] != 0 && types[i] != g.rtypes[i] {
+            type_error("this function's results have other types: expected ", types[i],
+                ", found ", g.rtypes[i], line, col);
+        }
+    }
+}
+
 // find_function: the current token must be a function's name -> its entry
+// is_function_name: is the current token a function's name (or a built-in
+// one's)? Not a variable holding one (step 63).
+fn is_function_name() -> bool {
+    if tok.kind != T_NAME {
+        return false;
+    }
+    kind: Sym = Sym.none;
+    l: *Local = null;
+    g: *Global = null;
+    kind, l, g = find_name(tok.text);
+    return kind == Sym.function || kind == Sym.builtin;
+}
+
+// value_call: compile what must be a call through a function's value, any
+// number of results -> its signature
+fn value_call() -> *Global {
+    value_call_end = -1;
+    call_any = true;
+    e: Expr;
+    compile_unary_any(&e);
+    call_any = false;
+    if value_call_end != code_pos || e.place != Place.value {
+        tok_error("expected a function's call");
+    }
+    return value_call_sig;
+}
+
 fn find_function() -> *Global {
     if tok.kind != T_NAME {
         tok_error(err_not_function);
@@ -1736,6 +1775,10 @@ fn find_function() -> *Global {
 // compile_call_statement: f(x);  - f must return nothing. Dropping results
 // must be said: _ = f(x);
 fn compile_call_statement() {
+    if !is_function_name() {                // f(x) with f a variable: a
+        compile_assign();                   // call through it (step 63).
+        return;
+    }
     g: *Global = find_function();
     if g.results != 0 {
         tok_error("this call's results would be dropped: say so with _ = f(...);");
@@ -1771,7 +1814,17 @@ fn compile_assign() {
         l, g = find_variable();
     }
     e: Expr;
-    compile_unary_any(&e);                  // The place.
+    value_call_end = -1;
+    call_any = true;                        // (f(x); a call through a value,
+    compile_unary_any(&e);                  // step 63.) The place.
+    call_any = false;
+    if e.place == Place.value && value_call_end == code_pos && tok.kind == T_SEMICOLON {
+        if value_call_sig.results != 0 {    // A call: that's all.
+            tok_error("this call's results would be dropped: say so with _ = f(...);");
+        }
+        lex_next();
+        return;
+    }
     if e.place == Place.value {
         report_error("this can't be assigned: only a variable, a[i] or *p", line, col);
     }
@@ -1828,7 +1881,7 @@ fn compile_assign() {
 fn compile_discard() {
     lex_next();
     expect(T_ASSIGN, "expected = after _");
-    if tok.kind == T_NAME && lex_peek() == T_LPAREN {
+    if is_function_name() && lex_peek() == T_LPAREN {
         g: *Global = find_function();       // A call to a function that
         if g.results != 1 {                 // doesn't give exactly one value:
             if g.results == 0 {             // compile the call alone.
@@ -1841,9 +1894,15 @@ fn compile_discard() {
         }
     }
     t: i64 = 0;                             // Anything else: compute it, drop
-    c: bool = false;                        // it.
-    v: i64 = 0;
+    c: bool = false;                        // it. (Through a function's
+    v: i64 = 0;                             // value: any number of results,
+    value_call_end = -1;                    // but some.)
+    call_any = true;
     t, c, v = compile_expr();
+    call_any = false;
+    if value_call_end == code_pos && value_call_sig.results == 0 {
+        tok_error("this function returns nothing: just call it, without _ =");
+    }
     expect(T_SEMICOLON, "expected ;");
 }
 

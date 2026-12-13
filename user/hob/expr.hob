@@ -106,7 +106,8 @@ bo_right: Side;
 struct Call {
     at: i64,                // the jal's position
     function: *Global,
-}
+    address: bool,          // an auipc and addi (a function's address,
+}                           // step 63), not a jal
 
 calls: [MAX_CALLS]Call;
 calls_count: i64;
@@ -286,9 +287,9 @@ fn compile_cmp() -> (i64, bool, i64) {
         if !is_int(type) && type != TY_NUMBER && !is_enum(type) {   // that
             cant_compare(type, line, col);  // way? <, <=, >, >=: integers,
         }                                   // enumerations (in their order).
-    } else if type > TY_NULL && !is_pointer(type) && !is_enum(type) {
+    } else if type > TY_NULL && !is_nullable(type) && !is_enum(type) {
         cant_compare(type, line, col);      // ==, !=: integers, bools,
-    }                                       // pointers, enumerations.
+    }                                       // pointers, functions, enumerations.
     // Unsigned comparisons for u8...u64, bool and pointers; signed for
     // i8...i64 and numbers. (An enumeration: as its integer type.)
     unsigned: bool = !is_signed(storage_type(type)) && type != TY_NUMBER;
@@ -428,12 +429,12 @@ fn unify(ltype: i64, lvalue: i64, rtype: i64, rvalue: i64, line: i64, col: i64) 
         return ltype;
     }
     if ltype == TY_NULL {                   // null and a pointer?
-        if !is_pointer(rtype) {
+        if !is_nullable(rtype) {
             mismatched(ltype, rtype, line, col);
         }
         return rtype;
     }
-    if rtype != TY_NULL || !is_pointer(ltype) {
+    if rtype != TY_NULL || !is_nullable(ltype) {
         mismatched(ltype, rtype, line, col);
     }
     return ltype;
@@ -1045,15 +1046,78 @@ fn access_at(type: i64, reg: i64, base: i64, offset: i64, mode: Access) {
 // --- Postfix: a[i], a[i..j], s.len, s.ptr, s.field ---------------------------
 
 fn compile_postfix(e: *Expr) {
+    any: bool = call_any;                   // (For this expression only.)
+    call_any = false;
     compile_primary(e);
     while true {
         if tok.kind == T_LBRACKET {
             compile_index(e);
         } else if tok.kind == T_DOT {
             compile_field(e);
+        } else if tok.kind == T_LPAREN && is_func(e.type) {
+            compile_value_call(e, any);     // f(x): through f's value
+        } else if tok.kind == T_LPAREN {    // (Nothing else has ( after it.)
+            type_error("this can't be called, it isn't a function: ", e.type, "", 0, tok.line, tok.col);
         } else {
             return;
         }
+    }
+}
+
+// --- Function values (step 63) -----------------------------------------------
+//
+// A function's name without ( is its address, a value of a function type:
+//
+//   op: fn(i64, i64) -> i64 = add;
+//
+//   auipc a0, hi                a0 = add's address (hi, lo: patched at the
+//   addi  a0, a0, lo            end, like a jal: resolve_calls)
+//
+// A value of a function type followed by ( is a call through it (any
+// expression: a variable, ops[i], cmd.run): compile_call_any, with jalr.
+
+call_any: bool;                     // a call through a value may give any
+                                    // number of results (a statement)
+value_call_end: i64;                // where the last one's code ends...
+value_call_sig: *Global;            // ...and its signature
+
+// compile_func_value: a function's address (the current token is its name)
+fn compile_func_value(g: *Global) {
+    if g.value == OUTSIDE {
+        tok_error("a function in assembly can't be a value: only the kernel's assembly knows where it is");
+    }
+    if calls_count >= MAX_CALLS {
+        tok_error("too many calls in this program (16384 at most)");
+    }
+    c: *Call = &calls[calls_count];
+    calls_count += 1;
+    c.at = code_pos;
+    c.function = g;
+    c.address = true;
+    emit_u(AUIPC, A0, 0);
+    emit_i(ADDI, A0, A0, 0);
+    lex_next();
+}
+
+// compile_value_call: e(...): e is a function's address. any: it may give
+// any number of results (otherwise exactly one: it's a value).
+fn compile_value_call(e: *Expr, any: bool) {
+    sig: *Global = func_sig(e.type);
+    if sig.results != 1 && !any {
+        if sig.results == 0 {
+            tok_error("this function returns nothing: it can't be used as a value");
+        }
+        tok_error("this function returns several values: assign them (a, b = f(...);)");
+    }
+    to_value(e);
+    tmp_push(A0);
+    _ = compile_call_any(sig, true);
+    value_call_end = code_pos;
+    value_call_sig = sig;
+    if sig.results == 0 {
+        set_expr(e, 0, false, 0, Place.value);
+    } else {
+        set_expr(e, sig.rtypes[0], false, 0, Place.value);
     }
 }
 
@@ -1521,6 +1585,11 @@ fn compile_name(e: *Expr) {
                 set_expr(e, TY_NUMBER, true, size, Place.value);
                 return;
             }
+            if kind == Sym.function && lex_peek() != T_LPAREN {  // Its address:
+                compile_func_value(g);                          // step 63.
+                set_expr(e, sig_type(g), false, 0, Place.value);
+                return;
+            }
             if g.results != 1 {             // A call, in an expression: it
                 if g.results == 0 {         // must give one value.
                     tok_error("this function returns nothing: it can't be used as a value");
@@ -1791,6 +1860,19 @@ fn enum_value(g: *Global) -> i64 {
 // syscall(n, a, b, c, d) isn't a call: it's the ecall instruction itself,
 // with a7 = n and a0..a3 = a, b, c, d.
 fn compile_call(g: *Global) -> i64 {
+    return compile_call_any(g, false);
+}
+
+// compile_call_any: a call; through: through a function's address (step
+// 63), pushed as a temporary before the arguments; g: its signature.
+//
+//   <f>; mv t3, a0              the address
+//   <the arguments>             as for any call
+//   bne t3, zero, ok; <panic>   not null
+// ok:
+//   jalr ra, 0(t3)
+fn compile_call_any(g: *Global, through: bool) -> i64 {
+    line: i64 = tok.line;
     expect(T_LPAREN, err_call_lparen);
     count: i64 = 0;                         // arguments
     words: i64 = 0;                         // the registers they take
@@ -1827,7 +1909,20 @@ fn compile_call(g: *Global) -> i64 {
         tmp_load(first - 1 - i, A0 + i);    // words
     }
     tmp_drop(first);
-    if g.kind == Sym.builtin {
+    if through {
+        f: i64 = tmp_pop(T1);               // The address: on top now.
+        emit_check(f, line, rt_null_offset);
+        tmp_save();
+        if g.results == 1 && is_struct(g.rtypes[0]) {
+            fresh_slot = slot_alloc(type_size(g.rtypes[0]));
+            emit_frame_addr(T2, fresh_slot);
+        }
+        emit_i(JALR, RA, f, 0);
+        tmp_restore();
+        if g.results == 1 && is_struct(g.rtypes[0]) {
+            fresh_end = code_pos;
+        }
+    } else if g.kind == Sym.builtin {
         // syscall: a7 = a0, a0 = a1, a1 = a2, a2 = a3, a3 = a4 (addi rd, rs,
         // 0 is "mv").
         emit_i(ADDI, A7, A0, 0);
@@ -1853,6 +1948,7 @@ fn compile_call(g: *Global) -> i64 {
         calls_count += 1;
         c.at = code_pos;
         c.function = g;
+        c.address = false;
         emit_j(JAL, RA, 0);
         tmp_restore();
         if g.results == 1 && is_struct(g.rtypes[0]) {
@@ -1867,7 +1963,11 @@ err_wrong_args: []const u8 = "wrong number of arguments";
 // resolve_calls: every function's position is known now: patch every jal.
 fn resolve_calls() {
     for i: i64 in 0..calls_count {
-        patch_j(calls[i].at, calls[i].function.value);
+        if calls[i].address {
+            patch_auipc_addi(calls[i].at, calls[i].function.value);
+        } else {
+            patch_j(calls[i].at, calls[i].function.value);
+        }
     }
 }
 

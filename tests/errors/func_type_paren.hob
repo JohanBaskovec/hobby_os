@@ -1,0 +1,5 @@
+// A function type lists its parameters in ( ).
+fn main() -> i64 {
+    f: fn i64 = null;
+    return 0;
+}

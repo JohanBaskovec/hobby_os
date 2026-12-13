@@ -50,6 +50,8 @@ const USER_BASE: i64 = 0x40000000;  // where the kernel loads programs
 
 const FIX_CODE: i64 = 0;            // an auipc/addi pair at a code position
 const FIX_DATA: i64 = 1;            // an 8-byte address in the data
+const FIX_FUNC: i64 = 2;            // a function's address in the data
+                                    // (step 63): offset is its *Global
 
 struct Fixup {
     kind: i64,                      // FIX_CODE or FIX_DATA
@@ -161,6 +163,9 @@ fn data_finish() {
     for i: i64 in 0..fixups_count {
         f: *Fixup = &fixups[i];
         target: i64 = pool_pos + f.offset;
+        if f.kind == FIX_FUNC {             // (A function: where it is.)
+            target = (f.offset as *Global).value;
+        }
         if f.kind == FIX_CODE {
             patch_auipc_addi(f.at, target);
         } else {

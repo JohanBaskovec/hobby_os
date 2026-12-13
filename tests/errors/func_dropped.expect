@@ -1,0 +1,2 @@
+func_dropped.hob:5:8: error: this call's results would be dropped: say so with _ = f(...);
+[exited with code 1]

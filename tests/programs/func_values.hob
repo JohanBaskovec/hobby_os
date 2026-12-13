@@ -1,0 +1,132 @@
+import "std";
+// Function pointers (step 63): a function as a value.
+
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn sub(a: i64, b: i64) -> i64 { return a - b; }
+fn mul(a: i64, b: i64) -> i64 { return a * b; }
+
+// apply: call the function it's given.
+fn apply(op: fn(i64, i64) -> i64, a: i64, b: i64) -> i64 {
+    return op(a, b);
+}
+
+// pick: a function as a result.
+fn pick(c: u8) -> fn(i64, i64) -> i64 {
+    switch c {
+        case '+' { return add; }
+        case '-' { return sub; }
+        case '*' { return mul; }
+    }
+    return null;
+}
+
+struct Command {
+    name: []const u8,
+    run: fn([]const u8) -> i64,
+}
+
+fn hello(arg: []const u8) -> i64 {
+    print("hello ");
+    print(arg);
+    print("\n");
+    return 0;
+}
+
+fn count(arg: []const u8) -> i64 {
+    return arg.len;
+}
+
+commands: [_]Command = {                // a table, in the data
+    { "hello", hello },
+    { "count", count },
+    { "none", null },
+};
+
+ops: [_]fn(i64, i64) -> i64 = { add, sub, mul };
+
+calls: i64;
+fn tick() {
+    calls += 1;
+}
+
+fn divmod(a: i64, b: i64) -> (i64, i64) {
+    return a / b, a % b;
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+fn swap(p: Point) -> Point {
+    return Point { x: p.y, y: p.x };
+}
+
+fn twice(f: fn(), n: i64) {
+    for i: i64 in 0..n {
+        f();
+        f();
+    }
+}
+
+fn main() -> i64 {
+    print_int(apply(add, 3, 4));
+    print(" ");
+    print_int(apply(mul, 3, 4));
+    print(" ");
+    op: fn(i64, i64) -> i64 = sub;
+    print_int(op(10, 3));
+    print(" ");
+    print_int(pick('*')(6, 7));         // a call's result, called
+    print(" ");
+    if pick('/') == null {
+        print("null");
+    }
+    print("\n");
+
+    for i: i64 in 0..ops.len {
+        print_int(ops[i](20, 5));       // an element, called
+        print(" ");
+    }
+    print("\n");
+
+    for c: Command in commands {
+        print(c.name);
+        print(": ");
+        if c.run != null {
+            print_int(c.run("abc"));    // a field, called
+        } else {
+            print("-");
+        }
+        print("\n");
+    }
+    commands[1].run = hello;
+    _ = commands[1].run("again");
+
+    t: fn() = tick;
+    t();                                // a statement: no result
+    twice(tick, 3);
+    print_int(calls);                   // 7
+    print(" ");
+
+    dm: fn(i64, i64) -> (i64, i64) = divmod;
+    q: i64, r: i64 = dm(17, 5);         // several results
+    print_int(q);
+    print(" ");
+    print_int(r);
+    print(" ");
+    q, r = dm(20, 6);
+    print_int(q * 10 + r);
+    print(" ");
+
+    s: fn(Point) -> Point = swap;       // a structure through it
+    p: Point = s(Point { x: 1, y: 2 });
+    print_int(p.x * 10 + p.y);
+    print(" ");
+    same: bool = op == sub && op != add;
+    if same {
+        print("equal");
+    }
+    print("\n");
+    return 0;
+}

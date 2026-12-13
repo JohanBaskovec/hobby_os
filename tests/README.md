@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 379 tests...
-379/379 passed
+Running 391 tests...
+391/391 passed
 python3 tests/asm.py
 Running 62 assembler tests...
 62/62 passed
@@ -132,6 +132,9 @@ step 61's constant expressions and tables
 `programs/unions.hob`, `errors/union_*`, `errors/match_*` and
 `errors/variant_*` test step 62's unions and `match`
 ([docs/62-unions-and-match.md](../docs/62-unions-and-match.md)).
+`programs/func_values.hob`, `programs/func_null.hob` and `errors/func_*`
+test step 63's functions as values
+([docs/63-function-values.md](../docs/63-function-values.md)).
 
 ## When a test fails
 

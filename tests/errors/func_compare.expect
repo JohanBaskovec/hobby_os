@@ -1,0 +1,2 @@
+func_compare.hob:6:10: error: this comparison doesn't work on fn()
+[exited with code 1]

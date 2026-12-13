@@ -88,10 +88,22 @@ fn decl_pass() {
     data_start = (rt_size + 7) & -8;        // The globals' data starts after
     for file: i64 in 0..files_count {       // the runtime, at a multiple of 8
         lex_select(file);                   // (ld and sd want their 8 bytes
-        lex_next();                         // aligned).
+        lex_next();                         // aligned). The functions first:
+        while tok.kind != T_EOF {           // a global's value can be one
+            switch tok.kind {               // (step 63).
+                case T_FN { decl_function(); }
+                case T_STRUCT, T_UNION { skip_struct(); }
+                case T_ENUM { skip_enum(); }
+                else { skip_to_semicolon(); }
+            }
+        }
+    }
+    for file: i64 in 0..files_count {       // Then the globals.
+        lex_select(file);
+        lex_next();
         while tok.kind != T_EOF {
             switch tok.kind {
-                case T_FN { decl_function(); }
+                case T_FN { skip_function(); }
                 case T_NAME { decl_global(); }
                 case T_STRUCT, T_UNION { skip_struct(); }   // decl_layout
                 case T_ENUM { skip_enum(); }        // Done in decl_first.
@@ -1151,6 +1163,17 @@ fn parse_init(type: i64, offset: i64) {
             lex_next();
         }
         expect(T_RBRACE, err_rbrace_init);
+    } else if kind == TypeKind.function && tok.kind == T_NAME {
+        g: *Global = find_global(tok.text); // A function: its address, at
+        if g == null || g.kind != Sym.function {    // the end (step 63).
+            tok_error("expected a function's name, or null");
+        }
+        if g.value == OUTSIDE {
+            tok_error("a function in assembly can't be a value: only the kernel's assembly knows where it is");
+        }
+        check_implicit(sig_type(g), 0, type, line, col);
+        add_fixup(FIX_FUNC, offset, g as i64);
+        lex_next();
     } else if kind == TypeKind.slice || kind == TypeKind.const_slice {
         if tok.kind != T_STRING {           // "text": a []const u8 (a []u8
             tok_error("expected a string: a slice's value can only be \"text\"");

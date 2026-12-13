@@ -1,0 +1,5 @@
+// Calling what is not a function.
+fn main() -> i64 {
+    x: i64 = 3;
+    return x(4);
+}

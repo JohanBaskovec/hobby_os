@@ -1,0 +1,7 @@
+// A result dropped silently, through a value.
+fn five() -> i64 { return 5; }
+fn main() -> i64 {
+    f: fn() -> i64 = five;
+    f();
+    return 0;
+}

@@ -1,0 +1,10 @@
+// Functions are equal or not, not smaller.
+fn a() {}
+fn b() {}
+fn main() -> i64 {
+    f: fn() = a;
+    if f < b {
+        return 1;
+    }
+    return 0;
+}

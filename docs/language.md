@@ -508,6 +508,28 @@ _: i64, rem: i64 = divmod(9, 4);    // _ throws a value away
   throw away the error code without anyone noticing: it's a compile error.
   To drop the results on purpose, say so: `_ = read_file(name);`.
 
+#### Functions as values (step 63)
+
+```
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+
+op: fn(i64, i64) -> i64 = add;      // a function's name alone: its address
+print_int(op(3, 4));                // 7: called through it
+
+struct Builtin {
+    name: []const u8,
+    run: fn([]const u8) -> i64,
+}
+builtins: [_]Builtin = { { "cd", cd }, { "kill", kill_all } };
+```
+
+A function type is written `fn(T, ...) -> R` (`-> (R, S)` for several
+results, nothing for none). Any value of that type can be called: a
+variable, `ops[i](x)`, `cmd.run(args)`, `pick(c)(a, b)`. It can be
+`null`, and compared with `==` and `!=`; calling a `null` one is a panic.
+Functions are values in globals' values too, for tables. A function in
+assembly (in the kernel) can't be one.
+
 ### Statements
 
 ```
@@ -679,7 +701,6 @@ for a moment, then exit, and the kernel takes everything back.
 
 Once the compiler compiles itself, in roughly this order:
 
-- **Function pointers**, for tables like the shell's commands.
 - **Non-null pointers**: `*T` can't be null, and `?*T` can, with a check
   required before use.
 - **Namespaces**: `import "io";` then `io.print(...)`.

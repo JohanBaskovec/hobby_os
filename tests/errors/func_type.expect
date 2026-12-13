@@ -1,0 +1,2 @@
+func_type.hob:4:26: error: expected fn(i64) -> i64, found fn(i64, i64) -> i64
+[exited with code 1]

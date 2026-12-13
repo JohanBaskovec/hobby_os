@@ -234,21 +234,10 @@ fn run(l: *Line) -> i64 {
     rest: []const u8 = "";
     name, rest = split_word(first.words[0..first.words_len]);
     if l.count == 1 && !l.background {  // Our own commands.
-        if equal(name, "cd") {
-            return cd(rest);
-        } else if equal(name, "exit") {
-            code: i64 = 0;
-            ok: bool = true;
-            if rest.len > 0 {
-                code, ok = parse_int(rest);
+        for b: Builtin in builtins {
+            if equal(name, b.name) {
+                return b.run(rest);
             }
-            if !ok {
-                print_error("Usage: exit [code]\n");
-                return 2;
-            }
-            exit(code);
-        } else if equal(name, "kill") {
-            return kill_all(rest);
         }
     }
 
@@ -370,6 +359,34 @@ fn run(l: *Line) -> i64 {
 }
 
 // cd: change our folder: the programs we start then start in it.
+// The shell's own commands: a name, and the function that does it (step
+// 63: a table of functions, rather than an if for each).
+struct Builtin {
+    name: []const u8,
+    run: fn([]const u8) -> i64,
+}
+
+builtins: [_]Builtin = {
+    { "cd", cd },
+    { "exit", exit_shell },
+    { "kill", kill_all },
+};
+
+// exit_shell: exit [code]
+fn exit_shell(rest: []const u8) -> i64 {
+    code: i64 = 0;
+    ok: bool = true;
+    if rest.len > 0 {
+        code, ok = parse_int(rest);
+    }
+    if !ok {
+        print_error("Usage: exit [code]\n");
+        return 2;
+    }
+    exit(code);
+    return 0;
+}
+
 fn cd(path: []const u8) -> i64 {
     if path.len == 0 {
         path = "/";

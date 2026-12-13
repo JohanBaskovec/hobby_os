@@ -1,0 +1,2 @@
+func_not_func.hob:4:13: error: this can't be called, it isn't a function: i64
+[exited with code 1]
