@@ -64,32 +64,31 @@ const F_POINTER: i64 = 8;           // + or -: also pointer + integer
 // memory, which can be assigned (a[i] = 5;), and whose address can be taken
 // (&a[i]). The levels below compile_as fill an Expr, with its kind of place:
 //
-//   K_VALUE  just a value (type, constant, value as above)
-//   K_VAR    a variable: local or global. Nothing emitted yet: its value
-//            can be loaded in one instruction (ld a0, -16(s0)), its address
-//            computed in one (addi a0, s0, -16), or a value stored into it.
-//   K_ADDR   a place whose address the emitted code puts in a0: *p, a[i]
-//   K_CONST_ADDR   the same, but read only: an element of a []const
+//   .value          just a value (type, constant, value as above)
+//   .variable       a variable: local or global. Nothing emitted yet: its
+//                   value can be loaded in one instruction (ld a0, -16(s0)),
+//                   its address computed in one (addi a0, s0, -16), or a
+//                   value stored into it.
+//   .address        a place whose address the emitted code puts in a0: *p,
+//                   a[i]
+//   .const_address  the same, but read only: an element of a []const
 //
 // to_value turns any of them into a value. An ARRAY's value is its address:
 // arrays are never copied around whole, so the address is all the code
 // needs. A SLICE's value takes two registers: a0 = the pointer, a1 = the
 // length.
-const K_VALUE: i64 = 0;
-const K_ADDR: i64 = 1;
-const K_VAR: i64 = 2;
-const K_CONST_ADDR: i64 = 3;
+enum Place { value, address, variable, const_address }
 
-const MODE_LOAD: i64 = 0;
-const MODE_STORE: i64 = 1;
-const MODE_ADDRESS: i64 = 2;
+// What var_access and access_at do: load a value, store one, or compute the
+// address.
+enum Access { load, store, address }
 
 struct Expr {
     type: i64,
     constant: bool,
     value: i64,
-    place: i64,             // K_VALUE...
-    local: *Local,          // a K_VAR: the local variable...
+    place: Place,           // .value...
+    local: *Local,          // a .variable: the local variable...
     global: *Global,        // ...or the global one
 }
 
@@ -115,7 +114,7 @@ calls_count: i64;
 stack_limit: i64;                   // (set by main: see check_stack)
 
 // set_expr: fill in an Expr.
-fn set_expr(e: *Expr, type: i64, constant: bool, value: i64, place: i64) {
+fn set_expr(e: *Expr, type: i64, constant: bool, value: i64, place: Place) {
     e.type = type;
     e.constant = constant;
     e.value = value;
@@ -254,12 +253,8 @@ fn logical_chain(op: i64) -> (i64, bool, i64) {
 // pointers; <, <=, >, >= on integers. Comparisons don't chain: a < b < c is
 // an error, not (a < b) < c.
 
-const CMP_EQ: i64 = 0;              // (the operator's token - T_EQ)
-const CMP_NE: i64 = 1;
-const CMP_LT: i64 = 2;
-const CMP_LE: i64 = 3;
-const CMP_GT: i64 = 4;
-const CMP_GE: i64 = 5;
+// The comparisons, in the order of their tokens: (tok.kind - T_EQ) as Cmp.
+enum Cmp { eq, ne, lt, le, gt, ge }
 
 fn is_comparison(kind: i64) -> bool {
     return kind >= T_EQ && kind <= T_GE;
@@ -273,7 +268,7 @@ fn compile_cmp() -> (i64, bool, i64) {
     if !is_comparison(tok.kind) {
         return ltype, lconst, lvalue;       // The left side is all.
     }
-    op: i64 = tok.kind - T_EQ;
+    op: Cmp = (tok.kind - T_EQ) as Cmp;
     line: i64 = tok.line;                   // the operator's position
     col: i64 = tok.col;
     lex_next();
@@ -287,7 +282,7 @@ fn compile_cmp() -> (i64, bool, i64) {
     rtype, rconst, rvalue = compile_add();
     type: i64 = unify(ltype, lvalue, rtype, rvalue, line, col);
 
-    if op >= CMP_LT {                       // Can these values be compared
+    if op >= Cmp.lt {                       // Can these values be compared
         if !is_int(type) && type != TY_NUMBER && !is_enum(type) {   // that
             cant_compare(type, line, col);  // way? <, <=, >, >=: integers,
         }                                   // enumerations (in their order).
@@ -314,22 +309,25 @@ fn compile_cmp() -> (i64, bool, i64) {
         if unsigned {
             slt = SLTU;
         }
-        if op == CMP_EQ {
-            emit_r(SUB, A0, l, r);
-            emit_i(SLTIU, A0, A0, 1);
-        } else if op == CMP_NE {
-            emit_r(SUB, A0, l, r);
-            emit_r(SLTU, A0, ZERO, A0);
-        } else if op == CMP_LT {
-            emit_r(slt, A0, l, r);
-        } else if op == CMP_GT {
-            emit_r(slt, A0, r, l);
-        } else if op == CMP_GE {
-            emit_r(slt, A0, l, r);
-            emit_i(XORI, A0, A0, 1);        // Then the opposite: xori a0, a0, 1.
-        } else {
-            emit_r(slt, A0, r, l);
-            emit_i(XORI, A0, A0, 1);
+        switch op {
+            case .eq {
+                emit_r(SUB, A0, l, r);
+                emit_i(SLTIU, A0, A0, 1);
+            }
+            case .ne {
+                emit_r(SUB, A0, l, r);
+                emit_r(SLTU, A0, ZERO, A0);
+            }
+            case .lt { emit_r(slt, A0, l, r); }
+            case .gt { emit_r(slt, A0, r, l); }
+            case .ge {
+                emit_r(slt, A0, l, r);
+                emit_i(XORI, A0, A0, 1);    // Then the opposite: xori a0, a0, 1.
+            }
+            case .le {
+                emit_r(slt, A0, r, l);
+                emit_i(XORI, A0, A0, 1);
+            }
         }
     }
     if is_comparison(tok.kind) {            // Another comparison right after?
@@ -344,20 +342,20 @@ fn compile_cmp() -> (i64, bool, i64) {
 //   x != 0: snez a0, a0     x < 5:  slti a0, a0, 5   x >= 5: the same, xori 1
 // (seqz is sltiu a0, a0, 1: below 1, unsigned, is 0. snez is sltu a0, zero,
 // a0.) > and <= aren't done: x > 5 would be !(x < 6), and 6 may not fit.
-fn compare_imm(op: i64, value: i64) -> bool {
-    if op == CMP_EQ || op == CMP_NE {
+fn compare_imm(op: Cmp, value: i64) -> bool {
+    if op == Cmp.eq || op == Cmp.ne {
         return imm_fits(-value);
     }
-    return (op == CMP_LT || op == CMP_GE) && imm_fits(value);
+    return (op == Cmp.lt || op == Cmp.ge) && imm_fits(value);
 }
 
-fn emit_compare_imm(op: i64, value: i64, unsigned: bool, src: i64) {
-    if op == CMP_EQ || op == CMP_NE {
+fn emit_compare_imm(op: Cmp, value: i64, unsigned: bool, src: i64) {
+    if op == Cmp.eq || op == Cmp.ne {
         if value != 0 {
             emit_i(ADDI, A0, src, -value);  // x - value: 0 if equal.
             src = A0;
         }
-        if op == CMP_EQ {
+        if op == Cmp.eq {
             emit_i(SLTIU, A0, src, 1);
         } else {
             emit_r(SLTU, A0, ZERO, src);
@@ -369,7 +367,7 @@ fn emit_compare_imm(op: i64, value: i64, unsigned: bool, src: i64) {
     } else {
         emit_i(SLTI, A0, src, value);
     }
-    if op == CMP_GE {
+    if op == Cmp.ge {
         emit_i(XORI, A0, A0, 1);
     }
 }
@@ -379,15 +377,15 @@ fn cant_compare(type: i64, line: i64, col: i64) {
 }
 
 // fold_compare: a comparison of two constants, now -> 1 or 0
-fn fold_compare(op: i64, a: i64, b: i64, unsigned: bool) -> i64 {
-    if op == CMP_EQ || op == CMP_NE {
+fn fold_compare(op: Cmp, a: i64, b: i64, unsigned: bool) -> i64 {
+    if op == Cmp.eq || op == Cmp.ne {
         equal_now: bool = a == b;
-        if equal_now != (op == CMP_NE) {    // (!= is the opposite of ==)
+        if equal_now != (op == Cmp.ne) {    // (!= is the opposite of ==)
             return 1;
         }
         return 0;
     }
-    if op == CMP_LE || op == CMP_GT {       // <= and > swap the sides: b < a.
+    if op == Cmp.le || op == Cmp.gt {       // <= and > swap the sides: b < a.
         t: i64 = a;
         a = b;
         b = t;
@@ -396,7 +394,7 @@ fn fold_compare(op: i64, a: i64, b: i64, unsigned: bool) -> i64 {
     if unsigned {
         less = (a as u64) < (b as u64);
     }
-    if op == CMP_LE || op == CMP_GE {       // <= and >= are the opposites.
+    if op == Cmp.le || op == Cmp.ge {       // <= and >= are the opposites.
         less = !less;
     }
     if less {
@@ -503,17 +501,11 @@ fn op_imm(op: i64, value: i64, unsigned: bool) -> (i64, i64) {
     if !imm_fits(value) {
         return 0, 0;
     }
-    if op == T_PLUS || op == T_MINUS {
-        return ADDI, value;
-    }
-    if op == T_AMP {
-        return ANDI, value;
-    }
-    if op == T_PIPE {
-        return ORI, value;
-    }
-    if op == T_CARET {
-        return XORI, value;
+    switch op {
+        case T_PLUS, T_MINUS { return ADDI, value; }
+        case T_AMP { return ANDI, value; }
+        case T_PIPE { return ORI, value; }
+        case T_CARET { return XORI, value; }
     }
     return 0, 0;                            // * / %: no immediate form.
 }
@@ -525,14 +517,13 @@ fn op_imm(op: i64, value: i64, unsigned: bool) -> (i64, i64) {
 // Each time round the loop, the result so far is the left side of the next
 // operator.
 
-const LEVEL_ADD: i64 = 1;
-const LEVEL_MUL: i64 = 2;
+enum Level { add, mul }
 
 fn compile_add() -> (i64, bool, i64) {
     t: i64 = 0;
     c: bool = false;
     v: i64 = 0;
-    t, c, v = binary_chain(LEVEL_ADD);
+    t, c, v = binary_chain(Level.add);
     return t, c, v;
 }
 
@@ -540,16 +531,16 @@ fn compile_mul() -> (i64, bool, i64) {
     t: i64 = 0;
     c: bool = false;
     v: i64 = 0;
-    t, c, v = binary_chain(LEVEL_MUL);
+    t, c, v = binary_chain(Level.mul);
     return t, c, v;
 }
 
 // binary_operand: an operand at a level: the next level's expression.
-fn binary_operand(level: i64) -> (i64, bool, i64) {
+fn binary_operand(level: Level) -> (i64, bool, i64) {
     t: i64 = 0;
     c: bool = false;
     v: i64 = 0;
-    if level == LEVEL_ADD {
+    if level == Level.add {
         t, c, v = compile_mul();
     } else {
         t, c, v = compile_as();
@@ -558,15 +549,17 @@ fn binary_operand(level: i64) -> (i64, bool, i64) {
 }
 
 // is_level_op: is this token one of the level's operators?
-fn is_level_op(level: i64, kind: i64) -> bool {
-    if level == LEVEL_ADD {
-        return kind == T_PLUS || kind == T_MINUS || kind == T_PIPE || kind == T_CARET;
+fn is_level_op(level: Level, kind: i64) -> bool {
+    switch kind {
+        case T_PLUS, T_MINUS, T_PIPE, T_CARET { return level == Level.add; }
+        case T_STAR, T_SLASH, T_PERCENT, T_SHL, T_SHR, T_AMP {
+            return level == Level.mul;
+        }
     }
-    return kind == T_STAR || kind == T_SLASH || kind == T_PERCENT
-        || kind == T_SHL || kind == T_SHR || kind == T_AMP;
+    return false;
 }
 
-fn binary_chain(level: i64) -> (i64, bool, i64) {
+fn binary_chain(level: Level) -> (i64, bool, i64) {
     type: i64 = 0;
     constant: bool = false;
     value: i64 = 0;
@@ -597,64 +590,38 @@ fn binary_chain(level: i64) -> (i64, bool, i64) {
 
 // op_flags: an operator's flags (F_CUT...).
 fn op_flags(op: i64) -> i64 {
-    if op == T_PLUS || op == T_MINUS {
-        return F_CUT | F_POINTER;
-    }
-    if op == T_STAR {
-        return F_CUT;
-    }
-    if op == T_SLASH {
-        return F_CUT | F_DIVISION;
-    }
-    if op == T_PERCENT {
-        return F_DIVISION;
-    }
-    if op == T_SHL {
-        return F_CUT | F_SHIFT;
-    }
-    if op == T_SHR {
-        return F_SHIFT;
+    switch op {
+        case T_PLUS, T_MINUS { return F_CUT | F_POINTER; }
+        case T_STAR { return F_CUT; }
+        case T_SLASH { return F_CUT | F_DIVISION; }
+        case T_PERCENT { return F_DIVISION; }
+        case T_SHL { return F_CUT | F_SHIFT; }
+        case T_SHR { return F_SHIFT; }
     }
     return 0;                               // | ^ &
 }
 
 // op_instr: an operator's instruction, for signed or unsigned integers.
 fn op_instr(op: i64, unsigned: bool) -> i64 {
-    if op == T_PLUS {
-        return ADD;
+    switch op {
+        case T_PLUS { return ADD; }
+        case T_MINUS { return SUB; }
+        case T_PIPE { return OR; }
+        case T_CARET { return XOR; }
+        case T_STAR { return MUL; }
+        case T_SHL { return SLL; }
+        case T_AMP { return AND; }
     }
-    if op == T_MINUS {
-        return SUB;
-    }
-    if op == T_PIPE {
-        return OR;
-    }
-    if op == T_CARET {
-        return XOR;
-    }
-    if op == T_STAR {
-        return MUL;
-    }
-    if op == T_SHL {
-        return SLL;
-    }
-    if op == T_AMP {
-        return AND;
-    }
-    if op == T_SLASH {
-        if unsigned {
-            return DIVU;
+    if unsigned {
+        switch op {
+            case T_SLASH { return DIVU; }
+            case T_PERCENT { return REMU; }
         }
-        return DIV;
+        return SRL;                         // >>
     }
-    if op == T_PERCENT {
-        if unsigned {
-            return REMU;
-        }
-        return REM;
-    }
-    if unsigned {                           // >>
-        return SRL;
+    switch op {
+        case T_SLASH { return DIV; }
+        case T_PERCENT { return REM; }
     }
     return SRA;
 }
@@ -662,41 +629,25 @@ fn op_instr(op: i64, unsigned: bool) -> i64 {
 // fold: compute an operation now, for constants. It uses the very
 // instructions the program would: the result is the same.
 fn fold(op: i64, a: i64, b: i64, unsigned: bool) -> i64 {
-    if op == T_PLUS {
-        return a + b;
-    }
-    if op == T_MINUS {
-        return a - b;
-    }
-    if op == T_STAR {
-        return a * b;
-    }
-    if op == T_PIPE {
-        return a | b;
-    }
-    if op == T_CARET {
-        return a ^ b;
-    }
-    if op == T_AMP {
-        return a & b;
-    }
-    if op == T_SHL {
-        return a << b;
+    switch op {
+        case T_PLUS { return a + b; }
+        case T_MINUS { return a - b; }
+        case T_STAR { return a * b; }
+        case T_PIPE { return a | b; }
+        case T_CARET { return a ^ b; }
+        case T_AMP { return a & b; }
+        case T_SHL { return a << b; }
     }
     if unsigned {
-        if op == T_SLASH {
-            return ((a as u64) / (b as u64)) as i64;
-        }
-        if op == T_PERCENT {
-            return ((a as u64) % (b as u64)) as i64;
+        switch op {
+            case T_SLASH { return ((a as u64) / (b as u64)) as i64; }
+            case T_PERCENT { return ((a as u64) % (b as u64)) as i64; }
         }
         return ((a as u64) >> b) as i64;
     }
-    if op == T_SLASH {
-        return a / b;
-    }
-    if op == T_PERCENT {
-        return a % b;
+    switch op {
+        case T_SLASH { return a / b; }
+        case T_PERCENT { return a % b; }
     }
     return a >> b;
 }
@@ -973,7 +924,7 @@ fn compile_unary_any(e: *Expr) {
                 emit_cut(type, A0);
             }
         }
-        set_expr(e, type, constant, value, K_VALUE);
+        set_expr(e, type, constant, value, Place.value);
     } else if op == T_STAR {                // *p: a place, at the address p.
         lex_next();
         type: i64 = 0;
@@ -985,20 +936,20 @@ fn compile_unary_any(e: *Expr) {
         }
         materialize(constant, value);
         emit_check(A0, line, rt_null_offset);   // Not null.
-        set_expr(e, pointee(type), false, 0, K_ADDR);
+        set_expr(e, pointee(type), false, 0, Place.address);
     } else if op == T_AMP {                 // &place
         lex_next();
         line = tok.line;                    // (the place's position)
         col = tok.col;
         compile_unary_any(e);
-        if e.place == K_VALUE {
+        if e.place == Place.value {
             report_error("& needs a place: a variable, a[i] or *p", line, col);
         }
-        if e.place == K_CONST_ADDR {
+        if e.place == Place.const_address {
             report_error("this is in a []const: it can't be changed, so it has no pointer", line, col);
         }
         to_address(e);
-        set_expr(e, pointer_to(e.type), false, 0, K_VALUE);
+        set_expr(e, pointer_to(e.type), false, 0, Place.value);
     } else {
         compile_postfix(e);
     }
@@ -1006,28 +957,29 @@ fn compile_unary_any(e: *Expr) {
 
 // to_value: emit what turns an expression into a value.
 //
-//   K_VAR    load the variable (an array: its address; a slice: 2 loads)
-//   K_ADDR   load from the address in a0:
-//              a scalar   ld a0, 0(a0)   (or lb, lhu...)
-//              a slice    ld a1, 8(a0); ld a0, 0(a0)    (a0 last!)
-//              an array   nothing: the address is the value
+//   .variable  load the variable (an array: its address; a slice: 2 loads)
+//   .address   load from the address in a0:
+//                a scalar   ld a0, 0(a0)   (or lb, lhu...)
+//                a slice    ld a1, 8(a0); ld a0, 0(a0)    (a0 last!)
+//                an array   nothing: the address is the value
 fn to_value(e: *Expr) {
-    if e.place == K_VALUE {
+    if e.place == Place.value {
         return;                             // It's a value already.
     }
-    if e.place == K_VAR {
-        e.type = var_access(e.local, e.global, MODE_LOAD, 0);
-    } else {                                // K_ADDR, K_CONST_ADDR: from the
-        emit_load_at(e.type, A0, A0);       // address.
+    if e.place == Place.variable {
+        e.type = var_access(e.local, e.global, Access.load, 0);
+    } else {                                // .address, .const_address: from
+        emit_load_at(e.type, A0, A0);       // the address.
     }
-    set_expr(e, e.type, false, 0, K_VALUE);
+    set_expr(e, e.type, false, 0, Place.value);
 }
 
-// to_address: a place (K_VAR or K_ADDR). Emit what puts its address in a0.
+// to_address: a place (.variable or .address). Emit what puts its address
+// in a0.
 fn to_address(e: *Expr) {
-    if e.place == K_VAR {
-        _ = var_access(e.local, e.global, MODE_ADDRESS, 0);
-    }                                       // K_ADDR: the address is in a0
+    if e.place == Place.variable {
+        _ = var_access(e.local, e.global, Access.address, 0);
+    }                                       // .address: the address is in a0
 }                                           // already.
 
 // emit_load_at:  reg = the value of that type at 0(base)
@@ -1035,39 +987,42 @@ fn to_address(e: *Expr) {
 // Any type: a scalar (by its size), a slice (two words: reg and the next
 // register), an array (load: the address itself; store: never asked).
 fn emit_load_at(type: i64, reg: i64, base: i64) {
-    access_at(type, reg, base, 0, MODE_LOAD);
+    access_at(type, reg, base, 0, Access.load);
 }
 
 fn emit_store_at(type: i64, reg: i64, base: i64) {
-    access_at(type, reg, base, 0, MODE_STORE);
+    access_at(type, reg, base, 0, Access.store);
 }
 
 // access_at: load, store or take the address of the value of that type at
-// offset(base) (offset and offset + 8 fit in 12 bits). mode: MODE_LOAD,
-// MODE_STORE or MODE_ADDRESS.
-fn access_at(type: i64, reg: i64, base: i64, offset: i64, mode: i64) {
-    if mode != MODE_ADDRESS {
-        kind: i64 = type_kind(type);
-        if kind == TK_ARRAY || kind == TK_STRUCT {
-            if mode != MODE_LOAD {          // An array's or a structure's
-                return;                     // value: its address.
+// offset(base) (offset and offset + 8 fit in 12 bits). mode: Access.load,
+// Access.store or Access.address.
+fn access_at(type: i64, reg: i64, base: i64, offset: i64, mode: Access) {
+    if mode != Access.address {
+        switch type_kind(type) {
+            case .array, .structure {       // An array's or a structure's
+                if mode != Access.load {    // value: its address.
+                    return;
+                }
             }
-        } else if kind == TK_SLICE || kind == TK_CONST_SLICE {
-            if mode == MODE_LOAD {          // A slice: two words. Loading,
-                emit_i(LD, reg + 1, base, offset + 8);  // the length first:
-                emit_i(LD, reg, base, offset);          // reg may be the base.
-            } else {
-                emit_s(SD, reg, base, offset);
-                emit_s(SD, reg + 1, base, offset + 8);
+            case .slice, .const_slice {
+                if mode == Access.load {    // A slice: two words. Loading,
+                    emit_i(LD, reg + 1, base, offset + 8);  // the length
+                    emit_i(LD, reg, base, offset);  // first: reg may be the
+                } else {                            // base.
+                    emit_s(SD, reg, base, offset);
+                    emit_s(SD, reg + 1, base, offset + 8);
+                }
+                return;
             }
-            return;
-        } else {                            // A scalar: one load or store, by
-            if mode == MODE_LOAD {          // its size.
-                emit_load(type, reg, base, offset);
-            } else {
-                emit_store(type, reg, base, offset);
+            else {                          // A scalar: one load or store, by
+                if mode == Access.load {    // its size.
+                    emit_load(type, reg, base, offset);
+                } else {
+                    emit_store(type, reg, base, offset);
+                }
+                return;
             }
-            return;
         }
     }
     if reg == base && offset == 0 {         // (Already there: addi a0, a0, 0
@@ -1107,7 +1062,7 @@ fn compile_postfix(e: *Expr) {
 //   jal ra, rt_index            "panic: index 12 out of bounds (length 10)"
 // ok:
 //   slli a0, a0, 3              i * 8 (for i64s; a mul if not a power of 2)
-//   add a0, t3, a0              the element's address: a K_ADDR place
+//   add a0, t3, a0              the element's address: an .address place
 //
 // With a constant i, the push is taken back: an array's bound is checked now
 // (an error while compiling), and the address is a0 + i * size.
@@ -1115,30 +1070,31 @@ fn compile_index(e: *Expr) {
     type: i64 = e.type;
     line: i64 = tok.line;                   // the ['s position
     col: i64 = tok.col;
-    read_only: bool = e.place == K_CONST_ADDR;
+    read_only: bool = e.place == Place.const_address;
     to_value(e);                            // a's value
-    kind: i64 = type_kind(type);            // an array, a slice or a pointer
-    if kind != TK_POINTER && kind != TK_ARRAY && kind != TK_SLICE && kind != TK_CONST_SLICE {
+    kind: TypeKind = type_kind(type);       // an array, a slice or a pointer
+    if kind != TypeKind.pointer && kind != TypeKind.array && kind != TypeKind.slice
+            && kind != TypeKind.const_slice {
         type_error("[ ] works on arrays, slices and pointers, not on ", type, "", 0, line, col);
     }
-    if kind == TK_CONST_SLICE {             // Read only: the elements of a
+    if kind == TypeKind.const_slice {       // Read only: the elements of a
         read_only = true;                   // []const, and of an array that's
     }                                       // read only itself.
-    if kind != TK_ARRAY && kind != TK_CONST_SLICE {
+    if kind != TypeKind.array && kind != TypeKind.const_slice {
         read_only = false;
     }
     elem: i64 = elem_type(type);
     size: i64 = type_size(elem);
     n: i64 = 0;                             // N, for an array
-    if kind == TK_ARRAY {
+    if kind == TypeKind.array {
         n = array_len(type);
     }
     push_at: i64 = code_pos;                // where a's push is
     tmp_push_value(type);
     pushed: i64 = 1;                        // the temporaries pushed: a's
-    if kind == TK_SLICE || kind == TK_CONST_SLICE { // pointer (and length)
-        pushed = 2;
-    }
+    if kind == TypeKind.slice || kind == TypeKind.const_slice {     // pointer
+        pushed = 2;                                                 // (and
+    }                                                               // length)
     lex_next();                             // ([)
     iconst: bool = true;                    // i: constant? value (a[..j]: 0)
     ivalue: i64 = 0;
@@ -1147,12 +1103,12 @@ fn compile_index(e: *Expr) {
         itype, iconst, ivalue = compile_index_value();
         if tok.kind != T_DOTDOT {
             expect(T_RBRACKET, "expected ] after the index");
-            if kind == TK_POINTER {
+            if kind == TypeKind.pointer {
                 report_error("a pointer has no length to check: slice it first (p[0..n]), then index the slice", line, col);
             }
             if iconst {                     // A constant i: no push after all.
                 tmp_unpush(push_at, pushed);
-                if kind == TK_ARRAY {       // An array: checked now.
+                if kind == TypeKind.array {       // An array: checked now.
                     if (ivalue as u64) >= (n as u64) {
                         report_error("this index is out of the array's bounds", line, col);
                     }
@@ -1164,7 +1120,7 @@ fn compile_index(e: *Expr) {
             } else {
                 index: i64 = a0_source();   // A variable i (in a0, or in a
                 length: i64 = T1;           // register): the length...
-                if kind == TK_ARRAY {
+                if kind == TypeKind.array {
                     emit_li(T1, n);
                 } else {
                     length = tmp_get(0, T1);
@@ -1179,9 +1135,9 @@ fn compile_index(e: *Expr) {
                 emit_r(ADD, A0, address, index);
             }
             if read_only {                  // The element: a place.
-                set_expr(e, elem, false, 0, K_CONST_ADDR);
+                set_expr(e, elem, false, 0, Place.const_address);
             } else {
-                set_expr(e, elem, false, 0, K_ADDR);
+                set_expr(e, elem, false, 0, Place.address);
             }
             return;
         }
@@ -1204,10 +1160,10 @@ fn compile_index(e: *Expr) {
     pushed += 1;
     lex_next();                             // (..)
     if tok.kind == T_RBRACKET {             // a[i..]: j is the length.
-        if kind == TK_POINTER {
+        if kind == TypeKind.pointer {
             tok_error("a pointer has no length: give the slice's end (p[i..j])");
         }
-        if kind == TK_ARRAY {
+        if kind == TypeKind.array {
             emit_li(A0, n);
         } else {
             tmp_load(1, A0);
@@ -1221,8 +1177,8 @@ fn compile_index(e: *Expr) {
     }
     expect(T_RBRACKET, "expected ] after the index");
     tmp_load(0, T0);                        // t0 = i
-    if kind != TK_POINTER {
-        if kind == TK_ARRAY {               // t2 = the length
+    if kind != TypeKind.pointer {
+        if kind == TypeKind.array {         // t2 = the length
             emit_li(T2, n);
         } else {
             tmp_load(1, T2);
@@ -1244,9 +1200,9 @@ fn compile_index(e: *Expr) {
     emit_scale(T0, T0, size, T2);           // t0 * size
     emit_r(ADD, A0, pointer, T0);
     if read_only {                          // The type: []T, or []const T from
-        set_expr(e, make_type(TK_CONST_SLICE, elem, 0), false, 0, K_VALUE);
+        set_expr(e, make_type(TypeKind.const_slice, elem, 0), false, 0, Place.value);
     } else {                                // something read only.
-        set_expr(e, make_type(TK_SLICE, elem, 0), false, 0, K_VALUE);
+        set_expr(e, make_type(TypeKind.slice, elem, 0), false, 0, Place.value);
     }
 }
 
@@ -1331,18 +1287,18 @@ fn emit_add_imm(reg: i64, n: i64) {
 //   to one      same
 fn compile_field(e: *Expr) {
     type: i64 = e.type;
-    place: i64 = e.place;
+    place: Place = e.place;
     lex_next();                             // (.)
     if tok.kind != T_NAME {
         tok_error("expected a field's name after the .");
     }
     if is_struct(type) {                    // A structure's field?
-        if place == K_VAR {                 // A variable: its address first.
+        if place == Place.variable {        // A variable: its address first.
             to_address(e);
-            place = K_ADDR;
+            place = Place.address;
         }
-        if place != K_CONST_ADDR {          // In a []const: read only.
-            place = K_ADDR;                 // Anything else is at the
+        if place != Place.const_address {   // In a []const: read only.
+            place = Place.address;          // Anything else is at the
         }                                   // address in a0.
         struct_field(e, type, place);
         return;
@@ -1350,44 +1306,44 @@ fn compile_field(e: *Expr) {
     if is_pointer(type) && is_struct(pointee(type)) {   // Through a pointer?
         to_value(e);                        // a0 = the pointer
         emit_check(A0, tok.line, rt_null_offset);
-        struct_field(e, pointee(type), K_ADDR);
+        struct_field(e, pointee(type), Place.address);
         return;
     }
-    kind: i64 = type_kind(type);            // Otherwise: .len or .ptr, of a
-    is_slice_kind: bool = kind == TK_SLICE || kind == TK_CONST_SLICE;   // slice
-    if !is_slice_kind && kind != TK_ARRAY { // or an array.
+    kind: TypeKind = type_kind(type);       // Otherwise: .len or .ptr, of a
+    is_slice_kind: bool = kind == TypeKind.slice || kind == TypeKind.const_slice;
+    if !is_slice_kind && kind != TypeKind.array {   // slice or an array.
         type_error("", type, " has no fields", 0, tok.line, tok.col);   // "i64
     }                                                                   // has
     is_len: bool = equal(tok.text, "len");                  // no fields"
     if !is_len && !equal(tok.text, "ptr") {
         tok_error("a slice or an array has two fields: .len and .ptr");
     }
-    if is_slice_kind && place == K_VAR && e.local != null && e.local.reg != 0 {
+    if is_slice_kind && place == Place.variable && e.local != null && e.local.reg != 0 {
         if is_len {                         // A slice in registers: s.len is
             emit_i(ADDI, A0, e.local.reg2, 0);  // mv a0, s3; s.ptr is mv a0,
-            set_expr(e, TY_I64, false, 0, K_VALUE);     // s2.
+            set_expr(e, TY_I64, false, 0, Place.value);     // s2.
         } else {
             emit_i(ADDI, A0, e.local.reg, 0);
-            set_expr(e, pointer_to(elem_type(type)), false, 0, K_VALUE);
+            set_expr(e, pointer_to(elem_type(type)), false, 0, Place.value);
         }
     } else if is_slice_kind {
         to_value(e);                        // A slice: its value...
         if is_len {
             emit_i(ADDI, A0, A1, 0);        // ...len: mv a0, a1.
-            set_expr(e, TY_I64, false, 0, K_VALUE);
+            set_expr(e, TY_I64, false, 0, Place.value);
         } else {
-            set_expr(e, pointer_to(elem_type(type)), false, 0, K_VALUE);
+            set_expr(e, pointer_to(elem_type(type)), false, 0, Place.value);
         }
     } else if is_len {                      // An array's .len: N...
-        if place == K_VAR {                 // ...a constant, if nothing was
-            set_expr(e, TY_I64, true, array_len(type), K_VALUE);    // emitted
-        } else {                                                    // for the
-            emit_li(A0, array_len(type));   // array. Else: li a0, N.
-            set_expr(e, TY_I64, false, 0, K_VALUE);
+        if place == Place.variable {        // ...a constant, if nothing was
+            set_expr(e, TY_I64, true, array_len(type), Place.value);    // emit-
+        } else {                                        // ted for the array.
+            emit_li(A0, array_len(type));   // Else: li a0, N.
+            set_expr(e, TY_I64, false, 0, Place.value);
         }
     } else {                                // An array's .ptr: its address, a
         to_value(e);                        // pointer to the first element.
-        set_expr(e, pointer_to(elem_type(type)), false, 0, K_VALUE);
+        set_expr(e, pointer_to(elem_type(type)), false, 0, Place.value);
     }
     lex_next();                             // (len, ptr)
 }
@@ -1395,7 +1351,7 @@ fn compile_field(e: *Expr) {
 // struct_field: s.field (the current token is the field's name), with the
 // structure's address in a0: the field is a place at that address + its
 // offset.
-fn struct_field(e: *Expr, type: i64, place: i64) {
+fn struct_field(e: *Expr, type: i64, place: Place) {
     f: *Field = find_field(struct_entry(type), tok.text);
     if f == null {                          // "Point has no field with this name"
         type_error("", type, " has no field with this name", 0, tok.line, tok.col);
@@ -1410,99 +1366,102 @@ fn struct_field(e: *Expr, type: i64, place: i64) {
 // compile_primary: a number, a character, true, false, null, a string,
 // ( expression ), or a name.
 fn compile_primary(e: *Expr) {
-    kind: i64 = tok.kind;
-    if kind == T_NAME {
-        compile_name(e);
-    } else if kind == T_NUMBER || kind == T_CHAR {  // A constant.
-        value: i64 = tok.value;
-        lex_next();
-        set_expr(e, TY_NUMBER, true, value, K_VALUE);
-    } else if kind == T_STRING {            // "text": a []const u8, its bytes
-        emit_string(tok.bytes);             // in the pool of strings.
-        lex_next();
-        set_expr(e, make_type(TK_CONST_SLICE, TY_U8, 0), false, 0, K_VALUE);
-    } else if kind == T_TRUE {
-        lex_next();
-        set_expr(e, TY_BOOL, true, 1, K_VALUE);
-    } else if kind == T_FALSE {
-        lex_next();
-        set_expr(e, TY_BOOL, true, 0, K_VALUE);
-    } else if kind == T_NULL {
-        lex_next();
-        set_expr(e, TY_NULL, true, 0, K_VALUE);
-    } else if kind == T_LPAREN {            // ( expression )
-        lex_next();
-        type: i64 = 0;
-        constant: bool = false;
-        value: i64 = 0;
-        type, constant, value = compile_expr();
-        expect(T_RPAREN, "expected ) to close the (");
-        set_expr(e, type, constant, value, K_VALUE);
-    } else {
-        tok_error("expected an expression: a number, a character, true, false, null, a name or ( ... )");
+    switch tok.kind {
+        case T_NAME { compile_name(e); }
+        case T_NUMBER, T_CHAR {             // A constant.
+            value: i64 = tok.value;
+            lex_next();
+            set_expr(e, TY_NUMBER, true, value, Place.value);
+        }
+        case T_STRING {                     // "text": a []const u8, its bytes
+            emit_string(tok.bytes);         // in the pool of strings.
+            lex_next();
+            set_expr(e, make_type(TypeKind.const_slice, TY_U8, 0), false, 0, Place.value);
+        }
+        case T_TRUE {
+            lex_next();
+            set_expr(e, TY_BOOL, true, 1, Place.value);
+        }
+        case T_FALSE {
+            lex_next();
+            set_expr(e, TY_BOOL, true, 0, Place.value);
+        }
+        case T_NULL {
+            lex_next();
+            set_expr(e, TY_NULL, true, 0, Place.value);
+        }
+        case T_LPAREN {                     // ( expression )
+            lex_next();
+            type: i64 = 0;
+            constant: bool = false;
+            value: i64 = 0;
+            type, constant, value = compile_expr();
+            expect(T_RPAREN, "expected ) to close the (");
+            set_expr(e, type, constant, value, Place.value);
+        }
+        else {
+            tok_error("expected an expression: a number, a character, true, false, null, a name or ( ... )");
+        }
     }
 }
 
 // compile_name: a name in an expression
 //
-//   a variable           a place: K_VAR (nothing emitted yet)
+//   a variable           a place: .variable (nothing emitted yet)
 //   a constant           nothing emitted: it's a constant
 //   Name.value           an enumeration's value: a constant too
 //   size_of(T)           a constant too: the type's size
 //   a function           a call, which must give exactly one value
 fn compile_name(e: *Expr) {
-    kind: i64 = SYM_NONE;
+    kind: Sym = Sym.none;
     l: *Local = null;
     g: *Global = null;
     kind, l, g = find_name(tok.text);
-    if kind == SYM_NONE {
-        tok_error("unknown name");
-    }
-    if kind == SYM_CONST {                  // A constant.
-        lex_next();
-        set_expr(e, g.type, true, g.value, K_VALUE);
-        return;
-    }
-    if kind == SYM_FUNC || kind == SYM_BUILTIN {
-        if kind == SYM_BUILTIN && g.value == BUILTIN_SIZE_OF {  // size_of(T)
-                                            // (A function's value can be
-                                            // -2 too: OUTSIDE. Step 31.)
+    switch kind {
+        case .none { tok_error("unknown name"); }
+        case .constant {                    // A constant.
             lex_next();
-            expect(T_LPAREN, err_call_lparen);
-            size: i64 = type_size(parse_type());
-            expect(T_RPAREN, "expected ) after the type");
-            set_expr(e, TY_NUMBER, true, size, K_VALUE);
-            return;
+            set_expr(e, g.type, true, g.value, Place.value);
         }
-        if g.results != 1 {                 // A call, in an expression: it
-            if g.results == 0 {             // must give one value.
-                tok_error("this function returns nothing: it can't be used as a value");
+        case .builtin, .function {
+            if kind == Sym.builtin && g.value == BUILTIN_SIZE_OF {  // size_of(T)
+                lex_next();                 // (A function's value can be -2
+                expect(T_LPAREN, err_call_lparen);  // too: OUTSIDE. Step 31.)
+                size: i64 = type_size(parse_type());
+                expect(T_RPAREN, "expected ) after the type");
+                set_expr(e, TY_NUMBER, true, size, Place.value);
+                return;
             }
-            tok_error("this function returns several values: assign them (a, b = f(...);)");
+            if g.results != 1 {             // A call, in an expression: it
+                if g.results == 0 {         // must give one value.
+                    tok_error("this function returns nothing: it can't be used as a value");
+                }
+                tok_error("this function returns several values: assign them (a, b = f(...);)");
+            }
+            lex_next();
+            _ = compile_call(g);
+            set_expr(e, g.rtypes[0], false, 0, Place.value);
         }
-        lex_next();
-        _ = compile_call(g);
-        set_expr(e, g.rtypes[0], false, 0, K_VALUE);
-        return;
+        case .structure {
+            tok_error("this is a structure's name, a type: it has no value (size_of(T) gives its size)");
+        }
+        case .enumeration {                 // An enumeration's value:
+            lex_next();                     // Color.red, a constant.
+            expect(T_DOT, err_enum_dot);
+            value: i64 = enum_value(g);
+            set_expr(e, g.type, true, value, Place.value);
+        }
+        case .local, .global {              // A variable: a place.
+            lex_next();
+            if l != null {
+                set_expr(e, l.type, false, 0, Place.variable);
+            } else {
+                set_expr(e, g.type, false, 0, Place.variable);
+            }
+            e.local = l;
+            e.global = g;
+        }
     }
-    if kind == SYM_STRUCT {
-        tok_error("this is a structure's name, a type: it has no value (size_of(T) gives its size)");
-    }
-    if kind == SYM_ENUM {                   // An enumeration's value:
-        lex_next();                         // Color.red, a constant.
-        expect(T_DOT, err_enum_dot);
-        value: i64 = enum_value(g);
-        set_expr(e, g.type, true, value, K_VALUE);
-        return;
-    }
-    lex_next();                             // A variable: a place.
-    if l != null {
-        set_expr(e, l.type, false, 0, K_VAR);
-    } else {
-        set_expr(e, g.type, false, 0, K_VAR);
-    }
-    e.local = l;
-    e.global = g;
 }
 
 err_call_lparen: []const u8 = "a function can only be called: expected ( after its name";
@@ -1592,7 +1551,7 @@ fn compile_call(g: *Global) -> i64 {
         tmp_load(first - 1 - i, A0 + i);    // words
     }
     tmp_drop(first);
-    if g.kind == SYM_BUILTIN {
+    if g.kind == Sym.builtin {
         // syscall: a7 = a0, a0 = a1, a1 = a2, a2 = a3, a3 = a4 (addi rd, rs,
         // 0 is "mv").
         emit_i(ADDI, A7, A0, 0);
@@ -1634,8 +1593,8 @@ fn resolve_calls() {
 //                              an array: its address)
 //   emit_store_var(l, g, reg)  emit: the variable = that register (a slice:
 //                              that register and the next)
-//   var_access(l, g, mode, reg)   MODE_LOAD, MODE_STORE (reg) or
-//                              MODE_ADDRESS (a0 = the variable's address)
+//   var_access(l, g, mode, reg)   .load, .store (reg) or .address (a0 =
+//                              the variable's address)
 // The variable is the local l, or if l is null, the global g. All return the
 // variable's type.
 //
@@ -1667,21 +1626,21 @@ fn resolve_calls() {
 // The load or store fits the type: lb for an i8, lbu for a u8, sw for a
 // u32... (access_at).
 fn emit_load_var(l: *Local, g: *Global) -> i64 {
-    return var_access(l, g, MODE_LOAD, 0);
+    return var_access(l, g, Access.load, 0);
 }
 
 fn emit_store_var(l: *Local, g: *Global, reg: i64) -> i64 {
-    return var_access(l, g, MODE_STORE, reg);
+    return var_access(l, g, Access.store, reg);
 }
 
-fn var_access(l: *Local, g: *Global, mode: i64, reg: i64) -> i64 {
+fn var_access(l: *Local, g: *Global, mode: Access, reg: i64) -> i64 {
     if l != null && l.reg != 0 {            // A local in registers (decl.hob
-        if mode == MODE_LOAD {              // chose it): just moves.
+        if mode == Access.load {            // chose it): just moves.
             if l.reg2 != 0 {                // (A slice: mv a1, s2, first,
                 emit_i(ADDI, A1, l.reg2, 0);    // like a slice's loads.)
             }
             emit_i(ADDI, A0, l.reg, 0);     // mv a0, s1
-        } else if mode == MODE_STORE {
+        } else if mode == Access.store {
             emit_mv(l.reg, reg);            // mv s1, a0
             if l.reg2 != 0 {
                 emit_mv(l.reg2, reg + 1);   // (mv s2, a1)
@@ -1720,7 +1679,7 @@ fn var_access(l: *Local, g: *Global, mode: i64, reg: i64) -> i64 {
         base = T1;
         offset = 0;
     }
-    if mode != MODE_STORE {                 // The load, store or address
+    if mode != Access.store {               // The load, store or address
         reg = A0;                           // itself.
     }
     access_at(type, reg, base, offset, mode);

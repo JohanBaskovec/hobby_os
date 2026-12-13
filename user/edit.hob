@@ -331,19 +331,15 @@ fn read_key() -> i64 {
     c = getc_timeout(50);
     if c == '[' {
         c = getc_timeout(50);
-        if c == 'A' {
-            return KEY_UP;
-        } else if c == 'B' {
-            return KEY_DOWN;
-        } else if c == 'C' {
-            return KEY_RIGHT;
-        } else if c == 'D' {
-            return KEY_LEFT;
-        } else if c == 'H' {
-            return KEY_HOME;
-        } else if c == 'F' {
-            return KEY_END;
-        } else if c >= '0' && c <= '9' {
+        switch c {
+            case 'A' { return KEY_UP; }
+            case 'B' { return KEY_DOWN; }
+            case 'C' { return KEY_RIGHT; }
+            case 'D' { return KEY_LEFT; }
+            case 'H' { return KEY_HOME; }
+            case 'F' { return KEY_END; }
+        }
+        if c >= '0' && c <= '9' {
             digit: i64 = c;
             more: bool = false;
             c = getc_timeout(50);
@@ -355,25 +351,19 @@ fn read_key() -> i64 {
                 c = getc_timeout(50);
             }
             if c == '~' && !more {
-                if digit == '1' || digit == '7' {   // ESC [ digit ~
-                    return KEY_HOME;
-                } else if digit == '4' || digit == '8' {
-                    return KEY_END;
-                } else if digit == '3' {
-                    return KEY_DELETE;
-                } else if digit == '5' {
-                    return KEY_PAGE_UP;
-                } else if digit == '6' {
-                    return KEY_PAGE_DOWN;
+                switch digit {              // ESC [ digit ~
+                    case '1', '7' { return KEY_HOME; }
+                    case '4', '8' { return KEY_END; }
+                    case '3' { return KEY_DELETE; }
+                    case '5' { return KEY_PAGE_UP; }
+                    case '6' { return KEY_PAGE_DOWN; }
                 }
             }
         }
     } else if c == 'O' {                    // ESC O H / ESC O F (some terminals)
-        c = getc_timeout(50);
-        if c == 'H' {
-            return KEY_HOME;
-        } else if c == 'F' {
-            return KEY_END;
+        switch getc_timeout(50) {
+            case 'H' { return KEY_HOME; }
+            case 'F' { return KEY_END; }
         }
     }
     return KEY_ESC;                         // anything else: a lone Esc
@@ -385,54 +375,56 @@ fn handle_key(key: i64) -> bool {
     confirming: bool = quit_confirm;
     quit_confirm = false;
 
-    if key == KEY_CTRL_Q {
-        if !modified || confirming {
-            return true;            // nothing to lose, or a second Ctrl-Q
+    switch key {
+        case KEY_CTRL_Q {
+            if !modified || confirming {
+                return true;        // nothing to lose, or a second Ctrl-Q
+            }
+            quit_confirm = true;
+            message = "Unsaved changes! Ctrl-S to save, or Ctrl-Q again to quit without saving.";
         }
-        quit_confirm = true;
-        message = "Unsaved changes! Ctrl-S to save, or Ctrl-Q again to quit without saving.";
-    } else if key == KEY_CTRL_S {
-        save_file();
-    } else if key == KEY_CR || key == KEY_LF {
-        insert_char('\n');
-    } else if key == KEY_TAB {
-        for i: i64 in 0..TAB_SPACES {
-            insert_char(' ');
+        case KEY_CTRL_S { save_file(); }
+        case KEY_CR, KEY_LF { insert_char('\n'); }
+        case KEY_TAB {
+            for i: i64 in 0..TAB_SPACES {
+                insert_char(' ');
+            }
         }
-    } else if key == KEY_BACKSPACE || key == KEY_BS {
-        if gap_start > 0 {          // the character before the cursor
-            gap_start -= 1;         // just joins the gap
-            modified = true;
+        case KEY_BACKSPACE, KEY_BS {
+            if gap_start > 0 {      // the character before the cursor
+                gap_start -= 1;     // just joins the gap
+                modified = true;
+            }
         }
-    } else if key == KEY_DELETE {
-        if gap_end < buf.len {      // the one after it, too
-            gap_end += 1;
-            modified = true;
+        case KEY_DELETE {
+            if gap_end < buf.len {  // the one after it, too
+                gap_end += 1;
+                modified = true;
+            }
         }
-    } else if key == KEY_LEFT {
-        _ = move_left();
-    } else if key == KEY_RIGHT {
-        _ = move_right();
-    } else if key == KEY_UP {
-        cursor_up();
-    } else if key == KEY_DOWN {
-        cursor_down();
-    } else if key == KEY_HOME {
-        line_home();
-    } else if key == KEY_END {
-        line_end();
-    } else if key == KEY_PAGE_UP {
-        for i: i64 in 0..text_rows {
-            cursor_up();
+        case KEY_LEFT { _ = move_left(); }
+        case KEY_RIGHT { _ = move_right(); }
+        case KEY_UP { cursor_up(); }
+        case KEY_DOWN { cursor_down(); }
+        case KEY_HOME { line_home(); }
+        case KEY_END { line_end(); }
+        case KEY_PAGE_UP {
+            for i: i64 in 0..text_rows {
+                cursor_up();
+            }
         }
-    } else if key == KEY_PAGE_DOWN {
-        for i: i64 in 0..text_rows {
-            cursor_down();
+        case KEY_PAGE_DOWN {
+            for i: i64 in 0..text_rows {
+                cursor_down();
+            }
         }
-    } else if key >= ' ' && key < 256 {
-        insert_char(key as u8);     // an ordinary character
+        else {
+            if key >= ' ' && key < 256 {
+                insert_char(key as u8); // an ordinary character
+            }                           // (other control keys: ignored)
+        }
     }
-    return false;                   // (other control keys: ignored)
+    return false;
 }
 
 // line_home: move the cursor to the start of its line.

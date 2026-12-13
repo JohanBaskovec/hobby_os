@@ -166,56 +166,59 @@ fn scr_escape(s: *Screen, c: u8) {
         n = 1;
     }
     here: i64 = s.y * s.cols + scr_min(s.x, s.cols - 1);
-    if c == 'H' || c == 'f' {           // ESC [ row ; col H (from 1)
-        s.y = scr_clamp(p0 - 1, 0, s.rows - 1);
-        s.x = scr_clamp(s.params[1] - 1, 0, s.cols - 1);
-    } else if c == 'A' {                // Cursor up, down, right, left.
-        s.y = scr_clamp(s.y - n, 0, s.rows - 1);
-    } else if c == 'B' {
-        s.y = scr_clamp(s.y + n, 0, s.rows - 1);
-    } else if c == 'C' {
-        s.x = scr_clamp(s.x + n, 0, s.cols - 1);
-    } else if c == 'D' {
-        s.x = scr_clamp(s.x - n, 0, s.cols - 1);
-    } else if c == 'J' {                // Clear: 0 to the end, 1 to the
-        if p0 == 0 {                    // cursor, 2 everything.
-            scr_clear(s, here, s.cols * s.rows);
-        } else if p0 == 1 {
-            scr_clear(s, 0, here + 1);
-        } else {
-            scr_clear(s, 0, s.cols * s.rows);
+    switch c {
+        case 'H', 'f' {                 // ESC [ row ; col H (from 1)
+            s.y = scr_clamp(p0 - 1, 0, s.rows - 1);
+            s.x = scr_clamp(s.params[1] - 1, 0, s.cols - 1);
         }
-    } else if c == 'K' {                // The same, in the cursor's line.
-        start: i64 = s.y * s.cols;
-        if p0 == 0 {
-            scr_clear(s, here, start + s.cols);
-        } else if p0 == 1 {
-            scr_clear(s, start, here + 1);
-        } else {
-            scr_clear(s, start, start + s.cols);
-        }
-    } else if c == 'm' {                // Attributes: 7 = reverse, 0 = none.
-        if s.nparams == 0 {
-            s.reverse = false;
-        }
-        for i: i64 in 0..s.nparams {
-            if s.params[i] == 0 || s.params[i] == 27 {
-                s.reverse = false;
-            } else if s.params[i] == 7 {
-                s.reverse = true;
+        case 'A' { s.y = scr_clamp(s.y - n, 0, s.rows - 1); }  // Cursor up,
+        case 'B' { s.y = scr_clamp(s.y + n, 0, s.rows - 1); }  // down,
+        case 'C' { s.x = scr_clamp(s.x + n, 0, s.cols - 1); }  // right,
+        case 'D' { s.x = scr_clamp(s.x - n, 0, s.cols - 1); }  // left.
+        case 'J' {                      // Clear: 0 to the end, 1 to the
+            switch p0 {                 // cursor, 2 everything.
+                case 0 { scr_clear(s, here, s.cols * s.rows); }
+                case 1 { scr_clear(s, 0, here + 1); }
+                else { scr_clear(s, 0, s.cols * s.rows); }
             }
         }
-    } else if (c == 'l' || c == 'h') && s.private && p0 == 25 {
-        s.cursor_visible = c == 'h';    // ESC [ ? 25 l / h: hide / show
-    } else if c == 'n' && p0 == 6 {     // the cursor. Others: ignored.
-        // ESC [ 6 n: "where is the cursor?" (the editor asks, to learn the
-        // screen's size). A terminal answers as if typed: ESC [ row ; col R.
-        console_input(27);
-        console_input('[');
-        scr_answer_number(s.y + 1);
-        console_input(';');
-        scr_answer_number(scr_min(s.x, s.cols - 1) + 1);
-        console_input('R');
+        case 'K' {                      // The same, in the cursor's line.
+            start: i64 = s.y * s.cols;
+            switch p0 {
+                case 0 { scr_clear(s, here, start + s.cols); }
+                case 1 { scr_clear(s, start, here + 1); }
+                else { scr_clear(s, start, start + s.cols); }
+            }
+        }
+        case 'm' {                      // Attributes: 7 = reverse, 0 = none.
+            if s.nparams == 0 {
+                s.reverse = false;
+            }
+            for i: i64 in 0..s.nparams {
+                switch s.params[i] {
+                    case 0, 27 { s.reverse = false; }
+                    case 7 { s.reverse = true; }
+                }
+            }
+        }
+        case 'l', 'h' {                 // ESC [ ? 25 l / h: hide / show the
+            if s.private && p0 == 25 {  // cursor. Others: ignored.
+                s.cursor_visible = c == 'h';
+            }
+        }
+        case 'n' {
+            if p0 == 6 {
+                // ESC [ 6 n: "where is the cursor?" (the editor asks, to
+                // learn the screen's size). A terminal answers as if typed:
+                // ESC [ row ; col R.
+                console_input(27);
+                console_input('[');
+                scr_answer_number(s.y + 1);
+                console_input(';');
+                scr_answer_number(scr_min(s.x, s.cols - 1) + 1);
+                console_input('R');
+            }
+        }
     }
 }
 

@@ -29,14 +29,9 @@ import "emit";
 import "types";
 import "expr";
 
-const SYM_NONE: i64 = 0;
-const SYM_LOCAL: i64 = 1;
-const SYM_GLOBAL: i64 = 2;
-const SYM_CONST: i64 = 3;
-const SYM_FUNC: i64 = 4;
-const SYM_BUILTIN: i64 = 5;
-const SYM_STRUCT: i64 = 6;
-const SYM_ENUM: i64 = 7;            // (step 56)
+// What a name is. (Enumerations since step 56: these were constants,
+// SYM_NONE, SYM_LOCAL...)
+enum Sym { none, local, global, constant, function, builtin, structure, enumeration }
 
 const REG_POOL: i64 = 4096;         // names chosen for registers, in all
                                     // (more: no registers for the others)
@@ -57,7 +52,7 @@ const OUTSIDE: i64 = -2;            // a function's value: it's the kernel's,
                                     // in assembly (fn name(...);, hobc -k)
 
 struct Global {
-    kind: i64,              // SYM_GLOBAL...
+    kind: Sym,              // .global...
     name: []const u8,
     value: i64,             // a constant: its value. A global: its address
                             // in the data, or its offset in the bss. A
@@ -131,7 +126,7 @@ reg_used: i64;                      // the registers they take: s1, s2...
 fn sym_init() {
     globals_count = 0;
     global_slots = slot_table(GLOBAL_SLOTS);    // (on the heap: lexer.hob)
-    g: *Global = sym_add_global(SYM_BUILTIN, "syscall");
+    g: *Global = sym_add_global(Sym.builtin, "syscall");
     g.value = BUILTIN_SYSCALL;
     g.params = 5;
     g.results = 1;
@@ -140,7 +135,7 @@ fn sym_init() {
     }
     g.rtypes[0] = TY_I64;
 
-    g = sym_add_global(SYM_BUILTIN, "size_of");
+    g = sym_add_global(Sym.builtin, "size_of");
     g.value = BUILTIN_SIZE_OF;
     g.params = 1;
     g.results = 1;
@@ -149,7 +144,7 @@ fn sym_init() {
 
 // sym_add_global: a new global name -> its entry (all its other fields at
 // 0). A name declared twice is an error, reported at the current token.
-fn sym_add_global(kind: i64, name: []const u8) -> *Global {
+fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
     old: *Global = find_global(name);
     if old != null {                // Declared twice: in this file, or another?
         if old.file != lex_file && old.file >= 0 {
@@ -210,18 +205,18 @@ fn text_slot_global(name: []const u8) -> i64 {
     }
 }
 
-// find_name: what a name is: SYM_LOCAL (and its entry), or the global's kind
-// (and its entry), or SYM_NONE if the name isn't declared.
-fn find_name(name: []const u8) -> (i64, *Local, *Global) {
+// find_name: what a name is: .local (and its entry), or the global's kind
+// (and its entry), or .none if the name isn't declared.
+fn find_name(name: []const u8) -> (Sym, *Local, *Global) {
     l: *Local = find_local(name);
     if l != null {
-        return SYM_LOCAL, l, null;
+        return Sym.local, l, null;
     }
     g: *Global = find_global(name);
     if g != null {
         return g.kind, null, g;
     }
-    return SYM_NONE, null, null;
+    return Sym.none, null, null;
 }
 
 // name_taken: can't a new local have this name? Not if a local has it, or a
@@ -231,14 +226,14 @@ fn find_name(name: []const u8) -> (i64, *Local, *Global) {
 // must work even if your program has a global called name. Inside
 // read_file, name is its parameter; everywhere else, your global.
 fn name_taken(name: []const u8) -> bool {
-    kind: i64 = SYM_NONE;
+    kind: Sym = Sym.none;
     l: *Local = null;
     g: *Global = null;
     kind, l, g = find_name(name);
-    if kind == SYM_NONE {
+    if kind == Sym.none {
         return false;
     }
-    if kind == SYM_LOCAL {
+    if kind == Sym.local {
         return true;
     }
     return g.file == -1 || g.file == lex_file;

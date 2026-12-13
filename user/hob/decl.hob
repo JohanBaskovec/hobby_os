@@ -53,20 +53,16 @@ fn decl_first() {
         lex_select(file);
         lex_next();
         while tok.kind != T_EOF {
-            if tok.kind == T_IMPORT {
-                decl_import();
-            } else if tok.kind == T_CONST {
-                decl_const();
-            } else if tok.kind == T_FN {
-                skip_function();            // (For the next round.)
-            } else if tok.kind == T_NAME {
-                skip_to_semicolon();
-            } else if tok.kind == T_STRUCT {
-                decl_struct_name();
-            } else if tok.kind == T_ENUM {
-                decl_enum();
-            } else {
-                tok_error("expected a declaration: fn, const, import, struct, enum, or a global variable (name: type)");
+            switch tok.kind {
+                case T_IMPORT { decl_import(); }
+                case T_CONST { decl_const(); }
+                case T_FN { skip_function(); }      // (For the next round.)
+                case T_NAME { skip_to_semicolon(); }
+                case T_STRUCT { decl_struct_name(); }
+                case T_ENUM { decl_enum(); }
+                else {
+                    tok_error("expected a declaration: fn, const, import, struct, enum, or a global variable (name: type)");
+                }
             }
         }
         file += 1;
@@ -80,24 +76,20 @@ fn decl_pass() {
         lex_select(file);                   // (ld and sd want their 8 bytes
         lex_next();                         // aligned).
         while tok.kind != T_EOF {
-            if tok.kind == T_FN {
-                decl_function();
-            } else if tok.kind == T_NAME {
-                decl_global();
-            } else if tok.kind == T_STRUCT {
-                skip_struct();              // Done in decl_layout.
-            } else if tok.kind == T_ENUM {
-                skip_enum();                // Done in decl_first.
-            } else {
-                skip_to_semicolon();        // import, const: done in the
-            }                               // first round.
+            switch tok.kind {
+                case T_FN { decl_function(); }
+                case T_NAME { decl_global(); }
+                case T_STRUCT { skip_struct(); }    // Done in decl_layout.
+                case T_ENUM { skip_enum(); }        // Done in decl_first.
+                else { skip_to_semicolon(); }       // import, const: done in
+            }                                       // the first round.
         }
     }
     if kernel_part {                        // (A part of the kernel doesn't:
         return;                             // the kernel calls its functions.)
     }
     m: *Global = find_global("main");       // A program needs main.
-    if m == null || m.kind != SYM_FUNC {
+    if m == null || m.kind != Sym.function {
         lex_select(0);                      // (Reported at the end of the
         lex_next();                         // main file, where it could go.)
         while tok.kind != T_EOF {
@@ -114,9 +106,9 @@ fn decl_struct_name() {
     if tok.kind != T_NAME {
         tok_error("expected the structure's name after struct");
     }
-    g: *Global = sym_add_global(SYM_STRUCT, tok.text);
-    g.type = make_type(TK_STRUCT, g as i64, 0);     // "the structure of this
-    lex_next();                                     // entry"
+    g: *Global = sym_add_global(Sym.structure, tok.text);
+    g.type = make_type(TypeKind.structure, g as i64, 0);    // "the structure
+    lex_next();                                             // of this entry"
     if tok.kind != T_LBRACE {
         tok_error("expected { and the fields after the structure's name");
     }
@@ -145,7 +137,7 @@ fn decl_enum() {
     if tok.kind != T_NAME {
         tok_error("expected the enumeration's name after enum");
     }
-    g: *Global = sym_add_global(SYM_ENUM, tok.text);
+    g: *Global = sym_add_global(Sym.enumeration, tok.text);
     lex_next();
     base: i64 = TY_I64;                     // The values' integer type.
     if tok.kind == T_COLON {
@@ -157,7 +149,7 @@ fn decl_enum() {
             report_error("an enumeration's values are kept as an integer type: i8 ... u64", line, col);
         }
     }
-    g.type = make_type(TK_ENUM, g as i64, base);
+    g.type = make_type(TypeKind.enumeration, g as i64, base);
     expect(T_LBRACE, "expected { and the values' names after the enumeration's name");
     first: i64 = fields_count;
     g.first = first;
@@ -235,19 +227,16 @@ fn decl_layout() {
             lex_select(file);
             lex_next();
             while tok.kind != T_EOF {
-                if tok.kind == T_STRUCT {
-                    result: i64 = layout_struct(report);
-                    if result == 1 {
-                        laid_out = true;
-                    } else if result == 2 {
-                        waits = true;
+                switch tok.kind {
+                    case T_STRUCT {
+                        switch layout_struct(report) {
+                            case 1 { laid_out = true; }
+                            case 2 { waits = true; }
+                        }
                     }
-                } else if tok.kind == T_FN {
-                    skip_function();
-                } else if tok.kind == T_ENUM {
-                    skip_enum();
-                } else {
-                    skip_to_semicolon();    // import, const, a global
+                    case T_FN { skip_function(); }
+                    case T_ENUM { skip_enum(); }
+                    else { skip_to_semicolon(); }   // import, const, a global
                 }
             }
         }
@@ -413,7 +402,7 @@ fn decl_function() {
     if tok.kind != T_NAME {
         tok_error("expected the function's name after fn");
     }
-    g: *Global = sym_add_global(SYM_FUNC, tok.text);
+    g: *Global = sym_add_global(Sym.function, tok.text);
     g.value = -1;                           // (Not compiled yet.)
     lex_next();
     expect(T_LPAREN, "expected ( after the function's name");
@@ -455,7 +444,7 @@ fn decl_function() {
             bad_main();                                 // -> i64.
         }
         if g.params != 0 {
-            if g.params != 1 || g.ptypes[0] != make_type(TK_SLICE, TY_U8, 0) {
+            if g.params != 1 || g.ptypes[0] != make_type(TypeKind.slice, TY_U8, 0) {
                 bad_main();
             }
         }
@@ -629,7 +618,7 @@ fn scan_body() {
             scan_words[declared] = 1;       // structure's name: no.
             if kind == T_NAME {
                 g: *Global = find_global(tok.text);
-                if g != null && g.kind == SYM_STRUCT {
+                if g != null && g.kind == Sym.structure {
                     scan_words[declared] = 0;
                 }
             } else if kind == T_LBRACKET {
@@ -715,7 +704,7 @@ fn is_constant(kind: i64, text: []const u8) -> bool {
         return false;
     }
     g: *Global = find_global(text);
-    return g != null && g.kind == SYM_CONST;
+    return g != null && g.kind == Sym.constant;
 }
 
 // scan_add: a new name -> its place in scan_names (-1 if it's full)
@@ -780,10 +769,10 @@ fn choose_registers(g: *Global) {
 // decl_const: const NAME: T = value;
 fn decl_const() {
     lex_next();                             // (const)
-    g: *Global = add_named_global(SYM_CONST);
-    kind: i64 = type_kind(g.type);          // A number, a bool, a pointer or
-    if kind != 0 && kind != TK_POINTER && kind != TK_ENUM {  // an enumera-
-                                            // tion's value: one value.
+    g: *Global = add_named_global(Sym.constant);
+    kind: TypeKind = type_kind(g.type);     // A number, a bool, a pointer or
+    if kind != TypeKind.basic && kind != TypeKind.pointer   // an enumeration's
+            && kind != TypeKind.enumeration {               // value: one value.
         tok_error("a constant is one value: its type can't be an array, a slice or a structure");
     }
     expect(T_ASSIGN, "a constant needs a value: const NAME: type = value;");
@@ -804,7 +793,7 @@ fn decl_global() {
     if kernel_part {
         tok_error("a part of the kernel has no global variables (hobc -k): the kernel's are in its assembly");
     }
-    g: *Global = add_named_global(SYM_GLOBAL);
+    g: *Global = add_named_global(Sym.global);
     size: i64 = type_size(g.type);
     if tok.kind == T_ASSIGN {
         lex_next();                         // With a value: the data.
@@ -831,8 +820,8 @@ fn parse_init(type: i64, offset: i64) {
     check_stack();                          // ({{{{...}}}}: each { is a call.)
     line: i64 = tok.line;                   // (Where the value starts.)
     col: i64 = tok.col;
-    kind: i64 = type_kind(type);
-    if kind == TK_ARRAY {
+    kind: TypeKind = type_kind(type);
+    if kind == TypeKind.array {
         n: i64 = array_len(type);
         elem: i64 = elem_type(type);
         size: i64 = type_size(elem);
@@ -861,7 +850,7 @@ fn parse_init(type: i64, offset: i64) {
             lex_next();
         }
         expect(T_RBRACE, err_rbrace_init);
-    } else if kind == TK_STRUCT {           // { value, value, ... }: the
+    } else if kind == TypeKind.structure {  // { value, value, ... }: the
         s: *Global = struct_entry(type);    // fields, in order
         left: i64 = s.nfields;
         field: i64 = s.first;
@@ -879,11 +868,11 @@ fn parse_init(type: i64, offset: i64) {
             lex_next();
         }
         expect(T_RBRACE, err_rbrace_init);
-    } else if kind == TK_SLICE || kind == TK_CONST_SLICE {
+    } else if kind == TypeKind.slice || kind == TypeKind.const_slice {
         if tok.kind != T_STRING {           // "text": a []const u8 (a []u8
             tok_error("expected a string: a slice's value can only be \"text\"");
         }                                   // can't take it)
-        check_implicit(make_type(TK_CONST_SLICE, TY_U8, 0), 0, type, line, col);
+        check_implicit(make_type(TypeKind.const_slice, TY_U8, 0), 0, type, line, col);
         data_string(offset, tok.bytes);
         lex_next();
     } else {
@@ -901,7 +890,7 @@ fn expected_braces() {
 
 // add_named_global: NAME: T at the current token: a new global entry of
 // that kind, with its type.
-fn add_named_global(kind: i64) -> *Global {
+fn add_named_global(kind: Sym) -> *Global {
     if tok.kind != T_NAME {
         tok_error("expected a name");
     }
@@ -964,7 +953,7 @@ fn parse_const_value(names: bool) -> (i64, i64) {
     }
     if tok.kind == T_NAME && !negative {    // An enumeration's value:
         g: *Global = find_global(tok.text); // Color.red (declared before,
-        if g != null && g.kind == SYM_ENUM {    // if names is false).
+        if g != null && g.kind == Sym.enumeration {    // if names is false).
             lex_next();
             expect(T_DOT, err_enum_dot);
             return g.type, enum_value(g);
@@ -975,7 +964,7 @@ fn parse_const_value(names: bool) -> (i64, i64) {
         if g == null {
             tok_error("unknown name");
         }
-        if g.kind != SYM_CONST {
+        if g.kind != Sym.constant {
             type_error(tok.text, 0, " isn't a constant: a global's value is written into the program file, before it runs", 0, tok.line, tok.col);
         }
         lex_next();

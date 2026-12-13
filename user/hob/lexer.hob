@@ -540,26 +540,23 @@ fn find_keyword(name: []const u8) -> i64 {
 //   \x41  any byte, as two hexadecimal digits (here 0x41 = 'A')
 fn read_escape(pos: i64) -> (i64, i64) {
     c: u8 = lex_src[pos + 1];
-    if c == 'n' {
-        return 10, pos + 2;
-    } else if c == 't' {
-        return 9, pos + 2;
-    } else if c == 'r' {
-        return 13, pos + 2;
-    } else if c == '0' {
-        return 0, pos + 2;
-    } else if c == '\\' || c == '\'' || c == '"' {
-        return c as i64, pos + 2;
-    } else if c == 'x' {
-        high: u64 = digit_value(lex_src[pos + 2]);
-        if high >= 16 {     // (checked first: it may be the 0 at the end)
-            lex_error("\\x needs two hexadecimal digits, like \\x41", pos);
+    switch c {
+        case 'n' { return 10, pos + 2; }
+        case 't' { return 9, pos + 2; }
+        case 'r' { return 13, pos + 2; }
+        case '0' { return 0, pos + 2; }
+        case '\\', '\'', '"' { return c as i64, pos + 2; }
+        case 'x' {
+            high: u64 = digit_value(lex_src[pos + 2]);
+            if high >= 16 { // (checked first: it may be the 0 at the end)
+                lex_error("\\x needs two hexadecimal digits, like \\x41", pos);
+            }
+            low: u64 = digit_value(lex_src[pos + 3]);
+            if low >= 16 {
+                lex_error("\\x needs two hexadecimal digits, like \\x41", pos);
+            }
+            return (high * 16 + low) as i64, pos + 4;
         }
-        low: u64 = digit_value(lex_src[pos + 3]);
-        if low >= 16 {
-            lex_error("\\x needs two hexadecimal digits, like \\x41", pos);
-        }
-        return (high * 16 + low) as i64, pos + 4;
     }
     lex_error("unknown escape: use \\n \\t \\r \\0 \\\\ \\' \\\" or \\x41", pos);
     return 0, 0;

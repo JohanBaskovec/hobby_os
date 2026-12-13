@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 294 tests...
-294/294 passed
+Running 318 tests...
+318/318 passed
 python3 tests/asm.py
 Running 60 assembler tests...
 60/60 passed
@@ -112,6 +112,13 @@ with `hobc -k NAME.hob`, which writes `NAME.s`, and nothing runs. Its
 `.expect` file holds `NAME.s` without the `.word` and `.byte` lines: the
 labels and the calls of the kernel's functions, which don't change when
 the code generator does.
+
+A test that ends in a panic shows it in its `.expect` file, with the
+exit code 255: `programs/switch.hob` ends with a value no case has,
+`panic: no case for 9 in this switch, line 7` (step 56,
+[docs/56-enum-and-switch.md](../docs/56-enum-and-switch.md)).
+`programs/enums.hob` tests enumerations, and the `errors/enum_*` and
+`errors/switch_*` tests what hobc refuses.
 
 ## When a test fails
 

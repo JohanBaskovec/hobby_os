@@ -5,7 +5,7 @@
 //   parse_type()                  read a type in the source -> its number
 //   make_type(kind, elem, count)  the type *T, [N]T, []T or []const T
 //   pointer_to(t)                 the type *t
-//   type_kind(t)                  0 for a basic type, else TK_POINTER...
+//   type_kind(t)                  .basic for a basic type, else .pointer...
 //   is_pointer(t), is_array(t), is_slice(t) (either kind of slice)
 //   pointee(t), elem_type(t)      the type a made type is made of
 //   array_len(t)                  an array's N
@@ -60,18 +60,13 @@ const TY_FIRST_MADE: i64 = 16;
 
 const ARRAY_MAX: i64 = 1073741824;  // the biggest array or structure: 1 GiB
 
-// The kinds of made types.
-const TK_POINTER: i64 = 1;
-const TK_ARRAY: i64 = 2;
-const TK_SLICE: i64 = 3;
-const TK_CONST_SLICE: i64 = 4;
-const TK_STRUCT: i64 = 5;
-const TK_ENUM: i64 = 6;             // (step 56)
+// The kinds of types: basic (i64, bool...), or made of another type.
+enum TypeKind { basic, pointer, array, slice, const_slice, structure, enumeration }
 
 const MAX_TYPES: i64 = 256;
 
 struct TypeEntry {
-    kind: i64,              // TK_POINTER...
+    kind: TypeKind,         // .pointer...
     elem: i64,              // the type it's made of: *T, [N]T, []T; for a
                             // structure or an enumeration, its entry (a
                             // *Global, as a number)
@@ -114,9 +109,9 @@ fn parse_type() -> i64 {
         lex_next();
         if tok.kind == T_RBRACKET {
             lex_next();                     // []: a slice. []const?
-            kind: i64 = TK_SLICE;
+            kind: TypeKind = TypeKind.slice;
             if tok.kind == T_CONST {
-                kind = TK_CONST_SLICE;
+                kind = TypeKind.const_slice;
                 lex_next();
             }
             return make_type(kind, parse_type(), 0);
@@ -128,7 +123,7 @@ fn parse_type() -> i64 {
         if size != 0 && n > ARRAY_MAX / size {  // (Divided rather than
             tok_error("this array is too big (1 GiB at most)");  // multiplied:
         }                                   // no overflow.)
-        return make_type(TK_ARRAY, elem, n);
+        return make_type(TypeKind.array, elem, n);
     }
     if tok.kind != T_NAME {
         bad_type();
@@ -140,8 +135,8 @@ fn parse_type() -> i64 {
         }
     }
     g: *Global = find_global(tok.text);     // A structure's name, or an
-    if g == null || g.kind != SYM_STRUCT && g.kind != SYM_ENUM {    // enumer-
-        bad_type();                                                 // ation's?
+    if g == null || g.kind != Sym.structure && g.kind != Sym.enumeration {
+        bad_type();                         // enumeration's?
     }
     lex_next();
     return g.type;
@@ -160,7 +155,7 @@ fn array_count() -> i64 {
         n = tok.value;
     } else if tok.kind == T_NAME {
         g: *Global = find_global(tok.text);
-        if g == null || g.kind != SYM_CONST || !is_int(g.type) {
+        if g == null || g.kind != Sym.constant || !is_int(g.type) {
             bad_count();
         }
         n = g.value;
@@ -178,12 +173,12 @@ fn bad_count() {
     tok_error("an array's length must be a number or an integer constant, 1 at least");
 }
 
-// make_type: a kind (TK_POINTER...), the type it's made of, an array's N (0
-// for the others) -> the type's number.
+// make_type: a kind (.pointer...), the type it's made of, an array's N (0 for
+// the others) -> the type's number.
 //
 // The type table is searched first: *i64 is made once, and always has the
 // same number.
-fn make_type(kind: i64, elem: i64, count: i64) -> i64 {
+fn make_type(kind: TypeKind, elem: i64, count: i64) -> i64 {
     for i: i64 in 0..types_count {
         e: *TypeEntry = &types[i];
         if e.kind == kind && e.elem == elem && e.count == count {
@@ -202,33 +197,33 @@ fn make_type(kind: i64, elem: i64, count: i64) -> i64 {
 }
 
 fn pointer_to(t: i64) -> i64 {
-    return make_type(TK_POINTER, t, 0);
+    return make_type(TypeKind.pointer, t, 0);
 }
 
 fn type_entry(t: i64) -> *TypeEntry {
     return &types[t - TY_FIRST_MADE];
 }
 
-// type_kind: 0 for a basic type, else its TK_ kind.
-fn type_kind(t: i64) -> i64 {
+// type_kind: .basic for a basic type, else its kind.
+fn type_kind(t: i64) -> TypeKind {
     if t < TY_FIRST_MADE {
-        return 0;
+        return TypeKind.basic;
     }
     return type_entry(t).kind;
 }
 
 fn is_pointer(t: i64) -> bool {
-    return type_kind(t) == TK_POINTER;
+    return type_kind(t) == TypeKind.pointer;
 }
 
 fn is_array(t: i64) -> bool {
-    return type_kind(t) == TK_ARRAY;
+    return type_kind(t) == TypeKind.array;
 }
 
 // is_slice: []T or []const T
 fn is_slice(t: i64) -> bool {
-    kind: i64 = type_kind(t);
-    return kind == TK_SLICE || kind == TK_CONST_SLICE;
+    kind: TypeKind = type_kind(t);
+    return kind == TypeKind.slice || kind == TypeKind.const_slice;
 }
 
 // pointee, elem_type: the type a made type is made of (what a pointer
@@ -256,8 +251,8 @@ fn type_words(t: i64) -> i64 {
 // is_aggregate: an array or a structure: a value that doesn't fit in
 // registers, and is never copied whole.
 fn is_aggregate(t: i64) -> bool {
-    kind: i64 = type_kind(t);
-    return kind == TK_ARRAY || kind == TK_STRUCT;
+    kind: TypeKind = type_kind(t);
+    return kind == TypeKind.array || kind == TypeKind.structure;
 }
 
 // struct_entry: a structure's type -> its entry in the table of names.
@@ -266,7 +261,7 @@ fn struct_entry(t: i64) -> *Global {
 }
 
 fn is_struct(t: i64) -> bool {
-    return type_kind(t) == TK_STRUCT;
+    return type_kind(t) == TypeKind.structure;
 }
 
 // An ENUMERATION (step 56) is a type of its own, whose values are names:
@@ -276,7 +271,7 @@ fn is_struct(t: i64) -> bool {
 // Color where an i64 is expected, are errors. "as" converts, either way.
 
 fn is_enum(t: i64) -> bool {
-    return type_kind(t) == TK_ENUM;
+    return type_kind(t) == TypeKind.enumeration;
 }
 
 // enum_entry: an enumeration's type -> its entry in the table of names.
@@ -299,16 +294,16 @@ fn storage_type(t: i64) -> i64 {
 // ld from an address that isn't a multiple of 8 is slow, or a fault on some
 // machines.
 fn type_align(t: i64) -> i64 {
-    while type_kind(t) == TK_ARRAY {
+    while type_kind(t) == TypeKind.array {
         t = elem_type(t);
     }
     if t < TY_FIRST_MADE {
         return type_size(t);
     }
-    if type_kind(t) == TK_STRUCT {
+    if type_kind(t) == TypeKind.structure {
         return struct_entry(t).align;
     }
-    if type_kind(t) == TK_ENUM {            // An enumeration: its integer's.
+    if type_kind(t) == TypeKind.enumeration {   // An enumeration: its integer's.
         return type_size(storage_type(t));
     }
     return 8;
@@ -318,10 +313,10 @@ fn type_align(t: i64) -> i64 {
 // array of them (see decl_layout). A pointer to one is ready: a pointer is 8
 // bytes, whatever it points to.
 fn type_ready(t: i64) -> bool {
-    while type_kind(t) == TK_ARRAY {
+    while type_kind(t) == TypeKind.array {
         t = elem_type(t);
     }
-    if type_kind(t) == TK_STRUCT {
+    if type_kind(t) == TypeKind.structure {
         return struct_entry(t).done;
     }
     return true;
@@ -343,19 +338,15 @@ fn type_size(t: i64) -> i64 {
         return basic_sizes[t] as i64;
     }
     e: *TypeEntry = type_entry(t);
-    if e.kind == TK_POINTER {
-        return 8;
+    switch e.kind {
+        case .pointer { return 8; }
+        case .structure { return (e.elem as *Global).size; }
+        case .array { return e.count * type_size(e.elem); }
+        case .enumeration { return type_size(e.count); }    // its integer's
+        case .slice, .const_slice { return 16; }    // pointer, length
+        case .basic { }
     }
-    if e.kind == TK_STRUCT {
-        return (e.elem as *Global).size;
-    }
-    if e.kind == TK_ARRAY {
-        return e.count * type_size(e.elem);
-    }
-    if e.kind == TK_ENUM {                  // An enumeration: its integer's.
-        return type_size(e.count);
-    }
-    return 16;                              // A slice: pointer, length.
+    return 0;                               // (never: t is a made type)
 }
 
 // cut_value: a value cut to a type (as emit_cut's instructions would, but
@@ -464,7 +455,7 @@ fn check_implicit(from: i64, value: i64, to: i64, line: i64, col: i64) {
         }
         return;
     }
-    if type_kind(from) != TK_SLICE || type_kind(to) != TK_CONST_SLICE
+    if type_kind(from) != TypeKind.slice || type_kind(to) != TypeKind.const_slice
             || elem_type(from) != elem_type(to) {
         mismatch(from, to, line, col);
     }
@@ -521,21 +512,20 @@ fn append_type(t: i64) {
         return;
     }
     while t >= TY_FIRST_MADE {
-        kind: i64 = type_kind(t);
-        if kind == TK_STRUCT || kind == TK_ENUM {   // A structure or an
-            append_text(struct_entry(t).name);      // enumeration: its name.
-            return;
-        }
-        if kind == TK_POINTER {
-            append_text("*");
-        } else if kind == TK_SLICE {
-            append_text("[]");
-        } else if kind == TK_CONST_SLICE {
-            append_text("[]const ");
-        } else {
-            append_text("[");               // [N]
-            append_number(array_len(t));
-            append_text("]");
+        switch type_kind(t) {
+            case .structure, .enumeration { // Its name.
+                append_text(struct_entry(t).name);
+                return;
+            }
+            case .pointer { append_text("*"); }
+            case .slice { append_text("[]"); }
+            case .const_slice { append_text("[]const "); }
+            case .array {                   // [N]
+                append_text("[");
+                append_number(array_len(t));
+                append_text("]");
+            }
+            case .basic { }
         }
         t = elem_type(t);
     }

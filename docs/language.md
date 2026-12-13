@@ -104,7 +104,7 @@ redesigned. Here is what we keep from it, and how.
 | Undefined behavior (signed overflow...) | Everything is defined, except what raw pointers do (see [Pointers](#pointers)) | core |
 | Integer types of unclear size, implicit conversions, `017` is octal | `i8`...`u64`, no implicit conversions, no octal | core |
 | `#include` pastes text, macros leak everywhere | `import` compiles another file; no preprocessor | core (simple) |
-| `switch` falls through, `if (x = 0)` | Assignment is a statement; `switch` without fall-through | core / later |
+| `switch` falls through, `if (x = 0)` | Assignment is a statement; `switch` without fall-through | core / step 56 |
 | Cleanup with `goto fail` | `defer` | later |
 | Errors via `errno` or "return -1 and hope" | Multiple return values | core |
 | Null pointers anywhere | Pointers that can't be null, as a separate type | later |
@@ -409,6 +409,24 @@ index by the element's size (a shift when the size is a power of two).
 Because copying a structure comes later, the core doesn't allow
 `q: Point = some[0];`: use `&some[0]` or the fields.
 
+### Enumerations (step 56)
+
+```
+enum Color { red, green, blue }                 // 0, 1, 2
+enum Size: u8 { small = 1, medium, large = 10 } // 1, 2, 10; kept as a u8
+
+c: Color = Color.green;
+if c != Color.red && p.size >= Size.medium { ... }
+n: i64 = c as i64;                              // 1
+c = 2 as Color;                                 // Color.blue
+```
+
+A type of its own, whose values have names, written `Name.value`. Each is
+a number: the previous one plus 1, from 0, unless given (`= 10`). It's
+kept as an integer type, `i64` unless given. Enumerations compare with
+`==`...`>=` (their numbers' order), and convert with `as`; no arithmetic,
+no mixing with numbers or with another enumeration.
+
 ### Functions
 
 ```
@@ -454,6 +472,27 @@ _ = g(x);               // a call, dropping its results on purpose
   no `++` or `--`: use `x += 1`.
 - `for i: i64 in a..b`: `b` is computed once, and `i` exists only inside the
   loop. Its type is written too, like any variable's.
+
+#### `switch` (step 56)
+
+```
+switch x {
+    case 1, 2 { ... }       // x == 1 or x == 2
+    case LIMIT { ... }      // any constant: a number, a character, a
+    else { ... }            // constant's name, an enumeration's value
+}
+```
+
+- `x`: an integer or an enumeration's value, computed once.
+- **No fall-through**: one block runs, then the switch is done. A case
+  lists several values instead. `break` and `continue` are the loop's.
+- Each value in one case only; `else`, if any, last.
+- On an enumeration, `case .red` means `case Color.red`, and without
+  `else` every value must have its case (a compile error says which one
+  is missing). A value with no name and no case stops the program:
+  `panic: no case for 9 in this switch, line 7`.
+- The compiler picks compares, or a jump table when there are 4 values or
+  more, close together ([lesson 56](56-enum-and-switch.md)).
 
 ### Operators
 
@@ -538,13 +577,12 @@ for a moment, then exit, and the kernel takes everything back.
 
 Once the compiler compiles itself, in roughly this order:
 
-- **`switch`** without fall-through: `case 'a', 'b': { ... }`.
 - **Constant expressions**: `const HALF: i64 = BUF_SIZE / 2;` (the core only
   takes a number).
 - **Copying structures** with `=`, and structure values written in place.
 - **Function pointers**, for tables like the shell's commands.
-- **Enumerations**, and **tagged unions** (a value that is one of several
-  kinds, and knows which).
+- **Tagged unions** (a value that is one of several kinds, and knows
+  which).
 - **`defer`** for cleanup.
 - **Non-null pointers**: `*T` can't be null, and `?*T` can, with a check
   required before use.

@@ -38,15 +38,15 @@ import "decl";
 import "expr";
 
 const MAX_JUMPS: i64 = 256;         // pending break/continue jumps
-const JUMP_BREAK: i64 = 0;
-const JUMP_CONTINUE: i64 = 1;
 const MAX_NAMES: i64 = 8;           // in one declaration: q: i64, r: i64 = f();
 const MAX_RETURNS: i64 = 256;       // returns in one function, jumping to its
                                     // epilogue (more: their own epilogue)
 
+enum JumpKind { to_break, to_continue }
+
 struct Jump {
     at: i64,                        // the jal's position
-    kind: i64,                      // JUMP_BREAK or JUMP_CONTINUE
+    kind: JumpKind,                 // a break's or a continue's
 }
 
 cur_func: *Global;                  // the function being compiled
@@ -78,20 +78,19 @@ fn compile_program() {
         lex_select(file);
         lex_next();
         while tok.kind != T_EOF {
-            if tok.kind == T_FN {
-                compile_function_twice();
-            } else if tok.kind == T_STRUCT {
-                skip_struct();              // A structure: the first pass did it.
-            } else if tok.kind == T_ENUM {
-                skip_enum();                // An enumeration: the first pass too.
-            } else {
-                // An import, a constant or a global: the first pass did it
-                // all. Skip to after its ;.
-                lex_next();
-                while tok.kind != T_SEMICOLON {
+            switch tok.kind {
+                case T_FN { compile_function_twice(); }
+                case T_STRUCT { skip_struct(); }    // The first pass did it,
+                case T_ENUM { skip_enum(); }        // and this too.
+                else {
+                    // An import, a constant or a global: the first pass did
+                    // it all. Skip to after its ;.
+                    lex_next();
+                    while tok.kind != T_SEMICOLON {
+                        lex_next();
+                    }
                     lex_next();
                 }
-                lex_next();
             }
         }
     }
@@ -292,29 +291,18 @@ fn compile_statements() {
 // compile_statement: one statement (see the list at the top)
 fn compile_statement() {
     check_stack();                          // (Blocks in blocks in blocks...)
-    kind: i64 = tok.kind;
-    if kind == T_NAME {
-        compile_name_statement();
-    } else if kind == T_IF {
-        compile_if();
-    } else if kind == T_WHILE {
-        compile_while();
-    } else if kind == T_FOR {
-        compile_for();
-    } else if kind == T_SWITCH {
-        compile_switch();
-    } else if kind == T_RETURN {
-        compile_return();
-    } else if kind == T_BREAK {
-        compile_break(JUMP_BREAK);
-    } else if kind == T_CONTINUE {
-        compile_break(JUMP_CONTINUE);
-    } else if kind == T_LBRACE {
-        compile_block();
-    } else if kind == T_STAR || kind == T_LPAREN {  // *p = e;  (...)[i] = e;
-        compile_assign();
-    } else {
-        tok_error("expected a statement");
+    switch tok.kind {
+        case T_NAME { compile_name_statement(); }
+        case T_IF { compile_if(); }
+        case T_WHILE { compile_while(); }
+        case T_FOR { compile_for(); }
+        case T_SWITCH { compile_switch(); }
+        case T_RETURN { compile_return(); }
+        case T_BREAK { compile_break(JumpKind.to_break); }
+        case T_CONTINUE { compile_break(JumpKind.to_continue); }
+        case T_LBRACE { compile_block(); }
+        case T_STAR, T_LPAREN { compile_assign(); }     // *p = e;  (...)[i] = e;
+        else { tok_error("expected a statement"); }
     }
     if tmp_depth != 0 {                     // Each statement drops what it
         tok_error("hobc's own bug: a temporary was left after this statement");
@@ -804,8 +792,8 @@ fn branch_back(op: i64, rs1: i64, rs2: i64, target: i64) {
 // started (loop_enter remembers where that was). An inner loop's jumps are
 // patched before the outer loop's end.
 
-// compile_break: kind = JUMP_BREAK or JUMP_CONTINUE
-fn compile_break(kind: i64) {
+// compile_break: kind = JumpKind.to_break or JumpKind.to_continue
+fn compile_break(kind: JumpKind) {
     if loop_depth == 0 {
         tok_error("break and continue only work inside a loop");
     }
@@ -832,7 +820,7 @@ fn loop_enter() -> i64 {
 fn loop_leave(saved: i64, to_continue: i64, to_break: i64) {
     loop_depth -= 1;
     for i: i64 in saved..jumps_count {
-        if jumps[i].kind == JUMP_BREAK {
+        if jumps[i].kind == JumpKind.to_break {
             patch_j(jumps[i].at, to_break);
         } else {
             patch_j(jumps[i].at, to_continue);
@@ -904,15 +892,11 @@ fn compile_return() {
 //   x(...       a call
 //   x = ...     an assignment, or x += ... and the others
 fn compile_name_statement() {
-    next: i64 = lex_peek();
-    if next == T_COLON {
-        compile_declaration();
-    } else if next == T_COMMA {
-        compile_multi_assign();
-    } else if next == T_LPAREN {
-        compile_call_statement();
-    } else {
-        compile_assign();
+    switch lex_peek() {
+        case T_COLON { compile_declaration(); }
+        case T_COMMA { compile_multi_assign(); }
+        case T_LPAREN { compile_call_statement(); }
+        else { compile_assign(); }
     }
 }
 
@@ -1003,7 +987,7 @@ fn compile_declaration() {
 //   bne t1, zero, loop
 fn emit_zero_local(l: *Local) {
     size: i64 = (type_size(l.type) + 7) & -8;   // (its slot)
-    _ = var_access(l, null, MODE_ADDRESS, 0);   // a0 = its address
+    _ = var_access(l, null, Access.address, 0);   // a0 = its address
     if size <= 64 {                         // Small: one sd per 8 bytes.
         offset: i64 = 0;
         while offset < size {
@@ -1082,11 +1066,11 @@ fn find_function() -> *Global {
     if tok.kind != T_NAME {
         tok_error(err_not_function);
     }
-    kind: i64 = SYM_NONE;
+    kind: Sym = Sym.none;
     l: *Local = null;
     g: *Global = null;
     kind, l, g = find_name(tok.text);
-    if kind != SYM_FUNC && kind != SYM_BUILTIN {
+    if kind != Sym.function && kind != Sym.builtin {
         tok_error(err_not_function);
     }
     return g;
@@ -1131,10 +1115,10 @@ fn compile_assign() {
     }
     e: Expr;
     compile_unary_any(&e);                  // The place.
-    if e.place == K_VALUE {
+    if e.place == Place.value {
         report_error("this can't be assigned: only a variable, a[i] or *p", line, col);
     }
-    if e.place == K_CONST_ADDR {
+    if e.place == Place.const_address {
         report_error("this is in a []const: it can't be changed", line, col);
     }
     type: i64 = e.type;
@@ -1143,7 +1127,7 @@ fn compile_assign() {
             tok_error("an array or a structure can't be assigned whole: copy its elements or fields");
         }
         lex_next();                         // (=)
-        if e.place != K_VAR {
+        if e.place != Place.variable {
             tmp_push(A0);                   // (keep the address)
         }
         compile_expr_to(type);
@@ -1154,7 +1138,7 @@ fn compile_assign() {
         if type_words(type) != 1 || is_aggregate(type) {    // op=: not on a
             type_error("op= works on integers and pointers, found ", type, "", 0, line, col);
         }                                                   // slice or array.
-        if e.place == K_VAR {               // x op= e: x's value...
+        if e.place == Place.variable {      // x op= e: x's value...
             _ = emit_load_var(e.local, e.global);
         } else {
             tmp_push(A0);                   // (another place: keep its
@@ -1165,7 +1149,7 @@ fn compile_assign() {
         v: i64 = 0;
         t, c, v = compile_op_assign(type, tok.line, tok.col);
     }
-    if e.place == K_VAR {                   // Store.
+    if e.place == Place.variable {          // Store.
         _ = emit_store_var(e.local, e.global, A0);
     } else {
         address: i64 = tmp_pop(T1);         // The address, back.
@@ -1200,21 +1184,23 @@ fn compile_discard() {
 // find_variable: the current token must be a variable's name -> its entry:
 // a local, or a global
 fn find_variable() -> (*Local, *Global) {
-    kind: i64 = SYM_NONE;
+    kind: Sym = Sym.none;
     l: *Local = null;
     g: *Global = null;
     kind, l, g = find_name(tok.text);
-    if kind == SYM_NONE {
-        tok_error("unknown name");
-    }
-    if kind == SYM_CONST {
-        tok_error("this is a constant: it can't be changed");
-    }
-    if kind == SYM_STRUCT {
-        tok_error("this is a structure's name, a type: it can't be assigned");
-    }
-    if kind != SYM_LOCAL && kind != SYM_GLOBAL {
-        tok_error("this is a function: it can't be assigned (a call is f(...);)");
+    switch kind {
+        case .local, .global { }
+        case .none { tok_error("unknown name"); }
+        case .constant { tok_error("this is a constant: it can't be changed"); }
+        case .structure {
+            tok_error("this is a structure's name, a type: it can't be assigned");
+        }
+        case .enumeration {
+            tok_error("this is an enumeration's name, a type: it can't be assigned");
+        }
+        case .function, .builtin {
+            tok_error("this is a function: it can't be assigned (a call is f(...);)");
+        }
     }
     return l, g;
 }

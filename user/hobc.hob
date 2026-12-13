@@ -181,7 +181,7 @@ fn write_part(program: []const u8, source: []const u8) -> i64 {
     count: i64 = 0;                         // (An insertion sort.)
     for i: i64 in 0..globals_count {
         g: *Global = &globals[i];
-        if g.kind == SYM_FUNC && g.value >= 0 {
+        if g.kind == Sym.function && g.value >= 0 {
             j: i64 = count;
             while j > 0 && starts[j - 1] > g.value {
                 starts[j] = starts[j - 1];
