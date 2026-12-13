@@ -165,6 +165,7 @@ Each step has a lesson in `docs/`:
 | 67 | Error messages show the line and a `^` under the column; a missing `;` is reported after the token before it; type errors don't stop hobc: one per line, 20 at most | [docs/67-error-messages.md](docs/67-error-messages.md) |
 | 68 | A panic prints the calls that led to it, with each function's file and line: the frames are a chain, and the compiler adds a table of its calls to the program | [docs/68-stack-traces.md](docs/68-stack-traces.md) |
 | 69 | `hobc -k` writes the structures' sizes and offsets for the assembly, which drops its copies and their checks; `static_assert` checks at compile time | [docs/69-offsets-and-checks.md](docs/69-offsets-and-checks.md) |
+| 70 | `csr_read`, `csr_write`, `csr_set`, `csr_clear`: the control registers from Hob; the kernel's trap handler and its frame move to Hob, the entry stays assembly | [docs/70-control-registers.md](docs/70-control-registers.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -416,7 +417,7 @@ assembled.
   - [x] 67. Better error messages: the line, a caret, several errors
   - [x] 68. Stack traces on a panic
   - [x] 69. Structures' offsets for the assembly; checks at compile time
-  - [ ] 70. Control registers and trap entry in Hob
+  - [x] 70. Control registers, and the trap handler, in Hob
   - [ ] 71. `test` blocks
   - [ ] 72. Floating point
 

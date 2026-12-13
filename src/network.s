@@ -5,8 +5,9 @@
 # The network card's driver is in virtio.hob, the network itself (Ethernet,
 # ARP...) in net.hob. Here: their state, in the .bss; the moments the
 # kernel calls them (at boot, when the PLIC says the card interrupted, the
-# shell's commands); and two things Hob can't do: turn interrupts off, and
-# read the time. And, since step 41, the sockets' functions, for file.hob.
+# shell's commands). And, since step 41, the sockets' functions, for
+# file.hob. (Turning interrupts off and reading the time were here too,
+# until Hob could: net.hob, step 70.)
 # (docs/39-network-card.md, docs/41-udp.md)
 # =============================================================================
 
@@ -18,10 +19,6 @@
 .global net_init
 .global net_irq
 .global net_card_interrupt
-.global interrupts_off
-.global interrupts_restore
-.global time_ms
-.global time_us
 .global cmd_net
 .global cmd_arp
 .global cmd_ping
@@ -62,34 +59,6 @@ net_init:
 net_card_interrupt:
     la      a0, net_state
     j       net_interrupt
-
-# interrupts_off: -> a0 = the old state (SSTATUS_SIE or 0), for
-# interrupts_restore.
-interrupts_off:
-    li      t0, SSTATUS_SIE
-    csrrc   a0, sstatus, t0
-    and     a0, a0, t0
-    ret
-
-# interrupts_restore: a0 = what interrupts_off returned.
-interrupts_restore:
-    csrs    sstatus, a0
-    ret
-
-# time_ms: -> a0 = milliseconds since boot (the time counter counts 10,000
-# times a millisecond on QEMU's virt board).
-time_ms:
-    rdtime  a0
-    li      t0, 10000
-    divu    a0, a0, t0
-    ret
-
-# time_us: -> a0 = microseconds since boot (step 40: ping's times).
-time_us:
-    rdtime  a0
-    li      t0, 10
-    divu    a0, a0, t0
-    ret
 
 # The shell's commands: a0 = their arguments.
 cmd_net:

@@ -130,6 +130,10 @@ const BLTU: i64 = 0x00006063;       // (branch if less than, unsigned...
 const BGEU: i64 = 0x00007063;       // ...or greater or equal)
 
 // --- U and J formats ---
+const CSRRW: i64 = 0x00001073;      // csrrw rd, csr, rs1: rd = the old
+const CSRRS: i64 = 0x00002073;      // value; csr = rs1 (or | rs1, or & ~rs1).
+const CSRRC: i64 = 0x00003073;      // The csr's number: the immediate
+                                    // (step 70).
 const LUI: i64 = 0x00000037;
 const AUIPC: i64 = 0x00000017;
 const JAL: i64 = 0x0000006f;

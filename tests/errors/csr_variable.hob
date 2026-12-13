@@ -1,0 +1,5 @@
+// csr_read's number can't be a variable: it's in the instruction (step 70).
+fn main() -> i64 {
+    n: i64 = 0xc01;
+    return csr_read(n);
+}

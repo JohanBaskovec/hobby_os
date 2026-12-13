@@ -2092,6 +2092,9 @@ fn compile_call(g: *Global) -> i64 {
 // ok:
 //   jalr ra, 0(t3)
 fn compile_call_any(g: *Global, through: bool) -> i64 {
+    if g.kind == Sym.builtin && g.value <= BUILTIN_CSR_READ {
+        return compile_csr(g);              // (Not a call: step 70.)
+    }
     line: i64 = tok.line;
     receiver: bool = call_receiver;         // (Not for the arguments' own
     call_receiver = false;                  // calls.)
@@ -2691,4 +2694,53 @@ fn check_stack() {
     if (&here as i64) < stack_limit {
         tok_error("this is nested too deeply");
     }
+}
+
+// --- Control registers (step 70) -----------------------------------------------
+//
+//   csr_read(N) -> i64        csrrs a0, N, zero      ("csrr a0, N")
+//   csr_write(N, value)       csrrw zero, N, a0      ("csrw N, a0")
+//   csr_set(N, bits)          csrrs zero, N, a0      ("csrs N, a0")
+//   csr_clear(N, bits)        csrrc zero, N, a0      ("csrc N, a0")
+//
+// N is in the instruction itself (its 12 bits of immediate), so it must be
+// known when compiling: a constant, 0 to 0xfff. The kernel names them:
+// const SSTATUS: i64 = 0x100. A program can read the counters (cycle,
+// time, instret: 0xc00-0xc02); the others are the kernel's, and touching
+// one from a program is an illegal instruction: the kernel stops it.
+fn compile_csr(g: *Global) -> i64 {
+    expect(T_LPAREN, err_call_lparen);
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    saved: bool = const_mode;               // (As const_expr does: the
+    const_mode = true;                      // code goes away.)
+    start: i64 = code_pos;
+    type: i64 = 0;
+    constant: bool = false;
+    number: i64 = 0;
+    type, constant, number = compile_expr();
+    const_mode = saved;
+    code_pos = start;
+    if !constant || !is_int(type) && type != TY_NUMBER {
+        report_error("a control register's number must be a constant: it's in the instruction", line, col);
+    }
+    if number < 0 || number > 0xfff {
+        report_error("a control register's number is 0 to 0xfff", line, col);
+    }
+    if g.value == BUILTIN_CSR_READ {
+        expect(T_RPAREN, "expected ) after the register's number");
+        emit_i(CSRRS, A0, ZERO, number);
+        return 1;
+    }
+    expect(T_COMMA, "expected , and the value");
+    compile_expr_to(TY_I64);
+    expect(T_RPAREN, "expected ) after the value");
+    instr: i64 = CSRRW;
+    if g.value == BUILTIN_CSR_SET {
+        instr = CSRRS;
+    } else if g.value == BUILTIN_CSR_CLEAR {
+        instr = CSRRC;
+    }
+    emit_i(instr, ZERO, A0, number);
+    return 0;
 }

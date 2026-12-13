@@ -1,0 +1,14 @@
+// A program can't touch the kernel's control registers (step 70): sstatus
+// is a supervisor's. The processor refuses (an illegal instruction), and
+// the kernel stops the program.
+import "std";
+
+const SSTATUS: i64 = 0x100;
+const SSTATUS_SIE: i64 = 1 << 1;
+
+fn main() -> i64 {
+    print("interrupts off, for everyone?\n");
+    csr_clear(SSTATUS, SSTATUS_SIE);
+    print("yes\n");
+    return 0;
+}

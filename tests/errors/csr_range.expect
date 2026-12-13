@@ -1,0 +1,4 @@
+csr_range.hob:4:21: error: a control register's number is 0 to 0xfff
+    return csr_read(0x1000);
+                    ^
+[exited with code 1]

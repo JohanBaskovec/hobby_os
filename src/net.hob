@@ -181,16 +181,42 @@ fn netcard_send(c: i64, frame: i64, length: i64) -> bool;
 fn netcard_take(c: i64) -> (i64, i64, i64);
 fn netcard_give_back(c: i64, id: i64);
 fn netcard_ack(c: i64);
-fn interrupts_off() -> i64;             // (network.s) -> the old state
-fn interrupts_restore(old: i64);
-fn time_ms() -> i64;                    // (network.s) ms since boot
-fn time_us() -> i64;                    // (network.s) microseconds
 fn sleep_until(channel: i64, deadline: i64);    // (proc.s)
 fn wakeup(channel: i64);
 fn proc_killed() -> i64;
 fn proc_sleep_ms(ms: i64) -> i64;
 fn console_write(text: i64, length: i64);
 fn print_dec(n: i64);
+
+// --- Control registers (step 70: they were in network.s) -----------------------
+
+const SSTATUS: i64 = 0x100;
+const SSTATUS_SIE: i64 = 1 << 1;        // interrupts on
+const TIME: i64 = 0xc01;                // the time counter: 10,000 a
+const TICKS_PER_MS: i64 = 10000;        // millisecond on QEMU's virt board
+
+// interrupts_off: -> the old state (SSTATUS_SIE or 0), for
+// interrupts_restore. (An interrupt between the read and the clear runs,
+// and gives sstatus back as it was.)
+fn interrupts_off() -> i64 {
+    old: i64 = csr_read(SSTATUS) & SSTATUS_SIE;
+    csr_clear(SSTATUS, SSTATUS_SIE);
+    return old;
+}
+
+fn interrupts_restore(old: i64) {
+    csr_set(SSTATUS, old);
+}
+
+// time_ms: milliseconds since boot.
+fn time_ms() -> i64 {
+    return csr_read(TIME) / TICKS_PER_MS;
+}
+
+// time_us: microseconds since boot (step 40: ping's times).
+fn time_us() -> i64 {
+    return csr_read(TIME) / (TICKS_PER_MS / 1000);
+}
 
 // net_setup: at boot, once the card is there.
 fn net_setup(n: *Net, card: i64) {

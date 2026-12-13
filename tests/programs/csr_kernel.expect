@@ -1,0 +1,4 @@
+interrupts off, for everyone?
+
+*** csr_kernel (pid N) killed: illegal instruction at ..., address 0x0000000010053073 ***
+[exited with code 255]

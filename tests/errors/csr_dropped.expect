@@ -1,0 +1,4 @@
+csr_dropped.hob:3:5: error: this call's results would be dropped: say so with _ = f(...);
+    csr_read(0xc01);
+    ^
+[exited with code 1]

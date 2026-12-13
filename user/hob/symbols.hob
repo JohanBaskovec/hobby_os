@@ -37,6 +37,10 @@ const REG_POOL: i64 = 4096;         // names chosen for registers, in all
                                     // (more: no registers for the others)
 const BUILTIN_SYSCALL: i64 = -1;
 const BUILTIN_SIZE_OF: i64 = -2;
+const BUILTIN_CSR_READ: i64 = -3;   // csr_read(N) and the others (step 70):
+const BUILTIN_CSR_WRITE: i64 = -4;  // N, the control register's number,
+const BUILTIN_CSR_SET: i64 = -5;    // is in the instruction
+const BUILTIN_CSR_CLEAR: i64 = -6;
 
 const MAX_GLOBALS: i64 = 1024;
 const GLOBAL_SLOTS: i64 = 2048;     // twice as many: at most half full
@@ -132,6 +136,9 @@ reg_used: i64;                      // the registers they take: s1, s2...
 //                                 not a call at all: an ecall, inline
 //   size_of(type)                 not a call either: a number, while
 //                                 compiling
+//   csr_read(N) -> i64, csr_write(N, v), csr_set(N, bits),
+//   csr_clear(N, bits)            a control register (step 70): one
+//                                 instruction, csrrs, csrrw, csrrc
 fn sym_init() {
     globals_count = 0;
     global_slots = slot_table(GLOBAL_SLOTS);    // (on the heap: lexer.hob)
@@ -149,6 +156,24 @@ fn sym_init() {
     g.params = 1;
     g.results = 1;
     g.rtypes[0] = TY_NUMBER;
+
+    g = sym_add_global(Sym.builtin, "csr_read");
+    g.value = BUILTIN_CSR_READ;
+    g.params = 1;
+    g.results = 1;
+    g.ptypes[0] = TY_I64;
+    g.rtypes[0] = TY_I64;
+    csr_builtin("csr_write", BUILTIN_CSR_WRITE);
+    csr_builtin("csr_set", BUILTIN_CSR_SET);
+    csr_builtin("csr_clear", BUILTIN_CSR_CLEAR);
+}
+
+fn csr_builtin(name: []const u8, value: i64) {
+    g: *Global = sym_add_global(Sym.builtin, name);
+    g.value = value;
+    g.params = 2;
+    g.ptypes[0] = TY_I64;
+    g.ptypes[1] = TY_I64;
 }
 
 // sym_add_global: a new global name -> its entry (all its other fields at

@@ -91,6 +91,14 @@ def main():
         m.command("help > help.txt")
         run("cat help.txt", m.command("help"), "a longer output, on two blocks")
 
+        # Step 70: a trap in the kernel, handled in Hob (src/traps.hob).
+        out = m.command("ebreak")
+        check("ebreak: the trap handler says so, and goes on past it",
+              re.fullmatch(r"  -> Trap! Breakpoint \(ebreak\) at 0x[0-9a-f]{16}\n"
+                           r"  -> Moving sepc past it and returning with sret.\n", out or "")
+              is not None, repr(out))
+        run("echo still here", "still here\n", "...and the shell goes on")
+
         # ...and with programs.
         run("wc < hello.txt", "1 lines, 10 words, 67 bytes\n", "wc < a file: its input")
         run("wc hello.txt", "1 lines, 10 words, 67 bytes\n", "wc with a name: the same")

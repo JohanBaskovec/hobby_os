@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 446 tests...
-446/446 passed
+Running 451 tests...
+451/451 passed
 python3 tests/asm.py
 Running 62 assembler tests...
 62/62 passed
@@ -164,6 +164,10 @@ and `tokens/tok_static` test step 69's `static_assert`, and
 `programs/kernel_inc` the structures a part of the kernel writes for the
 assembly ([docs/69-offsets-and-checks.md](../docs/69-offsets-and-checks.md));
 the `hobc -k` tests show the `.inc` file too.
+`programs/csr_counters`, `programs/csr_kernel`, `errors/csr_variable`,
+`errors/csr_range` and `errors/csr_dropped` test step 70's control
+registers ([docs/70-control-registers.md](../docs/70-control-registers.md)),
+and `tests/shell.py` its trap handler, with the shell's `ebreak`.
 
 ## When a test fails
 

@@ -351,6 +351,13 @@ cmd_clear:
     addi    sp, sp, 16
     ret
 
+# --- ebreak: a breakpoint, in the kernel -------------------------------------
+# The trap handler (traps.hob since step 70) says so, moves sepc past the
+# ebreak, and we go on: step 2's first trap, which the kernel did at boot.
+cmd_ebreak:
+    ebreak
+    ret
+
 # --- peek: show 64 bytes of memory as hex and as text ------------------------
 #   0x0000000080200000: 17 21 00 00 13 01 01 6c  .!.....l
 .equ PEEK_LINES,    8
@@ -885,6 +892,7 @@ commands:
     .dword name_peek,     usage_peek,     desc_peek,     cmd_peek
     .dword name_poke,     usage_poke,     desc_poke,     cmd_poke
     .dword name_translate,usage_translate,desc_translate,cmd_translate
+    .dword name_ebreak,   name_ebreak,    desc_ebreak,   cmd_ebreak
     .dword name_ls,       usage_ls,       desc_ls,       cmd_ls
     .dword name_cd,       usage_cd,       desc_cd,       cmd_cd
     .dword name_mkdir,    usage_mkdir,    desc_mkdir,    cmd_mkdir
@@ -945,6 +953,8 @@ desc_poke:      .asciz "write one byte to memory (hex)"
 name_translate: .asciz "translate"
 usage_translate:.asciz "translate <addr>"
 desc_translate: .asciz "show how an address is translated"
+name_ebreak:    .asciz "ebreak"
+desc_ebreak:    .asciz "a breakpoint: the kernel's trap handler says so, and goes on"
 name_ps:        .asciz "ps"
 name_check:     .asciz "check"
 desc_check:     .asciz "check the file system: is anything broken?"

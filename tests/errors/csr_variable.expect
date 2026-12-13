@@ -1,0 +1,4 @@
+csr_variable.hob:4:21: error: n isn't a constant: its value is only known when the program runs
+    return csr_read(n);
+                    ^
+[exited with code 1]

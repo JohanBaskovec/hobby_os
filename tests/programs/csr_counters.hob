@@ -1,0 +1,30 @@
+// A program can read the counters (step 70): csr_read(N), with N known
+// when compiling. time counts 10,000 a millisecond on QEMU's virt board.
+import "std";
+
+const CYCLE: i64 = 0xc00;
+const TIME: i64 = 0xc01;
+const INSTRET: i64 = 0xc02;
+
+fn main() -> i64 {
+    t0: i64 = csr_read(TIME);
+    i0: i64 = csr_read(INSTRET);
+    sum: i64 = 0;
+    for i: i64 in 0..1000 {
+        sum += i;
+    }
+    i1: i64 = csr_read(INSTRET);
+    t1: i64 = csr_read(TIME);
+    print_int(sum);
+    print("\n");
+    if i1 - i0 >= 1000 {
+        print("instret: at least 1000 instructions for the loop\n");
+    }
+    if t1 >= t0 && t0 > 0 {
+        print("time: going forward\n");
+    }
+    if csr_read(CYCLE) + csr_read(CYCLE - 0xc00 + 0xc00) != 0 {
+        print("cycle: counting\n");
+    }
+    return 0;
+}

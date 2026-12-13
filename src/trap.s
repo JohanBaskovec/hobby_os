@@ -26,6 +26,9 @@
 .global trap_entry
 .global trap_return
 .global panic
+.global device_interrupt        # (For traps.hob: step 70.)
+.global trap_panic
+.global exception_name
 
 # -----------------------------------------------------------------------------
 # panic: print a message and stop the system. For situations that mean the
@@ -214,143 +217,36 @@ trap_return:
     sret                        # Return to sepc, in the mode SPP says.
 
 # -----------------------------------------------------------------------------
-# trap_handler: decide what kind of trap this is and deal with it.
-#   a0 = scause, a1 = sepc, a2 = stval, a3 = the trap frame
+# trap_handler(scause, sepc, stval, frame): what to do with the trap is in
+# Hob since step 70: src/traps.hob. What it needs that Hob can't do stays
+# here: device_interrupt (tp's hart record), trap_panic (stop the machine).
 # -----------------------------------------------------------------------------
-trap_handler:
-    addi    sp, sp, -48
-    sd      ra, 40(sp)
-    sd      s0, 32(sp)
-    sd      s1, 24(sp)
-    sd      s2, 16(sp)
-    sd      s3, 8(sp)
-    mv      s0, a0              # s0 = scause
-    mv      s1, a1              # s1 = sepc
-    mv      s2, a2              # s2 = stval
-    mv      s3, a3              # s3 = trap frame
 
-    # Top bit of scause set means interrupt. As a signed number, a value with
-    # its top bit set is negative, so "branch if less than zero" tests it.
-    bltz    s0, .Linterrupt
-
-    # --- Exceptions ---
-    ld      t0, F_SSTATUS(s3)   # Who caused it: a program, or the kernel?
-    andi    t0, t0, SSTATUS_SPP
-    beqz    t0, .Luser_exception
-    li      t0, CAUSE_BREAKPOINT
-    beq     s0, t0, .Lbreakpoint
-    j       .Lpanic             # Any other exception in the kernel is a bug.
-
-.Luser_exception:
-    li      t0, CAUSE_USER_ECALL
-    bne     s0, t0, .Lcrash
-    # A system call. sepc points AT the ecall: resume after it (ecall is
-    # always 4 bytes), or the program would make the same call forever.
-    addi    t0, s1, 4
-    sd      t0, F_SEPC(s3)
-    mv      a0, s3
-    call    syscall_handle
-    j       .Ldone
-
-.Lcrash:
-    # A program did something forbidden: touched memory that isn't its own,
-    # ran a privileged instruction... The kernel doesn't stop: it explains,
-    # and throws the program away.
-    la      a0, msg_crash
-    call    uart_puts
-    call    proc_print_current
-    la      a0, msg_crash_killed
-    call    uart_puts
-    mv      a0, s0
-    call    exception_name
-    call    uart_puts
-    la      a0, msg_crash_at
-    call    uart_puts
-    mv      a0, s1
-    call    print_hex
-    la      a0, msg_crash_addr
-    call    uart_puts
-    mv      a0, s2
-    call    print_hex
-    la      a0, msg_crash_end
-    call    uart_puts
-    li      a0, 255
-    call    proc_exit           # Never returns.
-
-.Linterrupt:
-    slli    t0, s0, 1           # Shift left then right by 1 to clear the
-    srli    t0, t0, 1           # top bit: t0 = the interrupt number.
-    li      t1, IRQ_S_TIMER
-    beq     t0, t1, .Ltimer
-    li      t1, IRQ_S_EXTERNAL
-    beq     t0, t1, .Lexternal
-    li      t1, IRQ_S_SOFTWARE
-    beq     t0, t1, .Lsoftware
-    j       .Lpanic
-
-.Lsoftware:
-    # Another hart's nudge (step 48): a process got ready. Clear it: the
-    # scheduler looks anyway, when this hart gets to it.
-    li      t0, SIP_SSIP
-    csrc    sip, t0
-    j       .Ldone
-
-.Ltimer:
-    call    timer_handle_interrupt
-    # Was a program running? Its turn is over: let the next one run. (We
-    # never switch away from KERNEL code here: see proc.s.) yield returns
-    # when this program gets its next turn.
-    ld      t0, F_SSTATUS(s3)
-    andi    t0, t0, SSTATUS_SPP
-    bnez    t0, .Ldone
-    call    display_flush_soon  # (Step 31: what it printed, on the screen.)
-    call    yield
-    j       .Ldone
-
-.Lexternal:
-    # A device. If its driver woke a process up (the disk finished its
-    # request, a key came) while a program was running, and no hart is
-    # idle to take it (wakeup says, in H_WOKE), let that process run now
-    # (step 51), instead of at the program's next tick, up to 10 ms later:
-    # for a program reading the disk, 10 ms per sector!
+# device_interrupt: a device's interrupt, to its driver (through the PLIC).
+# -> a0 = 1 if the driver woke a process up (the disk finished its request,
+# a key came) and no hart is idle to take it (wakeup says, in H_WOKE): it
+# should run now (step 51), instead of at the program's next tick, up to 10
+# ms later: for a program reading the disk, 10 ms per sector!
+device_interrupt:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
     sd      zero, H_WOKE(tp)
     li      t0, 1               # (What a driver prints goes to the
     sd      t0, H_DEVICE(tp)    # terminal: uart.s.)
     call    plic_handle_interrupt
     sd      zero, H_DEVICE(tp)
-    ld      t0, H_WOKE(tp)
-    beqz    t0, .Ldone
-    ld      t0, F_SSTATUS(s3)
-    andi    t0, t0, SSTATUS_SPP
-    bnez    t0, .Ldone          # Kernel code: never switched away from.
-    call    yield
-    j       .Ldone
+    ld      a0, H_WOKE(tp)
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
 
-.Lbreakpoint:
-    la      a0, msg_breakpoint
-    call    uart_puts
-    mv      a0, s1
-    call    print_hex
-    la      a0, msg_resume
-    call    uart_puts
-
-    # sepc points AT the ebreak. If we returned there, it would run again and
-    # trap again, forever. So we move sepc past it. Instructions are 4 bytes,
-    # or 2 bytes for compressed ones: the low 2 bits of an instruction are
-    # 0b11 for 4-byte instructions and something else for 2-byte ones.
-    lhu     t0, 0(s1)           # Read the first 16 bits of the instruction.
-    andi    t0, t0, 3
-    li      t1, 3
-    li      t2, 4               # Assume 4 bytes...
-    beq     t0, t1, 1f
-    li      t2, 2               # ...or 2 if compressed.
-1:  add     t0, s1, t2
-    sd      t0, F_SEPC(s3)      # trap_return will now continue after it.
-    j       .Ldone
-
-.Lpanic:
-    # Something we don't know how to handle. Print everything we know, so the
-    # bug can be found, then stop the machine.
+# trap_panic: a trap we don't know how to handle: a0 = scause, a1 = sepc, a2
+# = stval. Print everything we know, so the bug can be found, then stop the
+# machine. Never returns.
+trap_panic:
+    mv      s0, a0
+    mv      s1, a1
+    mv      s2, a2
     la      t0, shell_capture   # On the terminal (step 36).
     sd      zero, 0(t0)
     la      a0, msg_panic
@@ -379,28 +275,6 @@ trap_handler:
 3:  wfi                         # Interrupts are off inside a trap, so this
     j       3b                  # sleeps forever.
 
-.Ldone:
-    # About to return to a program? If it was killed meanwhile (Ctrl-C, or
-    # the kill command), this is where it gets stopped: a safe moment, when
-    # the kernel isn't in the middle of anything for it. A program stuck in
-    # a loop that never calls the kernel still gets here at the next timer
-    # tick (and at once with Ctrl-C, since the key press is an interrupt).
-    ld      t0, F_SSTATUS(s3)
-    andi    t0, t0, SSTATUS_SPP
-    bnez    t0, 1f              # Returning to the kernel: not now.
-    call    proc_killed
-    beqz    a0, 1f
-    li      a0, 255
-    call    proc_exit           # Never returns.
-
-1:  ld      ra, 40(sp)
-    ld      s0, 32(sp)
-    ld      s1, 24(sp)
-    ld      s2, 16(sp)
-    ld      s3, 8(sp)
-    addi    sp, sp, 48
-    ret
-
 # exception_name: a0 = exception number -> a0 = its name (a string)
 exception_name:
     li      t0, 16
@@ -415,8 +289,6 @@ exception_name:
 
 # --- Messages ----------------------------------------------------------------
 .section .rodata
-msg_breakpoint:  .asciz "  -> Trap! Breakpoint (ebreak) at "
-msg_resume:      .asciz "\r\n  -> Moving sepc past it and returning with sret.\r\n"
 msg_panic_title: .asciz "\r\n*** KERNEL PANIC: "
 msg_panic:       .asciz "\r\n*** KERNEL PANIC: unexpected trap ***\r\n  scause = "
 msg_open_paren:  .asciz " ("
@@ -424,11 +296,6 @@ msg_close_paren: .asciz ")"
 msg_sepc:        .asciz "\r\n  sepc   = "
 msg_stval:       .asciz "\r\n  stval  = "
 msg_halted:      .asciz "\r\nSystem halted.\r\n"
-msg_crash:       .asciz "\r\n*** "
-msg_crash_killed:.asciz " killed: "
-msg_crash_at:    .asciz " at "
-msg_crash_addr:  .asciz ", address "
-msg_crash_end:   .asciz " ***\r\n"
 exc_unknown:     .asciz "unknown exception"
 
 # Names of the exceptions, from the RISC-V privileged specification.

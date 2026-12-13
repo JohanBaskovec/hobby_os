@@ -1,0 +1,133 @@
+// traps.hob - what to do with a trap: the kernel's trap_handler (step 70)
+//
+// A trap stops whatever the hart was doing: a program's system call, its
+// timer's tick, a device, a program's mistake. trap_entry (trap.s) saves
+// every register in a TrapFrame, on the kernel's stack, and calls
+//
+//   trap_handler(cause, pc, value, frame)
+//
+// with scause, sepc and stval: what happened, where, and (for a bad
+// address) which address. Then trap_return puts the frame's registers back
+// and returns with sret.
+//
+// trap_entry stays in assembly: its first instructions run with the
+// interrupted code's registers, before anything is saved, with sp swapped
+// for the kernel's through sscratch. A Hob function's first instruction
+// already uses sp. What comes after, deciding what the trap is and what to
+// do, is ordinary code: this file, since step 70. Its control registers
+// are read and written with csr_read, csr_write, csr_set and csr_clear.
+// (docs/70-control-registers.md; before, trap.s: docs/02-traps.md.)
+
+// The control registers this file uses, and their bits (riscv.inc).
+const SIP: i64 = 0x144;
+const SIP_SSIP: i64 = 1 << 1;           // a software interrupt is pending
+const SSTATUS_SPP: i64 = 1 << 8;        // the trap came from the kernel
+
+const CAUSE_BREAKPOINT: i64 = 3;        // exceptions: ebreak
+const CAUSE_USER_ECALL: i64 = 8;        // ecall from a program
+const IRQ_S_SOFTWARE: i64 = 1;          // interrupts: another hart's nudge
+const IRQ_S_TIMER: i64 = 5;             // the timer
+const IRQ_S_EXTERNAL: i64 = 9;          // a device
+const INTERRUPT: i64 = 1 << 63;         // scause's top bit: an interrupt
+
+// A trap frame, as trap_entry fills it. trap.inc's offsets (F_SEPC,
+// FRAME_SIZE...) are this structure's, from traps.inc (step 69).
+struct TrapFrame {
+    sepc: i64,                          // where to resume
+    x: [31]i64,                         // x1 to x31: xN is x[N - 1]
+    sstatus: i64,                       // its SPP bit: from the kernel?
+    kernel_tp: i64,                     // the kernel's tp, while a program
+}                                       // runs (step 47)
+
+fn timer_handle_interrupt();            // (timer.s)
+fn display_flush_soon();                // (display.s)
+fn yield();                             // (proc.s)
+fn proc_killed() -> i64;
+fn proc_exit(code: i64);
+fn proc_print_current();
+fn syscall_handle(frame: *TrapFrame);   // (syscall.s)
+fn device_interrupt() -> i64;           // (trap.s)
+fn trap_panic(cause: i64, pc: i64, value: i64);
+fn exception_name(cause: i64) -> i64;
+fn uart_putc(c: u8);                    // (uart.s)
+fn uart_puts(text: i64);
+fn print_hex(n: i64);                   // (print.s)
+
+// trap_handler: what the trap is, and what to do about it.
+fn trap_handler(cause: i64, pc: i64, value: i64, f: *TrapFrame) {
+    from_user: bool = (f.sstatus & SSTATUS_SPP) == 0;
+    if (cause & INTERRUPT) != 0 {
+        switch cause & ~INTERRUPT {
+            case IRQ_S_TIMER {
+                timer_handle_interrupt();
+                if from_user {          // A program's turn is over: the
+                    display_flush_soon();   // next one's. (Never kernel
+                    yield();            // code: see proc.s.) yield returns
+                }                       // at its next turn.
+            }
+            case IRQ_S_EXTERNAL {       // A device. If its driver woke a
+                if device_interrupt() != 0 && from_user {   // process up and
+                    yield();            // no hart is idle, it runs now, not
+                }                       // at the next tick (step 51).
+            }
+            case IRQ_S_SOFTWARE {       // Another hart's nudge (step 48): a
+                csr_clear(SIP, SIP_SSIP);   // process is ready. The
+            }                           // scheduler looks anyway.
+            else {
+                trap_panic(cause, pc, value);
+            }
+        }
+    } else if from_user {
+        if cause != CAUSE_USER_ECALL {
+            crash(cause, pc, value);
+        }
+        f.sepc = pc + 4;                // A system call: resume after the
+        syscall_handle(f);              // ecall (4 bytes), or it runs again.
+    } else if cause == CAUSE_BREAKPOINT {
+        breakpoint(pc, f);
+    } else {
+        trap_panic(cause, pc, value);   // Anything else in the kernel: a bug.
+    }
+    // Back to a program that was killed meanwhile (Ctrl-C, kill)? It stops
+    // here: a safe moment, the kernel isn't in the middle of anything for
+    // it. One stuck in a loop gets here at its next tick.
+    if from_user && proc_killed() != 0 {
+        proc_exit(255);
+    }
+}
+
+// crash: a program did something forbidden (an address that isn't its own,
+// a privileged instruction...). The kernel explains, and throws it away:
+//   *** hello (pid 3) killed: load page fault at 0x40000a2c, address 0x0 ***
+fn crash(cause: i64, pc: i64, value: i64) {
+    say("\r\n*** ");
+    proc_print_current();
+    say(" killed: ");
+    uart_puts(exception_name(cause));
+    say(" at ");
+    print_hex(pc);
+    say(", address ");
+    print_hex(value);
+    say(" ***\r\n");
+    proc_exit(255);                     // (Never returns.)
+}
+
+// breakpoint: an ebreak in the kernel (step 2; the shell's "ebreak"). sepc
+// points at it: returning there would run it again, forever. So past it:
+// 4 bytes, or 2 for a compressed one (its low 2 bits aren't 0b11).
+fn breakpoint(pc: i64, f: *TrapFrame) {
+    say("  -> Trap! Breakpoint (ebreak) at ");
+    print_hex(pc);
+    say("\r\n  -> Moving sepc past it and returning with sret.\r\n");
+    size: i64 = 4;
+    if (*(pc as *u16) & 3) != 3 {
+        size = 2;
+    }
+    f.sepc = pc + size;
+}
+
+fn say(text: []const u8) {
+    for c: u8 in text {
+        uart_putc(c);
+    }
+}

@@ -702,6 +702,8 @@ shorter, too.
 |----------|------|
 | `size_of(T)` | the size of type T in bytes |
 | `syscall(n, a, b, c, d)` | a system call: `ecall` with `a7 = n` and `a0`-`a3` = `a`-`d` (returns an `i64`) |
+| `csr_read(N)` | a control register (step 70): `csrr`; `N`, its number, a constant 0 to `0xfff` (returns an `i64`) |
+| `csr_write(N, v)`, `csr_set(N, bits)`, `csr_clear(N, bits)` | `csrw`, `csrs`, `csrc`. A program can only read the counters (`cycle`, `time`, `instret`: `0xc00`-`0xc02`); the rest are the kernel's |
 
 ### Compile errors
 
@@ -816,8 +818,10 @@ Once the compiler compiles itself, in roughly this order:
     infinity and `0.0 / 0.0` is NaN ("not a number", not even equal to
     itself). Following the standard, as the processor does, is the likely
     answer.
-- For the kernel: a way to read and write control registers, and to write
-  trap entry code.
+- For the kernel: a way to read and write control registers (done: step
+  70, `csr_read`...), and to write trap entry code (the handler is Hob
+  since step 70; the entry itself stays assembly: see
+  [docs/70-control-registers.md](70-control-registers.md)).
 - In the OS rather than the language: **stacks that grow**. A program's
   stack is 256 KiB since step 18 (16 KiB before), all of it mapped when the
   program starts. Running out is a page fault, with no clear message. The

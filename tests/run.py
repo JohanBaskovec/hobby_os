@@ -113,6 +113,9 @@ def find_tests():
 
 
 WROTE = re.compile(r"hobc: wrote \S+ \(\d+ bytes\)\n")
+# A program the kernel stops (step 70: csr_kernel): its pid depends on what
+# ran before it on the machine, its pc on the compiler's code. Not checked.
+CRASH = re.compile(r"(\*\*\* \S+ )\(pid \d+\)( killed: [^\n]*?) at 0x[0-9a-f]+,")
 
 
 COMPILER = HOBC        # what goes on the disks as hobc (--hobc)
@@ -148,7 +151,7 @@ def run_group(tests, tmp):
             compiled.append(t.name)
             out = WROTE.sub("", out)
             ran = m.command(t.name + t.args)
-            out = None if ran is None else out + ran
+            out = None if ran is None else out + CRASH.sub(r"\1(pid N)\2 at ...,", ran)
         if out is None:
             t.output = "(no answer: the test hung or crashed the OS)\n"
             m.stop()

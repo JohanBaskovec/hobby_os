@@ -1,0 +1,5 @@
+// A control register's number is 0 to 0xfff: 12 bits of the instruction
+// (step 70).
+fn main() -> i64 {
+    return csr_read(0x1000);
+}

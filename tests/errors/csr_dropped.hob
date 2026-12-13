@@ -1,0 +1,5 @@
+// csr_read gives a value: dropping it says so (step 70).
+fn main() -> i64 {
+    csr_read(0xc01);
+    return 0;
+}
