@@ -1,0 +1,2 @@
+enum_empty.hob:1:14: error: an enumeration needs at least one value
+[exited with code 1]

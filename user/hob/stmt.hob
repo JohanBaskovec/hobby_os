@@ -12,6 +12,7 @@
 //     if c { } else if c { } else { }
 //     while c { }
 //     for i: i64 in a..b { }
+//     switch x { case 1, 2 { } case 3 { } else { } }
 //     break;  continue;  return;  return x;  return x, y;
 //     x: i64 = 5;    x: i64;        a declaration (no value: 0)
 //     q: i64, r: i64 = f();         several, from a function's results
@@ -81,6 +82,8 @@ fn compile_program() {
                 compile_function_twice();
             } else if tok.kind == T_STRUCT {
                 skip_struct();              // A structure: the first pass did it.
+            } else if tok.kind == T_ENUM {
+                skip_enum();                // An enumeration: the first pass too.
             } else {
                 // An import, a constant or a global: the first pass did it
                 // all. Skip to after its ;.
@@ -298,6 +301,8 @@ fn compile_statement() {
         compile_while();
     } else if kind == T_FOR {
         compile_for();
+    } else if kind == T_SWITCH {
+        compile_switch();
     } else if kind == T_RETURN {
         compile_return();
     } else if kind == T_BREAK {
@@ -467,6 +472,325 @@ fn compile_for() {
     patch_false(exit);
     loop_leave(saved, next, code_pos);      // continue: to next; break: here
     scope_leave(count, used);
+}
+
+// --- switch (step 56) --------------------------------------------------------
+//
+//   switch x {
+//       case 1, 2 { ... }           x is 1 or 2
+//       case 3 { ... }
+//       else { ... }                anything else (optional, and last)
+//   }
+//
+// x is an integer or an enumeration's value; each case is a constant of its
+// type, in one case only. Exactly one block runs, then the code goes on after
+// the switch: no "falling through" into the next case, as in C, where
+// forgetting a break is a classic bug. (So break and continue inside a
+// switch are the enclosing loop's.)
+//
+// On an enumeration, the values can be written .red rather than Color.red,
+// and without an else, every value must have its case: forgetting one is an
+// error, while compiling. If x is a Color with no name anyway (7 as Color),
+// that's a panic: "no case for 7 in this switch".
+//
+// The code: x is computed, then the cases' blocks come, and the code that
+// chooses one goes AFTER them. That way, when it's written, every block's
+// position is known, and each jump to one is written once, right:
+//
+//   <x>                         a0 = x (or x stays in its register, s1)
+//   jal  zero, choose
+// case1:                        case 1, 2 { ... }
+//   <the block>
+//   jal  zero, end
+// case3:                        case 3 { ... }
+//   <the block>
+//   jal  zero, end
+// else:                         else { ... }
+//   <the block>
+//   jal  zero, end
+// choose:
+//   li   t0, 1                  one comparison per value
+//   beq  a0, t0, case1
+//   li   t0, 2
+//   beq  a0, t0, case1
+//   li   t0, 3
+//   beq  a0, t0, case3
+//   jal  zero, else             none: the else (or the panic, or the end)
+// end:
+//
+// With many values close together (at least 4, filling a third of their
+// range), comparing them one by one is slow: a JUMP TABLE is faster. x -
+// the smallest value is the index of a jal in a table, one per value of the
+// range (a value without a case jumps where none goes):
+//
+//   addi t0, a0, -min           the index
+//   li   t1, count              in the table? (unsigned: a negative index
+//   bgeu t0, t1, else           is a huge number)
+//   slli t0, t0, 2              a jal is 4 bytes
+//   auipc t1, 0                 t1 = this instruction's address
+//   add  t1, t1, t0
+//   jalr zero, 12(t1)           jump into the table, 12 bytes further
+//   jal  zero, case1            x = min
+//   jal  zero, case1            x = min + 1
+//   ...
+//
+// Four instructions and two jumps, however many cases there are. C
+// compilers do the same with C's switch.
+
+const MAX_CASES: i64 = 1024;        // the values of the switches inside each
+const MAX_ARMS: i64 = 512;          // other, and their blocks
+const TABLE_MAX: i64 = 512;         // the most jumps in a table
+
+case_values: []i64;                 // each case's value, and its block (on
+case_arms: []i64;                   // the heap, like the lists of jumps)
+cases_count: i64;
+arm_starts: []i64;                  // each block's position
+arms_count: i64;
+end_jumps: []i64;                   // the blocks' jumps to the end
+ends_count: i64;
+default_jumps: []i64;               // the jumps to where no case goes
+
+fn compile_switch() {
+    line: i64 = tok.line;                   // (the switch's position, for an
+    col: i64 = tok.col;                     // error and the panic)
+    lex_next();                             // (switch)
+    xline: i64 = tok.line;
+    xcol: i64 = tok.col;
+    type: i64 = 0;
+    constant: bool = false;
+    value: i64 = 0;
+    type, constant, value = compile_expr(); // x
+    if type == TY_NUMBER {
+        type = TY_I64;
+    }
+    if !is_int(type) && !is_enum(type) {
+        type_error("switch works on integers and enumerations, found ", type, "", 0, xline, xcol);
+    }
+    materialize(constant, value);
+    x: i64 = a0_source();                   // Where x is: a0, or its register.
+    to_choose: i64 = emit_jump();
+    if case_values.len == 0 {               // (The first switch: the lists.)
+        case_values = slot_table(MAX_CASES);
+        case_arms = slot_table(MAX_CASES);
+        arm_starts = slot_table(MAX_ARMS);
+        end_jumps = slot_table(2 * MAX_ARMS);   // (and the elses)
+        default_jumps = slot_table(TABLE_MAX + 1);
+    }
+    first_case: i64 = cases_count;          // This switch's, in the lists.
+    first_arm: i64 = arms_count;
+    first_end: i64 = ends_count;
+    else_start: i64 = -1;
+    expect(T_LBRACE, "expected { and the cases after the switch's value");
+    while tok.kind != T_RBRACE {
+        if else_start >= 0 {
+            tok_error("the else must be the switch's last part");
+        }
+        if tok.kind == T_CASE {
+            lex_next();
+            if arms_count >= MAX_ARMS {
+                tok_error("too many cases in these switches (512 at most)");
+            }
+            arm: i64 = arms_count;
+            arms_count += 1;
+            while true {                    // Its values: 1, 2...
+                vline: i64 = tok.line;
+                vcol: i64 = tok.col;
+                v: i64 = case_value(type);
+                for i: i64 in first_case..cases_count {
+                    if case_values[i] == v {
+                        report_error("this value already has its case in this switch", vline, vcol);
+                    }
+                }
+                if cases_count >= MAX_CASES {
+                    tok_error("too many values in these switches (1024 at most)");
+                }
+                case_values[cases_count] = v;
+                case_arms[cases_count] = arm;
+                cases_count += 1;
+                if tok.kind != T_COMMA {
+                    break;
+                }
+                lex_next();
+            }
+            label_pos = code_pos;           // (Code arrives here by a jump.)
+            arm_starts[arm] = code_pos;
+            compile_block();
+        } else if tok.kind == T_ELSE {
+            lex_next();
+            label_pos = code_pos;
+            else_start = code_pos;
+            compile_block();
+        } else {
+            tok_error("expected case, else, or the } that ends the switch");
+        }
+        if !ends_with_jump() {              // Then to the end (unless the
+            end_jumps[ends_count] = emit_jump();    // block ends with a jump
+            ends_count += 1;                // already: a return).
+        }
+    }
+    lex_next();                             // (})
+    if is_enum(type) && else_start < 0 {    // Every value has its case?
+        check_cases(type, first_case, line, col);
+    }
+
+    patch_to_here(to_choose);               // choose:
+    defaults: i64 = choose_case(x, first_case, else_start);
+    if is_enum(type) && else_start < 0 {    // No case: the panic. ("mv a1, x"
+        for i: i64 in 0..defaults {         // first: x may be a0.)
+            patch_jump(default_jumps[i]);
+        }
+        emit_i(ADDI, A1, x, 0);
+        emit_panic_call(line, rt_switch_offset);
+        defaults = 0;
+    }
+    for i: i64 in 0..defaults {             // end: (no case, no else: nothing
+        patch_jump(default_jumps[i]);       // to do)
+    }
+    for i: i64 in first_end..ends_count {
+        patch_to_here(end_jumps[i]);
+    }
+    cases_count = first_case;               // Done: forget them.
+    arms_count = first_arm;
+    ends_count = first_end;
+}
+
+// ends_with_jump: does the code so far end with a jal zero (a return, a
+// break...) that no jump lands after? Then nothing goes on after it.
+fn ends_with_jump() -> bool {
+    return code_pos >= 4 && label_pos != code_pos && get_word(code_pos - 4) & 0xfff == JAL;
+}
+
+// case_value: a case's value: a constant of x's type -> its value. On an
+// enumeration, .red means Color.red.
+fn case_value(type: i64) -> i64 {
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    if tok.kind == T_DOT && is_enum(type) {
+        lex_next();
+        return enum_value(enum_entry(type));
+    }
+    t: i64 = 0;
+    constant: bool = false;
+    value: i64 = 0;
+    t, constant, value = compile_expr();
+    if !constant {
+        report_error("a case is a constant: a number, a character, a constant's name or an enumeration's value", line, col);
+    }
+    check_implicit(t, value, type, line, col);
+    return value;
+}
+
+// check_cases: a switch on an enumeration, without else: each of its values
+// must have its case. Otherwise, the error says which one is missing.
+fn check_cases(type: i64, first_case: i64, line: i64, col: i64) {
+    g: *Global = enum_entry(type);
+    for i: i64 in g.first..g.first + g.nfields {
+        found: bool = false;
+        for k: i64 in first_case..cases_count {
+            if case_values[k] == fields[i].offset {
+                found = true;
+            }
+        }
+        if !found {                         // "this switch has no case for
+            msg_len = 0;                    // Color.blue (and no else)"
+            append_text("this switch has no case for ");
+            append_type(type);
+            append_text(".");
+            append_text(fields[i].name);
+            append_text(" (and no else)");
+            report_error(msg_text(), line, col);
+        }
+    }
+}
+
+// choose_case: emit the code that jumps to the block of x's case (x: its
+// register). Cases from first_case on; else_start: the else's position (-1:
+// none). -> how many jumps there are to where no case goes, in
+// default_jumps (to patch), when there's no else.
+fn choose_case(x: i64, first_case: i64, else_start: i64) -> i64 {
+    n: i64 = cases_count - first_case;
+    low: i64 = case_values[first_case];
+    high: i64 = low;
+    for i: i64 in first_case..cases_count {
+        if case_values[i] < low {
+            low = case_values[i];
+        }
+        if case_values[i] > high {
+            high = case_values[i];
+        }
+    }
+    span: u64 = (high - low) as u64 + 1;    // (as u64: no overflow)
+    defaults: i64 = 0;
+    if n < 4 || span > TABLE_MAX as u64 || span > (3 * n) as u64 {
+        for i: i64 in first_case..cases_count {     // One by one.
+            v: i64 = case_values[i];
+            r: i64 = ZERO;
+            if v != 0 {
+                emit_li(T0, v);
+                r = T0;
+            }
+            branch_back(BEQ, x, r, arm_starts[case_arms[i]]);
+        }
+        if else_start >= 0 {
+            patch_j(emit_jump(), else_start);
+        }
+        return 0;
+    }
+    count: i64 = span as i64;               // A table.
+    index: i64 = x;
+    if low != 0 {
+        if imm_fits(-low) {
+            emit_i(ADDI, T0, x, -low);
+        } else {
+            emit_li(T1, low);
+            emit_r(SUB, T0, x, T1);
+        }
+        index = T0;
+    }
+    emit_li(T1, count);
+    if else_start >= 0 {
+        branch_back(BGEU, index, T1, else_start);
+    } else {
+        default_jumps[defaults] = code_pos;
+        defaults += 1;
+        emit_b(BGEU, index, T1, 0);
+    }
+    emit_i(SLLI, T0, index, 2);
+    emit_u(AUIPC, T1, 0);
+    emit_r(ADD, T1, T1, T0);
+    emit_i(JALR, ZERO, T1, 12);
+    table: i64 = code_pos;
+    for k: i64 in 0..count {
+        emit_j(JAL, ZERO, 0);
+    }
+    for i: i64 in first_case..cases_count {     // The cases' jumps (backward:
+        at: i64 = table + (case_values[i] - low) * 4;   // never 0)...
+        patch_j(at, arm_starts[case_arms[i]]);
+    }
+    for k: i64 in 0..count {                // ...and the others: where no case
+        at: i64 = table + k * 4;            // goes.
+        if get_word(at) == JAL {
+            if else_start >= 0 {
+                patch_j(at, else_start);
+            } else {
+                default_jumps[defaults] = at;
+                defaults += 1;
+            }
+        }
+    }
+    return defaults;
+}
+
+// branch_back: a branch to a position already written (backward): "op rs1,
+// rs2, target", or if it's too far for a branch (4 KiB), the opposite branch
+// over a jal.
+fn branch_back(op: i64, rs1: i64, rs2: i64, target: i64) {
+    if target - code_pos >= -4096 {
+        emit_b(op, rs1, rs2, target - code_pos);
+    } else {
+        emit_b(op ^ 0x1000, rs1, rs2, 8);
+        emit_j(JAL, ZERO, target - code_pos);
+    }
 }
 
 // --- break and continue ------------------------------------------------------

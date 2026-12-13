@@ -1,0 +1,8 @@
+enum Color { red }
+enum Shape { circle }
+fn main() -> i64 {
+    if Color.red == Shape.circle {
+        return 1;
+    }
+    return 0;
+}

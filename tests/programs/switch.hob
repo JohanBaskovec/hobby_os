@@ -1,0 +1,156 @@
+import "std";
+// switch (step 56): one case's block runs, no falling through.
+
+enum Shape { circle, square, triangle, star }
+
+fn sides(s: Shape) -> i64 {
+    switch s {                              // Every value has its case.
+        case .circle { return 0; }
+        case .square { return 4; }
+        case .triangle { return 3; }
+        case Shape.star { return 10; }
+    }
+    return -1;
+}
+
+fn kind(c: u8) -> []const u8 {
+    switch c {
+        case 'a', 'e', 'i', 'o', 'u' {
+            return "vowel";
+        }
+        case ' ', '\t', '\n' {
+            return "space";
+        }
+        else {
+            if c >= '0' && c <= '9' {
+                return "digit";
+            }
+        }
+    }
+    return "other";
+}
+
+// Many values close together: a jump table.
+fn days(month: i64) -> i64 {
+    n: i64 = 31;
+    switch month {
+        case 2 { n = 28; }
+        case 4, 6, 9, 11 { n = 30; }
+        case 1, 3, 5, 7, 8, 10, 12 { }
+        else { n = 0; }
+    }
+    return n;
+}
+
+// A table, without else: the others do nothing.
+fn roman(n: i64) -> u8 {
+    r: u8 = '?';
+    switch n {
+        case 1 { r = 'I'; }
+        case 5 { r = 'V'; }
+        case 10 { r = 'X'; }
+        case 50 { r = 'L'; }
+        case 100 { r = 'C'; }
+        case 500 { r = 'D'; }
+        case 1000 { r = 'M'; }
+    }
+    return r;
+}
+
+// Values far apart, negative, and big: compared one by one.
+fn far(n: i64) -> i64 {
+    switch n {
+        case -1 { return 1; }
+        case 0 { return 2; }
+        case 0x7fff_ffff_ffff { return 3; }
+        case -100000 { return 4; }
+    }
+    return 0;
+}
+
+// A dense table starting below 0, in a u64 near its top.
+fn top(n: u64) -> i64 {
+    switch n {
+        case 0xffff_ffff_ffff_fffe { return 1; }
+        case 0xffff_ffff_ffff_ffff { return 2; }
+        case 0 { return 3; }
+        case 1 { return 4; }
+    }
+    return 0;
+}
+
+shapes: [4]Shape = { Shape.circle, Shape.square, Shape.triangle, Shape.star };
+numbers: [9]i64 = { 1000, 500, 100, 50, 10, 5, 1, 7, -3 };
+
+fn main() -> i64 {
+    for i: i64 in 0..4 {
+        print_int(sides(shapes[i]));
+        print_char(' ');
+    }
+    print_char('\n');
+    text: []const u8 = "a b7?";
+    for i: i64 in 0..text.len {
+        print(kind(text[i]));
+        print_char(' ');
+    }
+    print_char('\n');
+    for m: i64 in 0..14 {
+        print_int(days(m));
+        print_char(' ');
+    }
+    print_char('\n');
+    for i: i64 in 0..9 {
+        print_char(roman(numbers[i]));
+    }
+    print_char('\n');
+    print_int(far(-1));
+    print_int(far(0));
+    print_int(far(0x7fff_ffff_ffff));
+    print_int(far(-100000));
+    print_int(far(5));
+    print_char('\n');
+    print_int(top(0xffff_ffff_ffff_fffe));
+    print_int(top(0xffff_ffff_ffff_ffff));
+    print_int(top(0));
+    print_int(top(1));
+    print_int(top(2));
+    print_char('\n');
+
+    // break inside a switch: the loop's.
+    count: i64 = 0;
+    while true {
+        count += 1;
+        switch count {
+            case 3 { continue; }
+            case 5 { break; }
+        }
+        print_int(count);
+    }
+    print_char('\n');
+
+    // Switches inside switches.
+    for i: i64 in 0..3 {
+        for j: i64 in 0..3 {
+            switch i {
+                case 0 {
+                    switch j {
+                        case 0 { print("00 "); }
+                        else { print("0x "); }
+                    }
+                }
+                case 1 { print("1 "); }
+                else {
+                    switch j {
+                        case 2 { print("22 "); }
+                    }
+                }
+            }
+        }
+    }
+    print_char('\n');
+
+    // A Shape with no name: a panic.
+    s: Shape = 9 as Shape;
+    print_int(sides(s));
+    return 0;
+}

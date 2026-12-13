@@ -1,0 +1,8 @@
+fn main() -> i64 {
+    x: i64 = 3;
+    switch x {
+        case 1, 2 { }
+        case 2 { }
+    }
+    return 0;
+}

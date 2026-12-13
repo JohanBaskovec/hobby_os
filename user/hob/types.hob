@@ -66,14 +66,17 @@ const TK_ARRAY: i64 = 2;
 const TK_SLICE: i64 = 3;
 const TK_CONST_SLICE: i64 = 4;
 const TK_STRUCT: i64 = 5;
+const TK_ENUM: i64 = 6;             // (step 56)
 
 const MAX_TYPES: i64 = 256;
 
 struct TypeEntry {
     kind: i64,              // TK_POINTER...
     elem: i64,              // the type it's made of: *T, [N]T, []T; for a
-                            // structure, its entry (a *Global, as a number)
-    count: i64,             // an array: N
+                            // structure or an enumeration, its entry (a
+                            // *Global, as a number)
+    count: i64,             // an array: N. An enumeration: the integer type
+                            // its values are kept as (i64, u8...)
 }
 
 types: [MAX_TYPES]TypeEntry;
@@ -99,7 +102,7 @@ fn types_init() {
 //   *T                   a pointer
 //   [N]T                 an array: N is a number or a constant's name
 //   []T, []const T       a slice
-//   Name                 a structure
+//   Name                 a structure, or an enumeration
 // -> its number
 fn parse_type() -> i64 {
     check_stack();                          // (*****...: each * is a call.)
@@ -136,16 +139,16 @@ fn parse_type() -> i64 {
             return t;
         }
     }
-    g: *Global = find_global(tok.text);     // A structure's name?
-    if g == null || g.kind != SYM_STRUCT {
-        bad_type();
+    g: *Global = find_global(tok.text);     // A structure's name, or an
+    if g == null || g.kind != SYM_STRUCT && g.kind != SYM_ENUM {    // enumer-
+        bad_type();                                                 // ation's?
     }
     lex_next();
     return g.type;
 }
 
 fn bad_type() {
-    tok_error("expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T, []T or a structure's name");
+    tok_error("expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T, []T, or a structure's or an enumeration's name");
 }
 
 // array_count: an array's N: a number, or the name of an integer constant
@@ -266,6 +269,30 @@ fn is_struct(t: i64) -> bool {
     return type_kind(t) == TK_STRUCT;
 }
 
+// An ENUMERATION (step 56) is a type of its own, whose values are names:
+// enum Color { red, green, blue }. Each name stands for a number (0, 1, 2),
+// kept as an integer type, i64 unless the enumeration says otherwise (enum
+// Color: u8 { ... }). But a Color isn't an integer: Color.red + 1, or a
+// Color where an i64 is expected, are errors. "as" converts, either way.
+
+fn is_enum(t: i64) -> bool {
+    return type_kind(t) == TK_ENUM;
+}
+
+// enum_entry: an enumeration's type -> its entry in the table of names.
+fn enum_entry(t: i64) -> *Global {
+    return type_entry(t).elem as *Global;
+}
+
+// storage_type: the type a value is kept as in memory and in registers: an
+// enumeration's integer type, or the type itself.
+fn storage_type(t: i64) -> i64 {
+    if is_enum(t) {
+        return type_entry(t).count;
+    }
+    return t;
+}
+
 // type_align: the multiple of which its address must be. A number: its size
 // (an i32 at a multiple of 4). A pointer or a slice: 8. An array: its
 // element's. A structure: its largest field's. The processor needs it: an
@@ -280,6 +307,9 @@ fn type_align(t: i64) -> i64 {
     }
     if type_kind(t) == TK_STRUCT {
         return struct_entry(t).align;
+    }
+    if type_kind(t) == TK_ENUM {            // An enumeration: its integer's.
+        return type_size(storage_type(t));
     }
     return 8;
 }
@@ -321,6 +351,9 @@ fn type_size(t: i64) -> i64 {
     }
     if e.kind == TK_ARRAY {
         return e.count * type_size(e.elem);
+    }
+    if e.kind == TK_ENUM {                  // An enumeration: its integer's.
+        return type_size(e.count);
     }
     return 16;                              // A slice: pointer, length.
 }
@@ -390,7 +423,7 @@ fn size_index(size: i64) -> i64 {
 // arrives in the register already kept the right way.
 fn emit_load(t: i64, rd: i64, base: i64, offset: i64) {
     i: i64 = size_index(type_size(t));
-    if is_signed(t) {
+    if is_signed(storage_type(t)) {
         emit_i(loads_signed[i], rd, base, offset);
     } else {
         emit_i(loads_unsigned[i], rd, base, offset);
@@ -489,8 +522,8 @@ fn append_type(t: i64) {
     }
     while t >= TY_FIRST_MADE {
         kind: i64 = type_kind(t);
-        if kind == TK_STRUCT {              // A structure: its name.
-            append_text(struct_entry(t).name);
+        if kind == TK_STRUCT || kind == TK_ENUM {   // A structure or an
+            append_text(struct_entry(t).name);      // enumeration: its name.
             return;
         }
         if kind == TK_POINTER {

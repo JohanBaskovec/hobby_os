@@ -1,0 +1,2 @@
+switch_slice.hob:3:12: error: switch works on integers and enumerations, found []const u8
+[exited with code 1]

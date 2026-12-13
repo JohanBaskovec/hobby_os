@@ -36,6 +36,7 @@ const SYM_CONST: i64 = 3;
 const SYM_FUNC: i64 = 4;
 const SYM_BUILTIN: i64 = 5;
 const SYM_STRUCT: i64 = 6;
+const SYM_ENUM: i64 = 7;            // (step 56)
 
 const REG_POOL: i64 = 4096;         // names chosen for registers, in all
                                     // (more: no registers for the others)
@@ -50,8 +51,8 @@ const MAX_FRAME: i64 = 12288;       // A function's variables can take 12 KiB,
                                     // at most (bigger: a global, or alloc).
 const MAX_REGS: i64 = 8;            // arguments in a0-a7, results too
 
-// A global name: a function, a constant, a global variable, a structure, or
-// a built-in.
+// A global name: a function, a constant, a global variable, a structure, an
+// enumeration, or a built-in.
 const OUTSIDE: i64 = -2;            // a function's value: it's the kernel's,
                                     // in assembly (fn name(...);, hobc -k)
 
@@ -72,7 +73,7 @@ struct Global {
     rtypes: [8]i64,         // ...and its results'
     file: i64,              // the file it's declared in (-1: built in)
 
-    // A structure:
+    // A structure (an enumeration: its values, as fields, see Field):
     first: i64,             // its first field, in the table of fields
     nfields: i64,           // how many
     size: i64,              // its size...
@@ -95,10 +96,12 @@ struct Local {
     reg2: i64,              // a slice: its length's register
 }
 
-// A structure's field.
+// A structure's field. Or an enumeration's value: its name, its number (in
+// offset), and the enumeration's type.
 struct Field {
     name: []const u8,
-    offset: i64,            // from the start of the structure
+    offset: i64,            // from the start of the structure (a value: its
+                            // number)
     type: i64,
 }
 

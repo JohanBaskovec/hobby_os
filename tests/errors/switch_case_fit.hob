@@ -1,0 +1,7 @@
+fn main() -> i64 {
+    c: u8 = 3;
+    switch c {
+        case 300 { }
+    }
+    return 0;
+}

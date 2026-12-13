@@ -1,0 +1,8 @@
+1:1       keyword   enum
+1:6       keyword   switch
+1:13      keyword   case
+2:1       name      enums
+2:7       name      switcher
+2:16      name      cases
+3:1       end       
+6 tokens

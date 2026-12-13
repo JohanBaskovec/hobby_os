@@ -1,0 +1,2 @@
+enum_mismatch.hob:4:18: error: mismatched types: Color and Shape
+[exited with code 1]

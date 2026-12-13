@@ -1,0 +1,2 @@
+switch_missing.hob:3:5: error: this switch has no case for Color.green (and no else)
+[exited with code 1]

@@ -1,0 +1,5 @@
+enum Color { red }
+fn main() -> i64 {
+    x: i64 = Color;
+    return 0;
+}

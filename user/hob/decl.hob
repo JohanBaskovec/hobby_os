@@ -3,9 +3,10 @@
 // Before compiling any code, the compiler reads every file and records the
 // top-level declarations, in three rounds:
 //
-//   decl_first: imports, constants, and the structures' names
+//   decl_first: imports, constants, enumerations and the structures' names
 //     import "std";                      read std.hob too (once)
 //     const NAME: type = value;          its value
+//     enum Name { a, b, c }              Name is a type, with its values
 //     struct Name { ... }                Name is a type now
 //
 //   decl_layout: the structures' fields: their offsets, the sizes
@@ -62,8 +63,10 @@ fn decl_first() {
                 skip_to_semicolon();
             } else if tok.kind == T_STRUCT {
                 decl_struct_name();
+            } else if tok.kind == T_ENUM {
+                decl_enum();
             } else {
-                tok_error("expected a declaration: fn, const, import, or a global variable (name: type)");
+                tok_error("expected a declaration: fn, const, import, struct, enum, or a global variable (name: type)");
             }
         }
         file += 1;
@@ -83,6 +86,8 @@ fn decl_pass() {
                 decl_global();
             } else if tok.kind == T_STRUCT {
                 skip_struct();              // Done in decl_layout.
+            } else if tok.kind == T_ENUM {
+                skip_enum();                // Done in decl_first.
             } else {
                 skip_to_semicolon();        // import, const: done in the
             }                               // first round.
@@ -125,6 +130,86 @@ fn skip_struct() {
     skip_block();
 }
 
+// decl_enum: enum Name { a, b, c }      the values are 0, 1, 2
+//            enum Name: u8 { a, b = 10, c }   kept as u8s: 0, 10, 11
+//
+// Name becomes a type, and Name.a, Name.b... its values: constants. Each
+// value's number is one more than the one before (the first: 0), unless
+// it's given. It must fit the integer type the values are kept as: i64,
+// unless another follows the name.
+//
+// The values go in the table of fields, as if they were a structure's: a
+// name, and a number (where a field has its offset).
+fn decl_enum() {
+    lex_next();                             // (enum)
+    if tok.kind != T_NAME {
+        tok_error("expected the enumeration's name after enum");
+    }
+    g: *Global = sym_add_global(SYM_ENUM, tok.text);
+    lex_next();
+    base: i64 = TY_I64;                     // The values' integer type.
+    if tok.kind == T_COLON {
+        lex_next();
+        line: i64 = tok.line;
+        col: i64 = tok.col;
+        base = parse_type();
+        if !is_int(base) {
+            report_error("an enumeration's values are kept as an integer type: i8 ... u64", line, col);
+        }
+    }
+    g.type = make_type(TK_ENUM, g as i64, base);
+    expect(T_LBRACE, "expected { and the values' names after the enumeration's name");
+    first: i64 = fields_count;
+    g.first = first;
+    next: i64 = 0;                          // the next value's number
+    while tok.kind != T_RBRACE {
+        if tok.kind != T_NAME {
+            tok_error("expected a value's name");
+        }
+        name: []const u8 = tok.text;
+        line: i64 = tok.line;
+        col: i64 = tok.col;
+        g.nfields = fields_count - first;   // Not twice in the same one.
+        if find_field(g, name) != null {
+            tok_error("this enumeration already has a value with this name");
+        }
+        lex_next();                         // (name)
+        if tok.kind == T_ASSIGN {           // = its number
+            lex_next();
+            line = tok.line;
+            col = tok.col;
+            type: i64 = 0;
+            type, next = parse_const_value(false);
+            if type != TY_NUMBER {
+                report_error("a value's number must be a number or a character", line, col);
+            }
+        }
+        if cut_value(next, base) != next {  // (It fits?)
+            type_error("this value's number doesn't fit in ", base, "", 0, line, col);
+        }
+        _ = field_add(name, g.type, next);
+        next += 1;
+        if tok.kind == T_COMMA {            // , or }
+            lex_next();
+        } else if tok.kind != T_RBRACE {
+            tok_error("expected , or } after a value");
+        }
+    }
+    g.nfields = fields_count - first;
+    if g.nfields == 0 {
+        tok_error("an enumeration needs at least one value");
+    }
+    lex_next();                             // (})
+}
+
+// skip_enum: enum Name ... { ... }: skip it all
+fn skip_enum() {
+    while tok.kind != T_LBRACE {
+        lex_next();
+    }
+    skip_block();
+}
+
 // decl_layout: lay out every structure: where each field goes, and the
 // structure's size.
 //
@@ -159,6 +244,8 @@ fn decl_layout() {
                     }
                 } else if tok.kind == T_FN {
                     skip_function();
+                } else if tok.kind == T_ENUM {
+                    skip_enum();
                 } else {
                     skip_to_semicolon();    // import, const, a global
                 }
@@ -694,8 +781,9 @@ fn choose_registers(g: *Global) {
 fn decl_const() {
     lex_next();                             // (const)
     g: *Global = add_named_global(SYM_CONST);
-    kind: i64 = type_kind(g.type);          // A number, a bool or a pointer:
-    if kind != 0 && kind != TK_POINTER {    // one value.
+    kind: i64 = type_kind(g.type);          // A number, a bool, a pointer or
+    if kind != 0 && kind != TK_POINTER && kind != TK_ENUM {  // an enumera-
+                                            // tion's value: one value.
         tok_error("a constant is one value: its type can't be an array, a slice or a structure");
     }
     expect(T_ASSIGN, "a constant needs a value: const NAME: type = value;");
@@ -836,8 +924,9 @@ fn const_value_for(g: *Global) -> i64 {
     return value;
 }
 
-// parse_const_value: a constant: 42, -42, 'x', true, false, null; and if
-// names is true, a constant's name: SIZE.
+// parse_const_value: a constant: 42, -42, 'x', true, false, null, an
+// enumeration's value (Color.red); and if names is true, a constant's name:
+// SIZE.
 // -> its type (a number, bool or null; a named constant's own type), its
 //    value
 //
@@ -871,6 +960,14 @@ fn parse_const_value(names: bool) -> (i64, i64) {
                 return TY_BOOL, 0;
             }
             return TY_NULL, 0;
+        }
+    }
+    if tok.kind == T_NAME && !negative {    // An enumeration's value:
+        g: *Global = find_global(tok.text); // Color.red (declared before,
+        if g != null && g.kind == SYM_ENUM {    // if names is false).
+            lex_next();
+            expect(T_DOT, err_enum_dot);
+            return g.type, enum_value(g);
         }
     }
     if names && tok.kind == T_NAME && !negative {

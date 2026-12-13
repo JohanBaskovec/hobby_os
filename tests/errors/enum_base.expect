@@ -1,0 +1,2 @@
+enum_base.hob:1:13: error: an enumeration's values are kept as an integer type: i8 ... u64
+[exited with code 1]

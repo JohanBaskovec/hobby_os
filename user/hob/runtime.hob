@@ -72,7 +72,10 @@ const L_LOOP2: i64 = 29;
 const L_LOOP3: i64 = 30;
 const L_LOOP4: i64 = 31;
 const L_LOOP5: i64 = 32;
-const RT_LABELS: i64 = 33;
+const L_SWITCH: i64 = 33;           // (step 56)
+const L_MSG_SWITCH: i64 = 34;
+const L_MSG_IN_SWITCH: i64 = 35;
+const RT_LABELS: i64 = 36;
 
 rt_labels: [RT_LABELS]i64;          // each label's position in the runtime
 rt_start: i64;                      // where the runtime starts in the code
@@ -84,6 +87,7 @@ rt_no_return_offset: i64;
 rt_null_offset: i64;
 rt_index_offset: i64;
 rt_slice_offset: i64;
+rt_switch_offset: i64;
 rt_call_main_offset: i64;
 rt_bss_size_offset: i64;
 
@@ -100,6 +104,7 @@ fn emit_runtime() {
     rt_null_offset = rt_labels[L_NULL];
     rt_index_offset = rt_labels[L_INDEX];
     rt_slice_offset = rt_labels[L_SLICE];
+    rt_switch_offset = rt_labels[L_SWITCH];
     rt_call_main_offset = rt_labels[L_CALL_MAIN];
     rt_bss_size_offset = rt_labels[L_BSS_SIZE];
 }
@@ -261,6 +266,20 @@ fn runtime_code() {
     rt_mv(S1, S0);
     rt_j(L_LINE);
 
+    // switch: a1 = the value no case was for (step 56)
+    //   "panic: no case for 7 in this switch, line 27"
+    rt_label(L_SWITCH);
+    rt_mv(S0, A0);
+    rt_mv(S1, A1);
+    rt_lla(A0, L_MSG_SWITCH);
+    rt_jal(L_PRINT);
+    rt_mv(A0, S1);
+    rt_jal(L_PRINT_INT);
+    rt_lla(A0, L_MSG_IN_SWITCH);
+    rt_jal(L_PRINT);
+    rt_mv(S1, S0);
+    rt_j(L_LINE);
+
     rt_label(L_NO_RETURN);
     rt_mv(A1, A0);
     rt_lla(A0, L_MSG_NO_RETURN);
@@ -350,6 +369,10 @@ fn runtime_code() {
     rt_text(" out of bounds (length ");
     rt_label(L_MSG_RPAREN);
     rt_text(")");
+    rt_label(L_MSG_SWITCH);
+    rt_text("panic: no case for ");
+    rt_label(L_MSG_IN_SWITCH);
+    rt_text(" in this switch");
     rt_label(L_MSG_NO_MEMORY);
     rt_text("panic: not enough memory for the globals\n");
     while (code_pos - rt_start) % 8 != 0 {
@@ -372,7 +395,7 @@ fn runtime_code() {
 //   hob_panic(a0 = what, a1 = the line, a2..a4 = the numbers)
 //   what: 1 index (a2 = the index, a3 = the length), 2 slice (a2, a3 = its
 //   start and end, a4 = the length), 3 no return, 4 null pointer, 5
-//   division by zero
+//   division by zero, 6 no case in a switch (a2 = the value)
 
 fn kernel_runtime_code() {
     rt_label(L_INDEX);              // a0 = the line, a1 = the index, a2 =
@@ -388,6 +411,12 @@ fn kernel_runtime_code() {
     rt_mv(A2, A1);
     rt_mv(A1, A0);
     rt_li(A0, 2);
+    rt_j(L_PANIC);
+
+    rt_label(L_SWITCH);             // a0 = the line, a1 = the value
+    rt_mv(A2, A1);
+    rt_mv(A1, A0);
+    rt_li(A0, 6);
     rt_j(L_PANIC);
 
     rt_label(L_NO_RETURN);          // a0 = the line

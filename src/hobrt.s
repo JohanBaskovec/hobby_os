@@ -20,7 +20,8 @@
 #   a0 = what went wrong: 1 an index out of bounds (a2 = the index, a3 = the
 #        length), 2 a slice out of bounds (a2, a3 = its start and end, a4 =
 #        the length), 3 a function that ended without a return, 4 a null
-#        pointer, 5 a division by zero
+#        pointer, 5 a division by zero, 6 no case in a switch (a2 = the
+#        value; step 56)
 #   a1 = the line, in the Hob source
 # Never returns. It prints, for example:
 #   *** KERNEL PANIC: index 12 out of bounds (length 10), line 27 (in Hob code)
@@ -41,6 +42,8 @@ hob_panic:
     beq     s0, t0, hp_index
     li      t0, 2
     beq     s0, t0, hp_slice
+    li      t0, 6
+    beq     s0, t0, hp_switch
     la      a0, msg_no_return
     li      t0, 3
     beq     s0, t0, hp_print
@@ -62,6 +65,14 @@ hp_index:                       # "index 12 out of bounds (length 10)"
     call    print_signed
     mv      s4, s3              # (s4 = the length)
     j       hp_length
+
+hp_switch:                      # "no case for 7 in this switch"
+    la      a0, msg_switch
+    call    uart_puts
+    mv      a0, s2
+    call    print_signed
+    la      a0, msg_in_switch
+    j       hp_print
 
 hp_slice:                       # "slice 3..12 out of bounds (length 10)"
     la      a0, msg_slice
@@ -103,5 +114,7 @@ msg_no_return:  .asciz "the function ended without a return"
 msg_null:       .asciz "null pointer"
 msg_div_zero:   .asciz "division by zero"
 msg_unknown:    .asciz "?"
+msg_switch:     .asciz "no case for "
+msg_in_switch:  .asciz " in this switch"
 msg_line:       .asciz ", line "
 msg_end:        .asciz " (in Hob code)\r\nSystem halted.\r\n"

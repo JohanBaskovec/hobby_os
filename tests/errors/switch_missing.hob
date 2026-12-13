@@ -1,0 +1,8 @@
+enum Color { red, green }
+fn f(c: Color) -> i64 {
+    switch c {
+        case .red { return 1; }
+    }
+    return 0;
+}
+fn main() -> i64 { return f(Color.red); }

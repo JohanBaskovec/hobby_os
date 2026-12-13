@@ -1,0 +1,2 @@
+enum Color: bool { red }
+fn main() -> i64 { return 0; }
