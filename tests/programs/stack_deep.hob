@@ -1,0 +1,53 @@
+// The stack grows (step 73): only its top page is there when a program
+// starts; the others come when it touches them, up to 8 MiB. Until step
+// 73 a program had 256 KiB, all mapped at once: these would have stopped
+// with a store page fault.
+import "std";
+
+// 100000 calls deep: about 3 MiB of stack.
+fn depth(n: i64) -> i64 {
+    if n == 0 {
+        return 0;
+    }
+    return depth(n - 1) + 1;
+}
+
+// A big array on the stack, almost 1 MiB: a function's variables can take
+// 1 MiB since step 73 (12 KiB before). Its first byte is far below the
+// pages the stack has so far.
+fn big() -> i64 {
+    room: [1000000]u8;
+    room[0] = 7;
+    room[999999] = 8;
+    return room[0] as i64 + room[999999] as i64;
+}
+
+// The kernel touches the stack too: read writes into a buffer 2 MiB below
+// here, in the stack's room, whose pages nobody touched yet. (A local
+// array wouldn't do: Hob fills it with zeros first.) check_user_range maps
+// them, before the kernel writes there.
+fn kernel_writes() -> i64 {
+    here: i64 = 0;
+    below: *u8 = (&here as i64 - (2 << 20)) as *u8;
+    buf: []u8 = below[0..5000];
+    fd: i64 = open("stack_deep.hob", OPEN_READ);
+    n: i64 = read(fd, buf);
+    _ = close(fd);
+    if n < 100 {
+        return 1;
+    }
+    print(buf[3..44]);
+    print("\n");
+    return 0;
+}
+
+fn main() -> i64 {
+    if kernel_writes() != 0 {           // First: before depth's calls touch
+        return 1;                       // those pages.
+    }
+    print_int(depth(100000));
+    print(" calls deep\n");
+    print_int(big());
+    print(": a 1 MiB array\n");
+    return 0;
+}

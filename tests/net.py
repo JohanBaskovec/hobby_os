@@ -550,10 +550,10 @@ def user_remote(m, port):
     # (sh may still be running: ps can start on another hart before sh is
     # waiting for it.)
     check("remote sh: ps: remote, then login, then sh, then ps", re.search(
-        r" +(\d+)       0  sleeping  remote  \(background\)\n"
-        r" +(\d+) +\1  sleeping  login  \(background\)\n"
-        r" +(\d+) +\2  (?:sleeping|running )  sh\n"
-        r" +\d+ +\3  running   ps\nsh> $", out), out)
+        r" +(\d+)       0  sleeping +\d+K  remote  \(background\)\n"
+        r" +(\d+) +\1  sleeping +\d+K  login  \(background\)\n"
+        r" +(\d+) +\2  (?:sleeping|running ) +\d+K  sh\n"
+        r" +\d+ +\3  running +\d+K  ps\nsh> $", out), out)
 
     two = socket.create_connection(("127.0.0.1", port), timeout=10)     # Another
     receive(two, b"Password: ")                                           # one,
@@ -577,8 +577,8 @@ def user_remote(m, port):
             break
         time.sleep(0.5)
     check("we go away during spin: spin, sh and login stop",
-          re.fullmatch(r"  PID  STATE     NAME\n    0  hart \d    shell \(kernel\)\n"
-                       r" +\d+  sleeping  remote  \(background\)\n", out or ""), out)
+          re.fullmatch(r"  PID  STATE      MEMORY  NAME\n    0  hart \d         0K  shell \(kernel\)\n"
+                       r" +\d+  sleeping +\d+K  remote  \(background\)\n", out or ""), out)
 
     three = socket.create_connection(("127.0.0.1", port), timeout=10)
     receive(three, b"Password: ")

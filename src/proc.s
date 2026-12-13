@@ -14,8 +14,11 @@
 #
 #   0x40000000                the program's file, loaded here (R W X U)
 #        ...                  then the heap, which grows with sbrk (R W U)
-#   0x7ffc0000 - 0x7fffffff   the stack, 64 pages (R W U); the top 128 bytes
-#                             hold the arguments typed after its name
+#   0x7f800000 - 0x7fffffff   the stack, 8 MiB at most (R W U): only its top
+#                             page at first, whose last 128 bytes hold the
+#                             arguments typed after its name. The others
+#                             are mapped when the program touches them
+#                             (step 73: fault.hob).
 #
 # TAKING TURNS. Each hart (processor core) runs one process at a time.
 # The others wait, either READY (they could run, it's not their turn) or
@@ -53,9 +56,9 @@
 
 .equ USER_BASE,     0x40000000  # Where programs are loaded
 .equ USER_TOP,      0x80000000  # End of the program's part of memory
-.equ STACK_PAGES,   64          # 256 KiB (step 18: the compiler, in Hob,
-                                # is recursive and needs room)
-.equ STACK_BOTTOM,  USER_TOP - STACK_PAGES * PAGE_SIZE
+.equ STACK_MAX,     8 << 20     # 8 MiB at most (as fault.hob): 256 KiB
+                                # until step 73, all mapped at the start
+.equ STACK_BOTTOM,  USER_TOP - STACK_MAX
 .equ HEAP_LIMIT,    0x60000000  # sbrk won't grow the heap past this
 .equ ARGS_SIZE,     128         # Room for the arguments, at the top
 
@@ -270,18 +273,13 @@ locked_spawn:
     add     s7, s7, t0
     j       5b
 
-    # --- 5. Pages for the stack ---
-6:  li      s7, STACK_BOTTOM
-7:  li      t0, USER_TOP
-    bgeu    s7, t0, 8f
-    mv      a0, s5
-    mv      a1, s7
+    # --- 5. The stack's top page, for the arguments ---
+    # The others come when the program touches them (step 73: fault.hob).
+6:  mv      a0, s5
+    li      a1, USER_TOP - PAGE_SIZE
     li      a2, PTE_R | PTE_W | PTE_U
     call    vm_map_page
     bnez    a0, .Lspawn_free_all
-    li      t0, PAGE_SIZE
-    add     s7, s7, t0
-    j       7b
 
     # --- 6. Fill in the slot ---
 8:  sd      s5, P_PAGETABLE(s3)
@@ -1325,6 +1323,13 @@ proc_list:
     add     t1, t1, t0
     ld      a0, 0(t1)
 3:  call    uart_puts
+    ld      a0, P_PAGETABLE(s0) # Its memory (step 73), in KiB: its pages
+    call    user_pages          # (fault.hob) times 4.
+    slli    a0, a0, 2
+    li      a1, 6
+    call    print_dec_padded
+    la      a0, msg_kib
+    call    uart_puts
     addi    a0, s0, P_NAME
     call    uart_puts
     ld      t0, P_DETACHED(s0)
@@ -1349,45 +1354,66 @@ proc_list:
 #
 # A copied entry is std.hob's Process: PID, parent, state (READY,
 # SLEEPING or ZOMBIE), 64 bits each; the name, 24 bytes, zeros after it;
-# then 1 if it's in the background (nobody waits for it), 64 bits.
+# then 1 if it's in the background (nobody waits for it), 64 bits; then
+# (step 73) its memory, in KiB, 64 bits.
 # -----------------------------------------------------------------------------
-.equ PS_SIZE,       56
+.equ PS_SIZE,       64
 
 proc_entries:
-    li      a2, 0               # a2 = processes seen
-    la      t0, proc_table
-    li      t1, PROC_SIZE * MAX_PROCS
-    add     t1, t0, t1
-1:  ld      t2, P_STATE(t0)
+    addi    sp, sp, -48
+    sd      ra, 40(sp)
+    sd      s0, 32(sp)
+    sd      s1, 24(sp)
+    sd      s2, 16(sp)
+    sd      s3, 8(sp)
+    sd      s4, 0(sp)
+    mv      s0, a0              # s0 = where the next entry goes
+    mv      s1, a1              # s1 = how many more fit
+    li      s2, 0               # s2 = processes seen
+    la      s3, proc_table      # s3 = the slot
+    li      s4, PROC_SIZE * MAX_PROCS
+    add     s4, s3, s4
+1:  ld      t2, P_STATE(s3)
     beqz    t2, 4f              # A free slot.
-    addi    a2, a2, 1
-    beqz    a1, 4f              # No room: only counted.
-    ld      t3, P_PID(t0)
-    sd      t3, 0(a0)
-    ld      t3, P_PARENT(t0)
-    sd      t3, 8(a0)
-    sd      t2, 16(a0)
+    addi    s2, s2, 1
+    beqz    s1, 4f              # No room: only counted.
+    ld      t3, P_PID(s3)
+    sd      t3, 0(s0)
+    ld      t3, P_PARENT(s3)
+    sd      t3, 8(s0)
+    sd      t2, 16(s0)
     li      t4, 0               # The name, then zeros.
     li      t5, 0               # (t5 = 1 after its 0)
-2:  add     t3, t0, t4
+2:  add     t3, s3, t4
     lbu     t3, P_NAME(t3)
     seqz    t6, t3
     or      t5, t5, t6
     beqz    t5, 3f
     li      t3, 0
-3:  add     t6, a0, t4
+3:  add     t6, s0, t4
     sb      t3, 24(t6)
     addi    t4, t4, 1
     li      t6, NAME_SIZE
     bltu    t4, t6, 2b
-    ld      t3, P_DETACHED(t0)
+    ld      t3, P_DETACHED(s3)
     snez    t3, t3
-    sd      t3, 48(a0)
-    addi    a0, a0, PS_SIZE
-    addi    a1, a1, -1
-4:  addi    t0, t0, PROC_SIZE
-    bltu    t0, t1, 1b
-    mv      a0, a2
+    sd      t3, 48(s0)
+    ld      a0, P_PAGETABLE(s3) # Its memory, in KiB (step 73).
+    call    user_pages
+    slli    a0, a0, 2
+    sd      a0, 56(s0)
+    addi    s0, s0, PS_SIZE
+    addi    s1, s1, -1
+4:  addi    s3, s3, PROC_SIZE
+    bltu    s3, s4, 1b
+    mv      a0, s2
+    ld      ra, 40(sp)
+    ld      s0, 32(sp)
+    ld      s1, 24(sp)
+    ld      s2, 16(sp)
+    ld      s3, 8(sp)
+    ld      s4, 0(sp)
+    addi    sp, sp, 48
     ret
 
 # -----------------------------------------------------------------------------
@@ -1537,6 +1563,10 @@ proc_sbrk:
 #   returns a0 = 1 if all of it is in the program's file+heap or its stack
 #           (or if the length is 0: then nothing will be touched), 0 if not
 #
+# The stack's pages that aren't there yet are mapped (step 73: fault.hob,
+# stack_range): the kernel is about to touch them, and mustn't fault. If
+# memory runs out for them, the answer is 0 too.
+#
 # The CPU protects the kernel from a program's own loads and stores. But
 # when a program passes an address to a system call, it's the KERNEL that
 # reads or writes there, and the kernel may touch any page. Without this
@@ -1556,7 +1586,8 @@ check_user_range:
     bltu    a0, t1, 1f
     li      t1, USER_TOP
     bgtu    t0, t1, 1f
-2:  li      a0, 1
+    tail    stack_range         # Yes: its pages, mapped (1, or 0 if no
+2:  li      a0, 1               # memory was left for them).
     ret
 1:  li      a0, 0
     ret
@@ -1567,7 +1598,8 @@ msg_bg_done:    .asciz "\r\n["
 msg_bg_code:    .asciz " exited with code "
 msg_bg_end:     .asciz "]\r\n"
 msg_pid_open:   .asciz " (pid "
-msg_ps_header:  .asciz "  PID  STATE     NAME\r\n"
+msg_ps_header:  .asciz "  PID  STATE      MEMORY  NAME\r\n"
+msg_kib:        .asciz "K  "
 msg_two_spaces: .asciz "  "
 msg_background: .asciz "  (background)"
 msg_newline:    .asciz "\r\n"

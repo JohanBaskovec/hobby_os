@@ -282,7 +282,7 @@ def main():
         check("time cat, Ctrl-C: both stop (one group)", out is not None, repr(out))
         out = m.command("ps")         # (Step 48: "hart 2", the hart running it.)
         check("...nothing left running", re.fullmatch(
-            r"  PID  STATE     NAME\n    0  hart \d    shell \(kernel\)\n", out or ""), repr(out))
+            r"  PID  STATE      MEMORY  NAME\n    0  hart \d         0K  shell \(kernel\)\n", out or ""), repr(out))
 
         # Step 44: folders, from programs. The kernel's shell has an ls, a
         # mkdir, an rm and an echo of its own: "/ls" is the program.
@@ -370,12 +370,17 @@ def main():
         check("sh: in the background", found, repr(out))
         nap = found.group(1) if found else "0"
         out = m.command("ps")
-        check("ps: sh, nap, ps, with their parents",
-              re.fullmatch(r"  PID  PARENT  STATE     NAME\n"
-                           r"    0       0  sleeping  shell \(kernel\)\n"
-                           r" +(\d+)       0  sleeping  sh\n"
-                           rf" +{nap} +\1  sleeping  nap  \(background\)\n"
-                           r" +\d+ +\1  running   ps\n", out or ""), repr(out))
+        found = re.fullmatch(r"  PID  PARENT  STATE      MEMORY  NAME\n"
+                             r"    0       0  sleeping       0K  shell \(kernel\)\n"
+                             r" +(\d+)       0  sleeping +\d+K  sh\n"
+                             rf" +{nap} +\1  sleeping +\d+K  nap  \(background\)\n"
+                             r" +\d+ +\1  running +(\d+)K  ps\n", out or "")
+        check("ps: sh, nap, ps, with their parents", found, repr(out))
+        # Step 73: a program's stack is mapped as it grows. ps has its file
+        # (3 or 4 pages), the stack's top page, and a few more: not the
+        # 64 pages of stack (256 KiB) it had at once until then.
+        check("...ps's memory: a few pages, not 256 KiB of stack",
+              found and int(found.group(2)) < 64, repr(out))
         tool(f"kill {nap}", "", "sh: kill")
         time.sleep(0.2)
         out = m.command("ps")
@@ -394,7 +399,7 @@ def main():
         check("Ctrl-D: the end of sh's input", out == b"\r\n" and m.prompt == "hobby> ", repr(out))
         out = m.command("ps")         # (Step 48: "hart 2", the hart running it.)
         check("...nothing left running", re.fullmatch(
-            r"  PID  STATE     NAME\n    0  hart \d    shell \(kernel\)\n", out or ""), repr(out))
+            r"  PID  STATE      MEMORY  NAME\n    0  hart \d         0K  shell \(kernel\)\n", out or ""), repr(out))
         m.stop()
     finally:
         shutil.rmtree(tmp)

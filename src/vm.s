@@ -75,6 +75,7 @@
 .global vm_free_user
 .global vm_translate
 .global vm_print_walk
+.global vm_flush
 .global kernel_pagetable
 
 # -----------------------------------------------------------------------------
@@ -245,6 +246,15 @@ vm_map_page:
     ld      s2, 16(sp)
     ld      s3, 8(sp)
     addi    sp, sp, 48
+    ret
+
+# -----------------------------------------------------------------------------
+# vm_flush: forget the translations the processor keeps (its TLB), after a
+# change to a page table: a page mapped where there was none, for a page
+# fault (step 73: fault.hob). (Changes nothing else.)
+# -----------------------------------------------------------------------------
+vm_flush:
+    sfence.vma zero, zero
     ret
 
 # -----------------------------------------------------------------------------

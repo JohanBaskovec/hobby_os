@@ -1,0 +1,145 @@
+// fault.hob - page faults: a program's memory, when it touches it (step 73)
+//
+// A part of the kernel, in Hob (hobc -k). Until step 73, a program got
+// all of its memory when it started: its file, and 64 pages of stack,
+// 256 KiB, all mapped at once. Most programs use a few of them: echo, a
+// page or two. And the compiler, the most recursive of them, found the
+// end of its 256 KiB without a word of explanation: a "store page fault".
+//
+// Now the stack starts with a single page, its top one, which holds the
+// arguments. The pages below it are mapped when the program first touches
+// them. The processor helps: a load or a store at an address that isn't
+// mapped is a PAGE FAULT, a trap. trap_handler (traps.hob) calls
+// page_fault, here, which looks at the address:
+//
+//   - in the stack's room, from STACK_BOTTOM to USER_TOP (8 MiB): a page,
+//     zeroed, mapped there, and the program goes on. It runs its load or
+//     its store again, as if nothing had happened: sepc still points at
+//     it, and this time the page is there. That's DEMAND PAGING.
+//   - just below it, in the GUARD: the stack has grown past its 8 MiB.
+//     That's a stack overflow: a recursion that never ends, most likely.
+//     The program is stopped, and told so.
+//   - anywhere else: a mistake, as before (a null pointer...).
+//
+//     0x40000000  the program's file, then the heap (sbrk)
+//         ...
+//     0x60000000  HEAP_LIMIT: the heap stops here
+//         ...     nothing
+//     0x7f700000  the GUARD (1 MiB): a fault here is a stack overflow
+//     0x7f800000  STACK_BOTTOM: the stack can grow down to here
+//         ...     pages mapped as they're touched
+//     0x7ffff000  the top page: the arguments, mapped at the start
+//     0x80000000  USER_TOP
+//
+// The kernel itself touches a program's memory too: a system call's buffer
+// ("read into buf", buf on the program's stack). The kernel mustn't fault
+// there, in the middle of its work: so check_user_range (proc.s), which
+// checks every address a program passes, also maps the stack's missing
+// pages in the range, with stack_range, here. (docs/73-stacks-that-grow.md)
+
+const PAGE: i64 = 4096;
+const USER_TOP: i64 = 0x80000000;
+const STACK_MAX: i64 = 8 << 20;         // as proc.s
+const STACK_BOTTOM: i64 = USER_TOP - STACK_MAX;
+const GUARD: i64 = 1 << 20;             // below it: "stack overflow"
+
+const PTE_V: i64 = 1 << 0;              // (vm.s)
+const PTE_R: i64 = 1 << 1;
+const PTE_W: i64 = 1 << 2;
+const PTE_U: i64 = 1 << 4;
+const PTE_SHARED: i64 = 1 << 8;         // the screen's, not the program's
+
+const CAUSE_LOAD_PAGE_FAULT: i64 = 13;
+const CAUSE_STORE_PAGE_FAULT: i64 = 15;
+
+// What page_fault says.
+const FAULT_FIXED: i64 = 0;             // the page is there now: go on
+const FAULT_BAD: i64 = 1;               // a mistake: stop the program
+const FAULT_STACK_OVERFLOW: i64 = 2;    // the stack is too big
+const FAULT_NO_MEMORY: i64 = 3;         // a page, but none is free
+
+static_assert(STACK_MAX % PAGE == 0, "the stack is whole pages");
+
+// The kernel's functions.
+fn proc_pagetable() -> i64;             // (proc.s)
+fn vm_walk(root: i64, address: i64, create: i64) -> i64;    // (vm.s)
+fn vm_map_page(root: i64, address: i64, flags: i64) -> i64;
+fn vm_flush();
+
+// page_fault: trap_handler's question, for a program's page fault: can we
+// make that address work? cause: scause, address: stval.
+fn page_fault(cause: i64, address: i64) -> i64 {
+    if cause != CAUSE_LOAD_PAGE_FAULT && cause != CAUSE_STORE_PAGE_FAULT {
+        return FAULT_BAD;               // (Running code on the stack: no.)
+    }
+    if address >= STACK_BOTTOM - GUARD && address < STACK_BOTTOM {
+        return FAULT_STACK_OVERFLOW;
+    }
+    if address < STACK_BOTTOM || address >= USER_TOP {
+        return FAULT_BAD;
+    }
+    return stack_page(address);
+}
+
+// stack_page: map the stack's page at that address, if it isn't yet.
+fn stack_page(address: i64) -> i64 {
+    root: i64 = proc_pagetable();
+    page: i64 = address & ~(PAGE - 1);
+    entry: i64 = vm_walk(root, page, 0);
+    if entry != 0 && (*(entry as *i64) & PTE_V) != 0 {
+        return FAULT_BAD;               // It's there: the fault was another
+    }                                   // (a page with no right to that).
+    if vm_map_page(root, page, PTE_R | PTE_W | PTE_U) != 0 {
+        return FAULT_NO_MEMORY;
+    }
+    vm_flush();                         // Forget "not mapped", if the
+    return FAULT_FIXED;                 // processor kept that answer.
+}
+
+// stack_range: for check_user_range (proc.s): the stack's pages from
+// address to address + length (all in the stack: it checked), mapped if
+// they aren't yet. -> false if memory ran out.
+fn stack_range(address: i64, length: i64) -> bool {
+    root: i64 = proc_pagetable();
+    page: i64 = address & ~(PAGE - 1);
+    while page < address + length {
+        entry: i64 = vm_walk(root, page, 0);
+        if entry == 0 || (*(entry as *i64) & PTE_V) == 0 {
+            if vm_map_page(root, page, PTE_R | PTE_W | PTE_U) != 0 {
+                return false;
+            }
+            vm_flush();
+        }
+        page += PAGE;
+    }
+    return true;
+}
+
+// user_pages: how many pages a program has (root: its page table; 0 for
+// none) -> for ps: its MEMORY. Its file, its heap and its stack: the pages
+// marked U under entry 1 of its root table, the program's part (as
+// vm_free_user frees them). Not the screen's, which it only borrows.
+fn user_pages(root: i64) -> i64 {
+    if root == 0 {
+        return 0;                       // The kernel's shell, or a zombie.
+    }
+    pages: i64 = 0;
+    top: i64 = *((root + 8) as *i64);
+    if (top & PTE_V) == 0 {
+        return 0;
+    }
+    middle: i64 = (top >> 10) << 12;    // The level 1 table, then each
+    for i: i64 in 0..512 {              // level 0 table it points to.
+        m: i64 = *((middle + 8 * i) as *i64);
+        if (m & PTE_V) != 0 {
+            bottom: i64 = (m >> 10) << 12;
+            for j: i64 in 0..512 {
+                e: i64 = *((bottom + 8 * j) as *i64);
+                if (e & PTE_V) != 0 && (e & PTE_U) != 0 && (e & PTE_SHARED) == 0 {
+                    pages += 1;
+                }
+            }
+        }
+    }
+    return pages;
+}

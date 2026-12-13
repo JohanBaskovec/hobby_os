@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 477 tests...
-477/477 passed
+Running 479 tests...
+479/479 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -180,6 +180,11 @@ nine `errors/float_*` and `tokens/tok_float` test step 72's floats
 ([docs/72-floats.md](../docs/72-floats.md)), and `disk/mandel.hob` runs,
 expected in `programs/disk_mandel.expect`; `math.hob` is on every test
 disk.
+`programs/stack_deep` and `programs/stack_overflow` test step 73's stacks
+that grow ([docs/73-stacks-that-grow.md](../docs/73-stacks-that-grow.md)):
+3 MiB deep, a buffer the kernel writes in before the program touched it,
+and a recursion that never ends; `errors/frame_too_big` is now over 1
+MiB; `shell.py` checks `ps`'s MEMORY column.
 
 ## When a test fails
 

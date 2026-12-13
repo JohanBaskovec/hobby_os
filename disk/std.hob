@@ -443,6 +443,7 @@ struct Process {                        // What processes gives, for each
     state: i64,                         // RUNNING, SLEEPING or ZOMBIE
     name: [24]u8,                       // its name, then zeros
     background: bool,                   // nobody waits for it
+    memory: i64,                        // (step 73) its pages, in KiB
 }
 
 const RUNNING: i64 = 1;                 // (or ready to: its turn will come)

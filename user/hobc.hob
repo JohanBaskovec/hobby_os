@@ -46,9 +46,10 @@ import "decl";
 import "expr";
 import "stmt";
 
-// The kernel gives every program a 256 KiB stack, just below 0x80000000
-// (src/proc.s). The compiler stops with an error 4 KiB before its end (see
-// check_stack, in expr.hob).
+// The kernel gave every program a 256 KiB stack, just below 0x80000000
+// (src/proc.s), until step 73; 8 MiB at most since then. But the seed
+// kernel, which builds hobby_os, still gives 256 KiB: the compiler stops
+// with an error 4 KiB before their end (see check_stack, in expr.hob).
 const STACK_BOTTOM: i64 = 0x7ffc0000;
 
 fn main(args: []u8) -> i64 {

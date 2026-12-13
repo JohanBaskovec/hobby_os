@@ -1,14 +1,16 @@
 // ps: list the processes.
 //
 //     ps
-//       PID  PARENT  STATE     NAME
-//         0       0  running   shell (kernel)
-//         3       0  sleeping  sh
-//         5       3  running   ps
+//       PID  PARENT  STATE      MEMORY  NAME
+//         0       0  sleeping       0K  shell (kernel)
+//         1       0  sleeping      32K  sh
+//         2       1  running       20K  ps
 //
 // The kernel's shell has a ps of its own, which reads the process table
 // itself. This one asks with the system call processes (step 45), as a
-// shell that's a program must. PARENT: who started it. (docs/45-sh.md)
+// shell that's a program must. PARENT: who started it. MEMORY (step 73):
+// its pages, file, heap and stack. (docs/45-sh.md,
+// docs/73-stacks-that-grow.md)
 import "std";
 
 fn main(args: []u8) -> i64 {
@@ -17,7 +19,7 @@ fn main(args: []u8) -> i64 {
     if n > 16 {
         n = 16;
     }
-    print("  PID  PARENT  STATE     NAME\n");
+    print("  PID  PARENT  STATE      MEMORY  NAME\n");
     for i: i64 in 0..n {
         p: *Process = &list[i];
         column(p.pid, 5);
@@ -30,6 +32,8 @@ fn main(args: []u8) -> i64 {
         } else {
             print("zombie    ");
         }
+        column(p.memory, 6);            // (Step 73: what it has of its own.)
+        print("K  ");
         print(process_name(p));
         if p.background {
             print("  (background)");

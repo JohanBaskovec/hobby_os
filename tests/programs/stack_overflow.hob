@@ -1,0 +1,13 @@
+// A recursion that never ends (step 73): the stack grows to 8 MiB, then
+// the kernel stops the program, and says why: a stack overflow, rather
+// than a "store page fault".
+import "std";
+
+fn forever(n: i64) -> i64 {
+    return forever(n + 1) + 1;
+}
+
+fn main() -> i64 {
+    print("down we go\n");
+    return forever(0);
+}

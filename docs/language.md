@@ -873,11 +873,13 @@ Once the compiler compiles itself, in roughly this order:
   70, `csr_read`...), and to write trap entry code (the handler is Hob
   since step 70; the entry itself stays assembly: see
   [docs/70-control-registers.md](70-control-registers.md)).
-- In the OS rather than the language: **stacks that grow**. A program's
-  stack is 256 KiB since step 18 (16 KiB before), all of it mapped when the
-  program starts. Running out is a page fault, with no clear message. The
-  kernel could map the pages only when they're touched, and stop the
-  program with a clear message at the end.
+- In the OS rather than the language: **stacks that grow** (done: step
+  73; see [docs/73-stacks-that-grow.md](73-stacks-that-grow.md)). A
+  program's stack was 256 KiB since step 18 (16 KiB before), all of it
+  mapped when the program started, and running out was a page fault, with
+  no clear message. Now the kernel maps its pages when they're touched, up
+  to 8 MiB, and stops the program with "stack overflow" past that. A
+  function's variables can take 1 MiB (12 KiB before).
 
 ## Decided
 

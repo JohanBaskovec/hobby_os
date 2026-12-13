@@ -159,7 +159,7 @@ def board(tmp, harts, loader=False):
                 out = m.command("ps") or ""
                 rest = "".join(line + "\n" for line in out.splitlines()
                                if line and not line.startswith("[spin "))
-                if re.fullmatch(r"  PID  STATE     NAME\n    0  hart \d    shell \(kernel\)\n",
+                if re.fullmatch(r"  PID  STATE      MEMORY  NAME\n    0  hart \d         0K  shell \(kernel\)\n",
                                 rest):
                     break
             check("  kill: the spins are gone", rest.count("\n") == 2, out)

@@ -1,0 +1,4 @@
+down we go
+
+*** stack_overflow (pid N) killed: stack overflow at ..., address 0x000000007f7ffff8 ***
+[exited with code 255]

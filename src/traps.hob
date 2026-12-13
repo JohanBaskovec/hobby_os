@@ -30,6 +30,10 @@ const IRQ_S_TIMER: i64 = 5;             // the timer
 const IRQ_S_EXTERNAL: i64 = 9;          // a device
 const INTERRUPT: i64 = 1 << 63;         // scause's top bit: an interrupt
 
+const FAULT_FIXED: i64 = 0;             // page_fault's answers (fault.hob)
+const FAULT_STACK_OVERFLOW: i64 = 2;
+const FAULT_NO_MEMORY: i64 = 3;
+
 // A trap frame, as trap_entry fills it. trap.inc's offsets (F_SEPC,
 // FRAME_SIZE...) are this structure's, from traps.inc (step 69).
 struct TrapFrame {
@@ -46,6 +50,7 @@ fn proc_killed() -> i64;
 fn proc_exit(code: i64);
 fn proc_print_current();
 fn syscall_handle(frame: *TrapFrame);   // (syscall.s)
+fn page_fault(cause: i64, address: i64) -> i64;     // (fault.hob)
 fn device_interrupt() -> i64;           // (trap.s)
 fn trap_panic(cause: i64, pc: i64, value: i64);
 fn exception_name(cause: i64) -> i64;
@@ -78,11 +83,15 @@ fn trap_handler(cause: i64, pc: i64, value: i64, f: *TrapFrame) {
             }
         }
     } else if from_user {
-        if cause != CAUSE_USER_ECALL {
-            crash(cause, pc, value);
+        if cause == CAUSE_USER_ECALL {
+            f.sepc = pc + 4;            // A system call: resume after the
+            syscall_handle(f);          // ecall (4 bytes), or it runs again.
+        } else {                        // A fault: a page it may have, now
+            why: i64 = page_fault(cause, value);    // (step 73: fault.hob)?
+            if why != FAULT_FIXED {     // If so, it runs its instruction
+                crash(cause, pc, value, why);   // again, and goes on.
+            }
         }
-        f.sepc = pc + 4;                // A system call: resume after the
-        syscall_handle(f);              // ecall (4 bytes), or it runs again.
     } else if cause == CAUSE_BREAKPOINT {
         breakpoint(pc, f);
     } else {
@@ -99,11 +108,19 @@ fn trap_handler(cause: i64, pc: i64, value: i64, f: *TrapFrame) {
 // crash: a program did something forbidden (an address that isn't its own,
 // a privileged instruction...). The kernel explains, and throws it away:
 //   *** hello (pid 3) killed: load page fault at 0x40000a2c, address 0x0 ***
-fn crash(cause: i64, pc: i64, value: i64) {
+// Or (step 73) its stack grew too big, or there was no page left for it:
+//   *** deep (pid 3) killed: stack overflow at 0x40000a2c, address 0x7f7ffff8 ***
+fn crash(cause: i64, pc: i64, value: i64, why: i64) {
     say("\r\n*** ");
     proc_print_current();
     say(" killed: ");
-    uart_puts(exception_name(cause));
+    if why == FAULT_STACK_OVERFLOW {
+        say("stack overflow");
+    } else if why == FAULT_NO_MEMORY {
+        say("out of memory");
+    } else {
+        uart_puts(exception_name(cause));
+    }
     say(" at ");
     print_hex(pc);
     say(", address ");

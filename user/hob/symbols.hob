@@ -47,8 +47,10 @@ const MAX_GLOBALS: i64 = 1024;
 const GLOBAL_SLOTS: i64 = 2048;     // twice as many: at most half full
 const MAX_LOCALS: i64 = 128;
 const MAX_FIELDS: i64 = 1024;       // the fields of every structure, together
-const MAX_FRAME: i64 = 12288;       // A function's variables can take 12 KiB,
+const MAX_FRAME: i64 = 1 << 20;     // A function's variables can take 1 MiB,
                                     // at most (bigger: a global, or alloc).
+                                    // 12 KiB until step 73: the stack grows
+                                    // to 8 MiB now, 256 KiB before.
 const MAX_REGS: i64 = 8;            // arguments in a0-a7, results too (the
                                     // rest in memory: step 65)
 const MAX_PARAMS: i64 = 16;         // a function's parameters, at most (and
@@ -463,7 +465,7 @@ fn local_add(name: []const u8, type: i64) -> *Local {
 fn slot_alloc(size: i64) -> i64 {
     used: i64 = frame_used + ((size + 7) & -8);
     if used > MAX_FRAME {
-        tok_error("this function's variables take more than 12 KiB: use a global, or alloc");
+        tok_error("this function's variables take more than 1 MiB: use a global, or alloc");
     }
     frame_used = used;
     if frame_max < used {
