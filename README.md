@@ -185,6 +185,7 @@ Each step has a lesson in `docs/`:
 | 77 | `f32`: floats in 4 bytes, with the f64's instructions in their `.s` form; `as` between the floats; a constant f64 becomes the nearest f32 where one is expected, rounded with integers | [docs/77-f32.md](docs/77-f32.md) |
 | 78 | Generic functions: `fn max[T](a: T, b: T) -> T`, one copy per set of types (`max[i64]`), the types said or found from the arguments; hobc gets room for 2048 names, and a new seed | [docs/78-generics.md](docs/78-generics.md) |
 | 79 | `nc`, "netcat": a TCP connection typed into and printed, `nc 10.0.2.2 7000` or `nc -l 7000`; two things at once with two programs: cat sends, nc prints | [docs/79-nc.md](docs/79-nc.md) |
+| 80 | `sort`, again: `disk/order.hob`, one generic merge sort for any type, called as `order.sort`; `sort -n` and `sort -c`; `words` uses it too, next to its own `sort` | [docs/80-sort.md](docs/80-sort.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -453,12 +454,12 @@ assembled.
   - [x] 73. Stacks that grow
   - [x] 74. Programs read from the disk as they run
   - [x] 75. Copies of a program share their pages: copy on write
-- [ ] 76-80. Hob grows again
+- [x] 76-80. Hob grows again
   - [x] 76. Namespaces: `io.print`
   - [x] 77. `f32`
   - [x] 78. Generic functions
   - [x] 79. `nc`: a network program in Hob
-  - [ ] 80. A program rewritten with the new features
+  - [x] 80. `sort` rewritten with the new features
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

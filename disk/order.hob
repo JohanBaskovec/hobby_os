@@ -1,0 +1,133 @@
+// order.hob - sorting anything (step 80)
+//
+//     import "order";
+//
+//     fn shorter(a: []const u8, b: []const u8) -> bool { return a.len < b.len; }
+//
+//     order.sort(words, shorter);         // T = []const u8
+//     order.sort(points, by_x);           // T = Point
+//
+// sort is generic (step 78): one copy of it per type it's used with. It
+// takes the order as a function, before(a, b): true if a must come before
+// b. It's a merge sort, so it's STABLE: things that are neither before
+// nor after each other keep their order (sort by name, then by size: the
+// same sizes stay by name). It needs room for a copy of xs: from the heap.
+import "std";
+
+// sort: put xs in the order before says.
+fn sort[T](xs: []T, before: fn(T, T) -> bool) {
+    n: i64 = xs.len;
+    other: []T = (alloc(n * size_of(T) + 8).ptr as *T)[0..n];
+    // Bottom up: first each pair is put in order, then each 4 (two sorted
+    // pairs, merged), then each 8... For n things: log2(n) rounds of n
+    // steps.
+    width: i64 = 1;
+    while width < n {
+        i: i64 = 0;
+        while i < n {                   // Merge xs[i..mid] and
+            mid: i64 = min(i + width, n);   // xs[mid..end] into other.
+            end: i64 = min(i + 2 * width, n);
+            merge(xs[i..mid], xs[mid..end], other[i..end], before);
+            i = end;
+        }
+        for j: i64 in 0..n {
+            xs[j] = other[j];
+        }
+        width *= 2;
+    }
+}
+
+// merge: a and b, each in order, into to (a.len + b.len long), in order.
+// When neither is before the other, a's comes first: that's what makes
+// sort stable.
+fn merge[T](a: []T, b: []T, to: []T, before: fn(T, T) -> bool) {
+    i: i64 = 0;
+    j: i64 = 0;
+    for k: i64 in 0..to.len {
+        if j == b.len || i < a.len && !before(b[j], a[i]) {
+            to[k] = a[i];
+            i += 1;
+        } else {
+            to[k] = b[j];
+            j += 1;
+        }
+    }
+}
+
+// is_sorted: is xs in the order before says?
+fn is_sorted[T](xs: []T, before: fn(T, T) -> bool) -> bool {
+    for i: i64 in 1..xs.len {
+        if before(xs[i], xs[i - 1]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+// --- Tests (step 71): hobc -t order.hob, then order_test ----------------------
+
+fn less(a: i64, b: i64) -> bool {
+    return a < b;
+}
+
+struct Pair {
+    key: i64,
+    seen: i64,                          // its place before the sort
+}
+
+fn by_key(a: Pair, b: Pair) -> bool {
+    return a.key < b.key;
+}
+
+fn shorter(a: []const u8, b: []const u8) -> bool {
+    return a.len < b.len;
+}
+
+numbers: [7]i64 = { 5, -2, 9, 0, 5, 3, -7 };
+fruit: [4][]const u8 = { "pear", "fig", "apple", "kiwi" };
+
+test "sorts numbers" {
+    xs: []i64 = numbers[..];
+    sort(xs, less);
+    expect(xs[0] == -7 && xs[1] == -2 && xs[2] == 0 && xs[3] == 3);
+    expect(xs[4] == 5 && xs[5] == 5 && xs[6] == 9);
+    expect(is_sorted(xs, less));
+}
+
+test "sorts slices: T = []const u8" {
+    sort(fruit[..], shorter);
+    expect(equal(fruit[0], "fig"));
+    expect(equal(fruit[1], "pear") && equal(fruit[2], "kiwi"));    // stable
+    expect(equal(fruit[3], "apple"));
+}
+
+test "stable: the same keys keep their order" {
+    pairs: [100]Pair;
+    for i: i64 in 0..100 {
+        pairs[i] = Pair { key: (i * 37) % 10, seen: i };
+    }
+    sort(pairs[..], by_key);
+    for i: i64 in 1..100 {
+        expect(pairs[i - 1].key < pairs[i].key
+               || pairs[i - 1].key == pairs[i].key && pairs[i - 1].seen < pairs[i].seen);
+    }
+}
+
+test "nothing, and one" {
+    sort(numbers[0..0], less);
+    sort(numbers[0..1], less);
+    expect(is_sorted(numbers[0..0], less) && is_sorted(numbers[0..1], less));
+}
+
+test "is_sorted sees what isn't" {
+    xs: []i64 = numbers[..];
+    xs[0] = 100;
+    expect(!is_sorted(xs, less));
+}

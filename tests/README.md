@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 493 tests...
-493/493 passed
+Running 494 tests...
+494/494 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -212,6 +212,10 @@ instance as a value; `programs/generic_panic` uses one from another
 file (`lib_generic.hob`), and panics in it: the trace says `at[u8]`.
 `errors/generic_*` are the mistakes: a type nothing tells, a structure
 compared (the error says which instance), no types, too many.
+`disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
+run as `words`' do, expected in `programs/disk_order.expect`: its generic
+merge sort on numbers, strings and structures (stable), nothing and one
+thing, and `is_sorted`; `words`' own tests now go through it too.
 
 ## When a test fails
 
@@ -511,7 +515,8 @@ mistake, with its message. Then pipes: of 2 to 4 commands, more than a
 pipe holds (`count 10000 | wc`), a reader that ends first (the writer is
 stopped), in the background, Ctrl-C (it stops them all) and Ctrl-D.
 Then the tools, `cat`, `grep`, `head`, `sort` and `tee`, on files, on
-their input, and in pipes of up to 4 of them. Then `time` (step 43,
+their input, and in pipes of up to 4 of them; `sort -n`, `-n -r` (the
+same numbers keep their order) and `-c` (step 80). Then `time` (step 43,
 [docs/43-spawn.md](../docs/43-spawn.md)), a program that starts another:
 its line apart from the command's output, the exit code passed on, and
 Ctrl-C stopping both. (`tests/programs/spawning.hob` tests the system

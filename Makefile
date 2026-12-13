@@ -179,12 +179,13 @@ $(LOADER): $(LOADER_SRCS) $(BUILD)/user/asm user/user.ld | $(SEED_KERNEL)
 # copy the result out of its disk. (| $(SEED_KERNEL): the kernel must exist,
 # but changing it doesn't mean compiling the programs again.)
 $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
-	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob,$^)
+	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/order.hob,$^)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally: disk/gfx.hob
 $(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc: disk/dns.hob
+$(BUILD)/user/sort: disk/order.hob
 
 # A program in assembly: boot hobby_os, assemble it there with asm, which
 # writes the program, at 0x40000000, as user/user.ld describes it (GNU's

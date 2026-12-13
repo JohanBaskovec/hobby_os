@@ -248,6 +248,18 @@ def main():
         tool("count 10000 | sort -r | head -3", "9999\n9998\n9997\n", "sort: 10,000 lines")
         tool("hello | sort", "Hello from Hob!\n", "sort: one line")
         tool("sort < nothere", "nothere: No such file or folder.\n", "sort: a missing file")
+        for i, line in enumerate(["10 ten", "-1.5 minus", "7 cats", "2.5 half", "none",
+                                  "7 dogs", "9 nine"]):
+            m.command(f"echo {line} {'>' if i == 0 else '>>'} n.txt")
+        tool("sort -n n.txt", "-1.5 minus\nnone\n2.5 half\n7 cats\n7 dogs\n9 nine\n10 ten\n",
+             "sort -n: by the numbers (none: 0), the same ones in the order they came")
+        tool("sort -n -r n.txt", "10 ten\n9 nine\n7 cats\n7 dogs\n2.5 half\nnone\n-1.5 minus\n",
+             "sort -n -r: the same ones still in the order they came")
+        tool("count 10000 | sort -n -r | head -3", "10000\n9999\n9998\n", "sort -n: 10,000 lines")
+        tool("sort -c fruit.txt", "sort: not in order\n[exited with code 1]\n",
+             "sort -c: not in order")
+        tool("sort fruit.txt | sort -c", "", "sort -c: in order")
+        tool("sort -x", "Usage: sort [-r] [-n] [-c] [file]\n[exited with code 2]\n", "sort: -x")
 
         tool("count 3 | tee t.txt | wc", "3 lines, 3 words, 6 bytes\n", "tee: on to the next one...")
         tool("cat t.txt", "1\n2\n3\n", "...and into the file")

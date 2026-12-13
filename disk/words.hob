@@ -12,6 +12,7 @@
 //   words_test
 
 import "std";
+import "order";
 
 const MAX_WORDS: i64 = 1000;
 const SHOWN: i64 = 10;
@@ -47,19 +48,17 @@ fn add(t: *Table, word: []const u8) {
     t.used += 1;
 }
 
-// sort: the most frequent first. An insertion sort: each word moves back
-// past the ones less frequent than it. (A structure is copied whole: step
-// 60.)
+// sort: the most frequent first. words.hob's sort, with order.hob's
+// (step 80): both are named sort, each in its own file. Here, sort is
+// this one; order.sort is the other (namespaces, step 76). order.sort is
+// generic (step 78): T is Word here. It's stable: words seen as often
+// stay in the order they were first seen.
 fn sort(t: *Table) {
-    for i: i64 in 1..t.used {
-        w: Word = t.words[i];
-        j: i64 = i;
-        while j > 0 && t.words[j - 1].count < w.count {
-            t.words[j] = t.words[j - 1];
-            j -= 1;
-        }
-        t.words[j] = w;
-    }
+    order.sort(t.words[0..t.used], more_frequent);
+}
+
+fn more_frequent(a: Word, b: Word) -> bool {
+    return a.count > b.count;
 }
 
 fn main(args: []u8) -> i64 {

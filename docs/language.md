@@ -885,6 +885,13 @@ It's [`disk/std.hob`](../disk/std.hob):
 | `is_nan(x: f64) -> bool` | is it NaN? |
 | `PI`, `E` | constants |
 
+`order.hob` (`import "order"`, step 80) sorts anything, with generics:
+
+| Function | Does |
+|----------|------|
+| `order.sort[T](xs: []T, before: fn(T, T) -> bool)` | put `xs` in order: `before(a, b)` says if `a` comes first. A merge sort, stable (what's neither before nor after keeps its order) |
+| `order.is_sorted[T](xs: []T, before: fn(T, T) -> bool) -> bool` | is `xs` in that order? |
+
 `alloc` only ever grows the heap (with `sbrk`), and memory is never given
 back. That sounds crude, but it's how many compilers manage memory: they run
 for a moment, then exit, and the kernel takes everything back.

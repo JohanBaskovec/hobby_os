@@ -62,11 +62,12 @@ CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")    # the graphics library (step 33)
 TESTING = os.path.join(ROOT, "disk", "testing.hob")    # for hobc -t (step 71)
 MATH = os.path.join(ROOT, "disk", "math.hob")  # floats (step 72)
+ORDER = os.path.join(ROOT, "disk", "order.hob")    # sorting anything (step 80)
 DIRS = ["tests/programs", "tests/errors", "tests/tokens"]
 
 # The disk has 128 directory entries. Each test takes two (NAME.hob, and the
-# program NAME), plus hobc, tokens, std.hob, gfx.hob, testing.hob, math.hob
-# and the lib_*.hob files.
+# program NAME), plus hobc, tokens, std.hob, gfx.hob, testing.hob, math.hob,
+# order.hob and the lib_*.hob files.
 PER_DISK = 29
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -98,7 +99,7 @@ class Test:
 LIBS = []               # tests/*/lib_*.hob: on every disk, for import
 # The programs of disk/ that have tests (step 71): their tests are run too,
 # "hobc -t NAME.hob" then "NAME_test", expected in tests/programs/disk_NAME.expect.
-DISK_TESTED = ["words"]
+DISK_TESTED = ["words", "order"]
 # And those that are run as they are, with their output expected there too.
 DISK_RUN = ["mandel"]
 
@@ -159,7 +160,7 @@ def run_group(tests, tmp):
         files.append(os.path.join(d, t.name + ".hob"))
         open(files[-1], "w", newline="").write(t.source)
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, CAT, STD, GFX, TESTING, MATH] + LIBS + files,
+    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, CAT, STD, GFX, TESTING, MATH, ORDER] + LIBS + files,
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
     compiled = []

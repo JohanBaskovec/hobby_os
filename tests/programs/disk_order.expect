@@ -1,0 +1,6 @@
+ok   sorts numbers
+ok   sorts slices: T = []const u8
+ok   stable: the same keys keep their order
+ok   nothing, and one
+ok   is_sorted sees what isn't
+5/5 tests passed
