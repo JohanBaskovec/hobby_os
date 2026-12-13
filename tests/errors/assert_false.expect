@@ -1,0 +1,10 @@
+assert_false.hob:10:1: error: static_assert: an Entry must fit in 24 bytes
+static_assert(size_of(Entry) == 24, "an Entry must fit in 24 bytes");
+^
+assert_false.hob:11:1: error: static_assert: a kind without its name
+static_assert(kinds.len == kind_names.len, "a kind without its name");
+^
+assert_false.hob:15:5: error: static_assert: arithmetic
+    static_assert(1 + 1 == 3, "arithmetic");
+    ^
+[exited with code 1]

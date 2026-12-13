@@ -1,0 +1,26 @@
+// hobc -k
+// A part of the kernel writes its structures' sizes and fields' offsets
+// for the assembly, in kernel_inc.inc (step 69). A union isn't in it.
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+struct Window {
+    id: u8,
+    corner: Point,                      // (aligned on 4)
+    title: [10]u8,
+    next: ?*Window,                     // (aligned on 8)
+}
+
+union Shape {
+    dot: Point,
+    box: Window,
+}
+
+static_assert(size_of(Window) == 32, "a Window is 32 bytes");
+
+fn window_id(w: *Window) -> i64 {
+    return w.id as i64;
+}

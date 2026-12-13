@@ -9,7 +9,7 @@
 # (docs/32-keyboard.md)
 # =============================================================================
 
-.equ KBD_ROOM,      1024        # Room for virtio.hob's Keyboard structure
+.include "virtio.inc"           # Keyboard.SIZE: hobc -k writes it (step 69)
 
 .section .text
 .global keyboard_init
@@ -26,7 +26,6 @@ keyboard_init:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     la      a0, kbd_state
-    li      a1, KBD_ROOM
     call    kbd_init            # -> its interrupt, or 0
     la      t0, keyboard_irq
     sd      a0, 0(t0)
@@ -71,4 +70,4 @@ msg_newline:     .asciz "\r\n"
 .section .bss
 .balign 8
 keyboard_irq:   .dword 0        # Its interrupt number (0: no keyboard)
-kbd_state:      .space KBD_ROOM
+kbd_state:      .space Keyboard.SIZE

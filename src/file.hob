@@ -145,17 +145,13 @@ fn socket_write(id: i64, data: i64, length: i64) -> i64;
 fn socket_close(id: i64);
 fn socket_accept(id: i64) -> i64;
 
-// files_setup: at boot. room: the bytes files.s has for the table.
-fn files_setup(t: *Files, room: i64) -> bool {
-    if size_of(Files) > room {
-        return false;
-    }
+// files_setup: at boot.
+fn files_setup(t: *Files) {
     t.files[0].kind = KIND_CONSOLE;     // Never closed: its refs aren't
     t.files[0].refs = 1;                // counted.
     for i: i64 in 0..3 {
         t.spawn[i] = &t.files[0] as i64;
     }
-    return true;
 }
 
 // file_inherit: a new process's descriptors: t.spawn, which the shell

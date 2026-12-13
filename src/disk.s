@@ -53,6 +53,7 @@
 
 .include "riscv.inc"
 .include "hart.inc"
+.include "cache.inc"            # Cache.SIZE: hobc -k writes it (step 69)
 
 .equ VIRTIO0,           0x10001000
 
@@ -102,7 +103,6 @@
 .equ BLK_T_OUT,         1       # Request type: write to the disk
 
 .equ SECTOR_SIZE,       512
-.equ CACHE_BYTES,       71728   # size_of(Cache), cache.hob: cache_init checks
 
 .section .text
 .global disk_init
@@ -125,11 +125,6 @@ disk_init:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     sd      s0, 0(sp)
-
-    la      a0, block_cache     # The cache (step 50): is its room right?
-    li      a1, CACHE_BYTES
-    call    cache_init
-    beqz    a0, .Lcache_size_panic
 
     li      s0, VIRTIO0
     lw      t0, VIO_MAGIC(s0)   # Is there a virtio device, version 2,
@@ -463,9 +458,6 @@ disk_request:
 .Lno_disk_panic:
     la      a0, msg_no_disk_panic
     j       panic
-.Lcache_size_panic:
-    la      a0, msg_cache_size
-    j       panic
 .Lio_error_panic:
     la      a0, msg_io_error
     j       panic
@@ -493,7 +485,6 @@ msg_setup_failed:   .asciz "Disk: found, but setting it up failed\r\n"
 msg_no_disk_panic:  .asciz "disk: there is no disk"
 msg_io_error:       .asciz "disk: the device reported an error"
 msg_no_lock:        .asciz "disk: used without the file system's lock (fs_lock)"
-msg_cache_size:     .asciz "disk: CACHE_BYTES isn't size_of(Cache) (cache.hob)"
 msg_powercut_off:   .asciz "powercut: off\r\n"
 msg_powercut_1:     .asciz "powercut: after "
 msg_powercut_2:     .asciz " more disk writes\r\n"
@@ -512,4 +503,4 @@ request_header: .space 16       # type (32 bits), reserved (32), sector (64)
 last_used:      .half 0         # How many completions we've seen
 request_status: .byte 0         # Written by the device: 0 = success
 .balign 8
-block_cache:    .space CACHE_BYTES  # The block cache: cache.hob's Cache
+block_cache:    .space Cache.SIZE   # The block cache: cache.hob's Cache

@@ -22,11 +22,11 @@
 # =============================================================================
 
 .include "riscv.inc"
+.include "virtio.inc"           # Gpu.SIZE, and screen.inc's Screen.SIZE:
+.include "screen.inc"           # hobc -k writes them (step 69)
 
 .equ SCREEN_W,      1024        # The screen's size, in pixels
 .equ SCREEN_H,      768
-.equ GPU_ROOM,      512         # Room for virtio.hob's Gpu structure
-.equ SCREEN_ROOM,   12288       # ... and screen.hob's Screen
 .equ LOG_SIZE,      4096        # Room for what's printed before the screen
 .equ FLUSH_TICKS,   2           # display_flush_soon: at most every 20 ms
 .equ PROGRAM_SCREEN, 0x60000000 # Where a program sees the framebuffer (step
@@ -64,12 +64,11 @@ display_init:
     call    gpu_init
     beqz    a0, .Lno_screen
 
-    la      a0, screen_state    # screen_init(screen, room, pixels, width,
-    li      a1, SCREEN_ROOM     #             height, font)
-    la      a2, framebuffer
-    li      a3, SCREEN_W
-    li      a4, SCREEN_H
-    la      a5, font
+    la      a0, screen_state    # screen_init(screen, pixels, width,
+    la      a1, framebuffer     #             height, font)
+    li      a2, SCREEN_W
+    li      a3, SCREEN_H
+    la      a4, font
     call    screen_init
     beqz    a0, .Lno_screen
 
@@ -420,7 +419,7 @@ graphics_pid:   .dword 0        # the program that has the screen, or 0
 log_length:     .dword 0
 early_log:      .space LOG_SIZE
 .balign 8
-gpu_state:      .space GPU_ROOM
-screen_state:   .space SCREEN_ROOM
+gpu_state:      .space Gpu.SIZE
+screen_state:   .space Screen.SIZE
 .balign 4096
 framebuffer:    .space SCREEN_W * SCREEN_H * 4

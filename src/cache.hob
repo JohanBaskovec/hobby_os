@@ -62,13 +62,6 @@ fn page_alloc() -> i64;
 fn console_write(text: i64, length: i64);
 fn print_dec(n: i64);
 
-// cache_init: disk.s gives the room it reserved for the Cache, in bytes:
-// is it the size we think? -> true if so (if not, the kernel stops: one of
-// the two files changed without the other).
-fn cache_init(c: *Cache, bytes: i64) -> bool {
-    return bytes == size_of(Cache);
-}
-
 // cache_read: system calls and the file system read a sector (disk_read).
 fn cache_read(c: *Cache, sector: i64, buf: i64) {
     slot: i64 = cache_find(c, sector);

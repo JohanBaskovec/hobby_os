@@ -11,3 +11,6 @@ say:
 two_pages:
     call    page_alloc
     call    page_alloc
+# kernel_part.inc - written by hobc -k from kernel_part.hob: change that file, not this one.
+# Its structures' sizes and their fields' offsets, for the assembly
+# (docs/69-offsets-and-checks.md).

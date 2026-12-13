@@ -11,9 +11,8 @@
 # =============================================================================
 
 .include "riscv.inc"
-
-.equ CARD_ROOM,     40960       # Room for virtio.hob's NetCard
-.equ NET_ROOM,      49152       # Room for net.hob's Net (its sockets)
+.include "virtio.inc"           # NetCard.SIZE, and net.inc's Net.SIZE:
+.include "net.inc"              # hobc -k writes them (step 69)
 
 .section .text
 .global net_init
@@ -41,26 +40,18 @@ net_init:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     la      a0, card_state
-    li      a1, CARD_ROOM
     call    netcard_init        # -> its interrupt, or 0
     beqz    a0, 1f
-    mv      a2, a0
-    la      t0, net_irq         # (Not yet: if net_setup fails, there's
-    sd      zero, 0(t0)         # no network.)
+    sd      a0, 0(sp)
     la      a0, net_state
-    li      a1, NET_ROOM
-    sd      a2, 0(sp)
-    la      a2, card_state
+    la      a1, card_state
     call    net_setup
-    ld      a2, 0(sp)
-    beqz    a0, 2f
+    ld      a0, 0(sp)           # Ready: the PLIC can send its interrupts.
     la      t0, net_irq
-    sd      a2, 0(t0)
+    sd      a0, 0(t0)
     la      a0, net_state       # "Network: virtio-net, 52:54:..., 10.0.2.15"
     call    net_boot_message
     j       3f
-2:  la      a0, msg_net_room
-    call    panic
 1:  la      a0, msg_no_net
     call    uart_puts
 3:  ld      ra, 8(sp)
@@ -169,10 +160,9 @@ socket_accept:
 
 .section .rodata
 msg_no_net:     .asciz "Network: none (QEMU needs -netdev user,id=net0 -device virtio-net-device,netdev=net0)\r\n"
-msg_net_room:   .asciz "network.s: NET_ROOM is too small for net.hob's Net"
 
 .section .bss
 .balign 8
 net_irq:        .dword 0        # Its interrupt number (0: no network)
-net_state:      .space NET_ROOM
-card_state:     .space CARD_ROOM
+net_state:      .space Net.SIZE
+card_state:     .space NetCard.SIZE

@@ -61,14 +61,10 @@ fn print_dec(n: i64);
 
 // journal_init: fs_init found a journal of blocks blocks, the header at
 // start (0 blocks: none, an older disk). Finish the change a power cut
-// interrupted, if any. -> how many blocks it put in place; or -1 if bytes,
-// the room fs.s reserved for the Journal, isn't its size; -2 if the
+// interrupted, if any. -> how many blocks it put in place; or -1 if the
 // header makes no sense (fs.s stops the kernel: better than writing
 // blocks who knows where).
-fn journal_init(j: *Journal, bytes: i64, start: i64, blocks: i64, count: i64) -> i64 {
-    if bytes != size_of(Journal) {
-        return -1;
-    }
+fn journal_init(j: *Journal, start: i64, blocks: i64, count: i64) -> i64 {
     j.used = 0;
     j.start = 0;
     if blocks < SLOTS + 1 {             // No journal, or a smaller one than
@@ -81,12 +77,12 @@ fn journal_init(j: *Journal, bytes: i64, start: i64, blocks: i64, count: i64) ->
         return 0;
     }
     if n > SLOTS {
-        return -2;
+        return -1;
     }
     for i: i64 in 0..n {
         target: i64 = journal_get(j, i + 1);
         if target == 0 || target >= count || (target >= start && target <= start + SLOTS) {
-            return -2;
+            return -1;
         }
     }
     for i: i64 in 0..n {                // Step 3 again: each block in its

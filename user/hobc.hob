@@ -278,5 +278,62 @@ fn write_part(program: []const u8, source: []const u8) -> i64 {
     print(" (");
     print_int(out_pos);
     print(" bytes)\n");
+    return write_inc(program, source);
+}
+
+// --- A part of the kernel: its structures, for the assembly (step 69) ---------
+//
+// hobc -k cache.hob writes cache.inc too: the size of each structure
+// cache.hob declares, and its fields' offsets, as the assembly's constants:
+//
+//   .equ Cache.SIZE, 71728
+//   .equ Cache.hits, 71704
+//
+// disk.s, which keeps the Cache's memory, says .include "cache.inc" and
+// .space Cache.SIZE: when a field is added to Cache, the numbers change,
+// and the assembly follows. (Only the main file's structures: std's are
+// for programs.)
+fn write_inc(program: []const u8, source: []const u8) -> i64 {
+    out_pos = 0;
+    out_text("# ");
+    out_text(program);
+    out_text(".inc - written by hobc -k from ");
+    out_text(source);
+    out_text(": change that file, not this one.\n");
+    out_text("# Its structures' sizes and their fields' offsets, for the assembly\n");
+    out_text("# (docs/69-offsets-and-checks.md).\n");
+    for i: i64 in 0..globals_count {
+        g: *Global = &globals[i];
+        if g.kind == Sym.structure && !g.is_union && g.file == 0 {
+            out_text("\n.equ ");
+            out_text(g.name);
+            out_text(".SIZE, ");
+            out_pos += format_int(out[out_pos..], g.size);
+            out_text("\n");
+            for k: i64 in 0..g.nfields {
+                f: *Field = &fields[g.first + k];
+                out_text(".equ ");
+                out_text(g.name);
+                out_text(".");
+                out_text(f.name);
+                out_text(", ");
+                out_pos += format_int(out[out_pos..], f.offset);
+                out_text("\n");
+            }
+        }
+    }
+    file: [132]u8;                          // <program>.inc
+    copy(file[..], program);
+    copy(file[program.len..], ".inc");
+    file_name: []const u8 = file[..program.len + 4];
+    if write_file(file_name, out[..out_pos]) < 0 {
+        print("hobc: can't write the file (disk full?)\n");
+        return 4;
+    }
+    print("hobc: wrote ");                  // "hobc: wrote dtb.inc (84 bytes)"
+    print(file_name);
+    print(" (");
+    print_int(out_pos);
+    print(" bytes)\n");
     return 0;
 }

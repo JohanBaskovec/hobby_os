@@ -31,9 +31,9 @@ A test is either:
 
 A test whose first line is "// args: x y" runs as "NAME x y". One whose
 first line is "// hobc -k" is compiled as a part of the kernel: "hobc -k
-NAME.hob", which writes NAME.s; the test is then what NAME.s says, but
-its .word and .byte lines (its labels and its calls of the kernel's
-functions). A file named
+NAME.hob", which writes NAME.s and NAME.inc; the test is then what NAME.s
+says, but its .word and .byte lines (its labels and its calls of the
+kernel's functions), then NAME.inc (its structures, step 69). A file named
 lib_*.hob isn't a test: it's put on every disk, for the tests to import.
 
 A new NAME.hob without a NAME.expect: the output is saved as NAME.expect,
@@ -138,8 +138,9 @@ def run_group(tests, tmp):
         out = m.command(f"{t.tool}{' -k' if t.kernel else ''} {t.name}.hob")
         if t.kernel and out is not None and WROTE.search(out):
             ran = m.command(f"cat {t.name}.s")
-            out = None if ran is None else WROTE.sub("", out) + "".join(
-                l + "\n" for l in ran.split("\n")
+            inc = m.command(f"cat {t.name}.inc")    # (its structures: step 69)
+            out = None if ran is None or inc is None else WROTE.sub("", out) + "".join(
+                l + "\n" for l in (ran + inc).split("\n")
                 if l and not re.match(r"\s+\.(word|byte)\b", l))
         elif t.kernel:
             pass

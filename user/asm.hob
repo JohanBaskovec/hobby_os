@@ -195,7 +195,7 @@ reg_names: [_][]const u8 = {          // (a table: step 61)
     "x24", "x25", "x26", "x27", "x28", "x29", "x30", "x31",
     "fp",
 };
-reg_slots: [128]i64;
+reg_slots: [256]i64;
 
 // The CSRs ("control and status registers") the kernel and programs use,
 // and their numbers. Any other: by its number, csrr a0, 0x123.
@@ -206,7 +206,7 @@ csr_names: [_][]const u8 = {
     "mepc", "mcause", "mtval", "mip", "mhartid",
     "cycle", "time", "instret", "menvcfg",
 };
-csr_numbers: [_]i64 = {                 // (as many: step 69 checks it)
+csr_numbers: [_]i64 = {
     0x100, 0x104, 0x105, 0x106, 0x140, 0x141, 0x142,
     0x143, 0x144, 0x180, 0x14d,
     0x300, 0x301, 0x302, 0x303, 0x304, 0x305, 0x340,
@@ -214,6 +214,7 @@ csr_numbers: [_]i64 = {                 // (as many: step 69 checks it)
     0xc00, 0xc01, 0xc02, 0x30a,
 };
 csr_slots: [64]i64;
+static_assert(csr_numbers.len == csr_names.len, "a CSR without its number, or a number without its CSR");
 
 // --- Instructions ------------------------------------------------------------
 //
@@ -346,7 +347,7 @@ op_bits: [OPS]i64 = {
     0xa000202f, 0xa000302f, 0xc000202f, 0xc000302f, 0xe000202f, 0xe000302f,
 };
 
-op_slots: [256]i64;
+op_slots: [512]i64;
 
 // The directives. (Their number is their place in this list.)
 const DIRECTIVES: i64 = 34;
@@ -360,7 +361,17 @@ directive_names: [DIRECTIVES][]const u8 = {
     ".type", ".size", ".file", ".ident", ".option", ".attribute",
     ".include",
 };
-directive_slots: [64]i64;
+directive_slots: [128]i64;
+
+// Each table stays half empty at least, and its size is a power of 2 (the
+// mask of table_slot): checked by the compiler (step 69).
+static_assert(reg_slots.len >= 2 * reg_names.len, "reg_slots: too small");
+static_assert(csr_slots.len >= 2 * csr_names.len, "csr_slots: too small");
+static_assert(op_slots.len >= 2 * op_names.len, "op_slots: too small");
+static_assert(directive_slots.len >= 2 * directive_names.len, "directive_slots: too small");
+static_assert((reg_slots.len & (reg_slots.len - 1)) == 0 && (csr_slots.len & (csr_slots.len - 1)) == 0
+    && (op_slots.len & (op_slots.len - 1)) == 0
+    && (directive_slots.len & (directive_slots.len - 1)) == 0, "a table's size isn't a power of 2");
 
 fn tables_init() {
     table_fill(reg_slots[..], reg_names[..]);

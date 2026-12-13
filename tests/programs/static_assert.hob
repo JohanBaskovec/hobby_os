@@ -1,0 +1,29 @@
+// static_assert (step 69): checked by the compiler. True: no code at all.
+import "std";
+
+struct Header {
+    magic: u32,
+    version: u16,
+    flags: u16,
+    size: i64,
+}
+
+names: [_][]const u8 = { "zero", "one", "two" };
+values: [_]i64 = { 0, 1, 2 };
+
+static_assert(names.len == values.len, "a name without its value");
+static_assert(size_of(Header) == 16, "a Header is 16 bytes on the disk");
+
+const LIMIT: i64 = 100;
+
+fn main() -> i64 {
+    buffer: [LIMIT]u8;
+    static_assert(buffer.len >= 64, "too small for a line");
+    for i: i64 in 0..names.len {
+        print(names[i]);
+        print(" ");
+        print_int(values[i]);
+        print("\n");
+    }
+    return 0;
+}

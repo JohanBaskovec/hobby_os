@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 441 tests...
-441/441 passed
+Running 446 tests...
+446/446 passed
 python3 tests/asm.py
 Running 62 assembler tests...
 62/62 passed
@@ -159,6 +159,11 @@ test step 67's error messages
 `programs/trace`, `programs/trace_std` and `programs/trace_deep` test
 step 68's stack traces ([docs/68-stack-traces.md](../docs/68-stack-traces.md)),
 and every test that panics shows its trace.
+`programs/static_assert`, `errors/assert_false`, `errors/assert_not_const`
+and `tokens/tok_static` test step 69's `static_assert`, and
+`programs/kernel_inc` the structures a part of the kernel writes for the
+assembly ([docs/69-offsets-and-checks.md](../docs/69-offsets-and-checks.md));
+the `hobc -k` tests show the `.inc` file too.
 
 ## When a test fails
 

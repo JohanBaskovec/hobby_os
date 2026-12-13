@@ -6,7 +6,8 @@
     python3 tools/hobbuild.py --hobc seed/hobc user/hobc.hob build/stage1/hobc user/hob/*.hob
                         (with another compiler: it goes on the disk as hobc)
     python3 tools/hobbuild.py -k src/dtb.hob build/dtb.s
-                        (a part of the kernel: hobc -k writes dtb.s, step 30)
+                        (a part of the kernel: hobc -k writes dtb.s, step 30,
+                        and dtb.inc, step 69: build/dtb.inc)
 
 This runs on your computer, but the compiling happens in hobby_os: the only
 Hob compiler there is, hobc, is a hobby_os program. So this makes a small
@@ -61,6 +62,10 @@ def main():
             sys.exit(1)
         subprocess.check_call([sys.executable, MKFS, "--get", image, name, output],
                               stdout=subprocess.DEVNULL)
+        if kernel:                      # NAME.inc too: its structures (step 69)
+            inc = name[:-len(".s")] + ".inc"
+            subprocess.check_call([sys.executable, MKFS, "--get", image, inc,
+                                   output[:-len(".s")] + ".inc"], stdout=subprocess.DEVNULL)
         print("    " + out.strip())
     finally:
         shutil.rmtree(tmp)

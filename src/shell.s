@@ -13,6 +13,7 @@
 # =============================================================================
 
 .include "riscv.inc"
+.include "cmdline.inc"          # CommandLine.SIZE: hobc -k writes it (step 69)
 
 .equ LINE_MAX,  128             # Longest line we accept, including the final 0
 .equ HELP_COL,  21              # Column where descriptions start in "help"
@@ -182,8 +183,6 @@ read_line:
 # cl_parse cuts it into commands, arguments and redirections
 # ("wc < notes.txt > count.txt &"), cl_run runs them.
 # -----------------------------------------------------------------------------
-.equ CL_ROOM, 4096              # Room for cmdline.hob's CommandLine
-
 execute_line:
     addi    sp, sp, -16
     sd      ra, 8(sp)
@@ -1049,4 +1048,4 @@ line_buf:   .space LINE_MAX
 path_buf:   .space 32            # "/" and a program's name
 sector_buf: .space 512           # For the "sector" command
 .balign 8
-cl_state:   .space CL_ROOM       # The line, cut up by cl_parse
+cl_state:   .space CommandLine.SIZE     # The line, cut up by cl_parse

@@ -140,6 +140,8 @@ def args_test(args_name):
              else os.path.join(ROOT, "build", w)        # build/dtb.s (step 30)
              for w in words if w.endswith(".s")]
     includes = [os.path.join(SRC, f) for f in sorted(os.listdir(SRC)) if f.endswith(".inc")]
+    includes += [f[:-len(".s")] + ".inc" for f in files     # build/dtb.inc (step 69)
+                 if not f.startswith(SRC) and os.path.exists(f[:-len(".s")] + ".inc")]
     rvc = any(w.startswith("-march=") and "c" in w[11:].split("_")[0] for w in words)
     name = args_name[:-len(".args")]
     return Test(name, files, None, os.path.join(SRC, words[words.index("-T") + 1]),
@@ -311,7 +313,8 @@ def gnu(test, tmp):
     march = ["-march=" + MARCH[test.rvc] + "_zicsr_zifencei"]
     for i, f in enumerate(test.files):
         objects.append(os.path.join(tmp, f"{test.name}.{i}.o"))
-        subprocess.check_call(GNU_AS + march + ["-I", os.path.dirname(f), f, "-o", objects[-1]])
+        subprocess.check_call(GNU_AS + march + ["-I", os.path.dirname(f),     # (build/:
+            "-I", os.path.join(ROOT, "build"), f, "-o", objects[-1]])        # step 69)
     elf = os.path.join(tmp, test.name + ".elf")
     subprocess.check_call([CROSS + "ld", "--no-warn-rwx-segments", "-T", test.script]
                           + objects + ["-o", elf], stderr=subprocess.DEVNULL)

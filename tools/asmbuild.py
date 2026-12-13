@@ -17,7 +17,8 @@ With @FILE, the arguments are in FILE, as for asm (src/kernel.args: "-T
 linker.ld -march=rv64imac kernel kernel.s trap.s..."). The disk then gets FILE, the
 linker script and the .s files it names, and the .inc files next to them;
 the shell runs "asm @kernel.args". A .s file that isn't next to FILE is
-taken from build/: dtb.s, which hobc -k writes from src/dtb.hob (step 30).
+taken from build/: dtb.s, which hobc -k writes from src/dtb.hob (step 30),
+with its .inc (step 69).
 
 The kernel that runs is build/kernel, or the one HOBBY_KERNEL names (see
 tools/machine.py): make builds with seed/kernel.
@@ -57,6 +58,9 @@ def main():
         name = names[0]
         files = [args_file] + [beside_or_built(folder, w) for w in names[1:]]
         files += [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith(".inc")]
+        files += [f[:-len(".s")] + ".inc" for f in files     # hobc -k's .inc
+                  if f.endswith(".s") and os.path.dirname(f) != folder      # (step 69)
+                  and os.path.exists(f[:-len(".s")] + ".inc")]
         if script:
             files.append(os.path.join(folder, script))
         command = "asm @" + os.path.basename(args_file)

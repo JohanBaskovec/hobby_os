@@ -446,12 +446,8 @@ struct Keyboard {
 fn console_input(c: u8);                // a typed character (console.s)
 
 // kbd_init: find the keyboard, and give it its buffers. -> its interrupt
-// number, or 0 if there's no keyboard (or it refused). room: the bytes
-// keyboard.s has for the Keyboard.
-fn kbd_init(k: *Keyboard, room: i64) -> i64 {
-    if size_of(Keyboard) > room {
-        return 0;
-    }
+// number, or 0 if there's no keyboard (or it refused).
+fn kbd_init(k: *Keyboard) -> i64 {
     base: i64 = 0;
     for slot: i64 in 0..VIRTIO_SLOTS {  // An input device with an A key:
         b: i64 = VIRTIO_FIRST + slot * VIRTIO_SLOT_SIZE;    // a keyboard,
@@ -662,12 +658,8 @@ struct NetCard {
 }
 
 // netcard_init: find the card, start it, give it its buffers. -> its
-// interrupt number, or 0 if there's none (or it refused). room: the bytes
-// network.s has for the NetCard.
-fn netcard_init(c: *NetCard, room: i64) -> i64 {
-    if size_of(NetCard) > room {
-        return 0;
-    }
+// interrupt number, or 0 if there's none (or it refused).
+fn netcard_init(c: *NetCard) -> i64 {
     base: i64 = virtio_find(VIRTIO_ID_NET);
     if base == 0 || !virtio_begin(base, NET_F_MAC) || !virtio_queue(&c.rx, base, 0)
         || !virtio_queue(&c.tx, base, 1) {

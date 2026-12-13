@@ -719,6 +719,28 @@ doesn't stop the compiler: it reports the others too, one per line, 20
 at most, and writes no program. An error in the grammar (`expected ;`, an
 unknown name) stops it there.
 
+### Checks at compile time
+
+`static_assert(condition, "message");` is checked by the compiler (step
+69), between the declarations or as a statement. The condition must be a
+constant `bool`: numbers, constants, `size_of`, an array's `.len`. False:
+an error, `static_assert: message`. True: no code at all.
+
+```
+names: [_][]const u8 = { "zero", "one", "two" };
+values: [_]i64 = { 0, 1, 2 };
+static_assert(names.len == values.len, "a name without its value");
+```
+
+### Parts of the kernel
+
+`hobc -k NAME.hob` compiles a file of functions for the kernel, without
+`main` or a runtime, into `NAME.s` (step 30); a function declared without
+a body (`fn page_alloc() -> i64;`) is one of the kernel's. It writes
+`NAME.inc` too (step 69): the size of each structure the file declares
+(`.equ Cache.SIZE, 71728`) and its fields' offsets (`.equ Cache.hits,
+71704`), for the assembly to `.include`.
+
 ### Running a program
 
 The compiler adds a small start-up routine. It turns the arguments string

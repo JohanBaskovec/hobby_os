@@ -1,0 +1,7 @@
+// static_assert's condition must be a bool known when compiling (step 69).
+fn main() -> i64 {
+    n: i64 = 4;
+    static_assert(5, "a number");
+    static_assert(n == 4, "n is 4");
+    return 0;
+}

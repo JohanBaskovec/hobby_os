@@ -87,6 +87,7 @@ fn compile_program() {
                 case T_FN { compile_function_twice(); }
                 case T_STRUCT, T_UNION { skip_struct(); }   // The first pass
                 case T_ENUM { skip_enum(); }        // did it, and this too.
+                case T_STATIC_ASSERT { compile_static_assert(); }   // (69)
                 else {
                     // An import, a constant or a global: the first pass did
                     // it all. Skip to after its ;.
@@ -394,6 +395,7 @@ fn compile_statement() {
         case T_CONTINUE { compile_break(JumpKind.to_continue); }
         case T_LBRACE { compile_block(); }
         case T_DEFER { compile_defer(); }
+        case T_STATIC_ASSERT { compile_static_assert(); }   // (step 69)
         case T_TRY {
             tok_error("try gives a value: take it, or drop it with _ = try f(...);");
         }
@@ -2647,5 +2649,43 @@ fn patch_jump(at: i64) {
     } else {
         far_branch = true;
         label_pos = code_pos;               // (Still a label: code lands here.)
+    }
+}
+
+// --- static_assert (step 69) ---------------------------------------------------
+//
+//   static_assert(csr_names.len == csr_numbers.len, "a CSR without its number");
+//
+// A check made by the compiler, not by the program: the condition must be
+// a constant (step 61: constants, size_of, an array's .len...). False: an
+// error, with the message. True: nothing, not one instruction. Between the
+// declarations, or as a statement in a function.
+fn compile_static_assert() {
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    lex_next();                             // (static_assert)
+    expect(T_LPAREN, "expected ( after static_assert");
+    cond_line: i64 = tok.line;
+    cond_col: i64 = tok.col;
+    type: i64 = 0;
+    value: i64 = 0;
+    type, value = const_expr();
+    if type != TY_BOOL {
+        type_note("static_assert needs a bool, not ", type, "", 0, cond_line, cond_col);
+        value = 1;                          // (Noted: no second error.)
+    }
+    expect(T_COMMA, "expected , and a message: static_assert(condition, \"message\")");
+    if tok.kind != T_STRING {
+        tok_error("expected the message, a string");
+    }
+    message: []const u8 = tok.bytes;
+    lex_next();
+    expect(T_RPAREN, "expected ) after the message");
+    expect(T_SEMICOLON, "expected ;");
+    if value == 0 {                         // "static_assert: a CSR without
+        msg_len = 0;                        // its number"
+        append_text("static_assert: ");
+        append_text(message);
+        note_error(msg_text(), line, col);
     }
 }

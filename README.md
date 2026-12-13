@@ -164,6 +164,7 @@ Each step has a lesson in `docs/`:
 | 66 | Pointers that can't be null: `*T` never is, `?*T` can be and must be checked first (`if p != null`: the compiler narrows it); `p as *T` checks at run time; `-> !` for functions that never return. hobc, the kernel and the programs move to `?*T` | [docs/66-non-null-pointers.md](docs/66-non-null-pointers.md) |
 | 67 | Error messages show the line and a `^` under the column; a missing `;` is reported after the token before it; type errors don't stop hobc: one per line, 20 at most | [docs/67-error-messages.md](docs/67-error-messages.md) |
 | 68 | A panic prints the calls that led to it, with each function's file and line: the frames are a chain, and the compiler adds a table of its calls to the program | [docs/68-stack-traces.md](docs/68-stack-traces.md) |
+| 69 | `hobc -k` writes the structures' sizes and offsets for the assembly, which drops its copies and their checks; `static_assert` checks at compile time | [docs/69-offsets-and-checks.md](docs/69-offsets-and-checks.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -413,7 +414,7 @@ assembled.
   - [x] 66. Pointers that can't be null, and `?*T`
   - [x] 67. Better error messages: the line, a caret, several errors
   - [x] 68. Stack traces on a panic
-  - [ ] 69. Structures' offsets for the assembly; checks at compile time
+  - [x] 69. Structures' offsets for the assembly; checks at compile time
   - [ ] 70. Control registers and trap entry in Hob
   - [ ] 71. `test` blocks
   - [ ] 72. Floating point

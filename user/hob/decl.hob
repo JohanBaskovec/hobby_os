@@ -62,8 +62,9 @@ fn decl_first() {
                 case T_STRUCT { decl_struct_name(false); }
                 case T_UNION { decl_struct_name(true); }
                 case T_ENUM { skip_enum(); }
+                case T_STATIC_ASSERT { skip_to_semicolon(); }   // (pass 2)
                 else {
-                    tok_error("expected a declaration: fn, const, import, struct, union, enum, or a global variable (name: type)");
+                    tok_error("expected a declaration: fn, const, import, struct, union, enum, static_assert, or a global variable (name: type)");
                 }
             }
         }

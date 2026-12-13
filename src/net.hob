@@ -192,11 +192,8 @@ fn proc_sleep_ms(ms: i64) -> i64;
 fn console_write(text: i64, length: i64);
 fn print_dec(n: i64);
 
-// net_setup: at boot, once the card is there. room: the bytes network.s has.
-fn net_setup(n: *Net, room: i64, card: i64) -> bool {
-    if size_of(Net) > room {
-        return false;
-    }
+// net_setup: at boot, once the card is there.
+fn net_setup(n: *Net, card: i64) {
     n.card = card;
     mac: []const u8 = (netcard_mac(card) as *u8)[0..6];
     for i: i64 in 0..6 {
@@ -206,7 +203,6 @@ fn net_setup(n: *Net, room: i64, card: i64) -> bool {
     n.gateway = GATEWAY;
     n.netmask = NETMASK;
     n.next_port = FIRST_PORT;
-    return true;
 }
 
 // net_boot_message: "Network: virtio-net, 52:54:00:12:34:56, 10.0.2.15"

@@ -65,6 +65,7 @@
 
 .include "riscv.inc"
 .include "hart.inc"
+.include "journal.inc"          # Journal.SIZE: hobc -k writes it (step 69)
 
 .equ BLOCK_SIZE,        512
 .equ FAT_END,           0xFFFF
@@ -79,7 +80,6 @@
 .equ SB_DATA_START,     28
 .equ SB_LOG_START,      32      # The journal (step 54): its first block,
 .equ SB_LOG_BLOCKS,     36      # and how many (0: none)
-.equ JOURNAL_BYTES,     33832   # size_of(Journal), journal.hob: it checks
 
 # Entry fields (offsets)
 .equ ENTRY_SIZE,        32
@@ -449,16 +449,12 @@ fs_init:
     # The journal (step 54): a change the power cut in its middle? Finish
     # it, before reading anything else.
     la      a0, journal
-    li      a1, JOURNAL_BYTES
-    lwu     a2, SB_LOG_START(t0)
-    lwu     a3, SB_LOG_BLOCKS(t0)
+    lwu     a1, SB_LOG_START(t0)
+    lwu     a2, SB_LOG_BLOCKS(t0)
     la      t1, fs_block_count
-    ld      a4, 0(t1)
+    ld      a3, 0(t1)
     call    journal_init
-    li      t0, -1
-    beq     a0, t0, .Ljournal_size
-    li      t0, -2
-    beq     a0, t0, .Ljournal_broken
+    bltz    a0, .Ljournal_broken
     beqz    a0, 1f
     sd      a0, 0(sp)
     la      a0, msg_replayed_1  # "File system: a change the power cut,
@@ -498,9 +494,6 @@ fs_init:
     la      a0, msg_unsupported
     call    uart_puts
     j       .Linit_done
-.Ljournal_size:
-    la      a0, msg_journal_size
-    call    panic
 .Ljournal_broken:
     la      a0, msg_journal_broken
     call    panic
@@ -1763,7 +1756,6 @@ msg_not_hobbyfs:    .asciz "File system: the disk isn't formatted with HobbyFS\r
 msg_unsupported:    .asciz "File system: HobbyFS, but too big for this kernel\r\n"
 msg_replayed_1:     .asciz "File system: a change the power cut, finished from the journal ("
 msg_replayed_2:     .asciz " blocks)\r\n"
-msg_journal_size:   .asciz "fs: JOURNAL_BYTES isn't size_of(Journal) (journal.hob)"
 msg_journal_broken: .asciz "fs: the journal's header makes no sense"
 msg_journal_full:   .asciz "fs: a change of more than 64 blocks: too big for the journal"
 msg_indent:         .asciz "  "
@@ -1815,7 +1807,7 @@ fs_fat_dirty:   .dword 0        # A bit per block of the FAT: changed, not
                                 # written yet (step 55)
 fs_freed:       .space MAX_FAT_BLOCKS * BLOCK_SIZE / 16  # A bit per block: freed
                                                 # by the change being made (step 54)
-journal:        .space JOURNAL_BYTES            # journal.hob's Journal (step 54)
+journal:        .space Journal.SIZE             # journal.hob's Journal (step 54)
 fs_path:        .space PATH_MAX + 1             # A normalized path
 fs_name:        .space NAME_MAX + 1             # A name, while walking
 fs_last:        .space NAME_MAX + 1             # The name to create

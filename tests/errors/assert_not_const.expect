@@ -1,0 +1,7 @@
+assert_not_const.hob:4:19: error: static_assert needs a bool, not a number
+    static_assert(5, "a number");
+                  ^
+assert_not_const.hob:5:19: error: n isn't a constant: its value is only known when the program runs
+    static_assert(n == 4, "n is 4");
+                  ^
+[exited with code 1]

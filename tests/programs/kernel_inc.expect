@@ -1,0 +1,18 @@
+# kernel_inc.s - written by hobc -k from kernel_inc.hob: change that file, not this one.
+# A part of the kernel in Hob, as machine code (docs/30-kernel-in-hob.md).
+.section .text
+.balign 4
+    call    hob_panic
+.global window_id
+window_id:
+# kernel_inc.inc - written by hobc -k from kernel_inc.hob: change that file, not this one.
+# Its structures' sizes and their fields' offsets, for the assembly
+# (docs/69-offsets-and-checks.md).
+.equ Point.SIZE, 8
+.equ Point.x, 0
+.equ Point.y, 4
+.equ Window.SIZE, 32
+.equ Window.id, 0
+.equ Window.corner, 4
+.equ Window.title, 12
+.equ Window.next, 24

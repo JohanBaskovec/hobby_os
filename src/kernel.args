@@ -7,7 +7,8 @@
 # screen.hob, file.hob, cmdline.hob, net.hob, spawn.hob, cache.hob,
 # check.hob and journal.hob
 # (docs/30-kernel-in-hob.md); "hobc -k dtb.hob" in hobby_os's shell writes
-# dtb.s there too.
+# dtb.s there too. And dtb.inc (step 69): the sizes and fields' offsets of
+# its structures, which the assembly files .include.
 
 -T linker.ld -march=rv64imac kernel
 kernel.s trap.s hobrt.s dtb.s page.s vm.s timer.s plic.s uart.s console.s disk.s

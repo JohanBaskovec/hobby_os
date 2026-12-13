@@ -16,9 +16,9 @@
 # (docs/35-file-descriptors.md, docs/36-redirection.md)
 # =============================================================================
 
-.equ FILES_ROOM,    24576       # Room for file.hob's Files structure
 
 .include "hart.inc"
+.include "file.inc"             # Files.SIZE: hobc -k writes it (step 69)
 
 .section .text
 .global files_init
@@ -34,12 +34,8 @@ files_init:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     la      a0, file_table
-    li      a1, FILES_ROOM
     call    files_setup
-    bnez    a0, 1f
-    la      a0, msg_room        # (A bigger Files structure needs more
-    call    panic               # room here.)
-1:  ld      ra, 8(sp)
+    ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
 
@@ -110,11 +106,8 @@ capture_putc:
     addi    sp, sp, 128
 1:  ret
 
-.section .rodata
-msg_room:   .asciz "files.s: FILES_ROOM is too small for file.hob's table"
-
 .section .bss
 .balign 8
 shell_capture: .dword 0         # The File uart_putc writes into, or 0
 capture_proc:  .dword 0         # ...for what this process prints
-file_table: .space FILES_ROOM
+file_table: .space Files.SIZE

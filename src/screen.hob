@@ -67,12 +67,8 @@ fn display_update(x: i64, y: i64, w: i64, h: i64);  // to the GPU (display.s)
 fn console_input(c: u8);                // a typed character (console.s)
 
 // screen_init: a blank screen of `width` x `height` pixels, at `pixels`.
-// `room` is the size of the memory at s: -> false if a Screen doesn't fit.
-fn screen_init(s: *Screen, room: i64, pixels: i64, width: i64, height: i64,
-               font: i64) -> bool {
-    if size_of(Screen) > room {
-        return false;
-    }
+// -> false if it has more cells than a Screen can hold.
+fn screen_init(s: *Screen, pixels: i64, width: i64, height: i64, font: i64) -> bool {
     s.pixels = pixels;
     s.width = width;
     s.height = height;
