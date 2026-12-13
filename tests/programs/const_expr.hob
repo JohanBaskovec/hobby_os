@@ -1,0 +1,90 @@
+import "std";
+// Constant expressions and tables (step 61).
+
+const HALF: i64 = SIZE / 2;             // SIZE is further down: fine
+const SIZE: i64 = 1 << 10;
+const MASK: u64 = (1 << 12) - 1;
+const WORDS: i64 = SIZE / size_of(Pair);
+const OUT: i64 = STDOUT + 0;            // std's, read after this file
+const NEG: i64 = -HALF + 1;
+const BIG: bool = SIZE > 1000 && HALF != 0;
+const WRAP: u8 = TOP + 10;              // a u8: wraps, as when running
+const TOP: u8 = 250;
+const LETTER: u8 = 'a' + 2;
+const UTOP: u64 = 0xffff_ffff_ffff_fff0;
+const UDIV: u64 = UTOP / 16;                    // a u64: unsigned
+const SDIV: i64 = -64 / 16;                     // signed
+const DEFAULT: Mode = Mode.fast;
+
+struct Pair {
+    a: i64,
+    b: i64,
+}
+
+enum Mode { slow = 1 << 4, fast, turbo = (Mode.fast as i64) * 2 }
+
+buffer: [HALF + 2]u8;
+grid: [2][SIZE / 256]i64;
+start: i64 = HALF * 3 + 1;
+pair: Pair = { SIZE - 1, -(SIZE - 1) };
+
+primes: [_]i64 = { 2, 3, 5, 7, 11, 13, };       // a table: 6, counted
+names: [_][]const u8 = { "zero", "one", "two" };
+squares: [_][2]i64 = { { 1, 1 }, { 2, 4 }, { 3, 9 }, { 4, 16 } };
+hello: [_]u8 = "hello";
+masks: [_]u64 = { MASK, MASK >> 4, MASK & 0xf0, ~MASK & 0xff };
+
+fn say(n: i64) {
+    print_int(n);
+    print(" ");
+}
+
+fn main() -> i64 {
+    say(HALF);
+    say(SIZE);
+    say(MASK as i64);
+    say(WORDS);
+    say(OUT);
+    say(NEG);
+    if BIG {
+        print("big ");
+    }
+    say(WRAP as i64);
+    print_char(LETTER);
+    print("\n");
+    say(UDIV as i64);
+    say(SDIV);
+    say(Mode.slow as i64);
+    say(Mode.fast as i64);
+    say(Mode.turbo as i64);
+    say(DEFAULT as i64);
+    print("\n");
+    say(buffer.len);
+    say(grid[1].len);
+    say(start);
+    say(pair.a);
+    say(pair.b);
+    print("\n");
+    say(primes.len);
+    for p: i64 in primes {
+        say(p);
+    }
+    print(names[2]);
+    print(" ");
+    say(squares.len);
+    say(squares[3][1]);
+    print(hello[..]);
+    print(" ");
+    say(hello.len);
+    print("\n");
+    for m: u64 in masks {
+        say(m as i64);
+    }
+    switch SIZE / 2 {
+        case HALF - 1 { print("no"); }
+        case HALF { print("yes"); }
+        else { print("no"); }
+    }
+    print("\n");
+    return 0;
+}

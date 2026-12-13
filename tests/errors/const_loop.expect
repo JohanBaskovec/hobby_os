@@ -1,0 +1,2 @@
+const_loop.hob:3:16: error: this constant's value needs itself (through other constants, perhaps)
+[exited with code 1]

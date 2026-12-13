@@ -1,0 +1,2 @@
+table_no_value.hob:2:15: error: a table, [_]T, needs a value: its length is counted from it
+[exited with code 1]

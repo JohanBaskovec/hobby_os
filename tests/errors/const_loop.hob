@@ -1,0 +1,4 @@
+// A constant whose value needs itself, through another.
+const A: i64 = B + 1;
+const B: i64 = A * 2;
+fn main() -> i64 { return 0; }

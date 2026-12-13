@@ -135,7 +135,7 @@ struct Point {                   // a structure
 }
 
 counter: i64 = 0;                // a global variable
-primes: [5]i64 = { 2, 3, 5, 7, 11 };            // a table
+primes: [_]i64 = { 2, 3, 5, 7, 11 };            // a table: [5]i64
 words: [3][]const u8 = { "fn", "struct", "if" };
 
 fn add(a: i64, b: i64) -> i64 {  // a function
@@ -147,13 +147,20 @@ fn add(a: i64, b: i64) -> i64 {  // a function
   a structure can use one declared later. The compiler reads all the
   declarations first (see [How the compiler will work](#how-the-compiler-will-work)).
 - **A global's initial value is a constant**: a number, a character, a
-  string, `true`, `false`, `null`, a constant's name (since step 19), or for
-  an array, a list of them in braces: `stores: [4]i64 = { SB, SH, SW, SD };`.
-  Not a calculation: `SIZE + 1` is refused. (A constant's own value has to
-  be a literal: constants are read first, in order, so another constant
-  might not be known yet.) The compiler writes these values straight into the program file,
-  so tables cost nothing when the program starts. Missing elements are zero:
-  `{ 1, 2 }` for a `[5]i64` gives `1, 2, 0, 0, 0`. Too many is an error.
+  string, `true`, `false`, `null`, a constant's name (since step 19), a
+  calculation on them (step 61: `SIZE * 2 + 1`, `size_of(Point) * 4`), or
+  for an array, a list of them in braces:
+  `stores: [4]i64 = { SB, SH, SW, SD };`. The compiler writes these values
+  straight into the program file, so tables cost nothing when the program
+  starts. Missing elements are zero: `{ 1, 2 }` for a `[5]i64` gives
+  `1, 2, 0, 0, 0`. Too many is an error. With `[_]`, the length is the
+  number of values: `primes: [_]i64 = { 2, 3, 5 };` is a `[3]i64`.
+- **A constant's value is a calculation too** (step 61):
+  `const HALF: i64 = SIZE / 2;`, with `+ - * / % & | ^ << >> ~ !`,
+  comparisons, `&&`, `||`, `as`, `size_of(T)`, other constants and
+  enumerations' values, but no variables and no calls. The constants it
+  uses can be anywhere: further down, in another file. One that needs
+  itself (`A = B + 1`, `B = A * 2`) is an error.
 - **Names** are global across all files for now. Namespaces (`io.print`)
   come later. A local (a parameter, a variable) can hide a global of
   *another* file: a library's `fn f(name: ...)` keeps working in a program
@@ -268,7 +275,8 @@ p: *u8 = s.ptr;                // the pointer
 - A string literal like `"hi\n"` is a `[]const u8` (see below).
 - **An array is never copied**: it can't be assigned whole, passed or
   returned. Pass a slice of it, `a[..]`. An array's length `N` is a number
-  or an integer constant's name: `buf: [SIZE]u8;`. `a.len` is a constant.
+  or an integer constant, a calculation too: `buf: [SIZE * 2]u8;`. `a.len`
+  is a constant.
 - **A pointer has no length**, so `p[i]` is an error: make a slice first,
   `p[0..n]`, and index it (`p[i..]` is an error too: give the end).
 
@@ -643,8 +651,6 @@ for a moment, then exit, and the kernel takes everything back.
 
 Once the compiler compiles itself, in roughly this order:
 
-- **Constant expressions**: `const HALF: i64 = BUF_SIZE / 2;` (the core only
-  takes a number).
 - **Function pointers**, for tables like the shell's commands.
 - **Tagged unions** (a value that is one of several kinds, and knows
   which).

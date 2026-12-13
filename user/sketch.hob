@@ -22,7 +22,7 @@ const STEP: i64 = 3;                    // pixels per frame
 const FRAME_MS: i64 = 20;
 
 held: [KEY_COUNT]bool;                  // the keys down now
-colors: [5]u32 = { 0x1d3557, 0xe63946, 0x2a9d8f, 0xf4a261, 0x6a4c93 };
+colors: [_]u32 = { 0x1d3557, 0xe63946, 0x2a9d8f, 0xf4a261, 0x6a4c93 };
 color: i64;                             // an index in colors
 x: i64;                                 // the pen's top left corner
 y: i64;

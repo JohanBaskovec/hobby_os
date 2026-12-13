@@ -11,9 +11,10 @@
 // bytes (see the Makefile, and docs/19-self-hosting.md).
 
 // It reads the source, and the files it imports, twice:
-//   1. decl_first, decl_layout, decl_pass: every declaration (imports,
-//      constants and structures' names, then the structures' fields, then
-//      functions and globals)
+//   1. decl_first, decl_layout, decl_pass, decl_consts: every declaration
+//      (imports, constants' and structures' names, enumerations, then the
+//      structures' fields, then functions and globals, then the constants'
+//      values nothing needed yet)
 //   2. compile_program: every function's body, into machine code
 //
 // The program it writes:
@@ -86,7 +87,8 @@ fn main(args: []u8) -> i64 {
     sym_init();                             // The built-in names.
     decl_first();                           // Pass 1: imports, constants,
     decl_layout();                          // structures... the structures'
-    decl_pass();                            // fields... functions and globals.
+    decl_pass();                            // fields... functions and
+    decl_consts();                          // globals... constants' values.
 
     while code_pos < data_start {           // The runtime ends on a multiple
         emit_word(0);                       // of 4: pad it to the data's start

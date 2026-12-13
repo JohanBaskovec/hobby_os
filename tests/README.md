@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 353 tests...
-353/353 passed
+Running 361 tests...
+361/361 passed
 python3 tests/asm.py
 Running 62 assembler tests...
 62/62 passed
@@ -126,6 +126,9 @@ exit code 255: `programs/switch.hob` ends with a value no case has,
 `programs/struct_values.hob` and `errors/lit_*` test step 60's
 structures as values
 ([docs/60-struct-values.md](../docs/60-struct-values.md)).
+`programs/const_expr.hob`, `errors/const_*` and `errors/table_*` test
+step 61's constant expressions and tables
+([docs/61-constant-expressions.md](../docs/61-constant-expressions.md)).
 
 ## When a test fails
 

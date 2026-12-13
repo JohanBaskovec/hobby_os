@@ -41,7 +41,7 @@
 // (docs/39-network-card.md, docs/40-ping.md, docs/41-udp.md, docs/42-tcp.md)
 
 const ETH_HEADER: i64 = 14;
-const ETH_MAX: i64 = 1514;              // header + 1500 bytes
+const ETH_MAX: i64 = ETH_HEADER + 1500;     // (step 61)
 const ETH_MIN: i64 = 60;                // shorter frames are padded
 const ETH_ARP: i64 = 0x0806;
 const ETH_IP: i64 = 0x0800;
@@ -53,7 +53,7 @@ const ARP_ENTRIES: i64 = 8;
 const ARP_WAIT: i64 = 1000;             // ms to wait for an answer
 
 const IP_HEADER: i64 = 20;              // (without options)
-const IP_MAX_DATA: i64 = 1480;          // 1500, less the header
+const IP_MAX_DATA: i64 = 1500 - IP_HEADER;
 const IP_ICMP: i64 = 1;                 // protocols, in IP's header
 const IP_TCP: i64 = 6;
 const IP_UDP: i64 = 17;
@@ -63,11 +63,11 @@ const BROADCAST_IP: i64 = 0xffffffff;
 const ICMP_ECHO_REPLY: i64 = 0;
 const ICMP_ECHO: i64 = 8;
 const PING_DATA: i64 = 56;              // bytes after ICMP's 8 (as Unix)
-const PING_SIZE: i64 = 64;              // ICMP's 8, and 56 bytes
+const PING_SIZE: i64 = 8 + PING_DATA;   // ICMP's 8, and 56 bytes
 const PING_ID: i64 = 0x4842;            // "HB": our pings' identifier
 
 const UDP_HEADER: i64 = 8;
-const UDP_MAX_DATA: i64 = 1472;         // IP_MAX_DATA, less UDP's header
+const UDP_MAX_DATA: i64 = IP_MAX_DATA - UDP_HEADER;
 
 const TCP_HEADER: i64 = 20;             // (without options)
 const TCP_MSS: i64 = 1460;              // IP_MAX_DATA, less TCP's header

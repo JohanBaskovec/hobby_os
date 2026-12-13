@@ -1,0 +1,2 @@
+const_fits.hob:2:19: error: this number doesn't fit in u8
+[exited with code 1]

@@ -1,0 +1,2 @@
+enum_calc.hob:3:23: error: a value's number must be an integer
+[exited with code 1]

@@ -1,0 +1,2 @@
+const_div_zero.hob:3:23: error: division by zero
+[exited with code 1]

@@ -156,6 +156,7 @@ Each step has a lesson in `docs/`:
 | 58 | `defer`: a statement run when its block is left (its end, `return`, `break`, `continue`), compiled again at each way out from the lexer's saved state; interrupts restored once in `net.hob` | [docs/58-defer.md](docs/58-defer.md) |
 | 59 | `try`: a function's last result is its error (negative, or a "why not" text); `try f(...)` gives the other results, or passes the error on; in the kernel's files and `dns.hob` | [docs/59-try.md](docs/59-try.md) |
 | 60 | Structures as values: copied with `=`, passed, returned (the caller's place in `t2`), literals `Point { x: 1, y: 2 }`, `for` by value; in `words.hob` | [docs/60-struct-values.md](docs/60-struct-values.md) |
+| 61 | Constant expressions: `const HALF: i64 = SIZE / 2;`, constants in any order and from any file, read when needed; arrays' lengths and globals' values as calculations; tables `[_]T` whose length is counted | [docs/61-constant-expressions.md](docs/61-constant-expressions.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -389,7 +390,7 @@ assembled.
   - [x] 58. `defer`
   - [x] 59. `try`: passing an error up in one word
   - [x] 60. Structures as values: copied, passed, returned, written in place
-  - [ ] 61. Constant expressions, and tables computed at compile time
+  - [x] 61. Constant expressions, and tables computed at compile time
   - [ ] 62. Tagged unions and `match`
   - [ ] 63. Function pointers
   - [ ] 64. Methods

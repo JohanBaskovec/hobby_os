@@ -1,0 +1,5 @@
+// [_] only for a global with a value.
+fn main() -> i64 {
+    a: [_]i64;
+    return 0;
+}

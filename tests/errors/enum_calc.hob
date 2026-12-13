@@ -1,0 +1,4 @@
+// An enumeration's value must be an integer.
+const ON: bool = true;
+enum Mode { off, on = ON }
+fn main() -> i64 { return 0; }

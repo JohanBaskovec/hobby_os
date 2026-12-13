@@ -1,0 +1,3 @@
+// A table needs a value at least.
+primes: [_]i64 = { };
+fn main() -> i64 { return 0; }

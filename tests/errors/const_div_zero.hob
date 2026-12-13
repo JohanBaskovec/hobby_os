@@ -1,0 +1,4 @@
+// Dividing by zero, while compiling.
+const SIZE: i64 = 0;
+const PER: i64 = 4096 / SIZE;
+fn main() -> i64 { return 0; }

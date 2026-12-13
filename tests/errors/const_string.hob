@@ -1,0 +1,3 @@
+// A string isn't a constant's value.
+const A: i64 = "abc".len;
+fn main() -> i64 { return 0; }

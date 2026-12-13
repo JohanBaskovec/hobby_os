@@ -1,0 +1,4 @@
+// A constant's value can't call a function.
+fn five() -> i64 { return 5; }
+const A: i64 = five() + 1;
+fn main() -> i64 { return 0; }

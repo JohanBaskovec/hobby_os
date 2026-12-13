@@ -40,13 +40,14 @@ import "expr";
 
 const IMPORT_MAX: i64 = 27;         // a name, then ".hob": 31 characters at most
 
-err_global_const: []const u8 = "expected ; : the value must be one constant (a number, a character, true, false or null), not a calculation";
-err_global_value: []const u8 = "expected ; : the value must be one constant (a number, a character, true, false, null or a constant's name), not a calculation";
+err_global_value: []const u8 = "expected ; after the value";
 err_expected_braces: []const u8 = "expected { and the elements' values (or \"text\" for a [N]u8)";
 err_rbrace_init: []const u8 = "expected , or } after a value";
 
 // decl_first: the imports, constants and structures' names of every file.
 // An import adds a file at the end of the table: the loop reaches it too.
+// Then a second round: the enumerations, whose values can use constants
+// declared anywhere (step 61).
 fn decl_first() {
     file: i64 = 0;
     while file < files_count {
@@ -59,13 +60,25 @@ fn decl_first() {
                 case T_FN { skip_function(); }      // (For the next round.)
                 case T_NAME { skip_to_semicolon(); }
                 case T_STRUCT { decl_struct_name(); }
-                case T_ENUM { decl_enum(); }
+                case T_ENUM { skip_enum(); }
                 else {
                     tok_error("expected a declaration: fn, const, import, struct, enum, or a global variable (name: type)");
                 }
             }
         }
         file += 1;
+    }
+    for f: i64 in 0..files_count {          // The enumerations.
+        lex_select(f);
+        lex_next();
+        while tok.kind != T_EOF {
+            switch tok.kind {
+                case T_ENUM { decl_enum(); }
+                case T_FN { skip_function(); }
+                case T_STRUCT { skip_struct(); }
+                else { skip_to_semicolon(); }
+            }
+        }
     }
 }
 
@@ -171,9 +184,9 @@ fn decl_enum() {
             line = tok.line;
             col = tok.col;
             type: i64 = 0;
-            type, next = parse_const_value(false);
-            if type != TY_NUMBER {
-                report_error("a value's number must be a number or a character", line, col);
+            type, next = const_expr();      // (A calculation: step 61.)
+            if type != TY_NUMBER && !is_int(type) {
+                report_error("a value's number must be an integer", line, col);
             }
         }
         if cut_value(next, base) != next {  // (It fits?)
@@ -819,7 +832,62 @@ fn choose_registers(g: *Global) {
 // decl_const: const NAME: T = value;
 fn decl_const() {
     lex_next();                             // (const)
-    g: *Global = add_named_global(Sym.constant);
+    if tok.kind != T_NAME {
+        tok_error("expected a name");
+    }
+    g: *Global = sym_add_global(Sym.constant, tok.text);
+    lex_next();
+    expect(T_COLON, "expected : and a type after the name");
+    if pending_count >= MAX_GLOBALS {
+        tok_error("too many constants");
+    }
+    p: *PendingConst = &pending[pending_count];     // Its type and value:
+    pending_count += 1;                             // later, when they're
+    p.g = g;                                        // needed (step 61).
+    p.file = lex_file;
+    lex_save(&p.at);
+    p.busy = false;
+    g.size = pending_count;                 // (Not 0: not known yet.)
+    skip_to_semicolon();
+}
+
+// --- Constants' values (step 61) ---------------------------------------------
+//
+// A constant's value is a calculation: const HALF: i64 = SIZE / 2; It can
+// use other constants, declared anywhere: further down, or in a file
+// imported later. So decl_const only remembers where its type and value
+// are. const_resolve reads them when they're first needed: by another
+// constant, an enumeration's value, an array's length... or at the end of
+// the declarations (decl_consts), for those nobody needed before.
+//
+// To read them, the lexer jumps there (lex_select, lex_restore), then back
+// to where it was. If A needs B, which needs A, A is "busy" when B asks for
+// it: an error.
+
+struct PendingConst {
+    g: *Global,                     // the constant
+    file: i64,                      // where its type starts
+    at: LexState,
+    busy: bool,                     // being read: a constant asking for it
+}                                   // again is a loop
+
+pending: [MAX_GLOBALS]PendingConst;
+pending_count: i64;
+
+// const_resolve: read the type and value of a constant still waiting
+// (g.size != 0: 1 + its place in pending).
+fn const_resolve(g: *Global) {
+    p: *PendingConst = &pending[g.size - 1];
+    if p.busy {
+        tok_error("this constant's value needs itself (through other constants, perhaps)");
+    }
+    p.busy = true;
+    file: i64 = lex_file;                   // Where we are: back here
+    here: LexState;                         // afterwards.
+    lex_save(&here);
+    lex_select(p.file);
+    lex_restore(&p.at);
+    g.type = parse_type();
     kind: TypeKind = type_kind(g.type);     // A number, a bool, a pointer or
     if kind != TypeKind.basic && kind != TypeKind.pointer   // an enumeration's
             && kind != TypeKind.enumeration {               // value: one value.
@@ -827,8 +895,46 @@ fn decl_const() {
     }
     expect(T_ASSIGN, "a constant needs a value: const NAME: type = value;");
     g.value = const_value_for(g);           // (checked against its type)
-    expect(T_SEMICOLON, err_global_const);
+    expect(T_SEMICOLON, err_global_value);
+    g.size = 0;                             // Known.
+    lex_select(file);
+    lex_restore(&here);
 }
+
+// decl_consts: every constant's value, at the end of the declarations.
+fn decl_consts() {
+    for i: i64 in 0..pending_count {
+        if pending[i].g.size != 0 {
+            const_resolve(pending[i].g);
+        }
+    }
+}
+
+// const_expr: a calculation whose value is known now: 3 * SIZE + 1,
+// size_of(Point) * 8, -1, 'a' + 2, (A | B) << 4, Color.red, true... It's
+// compiled like any expression, whose constants are folded (step 13):
+// const_mode makes a variable, a call or a string an error, so nothing is
+// left to compute when the program runs.
+// -> its type (TY_NUMBER for a plain number), its value
+fn const_expr() -> (i64, i64) {
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    saved: bool = const_mode;
+    const_mode = true;
+    start: i64 = code_pos;
+    type: i64 = 0;
+    constant: bool = false;
+    value: i64 = 0;
+    type, constant, value = compile_expr();
+    const_mode = saved;
+    code_pos = start;                       // (Nothing emitted stays.)
+    if !constant {
+        report_error(err_not_constant, line, col);
+    }
+    return type, value;
+}
+
+err_not_constant: []const u8 = "this isn't a constant: its value must be known while compiling (numbers, characters, constants, size_of, enumerations' values)";
 
 // decl_global: name: T;  or  name: T = value;
 //
@@ -843,7 +949,21 @@ fn decl_global() {
     if kernel_part {
         tok_error("a part of the kernel has no global variables (hobc -k): the kernel's are in its assembly");
     }
+    type_counted = true;                    // ([_]T: a table, step 61.)
     g: *Global = add_named_global(Sym.global);
+    if is_array(g.type) && array_len(g.type) == 0 {
+        if tok.kind != T_ASSIGN {
+            tok_error("a table, [_]T, needs a value: its length is counted from it");
+        }
+        lex_next();
+        g.type = make_type(TypeKind.array, elem_type(g.type), count_values());
+        size: i64 = type_size(g.type);
+        offset: i64 = data_alloc(size);
+        g.value = data_start + offset;
+        parse_init(g.type, offset);
+        expect(T_SEMICOLON, err_global_value);
+        return;
+    }
     size: i64 = type_size(g.type);
     if tok.kind == T_ASSIGN {
         lex_next();                         // With a value: the data.
@@ -928,10 +1048,58 @@ fn parse_init(type: i64, offset: i64) {
     } else {
         value_type: i64 = 0;                // A constant.
         value: i64 = 0;
-        value_type, value = parse_const_value(true);
+        value_type, value = const_expr();
         check_implicit(value_type, value, type, line, col);
         data_write(offset, value, type_size(type));
     }
+}
+
+// count_values: how many values a table's { ... } has (or a string's
+// bytes, for a [_]u8). Read ahead, then the lexer goes back: parse_init
+// reads them for real.
+//
+//   primes: [_]i64 = { 2, 3, 5, 7, 11 };          5
+//   names: [_][]const u8 = { "fn", "if" };        2
+//   grid: [_][2]i64 = { { 1, 2 }, { 3, 4 } };     2: only the outermost
+fn count_values() -> i64 {
+    if tok.kind == T_STRING {
+        if tok.bytes.len == 0 {
+            tok_error("a table needs at least one value");
+        }
+        return tok.bytes.len;
+    }
+    if tok.kind != T_LBRACE {
+        expected_braces();
+    }
+    at: LexState;
+    lex_save(&at);
+    depth: i64 = 0;
+    n: i64 = 0;
+    starts: bool = false;                   // a value starts here?
+    while tok.kind != T_EOF && tok.kind != T_SEMICOLON {
+        kind: i64 = tok.kind;
+        if starts && kind != T_RBRACE {
+            n += 1;
+        }
+        starts = false;
+        if kind == T_LBRACE {
+            depth += 1;
+            starts = depth == 1;
+        } else if kind == T_RBRACE {
+            depth -= 1;
+            if depth == 0 {
+                break;
+            }
+        } else if kind == T_COMMA && depth == 1 {
+            starts = true;
+        }
+        lex_next();
+    }
+    lex_restore(&at);
+    if n == 0 {
+        tok_error("a table needs at least one value");
+    }
+    return n;
 }
 
 fn expected_braces() {
@@ -958,71 +1126,7 @@ fn const_value_for(g: *Global) -> i64 {
     col: i64 = tok.col;
     type: i64 = 0;
     value: i64 = 0;
-    type, value = parse_const_value(false);
+    type, value = const_expr();
     check_implicit(type, value, g.type, line, col);
     return value;
-}
-
-// parse_const_value: a constant: 42, -42, 'x', true, false, null, an
-// enumeration's value (Color.red); and if names is true, a constant's name:
-// SIZE.
-// -> its type (a number, bool or null; a named constant's own type), its
-//    value
-//
-// Names are for globals' values (step 19): they're read after every
-// constant, so any constant can be used, from any file. Not for a
-// constant's own value: decl_first reads constants file by file, in order,
-// so one declared further down, or in a file imported later, would be
-// unknown yet.
-fn parse_const_value(names: bool) -> (i64, i64) {
-    negative: bool = false;
-    if tok.kind == T_MINUS {
-        negative = true;
-        lex_next();
-    }
-    if tok.kind == T_NUMBER || tok.kind == T_CHAR {
-        value: i64 = tok.value;
-        if negative {
-            value = -value;
-        }
-        lex_next();
-        return TY_NUMBER, value;
-    }
-    if !negative {                          // (No -true.)
-        kind: i64 = tok.kind;
-        if kind == T_TRUE || kind == T_FALSE || kind == T_NULL {
-            lex_next();
-            if kind == T_TRUE {
-                return TY_BOOL, 1;
-            }
-            if kind == T_FALSE {
-                return TY_BOOL, 0;
-            }
-            return TY_NULL, 0;
-        }
-    }
-    if tok.kind == T_NAME && !negative {    // An enumeration's value:
-        g: *Global = find_global(tok.text); // Color.red (declared before,
-        if g != null && g.kind == Sym.enumeration {    // if names is false).
-            lex_next();
-            expect(T_DOT, err_enum_dot);
-            return g.type, enum_value(g);
-        }
-    }
-    if names && tok.kind == T_NAME && !negative {
-        g: *Global = find_global(tok.text);
-        if g == null {
-            tok_error("unknown name");
-        }
-        if g.kind != Sym.constant {
-            type_error(tok.text, 0, " isn't a constant: a global's value is written into the program file, before it runs", 0, tok.line, tok.col);
-        }
-        lex_next();
-        return g.type, g.value;
-    }
-    if names {
-        tok_error("expected a constant: a number, a character, true, false, null or a constant's name");
-    }
-    tok_error("expected a constant: a number, a character, true, false or null");
-    return 0, 0;
 }

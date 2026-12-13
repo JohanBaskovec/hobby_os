@@ -74,7 +74,7 @@ const KIND_SOCKET: i64 = 6;             // the network (step 41)
 
 const PAGE: i64 = 4096;
 const PIPE_PAGES: i64 = 4;
-const PIPE_SIZE: i64 = 16384;           // PIPE_PAGES pages
+const PIPE_SIZE: i64 = PIPE_PAGES * PAGE;   // (step 61)
 
 const MODE_READ: i64 = 0;               // open's modes:
 const MODE_WRITE: i64 = 1;              // a new, empty file (replacing one)

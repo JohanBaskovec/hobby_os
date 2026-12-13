@@ -184,7 +184,7 @@ fn table_fill(slots: []i64, texts: [][]const u8) {
 
 // --- Registers ---------------------------------------------------------------
 
-reg_names: [65][]const u8 = {
+reg_names: [_][]const u8 = {          // (a table: step 61)
     "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2",
     "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5",
     "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7",
@@ -199,14 +199,14 @@ reg_slots: [128]i64;
 
 // The CSRs ("control and status registers") the kernel and programs use,
 // and their numbers. Any other: by its number, csrr a0, 0x123.
-csr_names: [27][]const u8 = {
+csr_names: [_][]const u8 = {
     "sstatus", "sie", "stvec", "scounteren", "sscratch", "sepc", "scause",
     "stval", "sip", "satp", "stimecmp",
     "mstatus", "misa", "medeleg", "mideleg", "mie", "mtvec", "mscratch",
     "mepc", "mcause", "mtval", "mip", "mhartid",
     "cycle", "time", "instret", "menvcfg",
 };
-csr_numbers: [27]i64 = {
+csr_numbers: [_]i64 = {                 // (as many: step 69 checks it)
     0x100, 0x104, 0x105, 0x106, 0x140, 0x141, 0x142,
     0x143, 0x144, 0x180, 0x14d,
     0x300, 0x301, 0x302, 0x303, 0x304, 0x305, 0x340,

@@ -35,8 +35,8 @@
 const SLOTS: i64 = 2048;                // sectors in the cache: 1 MiB
 const BUCKETS: i64 = 512;               // chains for finding them
 const SECTOR: i64 = 512;
-const PER_PAGE: i64 = 8;                // 4096 / 512
-const PAGES: i64 = 256;                 // SLOTS / PER_PAGE
+const PER_PAGE: i64 = 4096 / SECTOR;    // (a calculation: step 61)
+const PAGES: i64 = SLOTS / PER_PAGE;
 
 // Links are slot numbers + 1: 0 means "none", which is what memory holds
 // at start (the kernel clears its .bss).

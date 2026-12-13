@@ -1,0 +1,2 @@
+const_call.hob:3:16: error: five is a function: a constant can't call one
+[exited with code 1]

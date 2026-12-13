@@ -1,0 +1,2 @@
+const_string.hob:2:16: error: this isn't a constant: its value must be known while compiling (numbers, characters, constants, size_of, enumerations' values)
+[exited with code 1]

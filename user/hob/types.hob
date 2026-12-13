@@ -101,6 +101,8 @@ fn types_init() {
 // -> its number
 fn parse_type() -> i64 {
     check_stack();                          // (*****...: each * is a call.)
+    counted: bool = type_counted;           // (Only the outermost [ ] can
+    type_counted = false;                   // be [_].)
     if tok.kind == T_STAR {
         lex_next();                         // *T: a pointer.
         return pointer_to(parse_type());
@@ -116,7 +118,15 @@ fn parse_type() -> i64 {
             }
             return make_type(kind, parse_type(), 0);
         }
-        n: i64 = array_count();             // [N]T
+        n: i64 = 0;                         // [N]T
+        if tok.kind == T_NAME && equal(tok.text, "_") {     // [_]T: a table,
+            if !counted {                   // its length counted from its
+                tok_error("[_]: only a global with a value has its length counted from it");
+            }                               // value (step 61).
+            lex_next();
+        } else {
+            n = array_count();
+        }
         expect(T_RBRACKET, "expected ] after the array's length");
         elem: i64 = parse_type();
         size: i64 = type_size(elem);        // N * size, not too big?
@@ -146,32 +156,24 @@ fn bad_type() {
     tok_error("expected a type: i8, i16, i32, i64, u8, u16, u32, u64, bool, *T, [N]T, []T, or a structure's or an enumeration's name");
 }
 
-// array_count: an array's N: a number, or the name of an integer constant
-// (declared anywhere: constants are read before everything else). 1 at
-// least.
+// array_count: an array's N: a constant (a calculation, step 61: [SIZE * 2]),
+// an integer, 1 at least.
 fn array_count() -> i64 {
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    type: i64 = 0;
     n: i64 = 0;
-    if tok.kind == T_NUMBER {
-        n = tok.value;
-    } else if tok.kind == T_NAME {
-        g: *Global = find_global(tok.text);
-        if g == null || g.kind != Sym.constant || !is_int(g.type) {
-            bad_count();
-        }
-        n = g.value;
-    } else {
-        bad_count();
+    type, n = const_expr();
+    if type != TY_NUMBER && !is_int(type) || n <= 0 {
+        report_error(err_bad_count, line, col);
     }
-    if n <= 0 {
-        bad_count();
-    }
-    lex_next();
     return n;
 }
 
-fn bad_count() {
-    tok_error("an array's length must be a number or an integer constant, 1 at least");
-}
+// type_counted: parse_type may read [_]T (a global's type, with a value).
+type_counted: bool;
+
+err_bad_count: []const u8 = "an array's length must be an integer constant, 1 at least";
 
 // make_type: a kind (.pointer...), the type it's made of, an array's N (0 for
 // the others) -> the type's number.
