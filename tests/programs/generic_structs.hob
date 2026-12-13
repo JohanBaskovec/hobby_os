@@ -1,0 +1,143 @@
+// Generic structures (step 81): struct List[T], its instances, their
+// methods, and generic functions on them.
+import "std";
+
+struct List[T] {
+    items: []T,
+    count: i64,
+}
+
+fn List[T].push(l: *List[T], x: T) {
+    if l.count == l.items.len {             // Full: twice the room.
+        room: i64 = l.items.len * 2;
+        if room == 0 {
+            room = 4;
+        }
+        bigger: []T = (alloc(room * size_of(T)).ptr as *T)[0..room];
+        for i: i64 in 0..l.count {
+            bigger[i] = l.items[i];
+        }
+        l.items = bigger;
+    }
+    l.items[l.count] = x;
+    l.count += 1;
+}
+
+fn List[T].get(l: *List[T], i: i64) -> T {
+    return l.items[i];
+}
+
+fn List[T].last(l: List[T]) -> T {         // (By value: a copy.)
+    return l.items[l.count - 1];
+}
+
+struct Pair[A, B] {
+    first: A,
+    second: B,
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+struct Node[T] {                            // Points to its own kind.
+    value: T,
+    next: ?*Node[T],
+}
+
+struct Holder {                             // A plain structure that holds
+    pairs: List[Pair[u8, i64]],             // instances: it waits for them
+    tag: Pair[bool, Point],                 // to be laid out.
+}
+
+fn sum[T](l: *List[T]) -> T {               // A generic function, on any
+    total: T = l.items[0];                  // List: T found from l's type.
+    for i: i64 in 1..l.count {
+        total = total + l.items[i];
+    }
+    return total;
+}
+
+fn swap_pair[A, B](p: Pair[A, B]) -> Pair[B, A] {
+    return Pair[B, A] { first: p.second, second: p.first };
+}
+
+fn length[T](n: ?*Node[T]) -> i64 {
+    count: i64 = 0;
+    while n != null {
+        count += 1;
+        n = n.next;
+    }
+    return count;
+}
+
+numbers: List[i64];                         // A global: zeros, empty.
+
+fn main() -> i64 {
+    for i: i64 in 1..11 {
+        numbers.push(i * i);
+    }
+    print_int(numbers.count);
+    print(" squares, the 5th: ");
+    print_int(numbers.get(4));
+    print(", the last: ");
+    print_int(numbers.last());
+    print(", sum: ");
+    print_int(sum(&numbers));
+    print("\n");
+
+    words: List[[]const u8];
+    words.push("generic");
+    words.push("structures");
+    print(words.get(0));
+    print(" ");
+    print(words.get(1));
+    print("\n");
+
+    points: List[Point];
+    points.push(Point { x: 1, y: 2 });
+    points.push(Point { x: 30, y: 40 });
+    p: Point = points.get(1);
+    print_int(p.x + p.y);
+    print(" (");
+    print_int(size_of(List[Point]));
+    print(" bytes for a List, ");
+    print_int(size_of(Pair[u8, i64]));
+    print(" for a Pair[u8, i64], ");
+    print_int(size_of(Pair[u8, u8]));
+    print(" for a Pair[u8, u8])\n");
+
+    q: Pair[i64, []const u8] = Pair[i64, []const u8] { first: 7, second: "seven" };
+    r: Pair[[]const u8, i64] = swap_pair(q);
+    print(r.first);
+    print(" = ");
+    print_int(r.second);
+    print("\n");
+
+    c: Node[u8] = Node[u8] { value: 'c', next: null };
+    b: Node[u8] = Node[u8] { value: 'b', next: &c };
+    a: Node[u8] = Node[u8] { value: 'a', next: &b };
+    print_int(length(&a));
+    print(" nodes: ");
+    n: ?*Node[u8] = &a;
+    while n != null {
+        print_char(n.value);
+        n = n.next;
+    }
+    print("\n");
+
+    h: Holder;
+    h.pairs.push(Pair[u8, i64] { first: 'x', second: 99 });
+    h.tag.second.y = 5;
+    print_char(h.pairs.get(0).first);
+    print_int(h.pairs.get(0).second + h.tag.second.y);
+    print("\n");
+
+    floats: List[f64];
+    floats.push(1.5);
+    floats.push(2.25);
+    print_int((sum(&floats) * 4.0) as i64);
+    print("\n");
+    return 0;
+}

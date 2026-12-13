@@ -122,18 +122,8 @@ fn compile_instances() {
         bind(inst.generic, inst.types[..gen.count]);
         lex_select(gen.file);
         lex_restore(&gen.at);
-        compiling = inst.global;
-        msg_len = 0;                        // Its errors: which instance,
-        append_text("(in ");                // and where it's used.
-        append_text(inst.global.name);
-        append_text(", used at ");
-        append_text(lex_file_name(inst.use_file));
-        append_text(":");
-        append_number(inst.use_line);
-        append_text(")");
-        note: []u8 = alloc(msg_len);
-        copy(note, msg_text());
-        error_note = note;
+        compiling = inst.global;            // Its errors: which instance,
+        error_note = instance_note(inst.global.name, inst.use_file, inst.use_line);
         compile_function_twice();
         error_note = "";
         compiling = null;
@@ -223,10 +213,10 @@ fn compile_function() {
         found = find_global(tok.text);
     }
     g: *Global = found as *Global;          // (There: decl_pass put it.)
-    if g.kind == Sym.generic {              // Generic: its instances are
-        skip_function();                    // compiled at the end (78).
-        return;
-    }
+    if g.kind == Sym.generic || g.kind == Sym.generic_type {    // Generic:
+        skip_function();                    // its instances are compiled at
+        return;                             // the end (78). (fn List[T].f:
+    }                                       // step 81.)
     if g.value == OUTSIDE {                 // The kernel's (fn name(...);):
         while tok.kind != T_SEMICOLON {     // no code here.
             lex_next();
@@ -253,6 +243,10 @@ fn compile_function() {
     fresh_end = -1;                         // (No new structure yet: 60.)
     lex_next();                             // (name)
     skip_type_params();                     // ([T]: an instance's. Step 78.)
+    if tok.kind == T_DOT {                  // fn List[T].push: a generic
+        lex_next();                         // structure's method (81).
+        lex_next();
+    }
     locals_reset();                         // Which locals go in registers:
     for i: i64 in g.regs_first..g.regs_first + g.regs_count {   // the first
         reg_assign(reg_pool[i], reg_pool_words[i]);             // pass chose
@@ -2135,7 +2129,8 @@ fn is_type_dot() -> bool {
     l: ?*Local = null;
     g: ?*Global = null;
     kind, l, g = tok_name();
-    return (kind == Sym.structure || kind == Sym.enumeration) && lex_peek() == T_DOT;
+    return (kind == Sym.structure || kind == Sym.enumeration) && lex_peek() == T_DOT
+        || kind == Sym.generic_type && lex_peek() == T_LBRACKET;   // List[i64].f
 }
 
 // find_variable: the current token must be a variable's name -> its entry:
@@ -2149,7 +2144,7 @@ fn find_variable() -> (?*Local, ?*Global) {
         case .local, .global { }
         case .none { unknown_name(); }
         case .constant { tok_error("this is a constant: it can't be changed"); }
-        case .structure {
+        case .structure, .generic_type {
             tok_error("this is a structure's name, a type: it can't be assigned");
         }
         case .enumeration {

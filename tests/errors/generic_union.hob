@@ -1,0 +1,10 @@
+import "std";
+
+union Maybe[T] {
+    some: T,
+    none: bool,
+}
+
+fn main() -> i64 {
+    return 0;
+}

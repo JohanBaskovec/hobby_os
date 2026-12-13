@@ -1,0 +1,4 @@
+generic_type_count.hob:9:16: error: expected 2 types and ]: Pair[A, B]
+    p: Pair[i64];
+               ^
+[exited with code 1]

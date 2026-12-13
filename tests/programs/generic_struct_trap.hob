@@ -1,0 +1,21 @@
+// A panic in a generic structure's method: the trace names the instance.
+import "std";
+
+struct Stack[T] {
+    items: [4]T,
+    count: i64,
+}
+
+fn Stack[T].push(s: *Stack[T], x: T) {
+    s.items[s.count] = x;                   // The 5th: out of range.
+    s.count += 1;
+}
+
+fn main() -> i64 {
+    s: Stack[u8];
+    for c: u8 in "hobby" {
+        print_char(c);
+        s.push(c);
+    }
+    return 0;
+}

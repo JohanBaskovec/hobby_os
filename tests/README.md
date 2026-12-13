@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 494 tests...
-494/494 passed
+Running 502 tests...
+502/502 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -212,6 +212,15 @@ instance as a value; `programs/generic_panic` uses one from another
 file (`lib_generic.hob`), and panics in it: the trace says `at[u8]`.
 `errors/generic_*` are the mistakes: a type nothing tells, a structure
 compared (the error says which instance), no types, too many.
+`programs/generic_structs` tests step 81's generic structures
+([docs/81-generic-structures.md](../docs/81-generic-structures.md)):
+`List[T]` and its methods for numbers, slices, structures and floats,
+`Pair[A, B]` and its sizes, a `Node[T]` that points to its own kind, a
+structure holding instances, and generic functions whose `T` is found
+from a `List[T]`; `programs/generic_struct_trap` panics in a method (the
+trace says `Stack[u8].push`), and `errors/generic_struct_*`,
+`generic_type_count`, `generic_method_*` and `generic_union` are the
+mistakes.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

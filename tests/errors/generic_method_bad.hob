@@ -1,0 +1,22 @@
+import "std";
+
+struct Box[T] {
+    value: T,
+}
+
+fn Box[T].doubled(b: *Box[T]) -> T {
+    return b.value * 2;
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+fn main() -> i64 {
+    a: Box[i64] = Box[i64] { value: 21 };
+    print_int(a.doubled());
+    p: Box[Point];
+    _ = p.doubled();            // a Point can't be multiplied
+    return 0;
+}

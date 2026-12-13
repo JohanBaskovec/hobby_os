@@ -643,7 +643,31 @@ structure is an error there, "(in max[Point], used at ...)". The types
 are found from the arguments' types, matched with the parameters' (`[]T`
 and a `[]u8`: `T` is `u8`; a number alone: `i64`); a type no argument
 tells must be said: `size[u8]()`. Not methods, not in a part of the
-kernel. Structures with type parameters (`List[T]`) aren't there yet.
+kernel.
+
+#### Generic structures (step 81)
+
+```
+struct List[T] {
+    items: []T,
+    count: i64,
+}
+
+fn List[T].push(l: *List[T], x: T) { ... }
+
+numbers: List[i64];                 // a type: List and its types
+numbers.push(7);                    // List[i64].push
+p: Pair[u8, i64] = Pair[u8, i64] { first: 'x', second: 1 };
+fn sum[T](l: *List[T]) -> T { ... } // sum(&numbers): T is i64
+```
+
+A structure with type parameters. Each set of types written, `List[i64]`,
+is a structure of its own (an instance), laid out with `T` standing for
+`i64`: its size and its fields' offsets are its own. `List` alone isn't a
+type. Its methods, `fn List[T].name`, name as many type parameters as the
+structure; each instance of the structure gets its own copy of a method
+the first time it's called. A generic function's `T` is found from a
+`List[T]` parameter too. Not unions, not in a part of the kernel.
 
 ### Statements
 
@@ -921,7 +945,8 @@ Once the compiler compiles itself, in roughly this order:
   - `f32` came in step 77 ([docs/77-f32.md](77-f32.md)).
 - **Generics** (done: step 78, generic functions; see
   [docs/78-generics.md](78-generics.md)): one copy per set of types, the
-  types found from the arguments. Generic structures are still to come.
+  types found from the arguments; and step 81, generic structures, see
+  [docs/81-generic-structures.md](81-generic-structures.md).
 - For the kernel: a way to read and write control registers (done: step
   70, `csr_read`...), and to write trap entry code (the handler is Hob
   since step 70; the entry itself stays assembly: see

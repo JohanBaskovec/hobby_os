@@ -1,0 +1,5 @@
+generic_method_bad.hob:8:20: error: mismatched types: Point and a number
+    return b.value * 2;
+                   ^
+    (in Box[Point].doubled, used at generic_method_bad.hob:20)
+[exited with code 1]

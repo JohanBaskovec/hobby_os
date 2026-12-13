@@ -176,6 +176,11 @@ fn parse_type() -> i64 {
         return TY_F32;
     }
     g: ?*Global = tok_global();             // A structure's name, or an
+    if g != null && g.kind == Sym.generic_type {    // (List[i64]: step 81.)
+        s: *Global = struct_named(g);
+        lex_next();                         // (])
+        return s.type;
+    }
     if g == null || g.kind != Sym.structure && g.kind != Sym.enumeration {
         bad_type();                         // enumeration's?
     }

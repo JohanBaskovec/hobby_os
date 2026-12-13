@@ -135,9 +135,18 @@ fn decl_pass() {
 // read later (decl_layout): they can use structures declared further down.
 // union Name { ... } too (step 62): a union is kept as a structure.
 fn decl_struct_name(a_union: bool) {
+    at: LexState;                           // (Where it starts: a generic
+    lex_save(&at);                          // one's is read again. Step 81.)
     lex_next();                             // (struct, union)
     if tok.kind != T_NAME {
         tok_error("expected the structure's name after struct");
+    }
+    if lex_peek() == T_LBRACKET {           // struct List[T] { ... }
+        if a_union {
+            tok_error("a union can't have type parameters (only a structure can: struct List[T])");
+        }
+        decl_generic_struct(&at);
+        return;
     }
     g: *Global = sym_add_global(Sym.structure, tok.text);
     g.type = make_type(TypeKind.structure, g as i64, 0);    // "the structure
@@ -153,6 +162,7 @@ fn decl_struct_name(a_union: bool) {
 fn skip_struct() {
     lex_next();                             // (struct)
     lex_next();                             // (name)
+    skip_type_params();                     // ([T]: step 81)
     skip_block();
 }
 
@@ -280,8 +290,14 @@ fn decl_layout() {
                 }
             }
         }
-        if !waits {                         // None waits: done.
-            return;
+        progress: bool = false;             // The generic structures'
+        more: bool = false;                 // instances used so far (step
+        progress, more = instances_round(report);   // 81).
+        laid_out = laid_out || progress;
+        waits = waits || more;
+        if !waits {                         // None waits: done. From now
+            layout_over = true;             // on, an instance is laid out
+            return;                         // as soon as it's made.
         }
         if !laid_out {                      // Nothing moves: the last round
             report = true;                  // reports.
@@ -294,12 +310,19 @@ fn decl_layout() {
 // -> 0 if it was laid out before, 1 if it is now, 2 if it waits
 fn layout_struct(report: bool) -> i64 {
     lex_next();                             // (struct)
-    g: *Global = find_global(tok.text) as *Global;  // (It's there: decl_first.)
-    lex_next();                             // (name)
-    if g.done {
-        skip_block();                       // Done in an earlier round.
-        return 0;
+    g: *Global = find_in_file(tok.text, lex_file) as *Global;   // (It's
+    lex_next();                             // (name)       there: decl_first.)
+    if g.done || g.kind == Sym.generic_type {
+        skip_type_params();                 // Done in an earlier round, or
+        skip_block();                       // generic: its instances are
+        return 0;                           // laid out (step 81).
     }
+    return layout_fields(g, report);
+}
+
+// layout_fields: { field: T, ... }, structure g's fields. -> 1 if it's laid
+// out now, 2 if it waits
+fn layout_fields(g: *Global, report: bool) -> i64 {
     lex_next();                             // ({)
     first: i64 = fields_count;
     offset: i64 = 0;
@@ -659,13 +682,24 @@ fn decl_function() {
     }
     owner: ?*Global = null;                 // A method's type (step 64)
     name: []const u8 = tok.text;
-    if lex_peek() == T_DOT {                // fn Type.name: a method.
+    if instance_owner != null {             // An instance of a generic
+        owner = instance_owner;             // structure's method, fn
+        instance_owner = null;              // List[T].push: its structure,
+        lex_next();                         // List[i64] (step 81).
+        skip_type_params();                 // (List[T])
+        lex_next();                         // (.)
+    } else if lex_peek() == T_DOT {         // fn Type.name: a method.
         owner, name = method_decl();
     }
     if instance_name.len != 0 {             // An instance of a generic:
         name = instance_name;               // max[i64] (step 78).
     } else if owner == null && lex_peek() == T_LBRACKET {
-        decl_generic(&fn_at, name);         // fn max[T](...): generic.
+        s: ?*Global = find_global(name);    // fn List[T].push: a generic
+        if s != null && s.kind == Sym.generic_type {    // structure's
+            decl_generic_method(&fn_at, s); // method (step 81).
+        } else {
+            decl_generic(&fn_at, name);     // fn max[T](...): generic.
+        }
         return;
     }
     g: *Global = sym_add_global(Sym.function, name);
@@ -793,9 +827,12 @@ const MAX_INSTANCES: i64 = 256;
 struct Generic {
     global: *Global,
     file: i64,              // where it is: its file...
-    at: LexState,           // ...and its fn
+    at: LexState,           // ...and its fn (a structure's: its struct)
     names: [MAX_TYPE_PARAMS][]const u8,     // T, U...
     count: i64,
+    owner: i64,             // a generic structure's method (step 81): the
+                            // structure, in generics (-1: not a method)
+    short: []const u8,      // ...and the method's name: push
 }
 
 generics: [MAX_GENERICS]Generic;
@@ -830,41 +867,11 @@ fn decl_generic(at: *LexState, name: []const u8) {
         tok_error("a part of the kernel has no generic functions (the assembly calls functions by their names)");
     }
     g: *Global = sym_add_global(Sym.generic, name);
-    if generics_count >= MAX_GENERICS {
-        tok_error("too many generic functions (64 at most)");
-    }
-    k: i64 = generics_count;
-    generics_count += 1;
+    k: i64 = new_generic(g, at);
     gen: *Generic = &generics[k];
-    gen.global = g;
-    gen.file = lex_file;
-    gen.at = *at;
-    g.value = k;
     lex_next();                             // (name)
-    lex_next();                             // ([)
-    count: i64 = 0;
-    while true {
-        if tok.kind != T_NAME {
-            tok_error("expected a type parameter's name: fn name[T](...)");
-        }
-        if count >= MAX_TYPE_PARAMS {
-            tok_error("4 type parameters at most");
-        }
-        for i: i64 in 0..count {
-            if equal(gen.names[i], tok.text) {
-                tok_error("this type parameter is already named");
-            }
-        }
-        gen.names[count] = tok.text;
-        count += 1;
-        lex_next();
-        if tok.kind != T_COMMA {
-            break;
-        }
-        lex_next();
-    }
-    expect(T_RBRACKET, "expected , or ] after a type parameter");
-    gen.count = count;
+    read_type_params(gen);
+    count: i64 = gen.count;
     saved: Bindings = bound;                // The parameters' types, with
     bound.count = count;                    // each T a type of its own.
     for i: i64 in 0..count {
@@ -890,6 +897,52 @@ fn decl_generic(at: *LexState, name: []const u8) {
     bound = saved;
     skip_function();                        // The rest: its results, its
 }                                           // body.
+
+// new_generic: a new generic function, structure or method, g's, whose
+// declaration starts at at -> its number, in generics
+fn new_generic(g: *Global, at: *LexState) -> i64 {
+    if generics_count >= MAX_GENERICS {
+        tok_error("too many generic functions and structures (64 at most)");
+    }
+    k: i64 = generics_count;
+    generics_count += 1;
+    gen: *Generic = &generics[k];
+    gen.global = g;
+    gen.file = lex_file;
+    gen.at = *at;
+    gen.owner = -1;
+    gen.short = "";
+    g.value = k;
+    return k;
+}
+
+// read_type_params: [T, U], the type parameters' names, into gen.
+fn read_type_params(gen: *Generic) {
+    lex_next();                             // ([)
+    count: i64 = 0;
+    while true {
+        if tok.kind != T_NAME {
+            tok_error("expected a type parameter's name: fn name[T](...), struct Name[T] { ... }");
+        }
+        if count >= MAX_TYPE_PARAMS {
+            tok_error("4 type parameters at most");
+        }
+        for i: i64 in 0..count {
+            if equal(gen.names[i], tok.text) {
+                tok_error("this type parameter is already named");
+            }
+        }
+        gen.names[count] = tok.text;
+        count += 1;
+        lex_next();
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    expect(T_RBRACKET, "expected , or ] after a type parameter");
+    gen.count = count;
+}
 
 // skip_type_params: [T, U], after an instance's name: read already.
 fn skip_type_params() {
@@ -930,15 +983,14 @@ fn generic_instance(k: i64, targs: []i64) -> *Global {
     }
     gen: *Generic = &generics[k];
     msg_len = 0;                            // Its name: max[i64, u8].
-    append_text(gen.global.name);
-    append_text("[");
-    for i: i64 in 0..targs.len {
-        if i != 0 {
-            append_text(", ");
-        }
-        append_type(targs[i]);
+    owner: ?*Global = instance_owner;       // (A method's: List[i64].push,
+    if gen.owner >= 0 && owner != null {    // step 81.)
+        append_text(owner.name);
+        append_text(".");
+        append_text(gen.short);
+    } else {
+        append_generic_name(gen.global.name, targs);
     }
-    append_text("]");
     name: []u8 = alloc(msg_len);
     copy(name, msg_text());
     use_line: i64 = tok.line;
@@ -965,6 +1017,317 @@ fn generic_instance(k: i64, targs: []i64) -> *Global {
     }
     inst.global = find_in_file(name, gen.file) as *Global;
     return inst.global;
+}
+
+// append_generic_name: name[i64, u8], to the message.
+fn append_generic_name(name: []const u8, targs: []i64) {
+    append_text(name);
+    append_text("[");
+    for i: i64 in 0..targs.len {
+        if i != 0 {
+            append_text(", ");
+        }
+        append_type(targs[i]);
+    }
+    append_text("]");
+}
+
+// instance_note: what an error in an instance adds: which one, and where
+// it was used. "(in max[Point], used at shapes.hob:14)"
+fn instance_note(name: []const u8, file: i64, line: i64) -> []const u8 {
+    msg_len = 0;
+    append_text("(in ");
+    append_text(name);
+    append_text(", used at ");
+    append_text(lex_file_name(file));
+    append_text(":");
+    append_number(line);
+    append_text(")");
+    note: []u8 = alloc(msg_len);
+    copy(note, msg_text());
+    return note;
+}
+
+// --- Generic structures (step 81) --------------------------------------------
+//
+//   struct List[T] {
+//       items: []T,
+//       count: i64,
+//   }
+//
+//   fn List[T].push(l: *List[T], x: T) { ... }
+//
+//   numbers: List[i64];
+//   numbers.push(7);
+//
+// The same idea as a generic function's: each use with types, List[i64],
+// gets an INSTANCE, a structure of its own, laid out from the same text
+// with T standing for i64. List[i64] and List[Point] have different sizes,
+// their fields different offsets.
+//
+// An instance is made where it's first written, in a type or an
+// expression. Laying it out needs its fields' sizes: while decl_layout
+// goes round the structures, the instances wait for their round with the
+// others (a List[Point] for Point); after it, an instance is laid out at
+// once.
+//
+// A method of a generic structure, fn List[T].push, is a generic function
+// whose types are its structure's: numbers.push(7) is List[i64].push, an
+// instance made the first time it's called, with T standing for i64.
+
+const MAX_STRUCT_INSTANCES: i64 = 256;
+
+struct_insts: [MAX_STRUCT_INSTANCES]Instance;
+struct_insts_count: i64;
+layout_over: bool;                  // decl_layout is done
+laying_out: bool;                   // instances_round is running
+instance_owner: ?*Global;           // decl_function, generic_instance: the
+                                    // structure of a method's instance
+
+// decl_generic_struct: struct Name[T, U] { ... }, the current token being
+// Name. at: where its struct is.
+fn decl_generic_struct(at: *LexState) {
+    if kernel_part {
+        tok_error("a part of the kernel has no generic structures (its .inc file names each structure)");
+    }
+    g: *Global = sym_add_global(Sym.generic_type, tok.text);
+    gen: *Generic = &generics[new_generic(g, at)];
+    lex_next();                             // (Name)
+    read_type_params(gen);
+    if tok.kind != T_LBRACE {
+        tok_error("expected { and the fields after the structure's type parameters");
+    }
+    skip_block();                           // Its instances are laid out.
+}
+
+// decl_generic_method: fn List[T].name(...) { ... }, the current token
+// being List, s's name. at: where its fn is.
+fn decl_generic_method(at: *LexState, s: *Global) {
+    owner: *Generic = &generics[s.value];
+    type_name: []const u8 = tok.text;
+    lex_next();                             // (List)
+    probe: Generic;                         // (Its T, U...)
+    read_type_params(&probe);
+    if probe.count != owner.count {
+        msg_len = 0;
+        append_text("a method of ");
+        append_text(type_name);
+        append_text(" has as many type parameters as the structure: fn ");
+        append_generic_params(type_name, owner);
+        append_text(".name(...)");
+        tok_error(msg_text());
+    }
+    expect(T_DOT, "expected . and the method's name: fn List[T].name(...)");
+    if tok.kind != T_NAME {
+        tok_error("expected the method's name after the .");
+    }
+    size: i64 = type_name.len + 1 + tok.text.len;
+    if size > METHOD_MAX {
+        tok_error("this method's name is too long: Type.name, 64 characters at most");
+    }
+    name: []u8 = alloc(size);               // "List.push"
+    copy(name, type_name);
+    name[type_name.len] = '.';
+    copy(name[type_name.len + 1..], tok.text);
+    g: *Global = sym_add_global(Sym.generic, name);
+    k: i64 = new_generic(g, at);
+    gen: *Generic = &generics[k];
+    gen.count = probe.count;
+    for i: i64 in 0..probe.count {
+        gen.names[i] = probe.names[i];
+    }
+    gen.owner = s.value;
+    gen.short = tok.text;
+    skip_function();                        // Its instances are read again.
+}
+
+// append_generic_params: List[T, U], with gen's names.
+fn append_generic_params(name: []const u8, gen: *Generic) {
+    append_text(name);
+    append_text("[");
+    for i: i64 in 0..gen.count {
+        if i != 0 {
+            append_text(", ");
+        }
+        append_text(gen.names[i]);
+    }
+    append_text("]");
+}
+
+// struct_named: Name[T, U], a generic structure's name and its types, in a
+// type or an expression, the current token being Name (s's). -> the
+// instance's entry. The current token is then the ].
+fn struct_named(s: *Global) -> *Global {
+    gen: *Generic = &generics[s.value];
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    lex_next();                             // (Name)
+    if tok.kind != T_LBRACKET {
+        msg_len = 0;
+        append_text(s.name);
+        append_text(" is generic: say its types, ");
+        append_generic_params(s.name, gen);
+        report_error(msg_text(), line, col);
+    }
+    lex_next();                             // ([)
+    targs: [MAX_TYPE_PARAMS]i64;
+    n: i64 = 0;
+    while true {
+        if n == gen.count {
+            break;
+        }
+        targs[n] = parse_type();
+        n += 1;
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    if n != gen.count || tok.kind != T_RBRACKET {
+        msg_len = 0;
+        append_text("expected ");
+        append_number(gen.count);
+        append_text(" type");
+        if gen.count > 1 {
+            append_text("s");
+        }
+        append_text(" and ]: ");
+        append_generic_params(s.name, gen);
+        tok_error(msg_text());
+    }
+    return struct_instance(s.value, targs[0..n]);
+}
+
+// struct_instance: generic structure k, for these types -> its instance's
+// entry: made now, if it's the first use with these types.
+fn struct_instance(k: i64, targs: []i64) -> *Global {
+    for i: i64 in 0..struct_insts_count {
+        inst: *Instance = &struct_insts[i];
+        same: bool = inst.generic == k;
+        for j: i64 in 0..targs.len {
+            same = same && inst.types[j] == targs[j];
+        }
+        if same {
+            return inst.global;
+        }
+    }
+    if struct_insts_count >= MAX_STRUCT_INSTANCES {
+        tok_error("too many instances of generic structures (256 at most)");
+    }
+    gen: *Generic = &generics[k];
+    msg_len = 0;                            // Its name: List[i64].
+    append_generic_name(gen.global.name, targs);
+    name: []u8 = alloc(msg_len);
+    copy(name, msg_text());
+    g: *Global = sym_new(Sym.structure, name, gen.file);    // (In the
+    g.type = make_type(TypeKind.structure, g as i64, 0);    // structure's
+    inst: *Instance = &struct_insts[struct_insts_count];    // file.)
+    struct_insts_count += 1;
+    g.instance = struct_insts_count;
+    inst.generic = k;
+    inst.global = g;
+    inst.use_file = lex_file;
+    inst.use_line = tok.line;
+    for j: i64 in 0..targs.len {
+        inst.types[j] = targs[j];
+    }
+    if layout_over && !laying_out {         // After decl_layout: now.
+        layout_instances();
+    }
+    return g;
+}
+
+// instances_round: lay out the instances not laid out yet, those whose
+// fields' sizes are known. -> did one get laid out? and does one wait?
+// (Laying one out may make others, List[Pair[i64]]: they're laid out in
+// this round, or wait for the next.)
+fn instances_round(report: bool) -> (bool, bool) {
+    progress: bool = false;
+    waits: bool = false;
+    was: bool = laying_out;
+    laying_out = true;
+    i: i64 = 0;
+    while i < struct_insts_count {
+        switch layout_instance(i, report) {
+            case 1 { progress = true; }
+            case 2 { waits = true; }
+        }
+        i += 1;
+    }
+    laying_out = was;
+    return progress, waits;
+}
+
+// layout_instances: lay out the instances, round after round, until none
+// waits. If they wait for each other (struct Bad[T] { next: Bad[T] }), a
+// last round reports it.
+fn layout_instances() {
+    while true {
+        progress: bool = false;
+        waits: bool = false;
+        progress, waits = instances_round(false);
+        if !waits {
+            return;
+        }
+        if !progress {
+            progress, waits = instances_round(true);
+            return;
+        }
+    }
+}
+
+// layout_instance: lay out instance i: read its structure's fields again,
+// T standing for its types. -> 0 if it was laid out before, 1 if it is
+// now, 2 if it waits
+fn layout_instance(i: i64, report: bool) -> i64 {
+    inst: *Instance = &struct_insts[i];
+    g: *Global = inst.global;
+    if g.done {
+        return 0;
+    }
+    gen: *Generic = &generics[inst.generic];
+    here: LexState;                         // Where we are: back here after.
+    lex_save(&here);
+    file: i64 = lex_file;
+    saved: Bindings = bound;
+    note: []const u8 = error_note;
+    error_note = instance_note(g.name, inst.use_file, inst.use_line);
+    bind(inst.generic, inst.types[..gen.count]);
+    lex_select(gen.file);
+    lex_restore(&gen.at);
+    lex_next();                             // (struct)
+    lex_next();                             // (Name)
+    skip_type_params();                     // ([T])
+    r: i64 = layout_fields(g, report);
+    error_note = note;
+    bound = saved;
+    lex_select(file);
+    lex_restore(&here);
+    return r;
+}
+
+// generic_method: s, an instance of a generic structure, has no method of
+// that name: its structure's generic method of that name, if there is one,
+// for s's types -> its instance's entry, or null
+fn generic_method(s: *Global, name: []const u8) -> ?*Global {
+    inst: *Instance = &struct_insts[s.instance - 1];
+    gen: *Generic = &generics[inst.generic];
+    key: []const u8 = method_name(gen.global, name);    // List.push
+    if key.len == 0 {
+        return null;
+    }
+    m: ?*Global = find_in_file(key, gen.file);
+    if m == null {
+        m = find_global(key);
+    }
+    if m == null || m.kind != Sym.generic {
+        return null;
+    }
+    old: ?*Global = instance_owner;
+    instance_owner = s;
+    f: *Global = generic_instance(m.value, inst.types[..gen.count]);
+    instance_owner = old;
+    return f;
 }
 
 // method_decl: fn Type.name (step 64), the current token being Type. Skip
@@ -1151,11 +1514,23 @@ fn scan_body() {
     prev: i64 = T_LPAREN;                   // the two tokens before this one
     prev2: i64 = T_LPAREN;
     prev_text: []const u8 = "";             // (the one before's text)
+    type_open: bool = false;                // List[ (step 81): its [ next
+    type_depth: i64 = 0;                    // [ ] open in List[...]
+    type_closed: bool = false;              // the token before ends List[...]
     while true {
         kind: i64 = tok.kind;
         if kind == T_EOF {
             tok_error("the file ends inside a function: a } is missing");
         }
+        closed: bool = type_closed;         // List[i64] { x: 1 }: a literal
+        type_closed = false;                // too (step 81).
+        if kind == T_LBRACKET && (type_open || type_depth > 0) {
+            type_depth += 1;
+        } else if kind == T_RBRACKET && type_depth > 0 {
+            type_depth -= 1;
+            type_closed = type_depth == 0;
+        }
+        type_open = kind == T_NAME && lex_peek() == T_LBRACKET && is_generic_type(tok.text);
         if bracket >= 0 {                   // x: [ : [] is a slice, two
             if kind == T_RBRACKET {         // registers; [N] an array, none.
                 scan_words[bracket] = 2;
@@ -1181,7 +1556,7 @@ fn scan_body() {
         if level > 4 {
             level = 4;
         }
-        if kind == T_LBRACE && prev == T_NAME && is_struct_name(prev_text) {
+        if kind == T_LBRACE && (prev == T_NAME && is_struct_name(prev_text) || closed) {
             depth += 1;                     // A literal, Point { x: 1 }: its
             if depth < SCAN_DEPTH {         // x: isn't a variable (step 60).
                 scan_loop[depth] = -1;
@@ -1257,10 +1632,16 @@ fn scan_body() {
     }
 }
 
-// is_struct_name: is it a structure's name?
+// is_struct_name: is it a structure's name? (A generic one's too, List:
+// x: List[i64] can't go in a register.)
 fn is_struct_name(name: []const u8) -> bool {
     g: ?*Global = find_global(name);
-    return g != null && g.kind == Sym.structure;
+    return g != null && (g.kind == Sym.structure || g.kind == Sym.generic_type);
+}
+
+fn is_generic_type(name: []const u8) -> bool {
+    g: ?*Global = find_global(name);
+    return g != null && g.kind == Sym.generic_type;
 }
 
 // scan_hidden: a hidden variable of a for loop, read each time round.

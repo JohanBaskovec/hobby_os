@@ -39,7 +39,8 @@ import "expr";
 
 // What a name is. (Enumerations since step 56: these were constants,
 // SYM_NONE, SYM_LOCAL...)
-enum Sym { none, local, global, constant, function, builtin, structure, enumeration, generic }
+enum Sym { none, local, global, constant, function, builtin, structure, enumeration, generic,
+           generic_type }
 
 const REG_POOL: i64 = 4096;         // names chosen for registers, in all
                                     // (more: no registers for the others)
@@ -104,6 +105,9 @@ struct Global {
     regs_count: i64,
     same: i64,              // the entry of the same name in another file,
                             // declared before: its index + 1 (0: none)
+    instance: i64,          // a structure that's an instance of a generic
+                            // one, List[i64] (step 81): its index in
+                            // struct_insts + 1 (0: it isn't)
 }
 
 // A local variable, or a parameter: in the function's stack frame, or in a
@@ -212,6 +216,13 @@ fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
     if find_in_file(name, -1) != null {
         tok_error("this name is built in: it can't be declared");
     }
+    return sym_new(kind, name, lex_file);
+}
+
+// sym_new: a new entry, in that file, without the checks: a generic
+// structure's instance, List[i64] (step 81), whose name nobody can write
+// in a declaration.
+fn sym_new(kind: Sym, name: []const u8, file: i64) -> *Global {
     if globals_count >= MAX_GLOBALS {
         tok_error("too many functions, constants and globals (2048 at most)");
     }
@@ -231,13 +242,15 @@ fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
         g.ptypes[i] = 0;
         g.rtypes[i] = 0;
     }
-    g.file = lex_file;
+    g.file = file;
     g.first = 0;
     g.nfields = 0;
     g.size = 0;
     g.align = 0;
     g.done = false;
     g.never = false;
+    g.is_union = false;
+    g.instance = 0;
     g.regs_first = 0;
     g.regs_count = 0;
     return g;
@@ -434,7 +447,11 @@ fn find_method(s: *Global, name: []const u8) -> ?*Global {
     if m != null {                              // type's file. Step 76.)
         return m;
     }
-    return find_global(key);
+    m = find_global(key);
+    if m == null && s.instance != 0 {           // List[i64].push: made from
+        return generic_method(s, name);         // List[T].push (step 81).
+    }
+    return m;
 }
 
 // find_local: -> the entry of the local of that name, or null

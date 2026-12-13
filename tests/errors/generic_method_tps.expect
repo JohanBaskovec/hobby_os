@@ -1,0 +1,4 @@
+generic_method_tps.hob:8:11: error: a method of Pair has as many type parameters as the structure: fn Pair[A, B].name(...)
+fn Pair[T].first_of(p: *Pair[T]) -> T {
+          ^
+[exited with code 1]

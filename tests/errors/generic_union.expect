@@ -1,0 +1,4 @@
+generic_union.hob:3:7: error: a union can't have type parameters (only a structure can: struct List[T])
+union Maybe[T] {
+      ^
+[exited with code 1]

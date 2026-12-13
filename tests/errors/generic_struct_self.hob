@@ -1,0 +1,11 @@
+import "std";
+
+struct Chain[T] {
+    value: T,
+    rest: Chain[T],         // the whole of another: infinitely big
+}
+
+fn main() -> i64 {
+    c: Chain[i64];
+    return 0;
+}

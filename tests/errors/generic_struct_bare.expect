@@ -1,0 +1,4 @@
+generic_struct_bare.hob:8:8: error: Box is generic: say its types, Box[T]
+    b: Box;
+       ^
+[exited with code 1]

@@ -1,0 +1,4 @@
+hobbypanic: index 4 out of bounds (length 4), line 10
+  at Stack[u8].push, generic_struct_trap.hob:10
+  at main, generic_struct_trap.hob:18
+[exited with code 255]

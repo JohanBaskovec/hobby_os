@@ -1,0 +1,7 @@
+10 squares, the 5th: 25, the last: 100, sum: 385
+generic structures
+70 (24 bytes for a List, 16 for a Pair[u8, i64], 2 for a Pair[u8, u8])
+seven = 7
+3 nodes: abc
+x104
+15

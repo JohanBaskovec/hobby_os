@@ -1,0 +1,5 @@
+generic_struct_self.hob:5:11: error: this structure would contain itself, through this field: use a pointer (*T)
+    rest: Chain[T],         // the whole of another: infinitely big
+          ^
+    (in Chain[i64], used at generic_struct_self.hob:9)
+[exited with code 1]

@@ -1,0 +1,10 @@
+import "std";
+
+struct Box[T] {
+    value: T,
+}
+
+fn main() -> i64 {
+    b: Box;
+    return 0;
+}

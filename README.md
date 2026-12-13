@@ -186,6 +186,7 @@ Each step has a lesson in `docs/`:
 | 78 | Generic functions: `fn max[T](a: T, b: T) -> T`, one copy per set of types (`max[i64]`), the types said or found from the arguments; hobc gets room for 2048 names, and a new seed | [docs/78-generics.md](docs/78-generics.md) |
 | 79 | `nc`, "netcat": a TCP connection typed into and printed, `nc 10.0.2.2 7000` or `nc -l 7000`; two things at once with two programs: cat sends, nc prints | [docs/79-nc.md](docs/79-nc.md) |
 | 80 | `sort`, again: `disk/order.hob`, one generic merge sort for any type, called as `order.sort`; `sort -n` and `sort -c`; `words` uses it too, next to its own `sort` | [docs/80-sort.md](docs/80-sort.md) |
+| 81 | Generic structures: `struct List[T]`, `List[i64]` a structure of its own, laid out when it's first written; methods `fn List[T].push`, made for each instance that calls them | [docs/81-generic-structures.md](docs/81-generic-structures.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -461,6 +462,17 @@ assembled.
   - [x] 78. Generic functions
   - [x] 79. `nc`: a network program in Hob
   - [x] 80. `sort` rewritten with the new features
+- [ ] 81-90. Hob and the kernel, both ways
+  - [x] 81. Generic structures: `List[T]`
+  - [ ] 82. Private names, and `import ... as`
+  - [ ] 83. Unused code left out
+  - [ ] 84. Floats kept in float registers, and `sqrt`
+  - [ ] 85. `poll`: waiting for several descriptors at once
+  - [ ] 86. TCP half-close: `shutdown`
+  - [ ] 87. `fork`
+  - [ ] 88. Read-only code
+  - [ ] 89. A chat server
+  - [ ] 90. `uniq`, `sort -k`, `wc -l`
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous
