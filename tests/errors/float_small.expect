@@ -1,0 +1,4 @@
+float_small.hob:2:14: error: this number is too small for an f64 (2.2e-308 at least, or 0.0)
+    x: f64 = 4.9e-324;
+             ^
+[exited with code 1]

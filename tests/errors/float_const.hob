@@ -1,0 +1,7 @@
+// A constant f64 is a literal: the compiler computes nothing with floats.
+const A: f64 = 1.5;
+const B: f64 = A * 2.0;
+
+fn main() -> i64 {
+    return 0;
+}

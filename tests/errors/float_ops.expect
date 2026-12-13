@@ -1,0 +1,7 @@
+float_ops.hob:3:16: error: an f64 has + - * / only: no %, &, |, ^
+    a: f64 = x % 2.0;
+               ^
+float_ops.hob:4:16: error: expected an integer, found f64
+    b: f64 = x << 1;
+               ^
+[exited with code 1]

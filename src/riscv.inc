@@ -14,6 +14,12 @@
 .equ SSTATUS_SUM,   1 << 18     # permit Supervisor User Memory access: while it
                                 # is 0, the kernel faults if it touches a page
                                 # marked U (user).
+.equ SSTATUS_FS_INITIAL, 1 << 13    # The floating-point unit (step 72). FS,
+                                # bits 13-14, says what its registers hold:
+                                # 0 Off (a float instruction is an illegal
+                                # instruction), 1 Initial, 2 Clean (saved
+                                # since), 3 Dirty (changed since). We only
+                                # turn it on: proc.s saves them anyway.
 
 # --- sie: supervisor interrupt enable register ------------------------------
 # One bit per kind of interrupt. An interrupt is taken only if its bit here

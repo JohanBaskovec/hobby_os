@@ -176,6 +176,7 @@ fn add(a: i64, b: i64) -> i64 {  // a function
 | `i8` `i16` `i32` `i64` | signed integers of 8, 16, 32, 64 bits |
 | `u8` `u16` `u32` `u64` | unsigned integers |
 | `bool` | `true` or `false` |
+| `f64` | a 64-bit floating-point number (step 72) |
 | `*T` | pointer to a `T`: never `null` (since step 66) |
 | `?*T` | pointer to a `T` that can be `null`: checked before it's followed |
 | `[N]T` | array of N elements of type T (N is a constant) |
@@ -183,13 +184,12 @@ fn add(a: i64, b: i64) -> i64 {  // a function
 | `[]const T` | read-only slice: its elements can be read, not changed |
 | `struct Name` | a structure, written just `Name` |
 
-**No floating point in the core.** Nothing we'll write first (the compiler,
-the editor, the file system) needs fractions, and floats would roughly
-double the work in the compiler. The kernel isn't ready for them either: it
-doesn't save the floating-point registers when it switches programs. They
-can come later (see [Later](#later)). Until then, fractions can be integers
-scaled by a fixed factor: `12.5` stored as `12500` thousandths, the way
-DOS-era 3D games did it.
+**Floating point came late** (step 72). Nothing written first (the
+compiler, the editor, the file system) needed fractions, and the kernel
+didn't save the floating-point registers when it switched programs. Until
+then, fractions were integers scaled by a fixed factor: `12.5` stored as
+`12500` thousandths, the way DOS-era 3D games did it. See
+[Floats](#floats).
 
 ### Integers
 
@@ -230,6 +230,30 @@ DOS-era 3D games did it.
   divided by -1 wraps around to itself.
 - **Division by zero stops the program** with a message. The processor
   wouldn't (it returns -1), but a silent wrong answer is worse.
+
+### Floats
+
+`f64` is a 64-bit floating-point number, IEEE 754's binary64 (step 72).
+
+- **Literals** have a point with digits on both sides, or an exponent:
+  `3.14`, `0.5`, `6.02e23`, `1e-9`, `1_000.25`. Each is the f64 nearest to
+  the decimal, exactly. `0.5..1.5` is two floats and a `..`.
+- **`+ - * /` and the comparisons**, between two `f64`s. No `%`, bitwise
+  operators or shifts.
+- **No implicit conversions**: `x * 2` is an error, write `x * 2.0`, or `n
+  as f64` for a variable. `x as i64` (or `u8`...) rounds toward zero, then
+  cuts to the type; past the `i64` range, or NaN, it's the largest `i64`.
+- **Division by zero doesn't stop the program**: `1.0 / 0.0` is infinity,
+  `0.0 / 0.0` is NaN, which is equal to nothing (`x != x` is true only for
+  NaN). The processor and IEEE 754 say so.
+- **Constants are literals**: `const PI: f64 = 3.14159;` or `-2.5`. The
+  compiler computes nothing with floats: `1.5 * 2.0` is computed by the
+  program, never folded, so `const TAU: f64 = PI * 2.0;` is an error.
+- An `f64` can be a field, an element, a global, a parameter or a
+  result, like an `i64`. Not in a `switch`, a `for` range, nor in a part of
+  the kernel (`hobc -k`): the floating-point registers are the programs'.
+- `disk/math.hob` (`import "math"`) prints them and has a few functions:
+  see [The standard library](#the-standard-library).
 
 ### Variables
 
@@ -812,6 +836,16 @@ It's [`disk/std.hob`](../disk/std.hob):
 | `exit(code: i64)` | stop the program |
 | `uptime() -> i64`, `sleep(ms: i64)` | the time since boot, a pause (milliseconds) |
 
+`math.hob` (`import "math"`, step 72) is for floats:
+
+| Function | Does |
+|----------|------|
+| `print_float(x: f64, decimals: i64)` | write a float: `3.1416`, `nan`, `inf`, `1.50e20` |
+| `format_float(to: []u8, x: f64, decimals: i64) -> i64` | the same into `to`: how many bytes |
+| `sqrt(x: f64) -> f64`, `floor(x: f64) -> f64`, `abs(x: f64) -> f64` | (`sqrt` by Newton's method: can be one bit off) |
+| `is_nan(x: f64) -> bool` | is it NaN? |
+| `PI`, `E` | constants |
+
 `alloc` only ever grows the heap (with `sbrk`), and memory is never given
 back. That sounds crude, but it's how many compilers manage memory: they run
 for a moment, then exit, and the kernel takes everything back.
@@ -821,24 +855,20 @@ for a moment, then exit, and the kernel takes everything back.
 Once the compiler compiles itself, in roughly this order:
 
 - **Namespaces**: `import "io";` then `io.print(...)`.
-- **Floating point**: `f32` and `f64`, literals like `3.14`, and `as` to
-  convert to and from integers (never implicitly). What it takes:
+- **Floating point** (done: step 72, `f64`; see
+  [docs/72-floats.md](72-floats.md)). How it went, against the plan:
   - **The kernel** turns the floating-point unit on (the `FS` field of
-    `sstatus`) and saves `f0`-`f31` and `fcsr` for each process (264 bytes).
-    `FS` says whether a program changed those registers since they were last
-    saved ("dirty"), so only programs that really use floats cost anything.
-    Programs get assembled for the F and D extensions.
-  - **The compiler** gets a second set of registers to manage, their own
-    instructions (`fld`, `fadd.d`, `fcvt`...), and arguments in
-    `fa0`-`fa7`.
-  - **Reading and printing** floats exactly is famously hard: most decimals
-    have no exact binary form, and printing `0.1` as `0.1` takes algorithms
-    like Ryū (2018). A simple, slightly inexact version will do at first.
-  - **A choice to make:** dividing an integer by zero stops the program,
-    but IEEE 754, the standard the processor follows, says `1.0 / 0.0` is
-    infinity and `0.0 / 0.0` is NaN ("not a number", not even equal to
-    itself). Following the standard, as the processor does, is the likely
-    answer.
+    `sstatus`) and saves `f0`-`f31` and `fcsr` for each process (264
+    bytes), when it switches programs. Saving only a "dirty" unit is left
+    as an exercise.
+  - **The compiler** keeps an `f64` in an integer register, as its bits,
+    and uses the floating-point registers only to compute: no second set
+    of registers to manage yet.
+  - **Printing** is simple and slightly inexact (`math.hob`); literals are
+    read exactly, with big integers.
+  - **Division by zero** follows IEEE 754, as the processor does:
+    infinity, or NaN.
+  - Still to come: `f32`.
 - For the kernel: a way to read and write control registers (done: step
   70, `csr_read`...), and to write trap entry code (the handler is Hob
   since step 70; the entry itself stays assembly: see

@@ -1,0 +1,37 @@
+// math.hob (step 72): printing floats, sqrt, floor.
+import "std";
+import "math";
+
+fn show(x: f64, decimals: i64) {
+    print_float(x, decimals);
+    print("\n");
+}
+
+fn main() -> i64 {
+    show(PI, 4);
+    show(PI, 0);
+    show(E, 9);
+    show(-0.5, 2);
+    show(0.125, 3);
+    show(0.001, 2);
+    show(1234567.891, 2);
+    show(1.5e20, 2);
+    show(-1e300, 1);
+    show(sqrt(2.0), 6);
+    show(sqrt(144.0), 3);
+    show(sqrt(0.0001), 6);
+    show(sqrt(1e300), 0);
+    show(sqrt(-1.0), 2);
+    show(floor(2.7), 1);
+    show(floor(-2.7), 1);
+    show(floor(5.0), 1);
+    show(abs(-3.25), 2);
+    zero: f64 = 0.0;
+    show(1.0 / zero, 2);
+    show(-1.0 / zero, 2);
+    x: f64 = sqrt(2.0);                     // Not exactly: 53 bits.
+    print("sqrt(2) * sqrt(2) - 2 = ");
+    print_float((x * x - 2.0) * 1e16, 2);
+    print("e-16\n");
+    return 0;
+}

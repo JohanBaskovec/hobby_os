@@ -215,6 +215,8 @@ hart_entry:
     csrw    sscratch, zero
     li      t0, SSTATUS_SUM
     csrs    sstatus, t0
+    li      t0, SSTATUS_FS_INITIAL  # the floating-point unit (step 72),
+    csrs    sstatus, t0
     li      t0, SIE_SSIE        # another hart's nudge,
     csrw    sie, t0
     call    timer_init          # and our own timer, for our programs' turns.

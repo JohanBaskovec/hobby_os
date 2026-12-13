@@ -56,6 +56,7 @@ const TY_U64: i64 = 8;
 const TY_BOOL: i64 = 9;
 const TY_NUMBER: i64 = 10;          // a literal, before it gets a type
 const TY_NULL: i64 = 11;            // null, before it becomes a pointer
+const TY_F64: i64 = 12;             // a 64-bit float (step 72)
 const TY_FIRST_MADE: i64 = 16;
 
 const ARRAY_MAX: i64 = 1073741824;  // the biggest array or structure: 1 GiB
@@ -77,12 +78,12 @@ struct TypeEntry {
 types: [MAX_TYPES]TypeEntry;
 types_count: i64;
 
-type_names: [12][]const u8 = {
+type_names: [13][]const u8 = {
     "", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "bool",
-    "a number", "null",
+    "a number", "null", "f64",
 };
-//                         -  i8 i16 i32 i64 u8 u16 u32 u64 bool number null
-basic_sizes: [12]u8 = { 0, 1, 2,  4,  8,  1, 2,  4,  8,  1,   8,     8 };
+//                         -  i8 i16 i32 i64 u8 u16 u32 u64 bool number null f64
+basic_sizes: [13]u8 = { 0, 1, 2,  4,  8,  1, 2,  4,  8,  1,   8,     8,   8 };
 
 loads_signed: [4]i64 = { LB, LH, LW, LD };       // 1, 2, 4, 8 bytes
 loads_unsigned: [4]i64 = { LBU, LHU, LWU, LD };
@@ -154,6 +155,11 @@ fn parse_type() -> i64 {
             lex_next();
             return t;
         }
+    }
+    if equal(tok.text, "f64") {             // (Step 72.)
+        no_float_in_kernel();
+        lex_next();
+        return TY_F64;
     }
     g: ?*Global = find_global(tok.text);    // A structure's name, or an
     if g == null || g.kind != Sym.structure && g.kind != Sym.enumeration {
@@ -486,6 +492,15 @@ fn type_ready(t: i64) -> bool {
     return true;
 }
 
+// no_float_in_kernel: a float in a part of the kernel (hobc -k) is an
+// error. The f registers are the programs': the kernel saves them only
+// when it switches programs (proc.s), so it mustn't change them before.
+fn no_float_in_kernel() {
+    if kernel_part {
+        tok_error("the kernel doesn't use floats: the floating-point registers hold the programs' values");
+    }
+}
+
 // is_int: i8 ... u64
 fn is_int(t: i64) -> bool {
     return t >= TY_I8 && t <= TY_U64;
@@ -644,6 +659,10 @@ fn result_fits(from: i64, to: i64) -> bool {
 
 // mismatch: "expected u8, found i64" (noted: the compiler goes on)
 fn mismatch(from: i64, to: i64, line: i64, col: i64) {
+    if to == TY_F64 && from == TY_NUMBER {  // (Step 72.)
+        note_error("expected f64, found a number: write it with a point (2.0), or convert it (n as f64)", line, col);
+        return;
+    }
     type_note("expected ", to, ", found ", from, line, col);
 }
 

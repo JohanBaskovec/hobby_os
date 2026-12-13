@@ -74,6 +74,8 @@ a boot loader, which loads the file `kernel` from the disk (see
 [docs/30-kernel-in-hob.md](docs/30-kernel-in-hob.md)).
 `hobc -t words.hob` compiles the tests at the end of `words.hob` into
 `words_test`, which runs them (see [docs/71-tests.md](docs/71-tests.md)).
+`hobc mandel.hob`, then `mandel`, draws the Mandelbrot set with floats (see
+[docs/72-floats.md](docs/72-floats.md)).
 hobby_os is on QEMU's network: `ping 10.0.2.2`, and `host example.com`
 asks a DNS server for a name's address (see
 [docs/41-udp.md](docs/41-udp.md)). `get 10.0.2.2:8000/` fetches a page
@@ -169,6 +171,7 @@ Each step has a lesson in `docs/`:
 | 69 | `hobc -k` writes the structures' sizes and offsets for the assembly, which drops its copies and their checks; `static_assert` checks at compile time | [docs/69-offsets-and-checks.md](docs/69-offsets-and-checks.md) |
 | 70 | `csr_read`, `csr_write`, `csr_set`, `csr_clear`: the control registers from Hob; the kernel's trap handler and its frame move to Hob, the entry stays assembly | [docs/70-control-registers.md](docs/70-control-registers.md) |
 | 71 | `test "..." { ... }` blocks in a file, `expect(condition)`; `hobc -t` writes a program that runs them, with `disk/testing.hob`; `words.hob` gets tests | [docs/71-tests.md](docs/71-tests.md) |
+| 72 | `f64`: literals read exactly with big integers, `+ - * /`, comparisons, `as`; the kernel turns the floating-point unit on and saves each program's registers; asm learns `fld` and `fsd`; `math.hob`, `mandel.hob` | [docs/72-floats.md](docs/72-floats.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -406,7 +409,7 @@ assembled.
   - [x] 54. A journal: every change to the file system whole, or not at
     all
   - [x] 55. The journal's cost: writing less
-- [ ] 56-72. Hob grows: the features [the design](docs/language.md#later)
+- [x] 56-72. Hob grows: the features [the design](docs/language.md#later)
   left for later, now that the compiler compiles itself:
   - [x] 56. `enum` and `switch`
   - [x] 57. `for x in slice`; `break` and `continue` that name their loop
@@ -424,7 +427,7 @@ assembled.
   - [x] 69. Structures' offsets for the assembly; checks at compile time
   - [x] 70. Control registers, and the trap handler, in Hob
   - [x] 71. `test` blocks
-  - [ ] 72. Floating point
+  - [x] 72. Floating point
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

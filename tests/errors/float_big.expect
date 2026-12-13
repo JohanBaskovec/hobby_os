@@ -1,0 +1,4 @@
+float_big.hob:2:14: error: this number is too big for an f64 (1.8e308 at most)
+    x: f64 = 1e309;
+             ^
+[exited with code 1]

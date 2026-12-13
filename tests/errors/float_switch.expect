@@ -1,0 +1,4 @@
+float_switch.hob:4:12: error: switch works on integers and enumerations, found f64
+    switch x {
+           ^
+[exited with code 1]

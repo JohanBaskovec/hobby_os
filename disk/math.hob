@@ -1,0 +1,123 @@
+// math.hob - floats (step 72): printing them, and a few functions.
+//
+//   import "math";
+//   print_float(PI, 4);             3.1416
+//   print_float(sqrt(2.0), 6);      1.414214
+//
+// Written in Hob, with + - * / and comparisons: what the compiler gives
+// f64s. Simple, not the best: a printed number is rounded with a float
+// operation (x * 10^decimals + 0.5), which can be off in the last digit,
+// and sqrt can be one bit off. Printing floats exactly takes algorithms
+// like Ryu (2018); the processor has an exact square root, fsqrt.d.
+
+import "std";
+
+const PI: f64 = 3.141592653589793;
+const E: f64 = 2.718281828459045;
+const BIGGEST: f64 = 1.7976931348623157e308;    // the largest finite f64
+
+fn abs(x: f64) -> f64 {
+    if x < 0.0 {
+        return -x;
+    }
+    return x;
+}
+
+// is_nan: is x "not a number" (0.0 / 0.0, say)? The only value not equal
+// to itself.
+fn is_nan(x: f64) -> bool {
+    return x != x;
+}
+
+// floor: the largest whole number not above x: floor(2.7) = 2.0,
+// floor(-2.7) = -3.0.
+fn floor(x: f64) -> f64 {
+    if is_nan(x) || abs(x) >= 4503599627370496.0 {    // 2^52 or more: has
+        return x;                                       // no fraction.
+    }
+    t: f64 = (x as i64) as f64;             // toward zero: -2.0 for -2.7
+    if t > x {
+        t -= 1.0;
+    }
+    return t;
+}
+
+// sqrt: the square root, by Newton's method: y becomes (y + x / y) / 2,
+// closer each time, until it stops going down.
+fn sqrt(x: f64) -> f64 {
+    if is_nan(x) || x < 0.0 {
+        return 0.0 / 0.0;                   // NaN: no square root
+    }
+    if x == 0.0 || x > BIGGEST {
+        return x;                           // 0, infinity
+    }
+    y: f64 = x;                             // Start above the root: x, or
+    if x < 1.0 {                            // 1 if x < 1.
+        y = 1.0;
+    }
+    while true {
+        next: f64 = (y + x / y) * 0.5;
+        if next >= y {
+            return y;
+        }
+        y = next;
+    }
+}
+
+// format_float: x with decimals digits after the point (0 to 9), rounded,
+// into to -> how many bytes. Past 9e18 (in units of the last digit): with
+// an exponent, 1.50e20. NaN: "nan"; too big: "inf".
+fn format_float(to: []u8, x: f64, decimals: i64) -> i64 {
+    n: i64 = 0;
+    if is_nan(x) {
+        copy(to, "nan");
+        return 3;
+    }
+    if x < 0.0 {
+        to[0] = '-';
+        n = 1;
+        x = -x;
+    }
+    if x > BIGGEST {
+        copy(to[n..], "inf");
+        return n + 3;
+    }
+    if decimals < 0 {
+        decimals = 0;
+    }
+    if decimals > 9 {
+        decimals = 9;
+    }
+    scale: i64 = 1;
+    for i: i64 in 0..decimals {
+        scale *= 10;
+    }
+    if x >= 9.0e18 / scale as f64 {         // Too big for an i64: a power
+        e: i64 = 0;                         // of ten apart.
+        while x >= 10.0 {
+            x /= 10.0;
+            e += 1;
+        }
+        n += format_float(to[n..], x, decimals);
+        to[n] = 'e';
+        return n + 1 + format_int(to[n + 1..], e);
+    }
+    r: i64 = (x * scale as f64 + 0.5) as i64;   // the digits, as a whole
+    n += format_int(to[n..], r / scale);        // number: 3.14159 with 2
+    if decimals > 0 {                           // decimals is 314
+        to[n] = '.';
+        n += 1;
+        fraction: i64 = r % scale;
+        for i: i64 in 0..decimals {         // From the last digit back, with
+            to[n + decimals - 1 - i] = '0' + (fraction % 10) as u8;   // its 0s
+            fraction /= 10;
+        }
+        n += decimals;
+    }
+    return n;
+}
+
+fn print_float(x: f64, decimals: i64) {
+    text: [48]u8;
+    print(text[..format_float(text[..], x, decimals)]);
+}

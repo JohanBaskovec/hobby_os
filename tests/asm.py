@@ -7,18 +7,18 @@
 
 There are two kinds of tests:
 
-- tests/asm/NAME.s, the programs user/evil.s and user/edit.s (each with
+- tests/asm/NAME.s, the programs user/evil.s, user/fregs.s and user/edit.s (each with
   user/lib.s), the kernel and the boot loader (src/kernel.args and
   src/boot.args list their files), and random
   programs: asm must write the same program, byte for byte, as GNU's tools
   on your computer, the reference:
 
-      riscv64-unknown-elf-as -march=rv64ima_zicsr_zifencei -mabi=lp64 -mno-relax
+      riscv64-unknown-elf-as -march=rv64imafd_zicsr_zifencei -mabi=lp64 -mno-relax
       riscv64-unknown-elf-ld -T user/user.ld        (or the test's script)
       riscv64-unknown-elf-objcopy -O binary
 
   Each one twice: as above, and as NAME_c with compressed instructions,
-  asm -march=rv64imac and as -march=rv64imac_zicsr_zifencei. (The kernel
+  asm -march=rv64imac and as -march=rv64imafdc_zicsr_zifencei. (The kernel
   and the loader once: their .args file says which. -mno-relax: see
   docs/24-assembler.md.)
 
@@ -55,7 +55,8 @@ from machine import Machine, KERNEL, MKFS      # tools/machine.py
 ASM = os.path.join(ROOT, "build", "user", "asm")
 CROSS = "riscv64-unknown-elf-"
 GNU_AS = [CROSS + "as", "-mabi=lp64", "-mno-relax"]
-MARCH = {False: "rv64ima", True: "rv64imac"}       # without, with "c"
+# without, with "c". (f and d: fld and fsd, which asm knows since step 72.)
+MARCH = {False: "rv64imafd", True: "rv64imafdc"}
 USER_LD = os.path.join(ROOT, "user", "user.ld")
 SRC = os.path.join(ROOT, "src")
 TESTS = os.path.join(ROOT, "tests", "asm")
@@ -408,6 +409,7 @@ def main():
     try:
         same = find_tests(TESTS, False)
         same.append(Test("evil", [LIB, os.path.join(ROOT, "user", "evil.s")]))
+        same.append(Test("fregs", [LIB, os.path.join(ROOT, "user", "fregs.s")]))   # (step 72)
         same.append(Test("edit", [LIB, os.path.join(ROOT, "user", "edit.s")]))
         far = os.path.join(tmp, "far_away.s")
         open(far, "w").write(FAR_AWAY)

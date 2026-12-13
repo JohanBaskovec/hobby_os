@@ -67,6 +67,9 @@ fn show_token() {
     if tok.kind == T_NUMBER && !all_digits(tok.text) || tok.kind == T_CHAR {
         print(" = ");               // " = 42" (not for a plain decimal
         print_unsigned(tok.value as u64);   // number: it would be the same)
+    } else if tok.kind == T_FLOAT {
+        print(" = 0x");             // " = 0x40091eb851eb851f": its bits
+        print_hex(tok.value as u64);    // (step 72)
     } else if tok.kind == T_STRING {
         print("  (");               // "  (6 bytes)"
         print_int(tok.bytes.len);
@@ -86,10 +89,26 @@ fn kind_name(kind: i64) -> []const u8 {
         return "char";
     } else if kind == T_STRING {
         return "string";
+    } else if kind == T_FLOAT {
+        return "float";
     } else if kind <= T_LAST_KEYWORD {
         return "keyword";
     }
     return "symbol";
+}
+
+// print_hex: 16 hexadecimal digits
+fn print_hex(v: u64) {
+    digits: [16]u8;
+    for i: i64 in 0..16 {
+        d: u64 = (v >> (60 - i * 4)) & 15;
+        if d < 10 {
+            digits[i] = '0' + d as u8;
+        } else {
+            digits[i] = 'a' + (d - 10) as u8;
+        }
+    }
+    print(digits[..]);
 }
 
 // pad_to: spaces in line from n up to a column (at least one, even if the

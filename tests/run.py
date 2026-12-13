@@ -11,7 +11,7 @@
                                           programs with diff -r)
 
 This runs on your computer. For each group of tests it makes a small disk
-with hobc, tokens, std.hob, gfx.hob, testing.hob and the tests' .hob files on it, boots hobby_os
+with hobc, tokens, std.hob, gfx.hob, testing.hob, math.hob and the tests' .hob files on it, boots hobby_os
 in QEMU, and types into its shell, as you would:
 
     hobby> hobc ptrs.hob
@@ -28,7 +28,8 @@ A test is either:
 - a file in tests/tokens, NAME.hob: the test is what "tokens NAME.hob"
   prints (the lexer's tokens, or its error), expected in NAME.expect;
 - or one of the expressions of tests/exprs.py, generated as a program;
-- or the tests of a program of disk/ (DISK_TESTED, step 71).
+- or the tests of a program of disk/ (DISK_TESTED, step 71), or the
+  program itself (DISK_RUN, step 72).
 
 A test whose first line is "// args: x y" runs as "NAME x y". One whose
 first line is "// hobc -k" is compiled as a part of the kernel: "hobc -k
@@ -60,11 +61,12 @@ TOKENS = os.path.join(ROOT, "build", "user", "tokens")
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")    # the graphics library (step 33)
 TESTING = os.path.join(ROOT, "disk", "testing.hob")    # for hobc -t (step 71)
+MATH = os.path.join(ROOT, "disk", "math.hob")  # floats (step 72)
 DIRS = ["tests/programs", "tests/errors", "tests/tokens"]
 
 # The disk has 128 directory entries. Each test takes two (NAME.hob, and the
-# program NAME), plus hobc, tokens, std.hob, gfx.hob, testing.hob and the
-# lib_*.hob files.
+# program NAME), plus hobc, tokens, std.hob, gfx.hob, testing.hob, math.hob
+# and the lib_*.hob files.
 PER_DISK = 29
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -97,6 +99,8 @@ LIBS = []               # tests/*/lib_*.hob: on every disk, for import
 # The programs of disk/ that have tests (step 71): their tests are run too,
 # "hobc -t NAME.hob" then "NAME_test", expected in tests/programs/disk_NAME.expect.
 DISK_TESTED = ["words"]
+# And those that are run as they are, with their output expected there too.
+DISK_RUN = ["mandel"]
 
 
 def find_tests():
@@ -116,11 +120,11 @@ def find_tests():
                               "tokens" if d == "tests/tokens" else "hobc"))
     for name, source, expected in exprs.tests():
         tests.append(Test(name, source, None, expected))
-    for name in DISK_TESTED:            # (Their tests: hobc -t, step 71.)
+    for name in DISK_TESTED + DISK_RUN:     # (Their tests: hobc -t, step 71.)
         expect = os.path.join(ROOT, "tests", "programs", f"disk_{name}.expect")
         t = Test(name, open(os.path.join(ROOT, "disk", name + ".hob")).read(), expect,
                  open(expect).read() if os.path.exists(expect) else None)
-        t.testing = True
+        t.testing = name in DISK_TESTED
         tests.append(t)
     names = [t.name for t in tests]
     for n in names:
@@ -155,7 +159,7 @@ def run_group(tests, tmp):
         files.append(os.path.join(d, t.name + ".hob"))
         open(files[-1], "w", newline="").write(t.source)
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, CAT, STD, GFX, TESTING] + LIBS + files,
+    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, CAT, STD, GFX, TESTING, MATH] + LIBS + files,
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
     compiled = []

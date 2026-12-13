@@ -1,0 +1,9 @@
+// An f64 and an integer don't mix: Hob doesn't convert on its own.
+fn main() -> i64 {
+    x: f64 = 1.5;
+    y: f64 = x * 2;
+    n: i64 = 3;
+    z: f64 = x + n;
+    w: f64 = 4;
+    return 0;
+}

@@ -1,0 +1,55 @@
+// Floats (step 72): literals, + - * /, comparisons, as. Printed through
+// their bits or as integers: no float printing in std.
+import "std";
+
+fn half(x: f64) -> f64 {
+    return x / 2.0;
+}
+
+fn show(name: []const u8, v: i64) {
+    print(name);
+    print(" = ");
+    print_int(v);
+    print("\n");
+}
+
+fn main() -> i64 {
+    a: f64 = 1.5;
+    b: f64 = 2.25;
+    show("(a + b) * 100", ((a + b) * 100.0) as i64);
+    show("(a - b) * 100", ((a - b) * 100.0) as i64);
+    show("a * b * 1000", (a * b * 1000.0) as i64);
+    show("b / a * 1000", (b / a * 1000.0) as i64);
+    show("half(7.0) * 10", (half(7.0) * 10.0) as i64);
+    show("-a * 10", (-a * 10.0) as i64);
+    show("3.9 as i64", 3.9 as i64);
+    show("-3.9 as i64", -3.9 as i64);
+    n: i64 = 7;
+    show("n as f64 / 2.0 * 10", (n as f64 / 2.0 * 10.0) as i64);
+    show("a < b", (a < b) as i64);
+    show("a > b", (a > b) as i64);
+    show("a == 1.5", (a == 1.5) as i64);
+    show("a != 1.5", (a != 1.5) as i64);
+    show("a <= 1.5", (a <= 1.5) as i64);
+    show("b >= 3.0", (b >= 3.0) as i64);
+    if 0.1 + 0.2 == 0.3 {
+        print("0.1 + 0.2 == 0.3\n");
+    } else {
+        print("0.1 + 0.2 != 0.3: binary fractions\n");
+    }
+    x: f64 = 0.0;
+    for i: i64 in 0..10 {
+        x += 0.1;
+    }
+    show("ten 0.1s as i64 (0.99999...)", x as i64);
+    zero: f64 = 0.0;
+    inf: f64 = 1.0 / zero;
+    nan: f64 = zero / zero;
+    show("1/0 > 1e308", (inf > 1e308) as i64);
+    show("nan == nan", (nan == nan) as i64);
+    show("nan != nan", (nan != nan) as i64);
+    show("big as i64", 1e30 as i64);
+    show("200.7 as u8", (200.7 as u8) as i64);
+    show("300.0 as u8", (300.0 as u8) as i64);
+    return 0;
+}

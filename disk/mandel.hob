@@ -1,0 +1,53 @@
+// mandel.hob - the Mandelbrot set, in text (step 72: floats).
+//
+//   hobc mandel.hob
+//   mandel
+//
+// Each character is a point c = x + iy of the plane. Start from z = 0 and
+// repeat z = z * z + c: for some c, z stays small forever (the set: #),
+// for the others it runs away, sooner or later (the more steps it takes,
+// the darker the character). As complex numbers, z * z is
+// (zx * zx - zy * zy) + i(2 * zx * zy).
+
+import "std";
+
+const WIDTH: i64 = 72;
+const HEIGHT: i64 = 24;
+const STEPS: i64 = 100;
+
+shades: []const u8 = " .,:;=+*%@";      // runs away at once ... late
+
+// escape: how many steps until z is past 2 (then it runs away for sure), or
+// STEPS if it never is
+fn escape(x: f64, y: f64) -> i64 {
+    zx: f64 = 0.0;
+    zy: f64 = 0.0;
+    for n: i64 in 0..STEPS {
+        if zx * zx + zy * zy > 4.0 {
+            return n;
+        }
+        t: f64 = zx * zx - zy * zy + x;
+        zy = 2.0 * zx * zy + y;
+        zx = t;
+    }
+    return STEPS;
+}
+
+fn main() -> i64 {
+    line: [WIDTH + 1]u8;
+    for row: i64 in 0..HEIGHT {
+        y: f64 = 1.2 - row as f64 * 2.4 / (HEIGHT - 1) as f64;
+        for col: i64 in 0..WIDTH {
+            x: f64 = -2.1 + col as f64 * 2.8 / (WIDTH - 1) as f64;
+            n: i64 = escape(x, y);
+            if n == STEPS {
+                line[col] = '#';
+            } else {
+                line[col] = shades[n * shades.len / STEPS];
+            }
+        }
+        line[WIDTH] = '\n';
+        print(line[..]);
+    }
+    return 0;
+}

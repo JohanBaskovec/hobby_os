@@ -1,0 +1,41 @@
+1:1       float     0.0 = 0x0000000000000000
+1:5       float     1.0 = 0x3ff0000000000000
+1:9       float     0.5 = 0x3fe0000000000000
+1:13      float     3.14 = 0x40091eb851eb851f
+1:18      float     0.1 = 0x3fb999999999999a
+1:22      float     0.2 = 0x3fc999999999999a
+1:26      float     0.3 = 0x3fd3333333333333
+1:30      float     2.5e-3 = 0x3f647ae147ae147b
+1:37      float     6.02e23 = 0x44dfde9f10a8d361
+1:45      float     1e9 = 0x41cdcd6500000000
+1:49      float     1E-9 = 0x3e112e0be826d695
+1:54      float     1e+2 = 0x4059000000000000
+1:59      float     123_456.789 = 0x40fe240c9fbe76c9
+2:1       float     1.7976931348623157e308 = 0x7fefffffffffffff
+2:24      float     2.2250738585072014e-308 = 0x0010000000000000
+2:48      float     4.9406564584124654e-300 = 0x01ca784379d99db4
+3:1       float     0.30000000000000004 = 0x3fd3333333333334
+3:21      float     9007199254740993.0 = 0x4340000000000000
+3:40      float     9007199254740995.0 = 0x4340000000000002
+3:59      float     1234567890123456789.0 = 0x43b12210f47de981
+4:1       float     0.000001 = 0x3eb0c6f7a0b5ed8d
+4:10      float     100000000000000000000.0 = 0x4415af1d78b58c40
+4:34      float     1e22 = 0x4480f0cf064dd592
+4:39      float     1e23 = 0x44b52d02c7e14af6
+4:44      float     2.718281828459045 = 0x4005bf0a8b145769
+4:62      float     0.0001220703125 = 0x3f20000000000000
+5:1       float     1.7976931348623158e308 = 0x7fefffffffffffff
+5:24      float     1e-307 = 0x0031fa182c40c60d
+5:31      float     8.98846567431158e307 = 0x7fe0000000000000
+5:52      float     3.0e-5 = 0x3eff75104d551d69
+6:1       name      x
+6:3       number    1
+6:4       symbol    ..
+6:6       number    2
+6:8       float     0.5 = 0x3fe0000000000000
+6:11      symbol    ..
+6:13      float     1.5 = 0x3ff8000000000000
+tok_float.hob:6:20: error: this isn't a digit of the number
+x 1..2 0.5..1.5 0.5.
+                   ^
+[exited with code 1]

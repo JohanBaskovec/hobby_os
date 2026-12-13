@@ -47,6 +47,8 @@ const T_NAME: i64 = 1;              // main, i64, _ (type names are names too)
 const T_NUMBER: i64 = 2;            // 42, 0x2a, 0b101010, 1_000
 const T_CHAR: i64 = 3;              // 'a', '\n'
 const T_STRING: i64 = 4;            // "Hello\n"
+const T_FLOAT: i64 = 5;             // 3.14, 6.02e23: an f64 (step 72);
+                                    // value: its 64 bits
 
 const T_FIRST_KEYWORD: i64 = 16;
 const T_FN: i64 = 16;
@@ -464,6 +466,9 @@ fn read_token() {
             pos += 1;
         }
         kind = find_keyword(src[start..pos]);
+    } else if is_digit(c) && float_ahead(pos) {
+        pos = lex_float(pos);           // 3.14 (step 72)
+        kind = T_FLOAT;
     } else if is_digit(c) {
         // A number: decimal, 0x hexadecimal or 0b binary.
         base: u64 = 10;
@@ -588,6 +593,312 @@ fn read_token() {
     tok.kind = kind;
     tok.text = src[start..pos];
     lex_pos = pos;
+}
+
+// float_ahead: do the decimal digits at pos go on into a floating-point
+// number: a point and a digit (3.14; but not 0..10), or an exponent (1e9)?
+fn float_ahead(pos: i64) -> bool {
+    src: []u8 = lex_src;
+    if src[pos] == '0' && (src[pos + 1] == 'x' || src[pos + 1] == 'b') {
+        return false;
+    }
+    while is_digit(src[pos]) || src[pos] == '_' {
+        pos += 1;
+    }
+    if src[pos] == '.' {
+        return is_digit(src[pos + 1]);
+    }
+    if src[pos] == 'e' || src[pos] == 'E' {
+        if src[pos + 1] == '+' || src[pos + 1] == '-' {
+            return is_digit(src[pos + 2]);
+        }
+        return is_digit(src[pos + 1]);
+    }
+    return false;
+}
+
+// lex_float: read a floating-point number at pos -> the position after it.
+// tok.value = its bits. The digits are read as an integer M and a power of
+// ten E (3.14: 314 and -2), then float_bits finds the nearest f64.
+fn lex_float(pos: i64) -> i64 {
+    src: []u8 = lex_src;
+    start: i64 = pos;
+    if src[pos] == '0' && is_digit(src[pos + 1]) {
+        lex_error("a number can't start with 0 (Hob has no octal: write 17, not 017)", start);
+    }
+    m: u64 = 0;                     // the significant digits
+    count: i64 = 0;                 // how many
+    e: i64 = 0;
+    point: bool = false;            // after the point?
+    while is_digit(src[pos]) || src[pos] == '_' || src[pos] == '.' && !point {
+        c: u8 = src[pos];
+        pos += 1;
+        if c == '.' {
+            point = true;
+        } else if c != '_' {
+            if point {
+                e -= 1;             // each digit after the point: / 10
+            }
+            if m != 0 || c != '0' { // (Not a leading 0.)
+                if count < DIGITS_MAX {
+                    m = m * 10 + (c - '0') as u64;
+                    count += 1;
+                } else if c == '0' {    // (One 0 more: kept as a power of
+                    e += 1;             // ten. 1e20 has 21 digits.)
+                } else {
+                    lex_error("too many digits for an f64: it holds about 16 (19 at most here)", start);
+                }
+            }
+        }
+    }
+    if src[pos] == 'e' || src[pos] == 'E' {     // The exponent: e9, e-9.
+        pos += 1;
+        negative: bool = src[pos] == '-';
+        if src[pos] == '+' || src[pos] == '-' {
+            pos += 1;
+        }
+        n: i64 = 0;
+        while is_digit(src[pos]) {
+            if n < 10000 {          // (Far too big already: kept there.)
+                n = n * 10 + (src[pos] - '0') as i64;
+            }
+            pos += 1;
+        }
+        if negative {
+            n = -n;
+        }
+        e += n;
+    }
+    if is_letter(src[pos]) || is_digit(src[pos]) || src[pos] == '.' && src[pos + 1] != '.' {
+        lex_error("this isn't a digit of the number", pos);     // (0.5..: a
+    }                                                           // range.)
+    bits: i64 = 0;
+    error: i64 = 0;
+    bits, error = float_bits(m, e);
+    if error == 1 {
+        lex_error("this number is too big for an f64 (1.8e308 at most)", start);
+    }
+    if error == 2 {
+        lex_error("this number is too small for an f64 (2.2e-308 at least, or 0.0)", start);
+    }
+    tok.value = bits;
+    return pos;
+}
+
+// --- Floating-point numbers (step 72) -----------------------------------------
+//
+// 3.14, 0.5, 6.02e23, 1e-9: an f64. Its value is written in the program as
+// its 64 bits (IEEE 754, "binary64"):
+//
+//   [ sign: 1 ][ exponent: 11 ][ fraction: 52 ]
+//
+//   value = 1.fraction (in binary) * 2^(exponent - 1023)
+//
+// The compiler can't use floats itself (it's compiled by seed/hobc, which
+// has none), and it mustn't: 0.1 isn't exactly an f64, and the nearest one
+// must be found exactly, not with float operations that round along the
+// way. So the decimal digits are read as an integer M, with a power of ten,
+// value = M * 10^E, and the 53 bits are found with big integers: arrays of
+// 32-bit pieces ("limbs"), up to 1280 bits, enough for 10^340.
+
+const LIMBS: i64 = 40;
+const DIGITS_MAX: i64 = 19;         // significant digits: M fits in 64 bits
+
+// float_bits: M * 10^E, rounded to the nearest f64 -> its bits, and an
+// error: 0, 1 (too big: past 1.8e308), 2 (too small: below 2.2e-308; Hob
+// has no "subnormal" numbers)
+fn float_bits(m: u64, e: i64) -> (i64, i64) {
+    if m == 0 {
+        return 0, 0;
+    }
+    if e > 310 {
+        return 0, 1;
+    }
+    if e < -345 {
+        return 0, 2;
+    }
+    big: [LIMBS]u64;
+    q: u64 = 0;                     // the first 54 to 57 bits
+    sticky: bool = false;           // and is there more?
+    exp: i64 = 0;                   // value = q * 2^exp
+    big_set(big[..], m);
+    if e >= 0 {
+        for i: i64 in 0..e {        // M * 10^E: exact.
+            big_mul_small(big[..], 10);
+        }
+        n: i64 = big_bits(big[..]);
+        if n <= 57 {
+            q = big[0] | big[1] << 32;
+        } else {
+            sticky = big_shr(big[..], n - 57);
+            q = big[0] | big[1] << 32;
+            exp = n - 57;
+        }
+    } else {
+        d: [LIMBS]u64;              // M / 10^-E: a division, long hand.
+        big_set(d[..], 1);
+        for i: i64 in 0..-e {
+            big_mul_small(d[..], 10);
+        }
+        s: i64 = big_bits(d[..]) - big_bits(big[..]) + 56;
+        if s < 0 {                  // (M * 2^s / D: 56 or 57 bits. Or,
+            s = 0;                  // if M is big and D small, M / D: 64
+        }                           // bits at most.)
+        big_shl(big[..], s);
+        exp = -s;
+        bits: i64 = big_bits(big[..]) - big_bits(d[..]) + 1;    // at most
+        big_shl(d[..], bits - 1);   // D * 2^(bits - 1), then halved: a bit
+        for k: i64 in 0..bits {     // of the quotient each time, from the
+            q = q << 1;             // top.
+            if big_cmp(big[..], d[..]) >= 0 {
+                big_sub(big[..], d[..]);
+                q |= 1;
+            }
+            _ = big_shr(d[..], 1);
+        }
+        sticky = !big_zero(big[..]);
+    }
+    // q * 2^exp, with q's top bit somewhere: make q 54 bits (53, and one
+    // for rounding), the rest in sticky.
+    while q >= 1 << 54 {
+        sticky = sticky || q & 1 != 0;
+        q = q >> 1;
+        exp += 1;
+    }
+    while q < 1 << 53 {
+        q = q << 1;
+        exp -= 1;
+    }
+    mantissa: u64 = q >> 1;         // 53 bits: 1.fraction
+    exp += 1;
+    if q & 1 != 0 && (sticky || mantissa & 1 != 0) {   // Round to the
+        mantissa += 1;                                  // nearest (a tie:
+        if mantissa == 1 << 53 {                        // to the even one).
+            mantissa = mantissa >> 1;
+            exp += 1;
+        }
+    }
+    biased: i64 = exp + 52 + 1023;  // value = mantissa * 2^exp, and
+    if biased >= 2047 {             // mantissa = 1.fraction * 2^52
+        return 0, 1;
+    }
+    if biased <= 0 {
+        return 0, 2;
+    }
+    return (biased << 52) | (mantissa & 0xf_ffff_ffff_ffff) as i64, 0;
+}
+
+// The big integers: LIMBS pieces of 32 bits, the lowest first.
+
+fn big_set(b: []u64, v: u64) {
+    for i: i64 in 0..b.len {
+        b[i] = 0;
+    }
+    b[0] = v & 0xffff_ffff;
+    b[1] = v >> 32;
+}
+
+fn big_mul_small(b: []u64, k: u64) {
+    carry: u64 = 0;
+    for i: i64 in 0..b.len {
+        t: u64 = b[i] * k + carry;
+        b[i] = t & 0xffff_ffff;
+        carry = t >> 32;
+    }
+}
+
+// big_bits: how many bits: the position of the highest 1, plus 1
+fn big_bits(b: []u64) -> i64 {
+    i: i64 = b.len - 1;
+    while i >= 0 && b[i] == 0 {
+        i -= 1;
+    }
+    if i < 0 {
+        return 0;
+    }
+    n: i64 = i * 32;
+    v: u64 = b[i];
+    while v != 0 {
+        n += 1;
+        v = v >> 1;
+    }
+    return n;
+}
+
+fn big_shl(b: []u64, n: i64) {
+    words: i64 = n / 32;
+    bits: i64 = n % 32;
+    i: i64 = b.len - 1;
+    while i >= 0 {
+        v: u64 = 0;
+        if i - words >= 0 {
+            v = b[i - words] << bits;
+            if bits != 0 && i - words - 1 >= 0 {
+                v |= b[i - words - 1] >> (32 - bits);
+            }
+        }
+        b[i] = v & 0xffff_ffff;
+        i -= 1;
+    }
+}
+
+// big_shr: shift right by n bits -> was a 1 shifted out?
+fn big_shr(b: []u64, n: i64) -> bool {
+    lost: bool = false;
+    words: i64 = n / 32;
+    bits: i64 = n % 32;
+    for i: i64 in 0..words {
+        if i < b.len && b[i] != 0 {
+            lost = true;
+        }
+    }
+    if words < b.len && bits != 0 && b[words] & (((1 as u64) << bits) - 1) != 0 {
+        lost = true;
+    }
+    for i: i64 in 0..b.len {
+        v: u64 = 0;
+        if i + words < b.len {
+            v = b[i + words] >> bits;
+            if bits != 0 && i + words + 1 < b.len {
+                v |= b[i + words + 1] << (32 - bits);
+            }
+        }
+        b[i] = v & 0xffff_ffff;
+    }
+    return lost;
+}
+
+fn big_cmp(a: []u64, b: []u64) -> i64 {
+    i: i64 = a.len - 1;
+    while i >= 0 {
+        if a[i] != b[i] {
+            if a[i] > b[i] {
+                return 1;
+            }
+            return -1;
+        }
+        i -= 1;
+    }
+    return 0;
+}
+
+// big_sub: a -= b (a >= b)
+fn big_sub(a: []u64, b: []u64) {
+    borrow: u64 = 0;
+    for i: i64 in 0..a.len {
+        t: u64 = a[i] - b[i] - borrow;
+        borrow = (t >> 63) & 1;     // (it went below 0: wrapped)
+        a[i] = t & 0xffff_ffff;
+    }
+}
+
+fn big_zero(b: []u64) -> bool {
+    for i: i64 in 0..b.len {
+        if b[i] != 0 {
+            return false;
+        }
+    }
+    return true;
 }
 
 // find_keyword: a keyword's kind, or T_NAME if the name isn't one.

@@ -1,0 +1,4 @@
+float_range.hob:2:16: error: a for loop's variable must have an integer type
+    for x: f64 in 0.0..1.0 {
+               ^
+[exited with code 1]

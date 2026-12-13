@@ -1,0 +1,10 @@
+float_convert.hob:3:17: error: can't convert f64 to bool
+    b: bool = x as bool;
+                ^
+float_convert.hob:4:16: error: can't convert f64 to *u8
+    p: *u8 = x as *u8;
+               ^
+float_convert.hob:5:19: error: can't convert bool to f64
+    y: f64 = true as f64;
+                  ^
+[exited with code 1]

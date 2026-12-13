@@ -1,0 +1,10 @@
+float_mixed.hob:4:16: error: mismatched types: f64 and a number: write the number with a point (2.0), or convert it (n as f64)
+    y: f64 = x * 2;
+               ^
+float_mixed.hob:6:16: error: mismatched types: f64 and i64
+    z: f64 = x + n;
+               ^
+float_mixed.hob:7:14: error: expected f64, found a number: write it with a point (2.0), or convert it (n as f64)
+    w: f64 = 4;
+             ^
+[exited with code 1]

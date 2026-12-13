@@ -17,11 +17,11 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 463 tests...
-463/463 passed
+Running 477 tests...
+477/477 passed
 python3 tests/asm.py
-Running 62 assembler tests...
-62/62 passed
+Running 68 assembler tests...
+68/68 passed
 python3 tests/boot.py
 ok   loads the kernel
 ...
@@ -175,6 +175,11 @@ and `tokens/tok_test` test step 71's `test` blocks
 `// hobc -t` is compiled with `hobc -t`, then `NAME_test` runs its tests.
 `disk/words.hob`'s own tests run too, expected in
 `programs/disk_words.expect`.
+`programs/float_basic`, `programs/float_values`, `programs/float_math`, the
+nine `errors/float_*` and `tokens/tok_float` test step 72's floats
+([docs/72-floats.md](../docs/72-floats.md)), and `disk/mandel.hob` runs,
+expected in `programs/disk_mandel.expect`; `math.hob` is on every test
+disk.
 
 ## When a test fails
 
@@ -266,7 +271,7 @@ python3 tests/fuzz.py --ref build/old_hobc
 
 | Where | What it checks |
 |-------|----------------|
-| `asm/NAME.s`, `user/evil.s` and `user/edit.s` (each with `user/lib.s`), the kernel (`asm @kernel.args`), the boot loader (`asm @boot.args`), and random programs (two of each kind) | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-mno-relax`: no relaxation). Each one twice: without compressed instructions (`-march=rv64ima_zicsr_zifencei`), and with them, as `NAME_c` (`asm -march=rv64imac`; see [docs/27-compressed.md](../docs/27-compressed.md)). The kernel and the loader once, as their `.args` file says |
+| `asm/NAME.s`, `user/evil.s`, `user/fregs.s` and `user/edit.s` (each with `user/lib.s`), the kernel (`asm @kernel.args`), the boot loader (`asm @boot.args`), and random programs (two of each kind) | asm, in hobby_os, must write the same program, byte for byte, as GNU's assembler, linker and objcopy on your computer (with `-mno-relax`: no relaxation). Each one twice: without compressed instructions (`-march=rv64imafd_zicsr_zifencei`: since step 72, asm knows `fld` and `fsd`), and with them, as `NAME_c` (`asm -march=rv64imac`; see [docs/27-compressed.md](../docs/27-compressed.md)). The kernel and the loader once, as their `.args` file says |
 | `asm/errors/NAME.s` | A file with one mistake: asm's message must be `NAME.expect`, as for the compiler's error tests |
 
 `asm/insts.s` has every instruction asm knows, the atomic ones of step 47
@@ -557,6 +562,11 @@ Step 52 ([docs/52-without-the-lock.md](../docs/52-without-the-lock.md)):
 board, `bench burn -m 1000`: up to 6 copies take pages at once, and each
 gets its own, empty (the page allocator's lock; without it, the list
 breaks at once).
+
+Step 72 ([docs/72-floats.md](../docs/72-floats.md)): on each board, `bench
+fregs`: up to 6 copies of `user/fregs.s` at once fill their floating-point
+registers, sleep 100 times, and find them as they left them (without the
+kernel's `fregs_save` and `fregs_load`, they don't).
 
 ```bash
 python3 tests/harts.py

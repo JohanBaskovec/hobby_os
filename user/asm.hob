@@ -197,6 +197,20 @@ reg_names: [_][]const u8 = {          // (a table: step 61)
 };
 reg_slots: [256]i64;
 
+// The floating-point registers (step 72): f0-f31, and their names in the
+// calling convention, in the same order (ft0 is f0, fa0 is f10...).
+freg_names: [_][]const u8 = {
+    "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7",
+    "f8", "f9", "f10", "f11", "f12", "f13", "f14", "f15",
+    "f16", "f17", "f18", "f19", "f20", "f21", "f22", "f23",
+    "f24", "f25", "f26", "f27", "f28", "f29", "f30", "f31",
+    "ft0", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6", "ft7",
+    "fs0", "fs1", "fa0", "fa1", "fa2", "fa3", "fa4", "fa5",
+    "fa6", "fa7", "fs2", "fs3", "fs4", "fs5", "fs6", "fs7",
+    "fs8", "fs9", "fs10", "fs11", "ft8", "ft9", "ft10", "ft11",
+};
+freg_slots: [128]i64;
+
 // The CSRs ("control and status registers") the kernel and programs use,
 // and their numbers. Any other: by its number, csrr a0, 0x123.
 csr_names: [_][]const u8 = {
@@ -205,6 +219,7 @@ csr_names: [_][]const u8 = {
     "mstatus", "misa", "medeleg", "mideleg", "mie", "mtvec", "mscratch",
     "mepc", "mcause", "mtval", "mip", "mhartid",
     "cycle", "time", "instret", "menvcfg",
+    "fflags", "frm", "fcsr",
 };
 csr_numbers: [_]i64 = {
     0x100, 0x104, 0x105, 0x106, 0x140, 0x141, 0x142,
@@ -212,6 +227,7 @@ csr_numbers: [_]i64 = {
     0x300, 0x301, 0x302, 0x303, 0x304, 0x305, 0x340,
     0x341, 0x342, 0x343, 0x344, 0xf14,
     0xc00, 0xc01, 0xc02, 0x30a,
+    0x001, 0x002, 0x003,
 };
 csr_slots: [64]i64;
 static_assert(csr_numbers.len == csr_names.len, "a CSR without its number, or a number without its CSR");
@@ -260,6 +276,8 @@ const P_CSRWI: i64 = 34;        // csrwi csr, 0..31: csrrwi zero, csr, imm
 const P_RDCSR: i64 = 35;        // rdtime rd: csrrs rd, time, zero
 const K_LR: i64 = 36;           // lr.d rd, (rs1)
 const K_AMO: i64 = 37;          // amoadd.d rd, rs2, (rs1) / sc.d rd, rs2, (rs1)
+const K_FLOAD: i64 = 38;        // fld fd, 8(rs1)  (step 72)
+const K_FSTORE: i64 = 39;       // fsd fs, 8(rs1)
 
 const ADDI: i64 = 0x13;
 const ADDIW: i64 = 0x1b;
@@ -270,7 +288,7 @@ const JAL: i64 = 0x6f;
 const JALR: i64 = 0x67;
 const NOP: i64 = 0x13;          // addi zero, zero, 0
 
-const OPS: i64 = 136;
+const OPS: i64 = 140;
 
 op_names: [OPS][]const u8 = {
     "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and",
@@ -295,6 +313,7 @@ op_names: [OPS][]const u8 = {
     "amoswap.w", "amoswap.d", "amoadd.w", "amoadd.d", "amoxor.w", "amoxor.d",
     "amoand.w", "amoand.d", "amoor.w", "amoor.d", "amomin.w", "amomin.d",
     "amomax.w", "amomax.d", "amominu.w", "amominu.d", "amomaxu.w", "amomaxu.d",
+    "flw", "fld", "fsw", "fsd",
 };
 
 op_kinds: [OPS]i64 = {
@@ -320,6 +339,7 @@ op_kinds: [OPS]i64 = {
     K_AMO, K_AMO, K_AMO, K_AMO, K_AMO, K_AMO,
     K_AMO, K_AMO, K_AMO, K_AMO, K_AMO, K_AMO,
     K_AMO, K_AMO, K_AMO, K_AMO, K_AMO, K_AMO,
+    K_FLOAD, K_FLOAD, K_FSTORE, K_FSTORE,
 };
 
 op_bits: [OPS]i64 = {
@@ -345,6 +365,7 @@ op_bits: [OPS]i64 = {
     0x0800202f, 0x0800302f, 0x0000202f, 0x0000302f, 0x2000202f, 0x2000302f,
     0x6000202f, 0x6000302f, 0x4000202f, 0x4000302f, 0x8000202f, 0x8000302f,
     0xa000202f, 0xa000302f, 0xc000202f, 0xc000302f, 0xe000202f, 0xe000302f,
+    0x2007, 0x3007, 0x2027, 0x3027,
 };
 
 op_slots: [512]i64;
@@ -366,15 +387,18 @@ directive_slots: [128]i64;
 // Each table stays half empty at least, and its size is a power of 2 (the
 // mask of table_slot): checked by the compiler (step 69).
 static_assert(reg_slots.len >= 2 * reg_names.len, "reg_slots: too small");
+static_assert(freg_slots.len >= 2 * freg_names.len, "freg_slots: too small");
 static_assert(csr_slots.len >= 2 * csr_names.len, "csr_slots: too small");
 static_assert(op_slots.len >= 2 * op_names.len, "op_slots: too small");
 static_assert(directive_slots.len >= 2 * directive_names.len, "directive_slots: too small");
-static_assert((reg_slots.len & (reg_slots.len - 1)) == 0 && (csr_slots.len & (csr_slots.len - 1)) == 0
+static_assert((reg_slots.len & (reg_slots.len - 1)) == 0
+    && (freg_slots.len & (freg_slots.len - 1)) == 0 && (csr_slots.len & (csr_slots.len - 1)) == 0
     && (op_slots.len & (op_slots.len - 1)) == 0
     && (directive_slots.len & (directive_slots.len - 1)) == 0, "a table's size isn't a power of 2");
 
 fn tables_init() {
     table_fill(reg_slots[..], reg_names[..]);
+    table_fill(freg_slots[..], freg_names[..]);
     table_fill(csr_slots[..], csr_names[..]);
     table_fill(op_slots[..], op_names[..]);
     table_fill(directive_slots[..], directive_names[..]);
@@ -994,6 +1018,18 @@ fn parse_reg() -> i64 {
     return r;
 }
 
+// parse_freg: a floating-point register (step 72): f0-f31, ft0, fa0...
+fn parse_freg() -> i64 {
+    skip_spaces();
+    at: i64 = cursor;
+    k: i64 = table_find(freg_slots[..], freg_names[..], read_name());
+    if k < 0 {
+        cursor = at;
+        fail("expected a floating-point register: f0-f31, ft0, fa0...");
+    }
+    return k & 31;
+}
+
 // parse_value: an expression whose value must be between low and high (in
 // pass 2: in pass 1, an address isn't known yet).
 fn parse_value(low: i64, high: i64) -> i64 {
@@ -1399,6 +1435,26 @@ fn compress(word: i64) -> i64 {
         }
         return 0;
     }
+    if op == 0x07 && f3 == 3 {                      // fld (step 72): as ld,
+        if rs1 == 2 && imm & 7 == 0 && imm >= 0 && imm <= 504 {     // but f0
+            return 0x2002 | (imm >> 5 & 1) << 12 | rd << 7         // too
+                | (imm >> 3 & 3) << 5 | (imm >> 6 & 7) << 2;       // (c.fldsp)
+        }
+        if is_c(rd) && is_c(rs1) && imm & 7 == 0 && imm >= 0 && imm <= 248 {
+            return 0x2000 | cl(rs1, rd, imm, true);                 // c.fld
+        }
+        return 0;
+    }
+    if op == 0x27 && f3 == 3 {                      // fsd
+        off: i64 = ((f7 << 5 | rd) ^ 0x800) - 0x800;
+        if rs1 == 2 && off & 7 == 0 && off >= 0 && off <= 504 {
+            return 0xa002 | (off >> 3 & 7) << 10 | (off >> 6 & 7) << 7 | rs2 << 2;  // c.fsdsp
+        }
+        if is_c(rs2) && is_c(rs1) && off & 7 == 0 && off >= 0 && off <= 248 {
+            return 0xa000 | cl(rs1, rs2, off, true);                // c.fsd
+        }
+        return 0;
+    }
     if op == 0x67 && imm == 0 && rs1 != 0 {         // jalr
         if rd == 0 {
             return 0x8002 | rs1 << 7;               // c.jr
@@ -1639,6 +1695,20 @@ fn do_instruction(mnemonic: []const u8, at: i64) {
         emit_i(bits, rd, rs1, offset);
     } else if kind == K_STORE {
         rs2: i64 = parse_reg();
+        expect_comma();
+        offset: i64 = 0;
+        rs1: i64 = 0;
+        offset, rs1 = parse_memory();
+        emit_s(bits, rs2, rs1, offset);
+    } else if kind == K_FLOAD {             // The same, with an f register.
+        rd: i64 = parse_freg();
+        expect_comma();
+        offset: i64 = 0;
+        rs1: i64 = 0;
+        offset, rs1 = parse_memory();
+        emit_i(bits, rd, rs1, offset);
+    } else if kind == K_FSTORE {
+        rs2: i64 = parse_freg();
         expect_comma();
         offset: i64 = 0;
         rs1: i64 = 0;

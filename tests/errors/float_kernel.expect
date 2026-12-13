@@ -1,0 +1,4 @@
+float_kernel.hob:4:8: error: the kernel doesn't use floats: the floating-point registers hold the programs' values
+    x: f64 = 0.5;
+       ^
+[exited with code 1]

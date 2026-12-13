@@ -134,6 +134,30 @@ const CSRRW: i64 = 0x00001073;      // csrrw rd, csr, rs1: rd = the old
 const CSRRS: i64 = 0x00002073;      // value; csr = rs1 (or | rs1, or & ~rs1).
 const CSRRC: i64 = 0x00003073;      // The csr's number: the immediate
                                     // (step 70).
+
+// --- Floating point (step 72): the D extension, 64-bit floats ---
+// An f64 is kept in an integer register (its 64 bits), like any value: these
+// are the calculator. fmv.d.x copies the bits into an f register, an
+// operation works there, fmv.x.d copies the result back. R format, with the
+// f registers' numbers in rd, rs1 and rs2. rm, bits 12-14: 7 = the rounding
+// fcsr says (to the nearest, unless a program changes it).
+const FADD_D: i64 = 0x02007053;     // fadd.d fd, fs1, fs2
+const FSUB_D: i64 = 0x0a007053;
+const FMUL_D: i64 = 0x12007053;
+const FDIV_D: i64 = 0x1a007053;
+const FSGNJN_D: i64 = 0x22001053;   // fsgnjn.d fd, fs, fs: -fs (fneg.d)
+const FEQ_D: i64 = 0xa2002053;      // feq.d rd, fs1, fs2: rd = 1 or 0 (an
+const FLT_D: i64 = 0xa2001053;      // integer register)
+const FLE_D: i64 = 0xa2000053;
+const FCVT_D_L: i64 = 0xd2207053;   // fcvt.d.l fd, rs: from an i64 (rs2 = 2)
+const FCVT_D_LU: i64 = 0xd2307053;  // ...from a u64 (rs2 = 3)
+const FCVT_L_D: i64 = 0xc2201053;   // fcvt.l.d rd, fs, rtz: to an i64,
+const FCVT_LU_D: i64 = 0xc2301053;  // toward zero (rm = 1); to a u64
+const FMV_X_D: i64 = 0xe2000053;    // fmv.x.d rd, fs: the bits, unchanged
+const FMV_D_X: i64 = 0xf2000053;    // fmv.d.x fd, rs
+const FT0: i64 = 0;                 // the f registers used: f0, f1
+const FT1: i64 = 1;
+
 const LUI: i64 = 0x00000037;
 const AUIPC: i64 = 0x00000017;
 const JAL: i64 = 0x0000006f;

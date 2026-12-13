@@ -1,0 +1,5 @@
+fn main() -> i64 {
+    for x: f64 in 0.0..1.0 {
+    }
+    return 0;
+}

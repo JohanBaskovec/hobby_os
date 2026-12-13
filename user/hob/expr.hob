@@ -306,6 +306,13 @@ fn compile_cmp() -> (i64, bool, i64) {
     rtype, rconst, rvalue = compile_add();
     type: i64 = unify(ltype, lvalue, rtype, rvalue, line, col);
 
+    if type == TY_F64 {                     // Floats: always at run time
+        float_compare(op, lconst, lvalue, rconst, rvalue, push_at); // (72).
+        if is_comparison(tok.kind) {
+            tok_error("comparisons don't chain: write a < b && b < c");
+        }
+        return TY_BOOL, false, 0;
+    }
     if op >= Cmp.lt {                       // Can these values be compared
         if !is_int(type) && type != TY_NUMBER && !is_enum(type) {   // that
             cant_compare(type, line, col);  // way? <, <=, >, >=: integers,
@@ -481,6 +488,10 @@ fn unify(ltype: i64, lvalue: i64, rtype: i64, rvalue: i64, line: i64, col: i64) 
 // mismatched: "mismatched types: i64 and u8" (noted: the compiler goes on,
 // as for the other type errors of an expression)
 fn mismatched(ltype: i64, rtype: i64, line: i64, col: i64) {
+    if ltype == TY_F64 && rtype == TY_NUMBER || ltype == TY_NUMBER && rtype == TY_F64 {
+        note_error("mismatched types: f64 and a number: write the number with a point (2.0), or convert it (n as f64)", line, col);
+        return;
+    }
     type_note("mismatched types: ", ltype, " and ", rtype, line, col);
 }
 
@@ -742,6 +753,10 @@ fn finish_binop(op: i64, push_at: i64, line: i64, col: i64) -> (i64, bool, i64) 
         return ltype, false, 0;
     }
 
+    if (ltype == TY_F64 || rtype == TY_F64) && flags & F_SHIFT == 0 {
+        float_binop(op, push_at, line, col);    // (Step 72.)
+        return TY_F64, false, 0;
+    }
     type: i64 = 0;
     if flags & F_SHIFT != 0 {               // A shift: each side is any
         need_integer(ltype, line, col);     // integer, the result has the
@@ -786,6 +801,92 @@ fn finish_binop(op: i64, push_at: i64, line: i64, col: i64) -> (i64, bool, i64) 
         emit_cut(type, A0);                 // be out of range.
     }
     return type, false, 0;
+}
+
+// --- Floats (step 72) ---------------------------------------------------------
+//
+// An f64 is kept as its 64 bits, in an integer register or in memory, like
+// an i64: assigned, passed, returned, stored the same way. Only an
+// operation needs the floating-point unit: the bits go into f0 and f1, the
+// operation works there, the result comes back to a0.
+//
+//   x + y      fmv.d.x  ft0, t3        (x, pushed: a temporary)
+//              fmv.d.x  ft1, a0        (y)
+//              fadd.d   ft0, ft0, ft1
+//              fmv.x.d  a0, ft0
+//   x < y      ...       flt.d a0, ft0, ft1    (1 or 0: a bool, in a0)
+//
+// No operation is computed while compiling, even on constants: 0.1 + 0.2
+// must give what the processor gives, and the compiler has no floats (it's
+// compiled by seed/hobc). A constant is only a literal: 3.14, or -3.14.
+
+// float_binop: the binary operations on two f64s: + - * /
+fn float_binop(op: i64, push_at: i64, line: i64, col: i64) {
+    _ = unify(bo_left.type, bo_left.value, bo_right.type, bo_right.value, line, col);
+    instr: i64 = 0;
+    switch op {
+        case T_PLUS { instr = FADD_D; }
+        case T_MINUS { instr = FSUB_D; }
+        case T_STAR { instr = FMUL_D; }
+        case T_SLASH { instr = FDIV_D; }    // (By 0: an infinity, or NaN.
+        else {                              // No check: IEEE 754 says so.)
+            note_error("an f64 has + - * / only: no %, &, |, ^", line, col);
+        }
+    }
+    l: i64 = 0;
+    r: i64 = 0;
+    l, r = float_operands(push_at);
+    emit_r(FMV_D_X, FT0, l, 0);
+    emit_r(FMV_D_X, FT1, r, 0);
+    emit_r(instr, FT0, FT0, FT1);
+    emit_r(FMV_X_D, A0, FT0, 0);
+}
+
+// float_operands: both sides of an operation on f64s in registers (a
+// constant's bits with li: no immediate form) -> their registers.
+fn float_operands(push_at: i64) -> (i64, i64) {
+    lconst: bool = bo_left.constant;
+    rconst: bool = bo_right.constant;
+    if lconst && rconst {                   // (Nothing pushed, nothing in a0.)
+        emit_li(T0, bo_left.value);
+        emit_li(A0, bo_right.value);
+        return T0, A0;
+    }
+    if rconst {                             // Not an immediate: in t0.
+        tmp_unpush(push_at, 1);
+        l: i64 = a0_source();
+        emit_li(T0, bo_right.value);
+        return l, T0;
+    }
+    l: i64 = 0;
+    r: i64 = 0;
+    l, r = place_operands(lconst, bo_left.value, rconst, bo_right.value, push_at);
+    return l, r;
+}
+
+// float_compare: x == y, x < y... on f64s -> a0 = 1 or 0. NaN ("not a
+// number") is equal to nothing, not even itself: feq gives 0, flt and fle 0.
+fn float_compare(op: Cmp, lconst: bool, lvalue: i64, rconst: bool, rvalue: i64, push_at: i64) {
+    bo_left.constant = lconst;
+    bo_left.value = lvalue;
+    bo_right.constant = rconst;
+    bo_right.value = rvalue;
+    l: i64 = 0;
+    r: i64 = 0;
+    l, r = float_operands(push_at);
+    emit_r(FMV_D_X, FT0, l, 0);
+    emit_r(FMV_D_X, FT1, r, 0);
+    switch op {
+        case .eq { emit_r(FEQ_D, A0, FT0, FT1); }
+        case .ne {
+            emit_r(FEQ_D, A0, FT0, FT1);
+            emit_i(XORI, A0, A0, 1);
+        }
+        case .lt { emit_r(FLT_D, A0, FT0, FT1); }
+        case .gt { emit_r(FLT_D, A0, FT1, FT0); }
+        case .le { emit_r(FLE_D, A0, FT0, FT1); }
+        case .ge { emit_r(FLE_D, A0, FT1, FT0); }
+    }
 }
 
 // need_integer: the type must be an integer type (or a number). line, col:
@@ -880,7 +981,10 @@ fn compile_as() -> (i64, bool, i64) {
         col: i64 = tok.col;
         lex_next();
         to: i64 = parse_type();
-        if type != to {                     // (The same: nothing to do.)
+        if type != to && (type == TY_F64 || to == TY_F64) {     // (Step 72.)
+            float_convert(type, constant, value, to, line, col);
+            constant = false;
+        } else if type != to {              // (The same: nothing to do.)
             if is_int(to) || is_enum(to) {
                 if type == TY_NUMBER || type == TY_BOOL && !is_enum(to)
                         || is_int(type) || is_enum(type) {
@@ -911,6 +1015,37 @@ fn compile_as() -> (i64, bool, i64) {
         type = to;                          // Now it has the new type.
     }
     return type, constant, value;
+}
+
+// float_convert: x as f64, from an integer, or x as i64 (u8...), from an
+// f64 (step 72). At run time, even for a constant: fcvt rounds as the
+// processor does. To an integer: toward zero (3.9 is 3, -3.9 is -3); too
+// big for an i64 (or NaN): the largest i64, as fcvt gives; then cut to the
+// type, as with any "as".
+fn float_convert(from: i64, constant: bool, value: i64, to: i64, line: i64, col: i64) {
+    materialize(constant, value);
+    if to == TY_F64 {
+        if !is_int(from) && from != TY_NUMBER {
+            cant_convert(from, to, line, col);
+        }
+        if is_unsigned_int(from) {
+            emit_r(FCVT_D_LU, FT0, A0, 0);
+        } else {
+            emit_r(FCVT_D_L, FT0, A0, 0);
+        }
+        emit_r(FMV_X_D, A0, FT0, 0);
+        return;
+    }
+    if !is_int(to) {
+        cant_convert(from, to, line, col);
+    }
+    emit_r(FMV_D_X, FT0, A0, 0);
+    if is_unsigned_int(to) {
+        emit_r(FCVT_LU_D, A0, FT0, 0);
+    } else {
+        emit_r(FCVT_L_D, A0, FT0, 0);
+    }
+    emit_cut(to, A0);
 }
 
 // not_maybe: a pointer used to reach what it points to (*p, p.x, p.f()):
@@ -959,6 +1094,14 @@ fn compile_unary_any(e: *Expr) {
             value = value ^ 1;              // (If it's a constant: flipped now.)
             if !constant {
                 emit_i(XORI, A0, A0, 1);
+            }
+        } else if op == T_MINUS && type == TY_F64 {     // -x, an f64: its
+            if constant {                   // sign bit flipped (step 72).
+                value = value ^ (1 << 63);
+            } else {
+                emit_r(FMV_D_X, FT0, A0, 0);
+                emit_r(FSGNJN_D, FT0, FT0, FT0);
+                emit_r(FMV_X_D, A0, FT0, 0);
             }
         } else {
             need_integer(type, line, col);  // - and ~: an integer.
@@ -1699,6 +1842,12 @@ fn compile_primary(e: *Expr) {
             value: i64 = tok.value;
             lex_next();
             set_expr(e, TY_NUMBER, true, value, Place.value);
+        }
+        case T_FLOAT {                      // 3.14: an f64 (step 72), a
+            no_float_in_kernel();           // constant: its bits.
+            value: i64 = tok.value;
+            lex_next();
+            set_expr(e, TY_F64, true, value, Place.value);
         }
         case T_STRING {                     // "text": a []const u8, its bytes
             if const_mode {                 // in the pool of strings.

@@ -1,0 +1,6 @@
+// hobc -k
+// The kernel has no floats: their registers are the programs'.
+fn average(a: i64, b: i64) -> i64 {
+    x: f64 = 0.5;
+    return a + b;
+}

@@ -90,7 +90,9 @@
                                 # as a key (step 45: a shell)
 .equ P_HART,        464         # The hart running it (its record), or 0
                                 # (step 48)
-.equ PROC_SIZE,     472
+.equ P_FREGS,       472         # Its f0-f31 and fcsr, while it's switched
+                                # out (step 72): 33 * 8 bytes
+.equ PROC_SIZE,     736
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -370,8 +372,13 @@ locked_spawn:
     csrr    t0, sstatus         # and sstatus with SPP = 0 (sret goes to user
     li      t1, ~(SSTATUS_SPP | SSTATUS_SIE)    # mode) and SPIE = 1
     and     t0, t0, t1                          # (interrupts on there).
-    ori     t0, t0, SSTATUS_SPIE
-    sd      t0, F_SSTATUS(s7)
+    ori     t0, t0, SSTATUS_SPIE                # (And FS on, as it is
+    sd      t0, F_SSTATUS(s7)                   # for us: floats, step 72.)
+    addi    t0, s3, P_FREGS     # Its floating-point registers: 0 too
+    addi    t1, t0, 33 * 8      # (proc_first_run loads them).
+14: sd      zero, 0(t0)
+    addi    t0, t0, 8
+    bltu    t0, t1, 14b
 
     # --- 9. A context, for the first switch to it ---
     # schedule() will "resume" it in proc_first_run, with sp = the frame.
@@ -426,8 +433,95 @@ locked_spawn:
     ret
 
 # A new process starts here, on its first turn, with sp = its trap frame.
+# Its floating-point registers first: 0 (step 72).
 proc_first_run:
+    ld      a0, H_PROC(tp)
+    call    fregs_load
     j       trap_return
+
+# -----------------------------------------------------------------------------
+# fregs_save, fregs_load: a0 = a process's slot. Save the floating-point
+# registers, f0-f31 and fcsr (its rounding mode and flags), in its P_FREGS,
+# or load them from there (step 72).
+#
+# The kernel doesn't use them: from a program's trap to its schedule(), they
+# still hold its values. So schedule() saves them before the next process
+# runs, and loads them back when it's the program's turn again: maybe on
+# another hart, whose registers held someone else's.
+# -----------------------------------------------------------------------------
+fregs_save:
+    fsd     f0, P_FREGS + 0*8(a0)
+    fsd     f1, P_FREGS + 1*8(a0)
+    fsd     f2, P_FREGS + 2*8(a0)
+    fsd     f3, P_FREGS + 3*8(a0)
+    fsd     f4, P_FREGS + 4*8(a0)
+    fsd     f5, P_FREGS + 5*8(a0)
+    fsd     f6, P_FREGS + 6*8(a0)
+    fsd     f7, P_FREGS + 7*8(a0)
+    fsd     f8, P_FREGS + 8*8(a0)
+    fsd     f9, P_FREGS + 9*8(a0)
+    fsd     f10, P_FREGS + 10*8(a0)
+    fsd     f11, P_FREGS + 11*8(a0)
+    fsd     f12, P_FREGS + 12*8(a0)
+    fsd     f13, P_FREGS + 13*8(a0)
+    fsd     f14, P_FREGS + 14*8(a0)
+    fsd     f15, P_FREGS + 15*8(a0)
+    fsd     f16, P_FREGS + 16*8(a0)
+    fsd     f17, P_FREGS + 17*8(a0)
+    fsd     f18, P_FREGS + 18*8(a0)
+    fsd     f19, P_FREGS + 19*8(a0)
+    fsd     f20, P_FREGS + 20*8(a0)
+    fsd     f21, P_FREGS + 21*8(a0)
+    fsd     f22, P_FREGS + 22*8(a0)
+    fsd     f23, P_FREGS + 23*8(a0)
+    fsd     f24, P_FREGS + 24*8(a0)
+    fsd     f25, P_FREGS + 25*8(a0)
+    fsd     f26, P_FREGS + 26*8(a0)
+    fsd     f27, P_FREGS + 27*8(a0)
+    fsd     f28, P_FREGS + 28*8(a0)
+    fsd     f29, P_FREGS + 29*8(a0)
+    fsd     f30, P_FREGS + 30*8(a0)
+    fsd     f31, P_FREGS + 31*8(a0)
+    csrr    t0, fcsr
+    sd      t0, P_FREGS + 32*8(a0)
+    ret
+
+fregs_load:
+    fld     f0, P_FREGS + 0*8(a0)
+    fld     f1, P_FREGS + 1*8(a0)
+    fld     f2, P_FREGS + 2*8(a0)
+    fld     f3, P_FREGS + 3*8(a0)
+    fld     f4, P_FREGS + 4*8(a0)
+    fld     f5, P_FREGS + 5*8(a0)
+    fld     f6, P_FREGS + 6*8(a0)
+    fld     f7, P_FREGS + 7*8(a0)
+    fld     f8, P_FREGS + 8*8(a0)
+    fld     f9, P_FREGS + 9*8(a0)
+    fld     f10, P_FREGS + 10*8(a0)
+    fld     f11, P_FREGS + 11*8(a0)
+    fld     f12, P_FREGS + 12*8(a0)
+    fld     f13, P_FREGS + 13*8(a0)
+    fld     f14, P_FREGS + 14*8(a0)
+    fld     f15, P_FREGS + 15*8(a0)
+    fld     f16, P_FREGS + 16*8(a0)
+    fld     f17, P_FREGS + 17*8(a0)
+    fld     f18, P_FREGS + 18*8(a0)
+    fld     f19, P_FREGS + 19*8(a0)
+    fld     f20, P_FREGS + 20*8(a0)
+    fld     f21, P_FREGS + 21*8(a0)
+    fld     f22, P_FREGS + 22*8(a0)
+    fld     f23, P_FREGS + 23*8(a0)
+    fld     f24, P_FREGS + 24*8(a0)
+    fld     f25, P_FREGS + 25*8(a0)
+    fld     f26, P_FREGS + 26*8(a0)
+    fld     f27, P_FREGS + 27*8(a0)
+    fld     f28, P_FREGS + 28*8(a0)
+    fld     f29, P_FREGS + 29*8(a0)
+    fld     f30, P_FREGS + 30*8(a0)
+    fld     f31, P_FREGS + 31*8(a0)
+    ld      t0, P_FREGS + 32*8(a0)
+    csrw    fcsr, t0
+    ret
 
 # -----------------------------------------------------------------------------
 # context_switch: save the running code's registers, and resume other code.
@@ -488,10 +582,14 @@ schedule:
     csrc    sstatus, t0
     csrr    t0, satp            # The page table we use now (see below).
     sd      t0, 0(sp)
+    ld      a0, H_PROC(tp)      # Our floating-point registers (step 72).
+    call    fregs_save
     ld      a0, H_PROC(tp)
     addi    a0, a0, P_CONTEXT
     addi    a1, tp, H_CONTEXT
     call    context_switch
+    ld      a0, H_PROC(tp)      # (Perhaps on another hart: tp is its.)
+    call    fregs_load
     ld      t0, 0(sp)           # Back to the page table we used. The hart
     csrr    t1, satp            # that runs us now gave us our own, P_SATP:
     beq     t0, t1, 1f          # proc_spawn may have been using the new

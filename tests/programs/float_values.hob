@@ -1,0 +1,84 @@
+// f64s (step 72) go where an i64 goes: fields, arrays, globals, constants,
+// parameters (past a7 too), results, function pointers, pointers.
+import "std";
+import "math";
+
+const HALF: f64 = 0.5;
+const MINUS: f64 = -2.5;
+
+struct Point {
+    x: f64,
+    y: f64,
+    tag: u8,
+}
+
+scale: f64 = 10.0;
+table: [_]f64 = { 1.5, -2.0, HALF, 1e3 };
+total: f64;
+
+fn length2(p: *Point) -> f64 {
+    return p.x * p.x + p.y * p.y;
+}
+
+fn moved(p: Point, dx: f64) -> Point {
+    return Point { x: p.x + dx, y: p.y, tag: p.tag };
+}
+
+fn sum10(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64) -> f64 {
+    return a + b + c + d + e + f + g + h + i + j;
+}
+
+fn split(x: f64) -> (f64, f64) {
+    whole: f64 = floor(x);
+    return whole, x - whole;
+}
+
+fn twice(f: fn(f64) -> f64, x: f64) -> f64 {
+    return f(f(x));
+}
+
+fn triple(x: f64) -> f64 {
+    return x * 3.0;
+}
+
+fn line(name: []const u8, x: f64) {
+    print(name);
+    print(": ");
+    print_float(x, 3);
+    print("\n");
+}
+
+fn main() -> i64 {
+    p: Point = Point { x: 3.0, y: 4.0, tag: 7 };
+    line("length2", length2(&p));
+    q: Point = moved(p, HALF);
+    line("moved", q.x);
+    line("constants", HALF + MINUS);
+    line("global", scale);
+    for x: f64 in table {
+        total += x;
+    }
+    line("table's total", total);
+    a: [3]f64;
+    a[0] = 1.25;
+    a[2] = a[0] * 2.0;
+    line("a[2]", a[2]);
+    line("a[1] (zeroed)", a[1]);
+    line("sum10", sum10(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.5));
+    w: f64 = 0.0;
+    f: f64 = 0.0;
+    w, f = split(7.75);
+    line("whole", w);
+    line("fraction", f);
+    line("twice(triple)", twice(triple, 1.5));
+    r: *f64 = &a[0];
+    *r -= 0.25;
+    line("through a pointer", a[0]);
+    s: f64 = 1.0;
+    s *= 3.0;
+    s /= 4.0;
+    s -= 1.0;
+    line("s", s);
+    line("-(-s)", -(-s));
+    return 0;
+}

@@ -60,6 +60,8 @@ _start:
     # check_user_range in proc.s), and we need to copy data in and out.
     li      t0, SSTATUS_SUM
     csrs    sstatus, t0
+    li      t0, SSTATUS_FS_INITIAL  # The floating-point unit on (step 72):
+    csrs    sstatus, t0             # for the programs (the kernel has none).
 
     # --- 3. Memory ---------------------------------------------------------------
     # Ask the device tree where the RAM is and how big it is.

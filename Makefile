@@ -87,7 +87,7 @@ HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
               types.hob data.hob decl.hob expr.hob stmt.hob)
 HOBC       := $(BUILD)/user/hobc
-ASM_PROGS  := evil
+ASM_PROGS  := evil fregs
 ASM_BINS   := $(ASM_PROGS:%=$(BUILD)/user/%)
 ASM_SRCS   := user/lib.s $(ASM_PROGS:%=user/%.s) user/edit.s user/user.ld
 USER_BINS  := $(HOB_BINS) $(HOBC) $(ASM_BINS)

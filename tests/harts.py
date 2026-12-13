@@ -31,6 +31,8 @@ checks that:
   -k (uptime) don't wait for it, nor burn -m (sbrk) more than a little;
   burn -l (processes) still does. And burn -m on every hart at once: each
   copy gets its own pages, empty (the page allocator's own lock).
+- step 72: copies of fregs at once (bench fregs) each find their
+  floating-point registers as they left them, after 100 naps.
 """
 
 import os
@@ -46,7 +48,7 @@ from machine import Machine, KERNEL, MKFS      # tools/machine.py
 
 BOOT = os.path.join(ROOT, "build", "boot")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
-            for p in ("hello", "wc", "evil", "spin", "burn", "bench")]
+            for p in ("hello", "wc", "evil", "spin", "burn", "bench", "fregs")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 
 failed = 0
@@ -169,6 +171,12 @@ def board(tmp, harts, loader=False):
               out.startswith("burn: 1000 pages of memory, in ")
               and re.search(rf"^ +{copies}  \d+\.\d{{3}} s ", out or "", re.M)
               and "bench:" not in out, out)
+
+        out = m.command("bench fregs")         # (Step 72: their floating-
+        check(f"  bench fregs: {copies} at once, each keeps its floating-point registers",
+              out.startswith("fregs: f0-f31 and fcsr kept, 100 naps\n")   # point registers
+              and re.search(rf"^ +{copies}  \d+\.\d{{3}} s ", out or "", re.M)  # through
+              and "bench:" not in out, out)                     # switches.)
 
         out = m.command("hello")
         check("  a program", out.startswith("Hello"), out)

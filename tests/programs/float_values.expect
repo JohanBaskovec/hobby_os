@@ -1,0 +1,14 @@
+length2: 25.000
+moved: 3.500
+constants: -2.000
+global: 10.000
+table's total: 1000.000
+a[2]: 2.500
+a[1] (zeroed): 0.000
+sum10: 55.500
+whole: 7.000
+fraction: 0.750
+twice(triple): 13.500
+through a pointer: 1.000
+s: -0.250
+-(-s): -0.250
