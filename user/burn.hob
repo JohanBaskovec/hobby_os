@@ -4,62 +4,122 @@
 //     burn 50000      ...below 50000
 //     burn -k         ask the kernel the time, 1000000 times
 //     burn -k 5000    ...5000 times
+//     burn -l         ask the kernel how many processes there are, 300000
+//                     times (step 52)
+//     burn -m         take 2000 pages of memory (8 MiB), one at a time,
+//                     and fill them (step 52)
 //
 //     burn: 148933 primes below 2000000, in 0.622 s
 //
 // The first kind of work is all the program's own: it never asks the
-// kernel anything until it prints. The second (-k, for kernel) is all
-// system calls: each one takes the kernel lock (step 48). Run several of
-// each at once, with bench, and compare. (docs/49-measured.md)
+// kernel anything until it prints. The others are system calls. Until
+// step 52, each one took the kernel lock (step 48): -k too. Now uptime
+// and sbrk (-m) don't need it, processes (-l) still does. Run several of
+// each at once, with bench, and compare. (docs/49-measured.md,
+// docs/52-without-the-lock.md)
 import "std";
 
+const PAGE: i64 = 4096;
+
 fn main(args: []u8) -> i64 {
-    kernel: bool = false;
+    kind: u8 = 'p';                     // p: primes, or k, l, m
     word: []const u8 = "";
     rest: []const u8 = "";
     word, rest = split_word(args);
-    if equal(word, "-k") {
-        kernel = true;
-        word, rest = split_word(rest);
-    }
     n: i64 = 2000000;                   // (Under a second, on QEMU.)
-    if kernel {
+    if equal(word, "-k") {
+        kind = 'k';
         n = 1000000;
+    } else if equal(word, "-l") {
+        kind = 'l';
+        n = 300000;
+    } else if equal(word, "-m") {
+        kind = 'm';
+        n = 2000;
+    }
+    if kind != 'p' {
+        word, rest = split_word(rest);
     }
     if word.len > 0 {
         ok: bool = false;
         n, ok = parse_int(word);
         if !ok || rest.len > 0 {
-            print_error("Usage: burn [-k] [count]\n");
+            print_error("Usage: burn [-k | -l | -m] [count]\n");
             return 2;
         }
     }
 
     start: i64 = uptime();
     found: i64 = 0;
-    if kernel {
+    if kind == 'k' {
         for i: i64 in 0..n {
-            _ = uptime();               // A system call: the kernel lock.
+            _ = uptime();               // A system call, without the lock.
+        }
+    } else if kind == 'l' {
+        none: [1]Process;
+        for i: i64 in 0..n {
+            _ = processes(none[0..0]);  // One with the lock.
+        }
+    } else if kind == 'm' {
+        if !memory(n, start) {
+            return 1;
         }
     } else {
         found = primes_below(n);
     }
     ms: i64 = uptime() - start;
 
-    if kernel {
-        print("burn: ");
-        print_int(n);
-        print(" system calls");
-    } else {
-        print("burn: ");
+    print("burn: ");
+    if kind == 'p' {
         print_int(found);
         print(" primes below ");
         print_int(n);
+    } else if kind == 'm' {
+        print_int(n);
+        print(" pages of memory");
+    } else {
+        print_int(n);
+        print(" system calls");
     }
     print(", in ");
     print_seconds(ms);
     print("\n");
     return 0;
+}
+
+// memory: take n pages from the kernel (sbrk), one at a time. Each must
+// come filled with zeros; we fill it with numbers of our own, then check,
+// at the end, that they're all still there: a page given to two programs
+// at once would show. -> true if all was right.
+fn memory(n: i64, seed: i64) -> bool {
+    first: i64 = 0;                     // Where the first page starts: the
+    for i: i64 in 0..n {                // others follow it (the heap grows).
+        page: []u8 = try_alloc(PAGE);
+        if page.len != PAGE {
+            print_error("burn: out of memory\n");
+            return false;
+        }
+        if i == 0 {
+            first = page.ptr as i64;
+        }
+        words: []i64 = (page.ptr as *i64)[0..PAGE / 8];
+        at: i64 = (page.ptr as i64 - first) / 8;    // Its first word's number.
+        for w: i64 in 0..words.len {
+            if words[w] != 0 {
+                print_error("burn: a new page that isn't empty\n");
+                return false;
+            }
+            words[w] = (at + w) * 31 + seed;
+        }
+    }
+    all: []i64 = (first as *i64)[0..n * PAGE / 8];
+    for w: i64 in 0..all.len {
+        if all[w] != w * 31 + seed {
+            print_error("burn: a page changed under us\n");
+            return false;
+        }
+    }
+    return true;
 }
 
 // primes_below: how many primes there are below n, trying every divisor

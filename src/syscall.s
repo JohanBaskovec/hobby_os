@@ -120,6 +120,53 @@
 
 .section .text
 .global syscall_handle
+.global syscall_unlocked
+
+# -----------------------------------------------------------------------------
+# WITHOUT THE KERNEL LOCK (step 52). Since step 48, a hart runs kernel code
+# only with the big kernel lock: one system call at a time, for all the
+# harts. Some don't need it: they touch nothing another hart could touch at
+# the same time.
+#
+#   5   uptime  reads the time counter;
+#   6   sbrk    the program's own page table and memory, and pages from the
+#               page allocator, which has its own lock now (page.s);
+#   22  getcwd  the program's own current folder (only chdir, which the
+#               program itself calls, changes it).
+#
+# trap_entry asks syscall_unlocked first, before it takes the kernel lock:
+# if the call is one of those, it runs at once, and the program goes on
+# without the lock ever being taken. Interrupts stay off meanwhile (the
+# CPU turned them off for the trap): their handlers need the lock.
+#
+# A call that sleeps, or wakes someone up, or reads a table other harts
+# change, can't be here: the scheduler's tables, the files, the console
+# are all the kernel lock's.
+# -----------------------------------------------------------------------------
+.equ LOCK_FREE,         0x400060    # Bits 5, 6 and 22: uptime, sbrk, getcwd
+
+# syscall_unlocked: a0 = the trap frame of a system call. If it's one of
+# those, run it -> a0 = 1; else -> a0 = 0, and nothing done.
+syscall_unlocked:
+    ld      t0, F_A7(a0)        # Its number: a bit of LOCK_FREE?
+    li      t1, 64
+    bgeu    t0, t1, 1f          # (Unsigned: a "negative" number is huge.)
+    li      t1, LOCK_FREE
+    srl     t1, t1, t0
+    andi    t1, t1, 1
+    beqz    t1, 1f
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    ld      t0, F_SEPC(a0)      # Resume after the ecall (as trap_handler
+    addi    t0, t0, 4           # does).
+    sd      t0, F_SEPC(a0)
+    call    syscall_handle
+    li      a0, 1
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+1:  li      a0, 0
+    ret
 
 # -----------------------------------------------------------------------------
 # syscall_handle: run the system call described by a trap frame.

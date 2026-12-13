@@ -16,7 +16,15 @@
 # The memory we're tracking stores the tracking information: the list costs
 # no memory at all. Taking a page = remove the first one; giving one back =
 # put it in front. Both take a few instructions, whatever the RAM size.
+#
+# Since step 52 the list has a lock of its own, a spinlock (page_lock): sbrk
+# runs without the big kernel lock, so two harts may take pages at once.
+# It's held for those few instructions only; clearing the page comes after,
+# without it. Interrupts are off meanwhile: a handler that wanted a page on
+# this hart would wait for us forever, and we for it.
 # =============================================================================
+
+.include "riscv.inc"
 
 .equ PAGE_SIZE, 4096
 
@@ -88,6 +96,10 @@ page_init:
 #   returns a0 = address of the page, or 0 if there's no memory left
 # -----------------------------------------------------------------------------
 page_alloc:
+    addi    sp, sp, -16         # (It changes t0 and t1 only, as always.)
+    sd      ra, 8(sp)
+    sd      t2, 0(sp)
+    call    page_lock_take
     la      t0, free_list
     ld      a0, 0(t0)           # a0 = the first free page
     beqz    a0, 2f              # List empty: out of memory, return 0.
@@ -98,15 +110,21 @@ page_alloc:
     ld      t1, 0(t0)
     addi    t1, t1, -1
     sd      t1, 0(t0)
+2:  call    page_lock_give
+    ld      ra, 8(sp)
+    ld      t2, 0(sp)
+    addi    sp, sp, 16
+    beqz    a0, 3f
 
-    # Fill the page with zeros, so no old data leaks into its new use.
+    # Fill the page with zeros, so no old data leaks into its new use. It's
+    # ours: no lock needed.
     mv      t0, a0
     li      t1, PAGE_SIZE
     add     t1, a0, t1          # t1 = end of the page
 1:  sd      zero, 0(t0)
     addi    t0, t0, 8
     bltu    t0, t1, 1b
-2:  ret
+3:  ret
 
 # -----------------------------------------------------------------------------
 # page_free: give a page back.
@@ -125,6 +143,10 @@ page_free:
     ld      t0, 0(t0)
     bgeu    a0, t0, .Lout_of_range
 
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      t2, 0(sp)
+    call    page_lock_take
     la      t0, free_list       # Put it in front of the list:
     ld      t1, 0(t0)
     sd      t1, 0(a0)           # page.next = free_list
@@ -134,6 +156,29 @@ page_free:
     ld      t1, 0(t0)
     addi    t1, t1, 1
     sd      t1, 0(t0)
+    call    page_lock_give
+    ld      ra, 8(sp)
+    ld      t2, 0(sp)
+    addi    sp, sp, 16
+    ret
+
+# page_lock_take: interrupts off, then the list's lock, waiting while another
+# hart has it. Returns t2 = sstatus as it was, for page_lock_give: the lock
+# back, then interrupts as they were. They change t0, t1 (and t2).
+page_lock_take:
+    li      t0, SSTATUS_SIE
+    csrrc   t2, sstatus, t0
+    la      t0, page_lock
+1:  li      t1, 1
+    amoswap.d.aq t1, t1, (t0)   # Free (0)? Then it's ours (1).
+    bnez    t1, 1b
+    ret
+
+page_lock_give:
+    la      t0, page_lock
+    amoswap.d.rl zero, zero, (t0)
+    andi    t2, t2, SSTATUS_SIE
+    csrs    sstatus, t2
     ret
 
 .Lnot_aligned:
@@ -150,6 +195,7 @@ msg_out_of_range: .asciz "page_free: address is outside the managed memory"
 .section .bss
 .balign 8
 free_list:      .dword 0        # First free page, or 0
+page_lock:      .dword 0        # 1 while a hart changes the list (step 52)
 pages_free:     .dword 0        # How many pages are free now
 pages_total:    .dword 0        # How many pages we manage
 mem_start:      .dword 0        # Range of managed memory

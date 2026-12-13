@@ -147,6 +147,7 @@ Each step has a lesson in `docs/`:
 | 49 | Measured: what each hart did (`harts`, system call 29); `burn` and `bench`: computing scales, system calls don't (Amdahl's law); a lost wakeup, a thundering herd, tickless idle harts | [docs/49-measured.md](docs/49-measured.md) |
 | 50 | A block cache: sectors read stay in memory (1 MiB, a hash table, LRU), writes go through; `cache`; `tests/cache.py` | [docs/50-block-cache.md](docs/50-block-cache.md) |
 | 51 | A disk that sleeps: the file system's own lock (a recursive sleep lock), the disk waited for without the kernel lock, a woken process run at once; names on the stack; `tests/sleeps.py` | [docs/51-disk-sleeps.md](docs/51-disk-sleeps.md) |
+| 52 | System calls without the big lock: `uptime`, `sbrk`, `getcwd` skip it; the page allocator's own spinlock; `burn -l`, `burn -m` | [docs/52-without-the-lock.md](docs/52-without-the-lock.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -254,7 +255,8 @@ done 4 times as fast on 4 cores; programs that make system calls, no
 faster than on one. We're taking it apart too: since step 51 a process
 waiting for the disk sleeps, and lets the others have the kernel, so the
 file system has a lock of its own, a *sleep lock* that its holder keeps
-while it sleeps.
+while it sleeps; since step 52, the system calls that share nothing
+(`uptime`, `sbrk`, `getcwd`) don't take the big lock at all.
 
 **The compiler and the kernel are built from seeds.** hobc is written in
 Hob, so building it takes a Hob compiler: `seed/hobc`, kept in the
@@ -347,11 +349,11 @@ assembled.
   - [x] 47. Waking the other harts; atomic instructions and spinlocks
   - [x] 48. Programs on every hart: one big lock for the kernel
   - [x] 49. Programs in parallel, measured
-- [ ] 50-52. Taking the big lock apart:
+- [x] 50-52. Taking the big lock apart:
   - [x] 50. A block cache: the disk read once
   - [x] 51. A disk that sleeps: the file system's own lock, the disk
     waited for without the kernel lock
-  - [ ] 52. System calls without the big lock
+  - [x] 52. System calls without the big lock
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

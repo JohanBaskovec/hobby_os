@@ -419,7 +419,8 @@ python3 tests/net.py
 
 ## The harts
 
-[`harts.py`](harts.py) tests the other processor cores (steps 47 to 49,
+[`harts.py`](harts.py) tests the other processor cores (steps 47 to 49
+and 52,
 [docs/47-harts.md](../docs/47-harts.md),
 [docs/48-big-lock.md](../docs/48-big-lock.md)). It boots hobby_os with 1,
 2, 4 and 8 harts (QEMU's `-smp`), then 4 through the boot loader, and
@@ -444,6 +445,14 @@ core of your computer per hart, and one for itself: 3 harts are measured
 steadily on 4 cores.) `tests/programs/hart_times.hob`, which `run.py`
 runs, checks the system call `harts` on any board: one entry per hart,
 times that make sense, 100 ms of work making the harts 100 ms busier.
+
+Step 52 ([docs/52-without-the-lock.md](../docs/52-without-the-lock.md)):
+`uptime` and `sbrk` run without the kernel lock. `bench burn -l`
+(`processes`) still waits for it, 15% of the time at least; `bench burn -k`
+(`uptime`) 5% at most, `bench burn -m` (`sbrk`) 10% at most. And on each
+board, `bench burn -m 1000`: up to 6 copies take pages at once, and each
+gets its own, empty (the page allocator's lock; without it, the list
+breaks at once).
 
 ```bash
 python3 tests/harts.py

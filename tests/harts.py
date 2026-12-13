@@ -27,6 +27,10 @@ checks that:
   with 3); copies that make system calls don't, and their harts wait for
   the kernel lock. (Timings on a busy computer vary: a measure that misses
   gets a second chance.)
+- step 52: system calls that don't take the kernel lock. 3 copies of burn
+  -k (uptime) don't wait for it, nor burn -m (sbrk) more than a little;
+  burn -l (processes) still does. And burn -m on every hart at once: each
+  copy gets its own pages, empty (the page allocator's own lock).
 """
 
 import os
@@ -159,6 +163,13 @@ def board(tmp, harts, loader=False):
             check("  kill: the spins are gone", rest.count("\n") == 2, out)
             who("after the spins")
 
+        out = m.command("bench burn -m 1000")  # (Step 52: sbrk on every hart
+        copies = min(harts, 6)                  # at once, without the lock.)
+        check(f"  bench burn -m 1000: {copies} at once, each page given once and empty",
+              out.startswith("burn: 1000 pages of memory, in ")
+              and re.search(rf"^ +{copies}  \d+\.\d{{3}} s ", out or "", re.M)
+              and "bench:" not in out, out)
+
         out = m.command("hello")
         check("  a program", out.startswith("Hello"), out)
         out = m.command("hello | wc")
@@ -220,13 +231,20 @@ def measured(tmp):
             check("  ...and they hardly wait for the lock", rows[2][4] <= 15, rows)
         compute = rows[2][2] if rows else 3
         for attempt in (1, 2):
-            rows = bench(m, "burn -k 500000", 3)
+            rows = bench(m, "burn -l 150000", 3)
             if rows and rows[2][4] >= 15 and rows[2][2] < min(compute, 2.4) or attempt == 2:
                 break
             print("     (once more: the computer may have been busy)")
         if rows:
             check("  system calls: 3 copies wait for the kernel lock", rows[2][4] >= 15, rows)
             check("  ...and they go slower than computing", rows[2][2] < min(compute, 2.4), rows)
+        # Step 52: uptime and sbrk don't take the lock any more.
+        rows = bench(m, "burn -k 300000", 3)
+        if rows:
+            check("  uptime, without the lock: 3 copies don't wait for it", rows[2][4] <= 5, rows)
+        rows = bench(m, "burn -m", 3)
+        if rows:
+            check("  sbrk, without the lock: 3 copies hardly wait for it", rows[2][4] <= 10, rows)
     finally:
         m.stop()
 

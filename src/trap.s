@@ -130,10 +130,18 @@ trap_entry:
     # From user mode, this hart is about to run kernel code: it needs the
     # kernel lock (step 48, harts.s). Interrupts are off: the CPU turned
     # them off for the trap. (From the kernel, the hart holds it already:
-    # kernel code always does.)
+    # kernel code always does.) Except a system call that doesn't need it
+    # (step 52, syscall.s): it runs at once, and we go back to the program
+    # without ever taking the lock.
     andi    t0, t0, SSTATUS_SPP
     bnez    t0, 4f
-    call    kernel_lock
+    csrr    t0, scause
+    li      t1, CAUSE_USER_ECALL
+    bne     t0, t1, 5f
+    mv      a0, sp
+    call    syscall_unlocked
+    bnez    a0, .Lback_unlocked
+5:  call    kernel_lock
 4:  csrr    a0, scause          # Read the control registers that describe
     csrr    a1, sepc            # the trap, and pass them as arguments, with
     csrr    a2, stval           # the address of the frame.
@@ -154,6 +162,7 @@ trap_return:
     bnez    t0, 5f
     call    kernel_unlock       # (Changes t0 only. ra is in the frame.)
 5:
+.Lback_unlocked:                # (A system call without the lock: step 52.)
     # sstatus: the saved value has SIE = 0 (the CPU cleared it when the
     # trap arrived), so interrupts stay off for the rest of the way.
     ld      t0, F_SSTATUS(sp)
