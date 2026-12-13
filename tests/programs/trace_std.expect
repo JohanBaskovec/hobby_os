@@ -1,6 +1,6 @@
 abcd
-panic: index 4 out of bounds (length 4), line 144
-  at copy, std.hob:144
+panic: index 4 out of bounds (length 4), line 145
+  at copy, std.hob:145
   at save, trace_std.hob:7
   at main, trace_std.hob:14
 [exited with code 255]

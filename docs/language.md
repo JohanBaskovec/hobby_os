@@ -908,6 +908,7 @@ It's [`disk/std.hob`](../disk/std.hob):
 | `copy(to: []u8, from: []const u8)` | copy bytes (`to` must be long enough: it's checked) |
 | `exit(code: i64)` | stop the program |
 | `uptime() -> i64`, `sleep(ms: i64)` | the time since boot, a pause (milliseconds) |
+| `poll(fds: []i64, ms: i64) -> i64` | wait until one of the descriptors can be read without waiting, `ms` at most (-1: for ever): a bit for each that can (step 85) |
 
 `math.hob` (`import "math"`, step 72) is for floats:
 

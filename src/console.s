@@ -34,6 +34,7 @@
 .global console_input
 .global console_getc
 .global console_getc_timeout
+.global console_pending
 .global console_write
 
 # -----------------------------------------------------------------------------
@@ -126,6 +127,17 @@ console_input:
 # Then nothing can sneak in between the check and the sleep. (While nobody
 # can run, the scheduler turns them on for a moment to let interrupts in.)
 # -----------------------------------------------------------------------------
+# console_pending: -> a0 = 1 if a key is waiting in the buffer, else 0
+# (for poll, step 85: with interrupts off, before it sleeps).
+console_pending:
+    la      t0, input_tail
+    ld      t0, 0(t0)
+    la      t1, input_head
+    ld      t1, 0(t1)
+    sub     a0, t0, t1
+    snez    a0, a0
+    ret
+
 console_getc:
     li      a0, -1              # Wait forever.
 console_getc_timeout:

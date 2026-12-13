@@ -537,7 +537,12 @@ def user_nc(m, talk):
         except socket.timeout:
             c.sendall(b"BYE\n")
 
-    greeter, shouter = server(greet), server(shout)
+    def later(c):                       # A line, another a second later.
+        c.sendall(b"first\n")
+        time.sleep(1)
+        c.sendall(b"second\n")
+
+    greeter, shouter, waiter = server(greet), server(shout), server(later)
     out = m.command(f"nc 10.0.2.2 {greeter}")
     check("nc 10.0.2.2: what the other end sends, until it closes",
           out == "hello from the host\n", out)
@@ -549,6 +554,19 @@ def user_nc(m, talk):
     check("...typing: each line sent, and the answers printed",
           shown is not None and rest is not None and b"BYE\r\n" in rest
           and b"exited" not in rest, (shown, rest))
+    m.send(f"nc 10.0.2.2 {waiter}\r")      # Step 85: poll. What arrives is
+    first = m.expect(rb"first\r\n")         # printed while a line is half
+    m.send("abc")                           # typed...
+    second = m.expect(rb"second\r\n")
+    rest = m.wait_prompt(0)
+    m.send("cat\r")                         # ...and when nc ends, the half
+    m.send("ok\r")                          # line is gone: the next program
+    m.send("\x04")                          # that reads the keyboard starts
+    out = m.wait_prompt(0)                  # afresh.
+    check("...what arrives is printed while we type, and a line left half "
+          "typed isn't the next program's", first is not None and second is not None
+          and rest is not None and out is not None and b"ok\r\nok\r\n" in out
+          and b"abc" not in out, (first, second, rest, out))
     out = m.command(f"nc 10.0.2.2 {shouter} < lines.txt")
     check("...from a file: its end isn't the connection's, nc prints until the other "
           "end closes", out == "HELLO\nUDP\nBYE\n", out)
@@ -587,7 +605,7 @@ def user_nc(m, talk):
     except socket.timeout:
         gone = None
     them.close()
-    check("...again (the port was given back), and Ctrl-C: nc and its cat stopped, "
+    check("...again (the port was given back), and Ctrl-C: nc stopped, "
           "the connection closed", out is not None and shown is not None
           and rest is not None and gone == b"", (out, shown, rest, gone))
 

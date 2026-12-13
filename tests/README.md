@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 514 tests...
-514/514 passed
+Running 515 tests...
+515/515 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -239,6 +239,11 @@ variables in `fs` registers across calls and recursion, more floats than
 registers, a name that is an f64 in one block and an i64 in another,
 float temporaries deeper than four and across a call, and the built-in
 `sqrt` on f64s and f32s; `errors/sqrt_int` is `sqrt` of an integer.
+`programs/poll_pipe` tests step 85 ([docs/85-poll.md](../docs/85-poll.md)):
+`poll` on two pipes, with and without a time limit, a pipe's end, a pipe
+written by another program (the test itself, run as `poll_pipe late`)
+while it waits, bad descriptors and a file. `tests/net.py` tests nc, now
+built on `poll`, and a line left half typed when nc ends.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

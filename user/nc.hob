@@ -12,10 +12,9 @@
 //
 // It does two things at once: send what it reads, and print what it
 // receives. Either may wait (for a key, or for the network) while the
-// other has work. We have no "wait for whichever comes first", but we
-// have programs: nc starts cat, with our input as its input and the
-// connection as its output, and does the other half itself.
-// (docs/79-nc.md)
+// other has work. Until step 85, nc started cat for the sending half
+// (docs/79-nc.md). Now it asks poll which of the two has something, and
+// reads that one: one program, one loop. (docs/85-poll.md)
 import "std";
 import "dns";
 
@@ -48,31 +47,44 @@ fn main(args: []u8) -> i64 {
         return 1;
     }
     defer _ = close(fd);
-    // The sending half: cat, from our input to the connection. It's in
-    // our group: Ctrl-C stops it with us.
-    sender: i64 = spawn("cat", STDIN, fd);
-    if sender < 0 {
-        return fail("cat", error_text(sender));
-    }
-    // The receiving half: us, from the connection to our output, until
-    // the other end closes (read gives 0).
+    // What we watch: the connection, until the other end closes, and our
+    // input, until its end (Ctrl-D, or the end of a file).
+    watched: [2]i64;
+    watched[0] = fd;
+    watched[1] = STDIN;
+    count: i64 = 2;
     code: i64 = 0;
     buf: [4096]u8;
     while true {
-        n: i64 = read(fd, buf[..]);
-        if n < 0 {
-            code = fail("the connection", error_text(n));
+        ready: i64 = poll(watched[0..count], -1);   // Wait for either.
+        if ready < 0 {
+            code = fail("poll", error_text(ready));
             break;
         }
-        if n == 0 {
-            break;
+        if ready & 2 != 0 {             // A line typed (or read): send it.
+            n: i64 = read(STDIN, buf[..]);
+            if n <= 0 {                 // Nothing more to say: stop
+                count = 1;              // watching our input. (The other
+            } else {                    // end isn't told: step 86.)
+                sent: i64 = write(fd, buf[0..n]);
+                if sent < 0 {
+                    code = fail("the connection", error_text(sent));
+                    break;
+                }
+            }
         }
-        print(buf[0..n]);
+        if ready & 1 != 0 {             // Something arrived: print it.
+            n: i64 = read(fd, buf[..]);
+            if n < 0 {
+                code = fail("the connection", error_text(n));
+                break;
+            }
+            if n == 0 {                 // The other end closed: done.
+                break;
+            }
+            print(buf[0..n]);
+        }
     }
-    // The other end closed: nobody will read what cat sends now. If it's
-    // still waiting for a line, stop it.
-    _ = kill(sender);
-    _ = wait(sender);
     return code;
 }
 

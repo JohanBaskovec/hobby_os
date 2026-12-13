@@ -162,6 +162,7 @@
 .global sleep
 .global sleep_until
 .global wakeup
+.global proc_poll_channel
 .global hart_scheduler
 .global proc_print_slot
 
@@ -824,8 +825,10 @@ wakeup:
     li      t3, SLEEPING
     bne     t2, t3, 2f
     ld      t2, P_CHAN(t0)
-    bne     t2, a0, 2f
-    li      t2, READY
+    beq     t2, a0, 5f
+    la      t3, poll_channel    # In poll (step 85): woken by every
+    bne     t2, t3, 2f          # wakeup. It looks again.
+5:  li      t2, READY
     sd      t2, P_STATE(t0)
     li      s0, 1
 2:  addi    t0, t0, PROC_SIZE
@@ -839,6 +842,13 @@ wakeup:
 3:  ld      ra, 8(sp)
     ld      s0, 0(sp)
     addi    sp, sp, 16
+    ret
+
+# proc_poll_channel: -> a0 = the channel the processes in poll sleep on
+# (file.hob, step 85). wakeup wakes them whatever its channel: something
+# happened, maybe what they wait for.
+proc_poll_channel:
+    la      a0, poll_channel
     ret
 
 # -----------------------------------------------------------------------------
@@ -1747,4 +1757,5 @@ proc_table:     .space PROC_SIZE * MAX_PROCS
 sched_last:     .dword 0        # The slot that got the last turn
 next_pid:       .dword 0        # PID for the next process
 fg_group:       .dword 0        # The foreground group, 0 if none
+poll_channel:   .dword 0        # (Its address: poll's channel. Step 85.)
 spawn_group:    .dword 0        # For proc_spawn: see proc_set_group

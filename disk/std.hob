@@ -33,6 +33,7 @@ const SYS_CATCH_CTRL_C: i64 = 26;
 const SYS_KILL: i64 = 27;
 const SYS_PROCESSES: i64 = 28;
 const SYS_HARTS: i64 = 29;
+const SYS_POLL: i64 = 30;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -487,6 +488,15 @@ fn harts(table: []Hart) -> i64 {
 // end is closed). -> 0, or an error. (step 44)
 fn pipe(ends: *[2]i64) -> i64 {
     return syscall(SYS_PIPE, ends as i64, 0, 0, 0);
+}
+
+// poll: wait until one of fds can be read without waiting (there's
+// something to read, or read would say it's the end), or for ms
+// milliseconds (-1: for ever, 0: just look) -> a bit for each one that
+// can, bit i for fds[i] (0: the time ran out), or an error code. 1 to 8
+// descriptors. (Step 85.)
+fn poll(fds: []i64, ms: i64) -> i64 {
+    return syscall(SYS_POLL, fds.ptr as i64, fds.len, ms, 0);
 }
 
 // --- Folders (step 44) ---------------------------------------------------------

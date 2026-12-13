@@ -78,6 +78,10 @@
 #   29  harts       a0 = buffer, a1 = how many   how many harts there are
 #                   entries fit there (48 bytes  (only what fits is copied:
 #                   each)                        hart_entries, step 49)
+#   30  poll        a0 = descriptors (8 bytes    a bit for each one that can
+#                   each), a1 = how many (1-8),  be read without waiting, 0
+#                   a2 = milliseconds (-1: for   if the time ran out, or < 0
+#                   ever, 0: just look)          (file_poll, step 85)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -105,7 +109,7 @@
 
 .include "trap.inc"
 
-.equ SYS_COUNT,         30
+.equ SYS_COUNT,         31
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -115,6 +119,7 @@
 .equ HS_MAX,            1024    # More than there are harts
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
+.equ ERR_BAD_FD,        12      # (file.hob's: a descriptor not open)
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
 .equ NAME_FRAME,        NAME_SIZE + 32  # Stack frames with room for a name
 .equ NAME_FRAME_16,     NAME_SIZE + 16  # (copy_name)
@@ -654,6 +659,42 @@ sys_harts:
     addi    sp, sp, 32
     ret
 
+# --- 30: poll(fds, count, ms) ---------------------------------------------------
+# file_poll(table, our descriptors, fds, count, ms), once the list is
+# checked: 1 to 8 descriptors of 8 bytes (step 85).
+sys_poll:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    mv      s0, a0
+    mv      s1, a1
+    mv      s2, a2
+    li      a0, -ERR_BAD_FD
+    addi    t0, s1, -1          # count - 1, unsigned, below 8?
+    li      t1, 8
+    bgeu    t0, t1, 1f
+    mv      a0, s0
+    slli    a1, s1, 3
+    call    check_user_range
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 1f
+    call    proc_files
+    mv      a1, a0
+    la      a0, file_table
+    mv      a2, s0
+    mv      a3, s1
+    mv      a4, s2
+    call    file_poll
+1:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
 # -----------------------------------------------------------------------------
 # copy_name: copy a file name from the program's memory into the kernel,
 # and put a zero after it for the file system's functions.
@@ -725,7 +766,7 @@ syscall_table:
     .dword sys_socket, sys_accept, sys_spawn, sys_wait
     .dword sys_pipe, sys_chdir, sys_getcwd, sys_list
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
-    .dword sys_processes, sys_harts
+    .dword sys_processes, sys_harts, sys_poll
 
 root_path_text: .asciz "/"
 

@@ -190,6 +190,7 @@ Each step has a lesson in `docs/`:
 | 82 | Private names: one that starts with `_` is its file's own; `import "lexer" as lx;`, a file's name of our choice, in the file that says it | [docs/82-private-names.md](docs/82-private-names.md) |
 | 83 | Unused code left out: hobc walks the calls from `main` and keeps only the functions it reaches (hello: 11,911 bytes, now 1,381) | [docs/83-unused-code.md](docs/83-unused-code.md) |
 | 84 | Floats in float registers: a float variable in `fs1`-`fs11`, operands read where they are, results waiting in `ft2`-`ft5`; `sqrt` built in (`fsqrt.d`). The Mandelbrot loop: 68 instructions a round, now 23 | [docs/84-float-registers.md](docs/84-float-registers.md) |
+| 85 | `poll`: wait until one of several descriptors can be read (a pipe, a socket, the keyboard, whose line is edited while poll waits); `wakeup` wakes every poller, which looks again. nc becomes one loop | [docs/85-poll.md](docs/85-poll.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -474,7 +475,7 @@ assembled.
   - [x] 82. Private names, and `import ... as`
   - [x] 83. Unused code left out
   - [x] 84. Floats kept in float registers, and `sqrt`
-  - [ ] 85. `poll`: waiting for several descriptors at once
+  - [x] 85. `poll`: waiting for several descriptors at once
   - [ ] 86. TCP half-close: `shutdown`
   - [ ] 87. `fork`
   - [ ] 88. Read-only code

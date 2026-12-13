@@ -1086,6 +1086,26 @@ fn tcp_connect(n: *Net, s: *Socket, id: i64) -> i64 {
     return -ERR_TIMEOUT;
 }
 
+// net_socket_ready: would read (or accept, for a listening TCP socket)
+// return at once? (For poll, step 85: interrupts off.) The same tests
+// they make before they sleep.
+fn net_socket_ready(n: *Net, id: i64) -> i64 {
+    s: *Socket = &n.sockets[id];
+    if s.protocol == IP_TCP && s.state == Tcp.listen {
+        for i: i64 in 0..SOCKETS {
+            c: *Socket = &n.sockets[i];
+            if c.protocol == IP_TCP && c.parent == id + 1 && c.state != Tcp.syn_received {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if s.protocol == IP_TCP {
+        return (s.count != 0 || s.state != Tcp.established) as i64;
+    }
+    return (s.count != 0) as i64;       // (UDP: a datagram.)
+}
+
 // net_socket_accept: the next connection to a listening TCP socket:
 // wait for one. -> its socket's number, or -error (-1: killed).
 fn net_socket_accept(n: *Net, id: i64) -> i64 {

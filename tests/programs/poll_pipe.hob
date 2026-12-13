@@ -1,0 +1,58 @@
+// poll (step 85): waiting for two pipes at once. "poll_pipe late" is the
+// child that writes into one of them, later.
+import "std";
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print(": ");
+    print_int(n);
+    print("\n");
+}
+
+fn main(args: []u8) -> i64 {
+    if equal(args, "late") {                // The child: a line, 300 ms
+        sleep(300);                         // after it starts.
+        print("late\n");
+        return 0;
+    }
+    a: [2]i64;
+    b: [2]i64;
+    _ = pipe(&a);
+    _ = pipe(&b);
+    both: [2]i64;                           // Their read ends.
+    both[0] = a[0];
+    both[1] = b[0];
+    show("empty, just looking", poll(both[..], 0));
+    start: i64 = uptime();
+    show("empty, for 100 ms", poll(both[..], 100));
+    if uptime() - start >= 100 {
+        print("...after 100 ms or more\n");
+    }
+    _ = write(b[1], "x");
+    show("a byte in b", poll(both[..], -1));
+    _ = write(a[1], "yz");
+    show("in both", poll(both[..], -1));
+    buf: [16]u8;
+    show("read from a", read(a[0], buf[..]));
+    show("b still", poll(both[..], -1));
+    show("read from b", read(b[0], buf[..]));
+    _ = close(a[1]);
+    show("a's writer closed: its end", poll(both[..], -1));
+    show("...read says so", read(a[0], buf[..]));
+
+    child: i64 = spawn("poll_pipe late", STDIN, b[1]);
+    only_b: []i64 = both[1..2];
+    show("b, written by another program while we wait", poll(only_b, -1));
+    n: i64 = read(b[0], buf[..]);
+    print(buf[0..n]);
+    _ = wait(child);
+
+    nothing: [1]i64;
+    nothing[0] = 7;                         // Not open.
+    show("a descriptor that isn't open", poll(nothing[..], 0));
+    show("none at all", poll(nothing[0..0], 0));
+    file: i64 = open("poll_pipe.hob", OPEN_READ);
+    nothing[0] = file;
+    show("a file: at once", poll(nothing[..], -1));
+    return 0;
+}

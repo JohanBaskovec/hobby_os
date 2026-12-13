@@ -26,6 +26,7 @@
 .global socket_read
 .global socket_write
 .global socket_close
+.global socket_ready
 .global socket_accept
 .equ ERR_NO_NETWORK, 16
 
@@ -96,6 +97,7 @@ cmd_ping:
 #                                               -> bytes, or -error
 #   socket_close(id)
 #   socket_accept(id) -> a new socket's number, or -error  (step 42)
+#   socket_ready(id) -> 1 if read (or accept) wouldn't wait  (step 85)
 # -----------------------------------------------------------------------------
 socket_open:
     la      t0, net_irq
@@ -121,6 +123,9 @@ socket_close:
     j       1f
 socket_accept:
     la      t0, net_socket_accept
+    j       1f
+socket_ready:
+    la      t0, net_socket_ready
 1:  mv      a3, a2
     mv      a2, a1
     mv      a1, a0

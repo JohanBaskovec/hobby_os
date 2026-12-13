@@ -1,0 +1,15 @@
+empty, just looking: 0
+empty, for 100 ms: 0
+...after 100 ms or more
+a byte in b: 2
+in both: 3
+read from a: 2
+b still: 2
+read from b: 1
+a's writer closed: its end: 1
+...read says so: 0
+b, written by another program while we wait: 1
+late
+a descriptor that isn't open: -12
+none at all: -12
+a file: at once: 1
