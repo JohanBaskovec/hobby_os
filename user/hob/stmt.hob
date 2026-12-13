@@ -145,6 +145,7 @@ fn compile_function_twice() {
     sites: i64 = sites_count;
     long_branches = false;
     far_branch = false;
+    just_compiled = null;
     compile_function();
     if far_branch {
         lex_back();                         // Back to the start (forgetting
@@ -158,7 +159,21 @@ fn compile_function_twice() {
         compile_function();
         long_branches = false;
     }
+    f: ?*Global = just_compiled;            // Not used (step 83): checked,
+    if f != null && !f.used {               // and its code dropped.
+        code_pos = start;
+        label_pos = labels;
+        fixups_count = fixups;
+        pool_size = pool;
+        calls_count = calls;
+        sites_count = sites;
+        f.value = -1;
+    }
 }
+
+just_compiled: ?*Global;            // compile_function: the function it
+                                    // compiled (none: a generic, the
+                                    // kernel's...)
 
 // compile_function: fn name(a: i64, b: i64) -> i64 { ... }
 //
@@ -226,6 +241,7 @@ fn compile_function() {
     }
     g.value = code_pos;                     // The function starts here.
     cur_func = g;
+    just_compiled = g;
     tmp_depth = 0;                          // (No temporaries yet.)
     returns_count = 0;
     if true_jumps.len == 0 {                // No conditions yet. (The first

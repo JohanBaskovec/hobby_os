@@ -188,6 +188,7 @@ Each step has a lesson in `docs/`:
 | 80 | `sort`, again: `disk/order.hob`, one generic merge sort for any type, called as `order.sort`; `sort -n` and `sort -c`; `words` uses it too, next to its own `sort` | [docs/80-sort.md](docs/80-sort.md) |
 | 81 | Generic structures: `struct List[T]`, `List[i64]` a structure of its own, laid out when it's first written; methods `fn List[T].push`, made for each instance that calls them | [docs/81-generic-structures.md](docs/81-generic-structures.md) |
 | 82 | Private names: one that starts with `_` is its file's own; `import "lexer" as lx;`, a file's name of our choice, in the file that says it | [docs/82-private-names.md](docs/82-private-names.md) |
+| 83 | Unused code left out: hobc walks the calls from `main` and keeps only the functions it reaches (hello: 11,911 bytes, now 1,381) | [docs/83-unused-code.md](docs/83-unused-code.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -468,7 +469,7 @@ assembled.
 - [ ] 81-90. Hob and the kernel, both ways
   - [x] 81. Generic structures: `List[T]`
   - [x] 82. Private names, and `import ... as`
-  - [ ] 83. Unused code left out
+  - [x] 83. Unused code left out
   - [ ] 84. Floats kept in float registers, and `sqrt`
   - [ ] 85. `poll`: waiting for several descriptors at once
   - [ ] 86. TCP half-close: `shutdown`

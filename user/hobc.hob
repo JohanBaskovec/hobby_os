@@ -95,6 +95,7 @@ fn main(args: []u8) -> i64 {
     decl_first();                           // Pass 1: imports, constants,
     decl_layout();                          // structures... the structures'
     decl_pass();                            // fields... functions and
+    mark_used();                            // (Which are used: step 83.)
     decl_consts();                          // globals... constants' values.
 
     while code_pos < data_start {           // The runtime ends on a multiple

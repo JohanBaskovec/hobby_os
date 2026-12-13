@@ -176,6 +176,9 @@ fn add(a: i64, b: i64) -> i64 {  // a function
   each have their own `_helper`.
 - **`import "lexer" as lx;`** (step 82): in this file, `lx.read_token()`
   is lexer.hob's. The file's own name works too.
+- **A function nothing reaches from `main` isn't in the program** (step
+  83): it is still checked, then its code is left out. `import "std";`
+  costs only the functions the program uses.
 - Comments start with `//` and go to the end of the line. There are no
   `/* */` comments.
 - Statements end with `;`.

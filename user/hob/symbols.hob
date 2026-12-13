@@ -108,6 +108,9 @@ struct Global {
     instance: i64,          // a structure that's an instance of a generic
                             // one, List[i64] (step 81): its index in
                             // struct_insts + 1 (0: it isn't)
+    uses_first: i64,        // a function: the names its body uses, in
+    uses_count: i64,        // uses_pool (step 83)
+    used: bool,             // ...and is it used: is its code kept?
 }
 
 // A local variable, or a parameter: in the function's stack frame, or in a
@@ -251,6 +254,9 @@ fn sym_new(kind: Sym, name: []const u8, file: i64) -> *Global {
     g.never = false;
     g.is_union = false;
     g.instance = 0;
+    g.uses_first = 0;
+    g.uses_count = 0;
+    g.used = false;
     g.regs_first = 0;
     g.regs_count = 0;
     return g;

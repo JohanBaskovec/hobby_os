@@ -1,0 +1,4 @@
+unused_error.hob:4:16: error: unknown name
+    return 1 + nowhere;
+               ^
+[exited with code 1]

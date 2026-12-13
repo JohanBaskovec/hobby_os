@@ -1,0 +1,6 @@
+// For unused_code: a file whose name a local hides.
+import "std";
+
+fn next() -> i64 {
+    return 0;
+}

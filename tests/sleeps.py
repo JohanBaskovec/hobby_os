@@ -123,7 +123,8 @@ def four_harts(image):
     try:
         for n in (1, 2, 3):
             out = m.command(f"cp mid{n} copy{n} &") or ""
-            check(f"  cp mid{n} copy{n} &", out.startswith("[started in the background"), out)
+            check(f"  cp mid{n} copy{n} &",      # (An earlier copy may end
+                  "[started in the background" in out, out)     # meanwhile.)
         out = m.command("cmp big1 big2")
         check("  cmp big1 big2 meanwhile: the same",          # (The copies' messages
               (out or "").endswith(f"the same ({BIG} bytes)\n"), out)   # may come between.)

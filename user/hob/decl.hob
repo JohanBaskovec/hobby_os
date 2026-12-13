@@ -908,7 +908,7 @@ fn decl_generic(at: *LexState, name: []const u8) {
     }
     g.params = n;
     bound = saved;
-    skip_function();                        // The rest: its results, its
+    scan_generic(g);                        // The rest: its results, its
 }                                           // body.
 
 // new_generic: a new generic function, structure or method, g's, whose
@@ -1029,7 +1029,8 @@ fn generic_instance(k: i64, targs: []i64) -> *Global {
         inst.types[j] = targs[j];
     }
     inst.global = find_in_file(name, gen.file) as *Global;
-    return inst.global;
+    inst.global.used = gen.global.used;     // (Kept if its generic is used:
+    return inst.global;                     // step 83.)
 }
 
 // append_generic_name: name[i64, u8], to the message.
@@ -1151,7 +1152,7 @@ fn decl_generic_method(at: *LexState, s: *Global) {
     }
     gen.owner = s.value;
     gen.short = tok.text;
-    skip_function();                        // Its instances are read again.
+    scan_generic(g);                        // Its instances are read again.
 }
 
 // append_generic_params: List[T, U], with gen's names.
@@ -1459,6 +1460,168 @@ fn skip_block() {
     }
 }
 
+// --- Unused code (step 83) ----------------------------------------------------
+//
+// A program that imports std.hob gets all of std.hob's functions, called
+// or not: hello was 11,911 bytes, for one print. Now hobc keeps only the
+// code of the functions the program can reach.
+//
+// Which ones? While the first pass skips a function's body (scan_body,
+// for its registers), it notes every name in it: print, x, Point, len...
+// Then, before the code is compiled, mark_used starts from main (and a
+// program's tests, and the functions a global holds) and marks every
+// function those names may mean, then the names in THEIR bodies, and so
+// on: a graph, walked from main. What's never reached isn't needed.
+//
+// A name may mean a function or not (a local, a field: the scan doesn't
+// know), and after a dot, any type's method of that name (p.len(): we
+// don't know p's type yet). When in doubt, it's kept: the marking may keep
+// too much, never too little.
+//
+// The functions not marked are still compiled, so that their errors are
+// found, then their code is dropped (compile_function_twice).
+
+struct Use {
+    name: []const u8,
+    dotted: bool,           // after a dot: a method's name, maybe
+}
+
+const MAX_USES: i64 = 32768;
+
+uses_pool: []Use;                   // every function's names, one after the
+uses_total: i64;                    // other
+scan_uses_start: i64;               // the current function's first
+all_used: bool;                     // keep them all (too many names)
+
+// use_add: the function being scanned uses this name (once is enough).
+fn use_add(name: []const u8, dotted: bool) {
+    for i: i64 in scan_uses_start..uses_total {
+        if uses_pool[i].dotted == dotted && equal(uses_pool[i].name, name) {
+            return;
+        }
+    }
+    if uses_total >= MAX_USES {             // (Then nothing is left out.)
+        all_used = true;
+        return;
+    }
+    if uses_pool.len == 0 {
+        uses_pool = (alloc(MAX_USES * size_of(Use)).ptr as *Use)[0..MAX_USES];
+    }
+    uses_pool[uses_total] = Use { name: name, dotted: dotted };
+    uses_total += 1;
+}
+
+// scan_generic: a generic function's or method's results and body, after
+// its parameters: the names it uses (its instances use those).
+fn scan_generic(g: *Global) {
+    while tok.kind != T_LBRACE && tok.kind != T_EOF {
+        lex_next();
+    }
+    scan_count = 0;
+    scan_body();
+    g.uses_first = scan_uses_start;
+    g.uses_count = uses_total - scan_uses_start;
+}
+
+mark_work: []i64;                   // the functions marked: their entries
+mark_count: i64;
+
+// mark_used: mark the functions the program uses (see above). A part of
+// the kernel keeps them all: the kernel's assembly calls them.
+fn mark_used() {
+    if kernel_part || all_used {
+        for i: i64 in 0..globals_count {
+            globals[i].used = true;
+        }
+        return;
+    }
+    mark_work = slot_table(MAX_GLOBALS);
+    mark_count = 0;
+    for i: i64 in 0..globals_count {        // A global's value (marked by
+        if globals[i].used {                // parse_init).
+            globals[i].used = false;
+            mark(&globals[i]);
+        }
+    }
+    m: ?*Global = find_in_file("main", 0);  // main.
+    if m != null {
+        mark(m);
+    }
+    if test_mode {                          // The tests, and their runner.
+        for k: i64 in 0..tests_count {
+            t: ?*Global = test_globals[k];
+            if t != null {
+                mark(t);
+            }
+        }
+        r: ?*Global = find_in_file("_tests", runner_file);
+        if r != null {
+            mark(r);
+        }
+        mark_name("test_expect");           // (expect(...) calls it.)
+    }
+    methods: []i64 = slot_table(MAX_GLOBALS);   // The methods, Type.name,
+    methods_count: i64 = 0;                     // and the generic ones.
+    for i: i64 in 0..globals_count {
+        g: *Global = &globals[i];
+        if (g.kind == Sym.function || g.kind == Sym.generic) && short_name(g.name).len != g.name.len {
+            methods[methods_count] = i;
+            methods_count += 1;
+        }
+    }
+    i: i64 = 0;                             // Each one marked: the names
+    while i < mark_count {                  // its body uses.
+        g: *Global = mark_work[i] as *Global;
+        i += 1;
+        for u: i64 in g.uses_first..g.uses_first + g.uses_count {
+            name: []const u8 = uses_pool[u].name;
+            if uses_pool[u].dotted {        // x.name: any type's name.
+                for j: i64 in 0..methods_count {
+                    f: *Global = &globals[methods[j]];
+                    if equal(short_name(f.name), name) {
+                        mark(f);
+                    }
+                }
+            } else {
+                mark_name(name);
+            }
+        }
+    }
+}
+
+// mark: g is used (if it wasn't marked already, its names will be seen).
+fn mark(g: *Global) {
+    if g.used {
+        return;
+    }
+    g.used = true;
+    mark_work[mark_count] = g as i64;
+    mark_count += 1;
+}
+
+// mark_name: every file's function of that name.
+fn mark_name(name: []const u8) {
+    n: i64 = global_slots[text_slot_global(name)];
+    while n != 0 {
+        g: *Global = &globals[n - 1];
+        if g.kind == Sym.function || g.kind == Sym.generic {
+            mark(g);
+        }
+        n = g.same;
+    }
+}
+
+// short_name: a method's name without its type: Point.len -> len. (Any
+// other name: itself.)
+fn short_name(name: []const u8) -> []const u8 {
+    for i: i64 in 0..name.len {
+        if name[name.len - 1 - i] == '.' {
+            return name[name.len - i..];
+        }
+    }
+    return name;
+}
+
 // --- Choosing the variables that go in registers -----------------------------
 //
 // A local in the frame costs a memory access each time it's used: ld a0,
@@ -1527,6 +1690,7 @@ fn scan_body() {
     prev: i64 = T_LPAREN;                   // the two tokens before this one
     prev2: i64 = T_LPAREN;
     prev_text: []const u8 = "";             // (the one before's text)
+    scan_uses_start = uses_total;           // (The names it uses: step 83.)
     type_open: bool = false;                // List[ (step 81): its [ next
     type_depth: i64 = 0;                    // [ ] open in List[...]
     type_closed: bool = false;              // the token before ends List[...]
@@ -1534,6 +1698,12 @@ fn scan_body() {
         kind: i64 = tok.kind;
         if kind == T_EOF {
             tok_error("the file ends inside a function: a } is missing");
+        }
+        if kind == T_NAME {                 // A name it uses (step 83):
+            use_add(tok.text, prev == T_DOT);   // a function's, maybe.
+            if tok.in_file != 0 {           // (io.x: or a local io's method:
+                use_add(tok.text, true);    // the scan doesn't know locals.)
+            }
         }
         closed: bool = type_closed;         // List[i64] { x: 1 }: a literal
         type_closed = false;                // too (step 81).
@@ -1718,6 +1888,8 @@ fn ends_value(kind: i64) -> bool {
 // choose_registers: the function's most used names that can go in
 // registers, as long as there are registers left (eleven), into reg_pool.
 fn choose_registers(g: *Global) {
+    g.uses_first = scan_uses_start;         // (And the names it uses: 83.)
+    g.uses_count = uses_total - scan_uses_start;
     g.regs_first = reg_pool_count;
     left: i64 = 11;
     while reg_pool_count < REG_POOL {
@@ -1962,6 +2134,7 @@ fn parse_init(type: i64, offset: i64) {
         }
         check_implicit(sig_type(g), 0, type, line, col);
         add_fixup(FIX_FUNC, offset, g as i64);
+        g.used = true;                      // (Kept: step 83.)
         lex_next();
     } else if kind == TypeKind.slice || kind == TypeKind.const_slice {
         if tok.kind != T_STRING {           // "text": a []const u8 (a []u8

@@ -1,0 +1,9 @@
+import "std";
+
+fn never_called() -> i64 {              // Left out, but checked first.
+    return 1 + nowhere;
+}
+
+fn main() -> i64 {
+    return 0;
+}

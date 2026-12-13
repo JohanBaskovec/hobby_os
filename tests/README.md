@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 510 tests...
-510/510 passed
+Running 512 tests...
+512/512 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -227,6 +227,12 @@ mistakes.
 `_helper`, `_Box` and `Counter._bump` working in it, a program's own
 `_helper`, and three files imported as `l`, `r` and `p`;
 `errors/private_*` and `errors/import_as_*` are the mistakes.
+`programs/unused_code` (with `lib_shadow.hob`) tests step 83
+([docs/83-unused-code.md](../docs/83-unused-code.md)): the functions
+kept although only a method call, a global, a local, a generic or a
+`defer` reaches them, and a local named like an imported file (its
+method was once left out); `errors/unused_error` checks that a function
+nothing calls is still checked.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

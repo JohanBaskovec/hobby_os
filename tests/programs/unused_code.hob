@@ -1,0 +1,90 @@
+// Unused code left out (step 83): the program keeps what main can
+// reach, through calls, methods, function values and generics, and
+// drops the rest. What it keeps still works.
+import "std";
+import "lib_shadow";
+
+struct Square {
+    side: i64,
+}
+
+fn Square.area(s: *Square) -> i64 {        // Reached through s.area().
+    return s.side * s.side;
+}
+
+fn Square.perimeter(s: *Square) -> i64 {   // Never called: left out.
+    return 4 * s.side;
+}
+
+fn twice(x: i64) -> i64 {                   // Only a value in a global.
+    return 2 * x;
+}
+
+op: fn(i64) -> i64 = twice;
+
+fn thrice(x: i64) -> i64 {                  // Only a value in main.
+    return 3 * x;
+}
+
+fn biggest[T](a: T, b: T) -> T {           // A generic, used once.
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn lonely() -> i64 {                        // Called only by...
+    return 1;
+}
+
+fn unused() -> i64 {                        // ...a function nothing calls:
+    if even(4) {                            // both left out.
+        return lonely();
+    }
+    return 0;
+}
+
+fn even(n: i64) -> bool {                   // Two that call each other,
+    if n == 0 {                             // but nothing calls them.
+        return true;
+    }
+    return odd(n - 1);
+}
+
+fn odd(n: i64) -> bool {
+    if n == 0 {
+        return false;
+    }
+    return even(n - 1);
+}
+
+struct Counter {
+    n: i64,
+}
+
+fn Counter.next(c: *Counter) -> i64 {      // lib_shadow.next() looks the
+    c.n += 1;                               // same: a local hides the file.
+    return c.n;
+}
+
+fn bye() {                                  // Reached through a defer.
+    print("bye\n");
+}
+
+fn main() -> i64 {
+    defer bye();
+    s: Square = Square { side: 5 };
+    f: fn(i64) -> i64 = thrice;
+    print_int(s.area());
+    print(" ");
+    print_int(op(10));
+    print(" ");
+    print_int(f(10));
+    print(" ");
+    print_int(biggest(7, 9));
+    print(" ");
+    lib_shadow: Counter = Counter { n: 41 };
+    print_int(lib_shadow.next());
+    print("\n");
+    return 0;
+}

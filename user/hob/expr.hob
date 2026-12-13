@@ -2571,6 +2571,12 @@ fn load_frame(reg: i64, at: i64) {
 // resolve_calls: every function's position is known now: patch every jal.
 fn resolve_calls() {
     for i: i64 in 0..calls_count {
+        if calls[i].function.value < 0 {    // (Left out, step 83: a bug.)
+            print_error("hobc: ");
+            print_error(calls[i].function.name);
+            print_error(" is called, but its code was left out (a bug in hobc)\n");
+            exit(3);
+        }
         if calls[i].address {
             patch_auipc_addi(calls[i].at, calls[i].function.value);
         } else {
