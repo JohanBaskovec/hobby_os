@@ -1,0 +1,5 @@
+// Without -t, expect is a name like any other: here, unknown.
+fn main() -> i64 {
+    expect(1 == 1);
+    return 0;
+}

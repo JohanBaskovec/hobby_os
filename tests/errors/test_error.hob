@@ -1,0 +1,5 @@
+// hobc -t
+// A test's body is checked like a function's.
+test "has an error" {
+    x: i64 = "text";
+}

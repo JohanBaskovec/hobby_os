@@ -1757,7 +1757,7 @@ fn compile_name(e: *Expr) {
     }
     g: ?*Global = find_global(tok.text);
     if g == null {
-        tok_error("unknown name");
+        unknown_name();
     }
     kind: Sym = g.kind;
     if const_mode && kind != Sym.constant && kind != Sym.enumeration
@@ -1769,7 +1769,7 @@ fn compile_name(e: *Expr) {
         type_error(tok.text, 0, " isn't a constant: its value is only known when the program runs", 0, tok.line, tok.col);
     }
     switch kind {
-        case .none { tok_error("unknown name"); }   // (Not in globals.)
+        case .none { unknown_name(); }      // (Not in globals.)
         case .constant {                    // A constant.
             if g.size != 0 {                // (Its value isn't known yet:
                 const_resolve(g);           // read it now. Step 61.)
@@ -2092,6 +2092,9 @@ fn compile_call(g: *Global) -> i64 {
 // ok:
 //   jalr ra, 0(t3)
 fn compile_call_any(g: *Global, through: bool) -> i64 {
+    if g.kind == Sym.builtin && g.value == BUILTIN_EXPECT {
+        return compile_expect();            // (Step 71.)
+    }
     if g.kind == Sym.builtin && g.value <= BUILTIN_CSR_READ {
         return compile_csr(g);              // (Not a call: step 70.)
     }
@@ -2708,6 +2711,42 @@ fn check_stack() {
 // const SSTATUS: i64 = 0x100. A program can read the counters (cycle,
 // time, instret: 0xc00-0xc02); the others are the kernel's, and touching
 // one from a program is an illegal instruction: the kernel stops it.
+// unknown_name: the current token's name isn't declared.
+fn unknown_name() -> ! {
+    if equal(tok.text, "expect") {          // (Step 71.)
+        tok_error("unknown name: expect is only for tests (test \"...\" { ... }), compiled with hobc -t");
+    }
+    tok_error("unknown name");
+}
+
+// compile_expect: expect(condition), in a test (step 71). It's a call of
+// testing.hob's test_expect(condition, line): the line is the expect's, for
+// the message when it fails.
+fn compile_expect() -> i64 {
+    line: i64 = tok.line;
+    expect(T_LPAREN, err_call_lparen);
+    compile_expr_to(TY_BOOL);
+    expect(T_RPAREN, "expected ) after the condition");
+    f: ?*Global = find_global("test_expect");   // (The runner imports
+    if f == null || f.kind != Sym.function {    // testing.hob: it's there.)
+        tok_error("expect needs testing.hob's test_expect");
+    }
+    emit_li(A1, line);
+    tmp_save();
+    if calls_count >= MAX_CALLS {
+        tok_error("too many calls in this program (16384 at most)");
+    }
+    c: *Call = &calls[calls_count];
+    calls_count += 1;
+    c.at = code_pos;
+    c.function = f as *Global;
+    c.address = false;
+    emit_j(JAL, RA, 0);
+    call_site(line);
+    tmp_restore();
+    return 0;
+}
+
 fn compile_csr(g: *Global) -> i64 {
     expect(T_LPAREN, err_call_lparen);
     line: i64 = tok.line;

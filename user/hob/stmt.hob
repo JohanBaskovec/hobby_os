@@ -85,6 +85,13 @@ fn compile_program() {
         while tok.kind != T_EOF {
             switch tok.kind {
                 case T_FN { compile_function_twice(); }
+                case T_TEST {                       // (step 71: hobc -t)
+                    if file == 0 && test_mode {
+                        compile_function_twice();
+                    } else {
+                        skip_function();
+                    }
+                }
                 case T_STRUCT, T_UNION { skip_struct(); }   // The first pass
                 case T_ENUM { skip_enum(); }        // did it, and this too.
                 case T_STATIC_ASSERT { compile_static_assert(); }   // (69)
@@ -167,9 +174,12 @@ fn compile_function_twice() {
 ret_slot: i64;                      // where t2 is kept: the address for a
                                     // structure the function gives
 fn compile_function() {
+    is_test: bool = tok.kind == T_TEST;     // (Or a test: step 71.)
     lex_next();                             // (fn)
     found: ?*Global = null;                 // Its entry, from the first pass.
-    if lex_peek() == T_DOT {                // A method: Type.name (step 64).
+    if is_test {
+        found = test_globals[test_at(tok.line, tok.col)];
+    } else if lex_peek() == T_DOT {         // A method: Type.name (step 64).
         owner: *Global = find_global(tok.text) as *Global;
         lex_next();                         // (Type)
         lex_next();                         // (.)
@@ -207,17 +217,19 @@ fn compile_function() {
     for i: i64 in g.regs_first..g.regs_first + g.regs_count {   // the first
         reg_assign(reg_pool[i], reg_pool_words[i]);             // pass chose
     }                                                           // them.
-    lex_next();                             // (()
-    count: i64 = 0;                         // The parameters become the first
-    while tok.kind != T_RPAREN {            // locals.
-        param_entries[count] = declare_param();     // (name: type)
-        count += 1;
-        if tok.kind == T_COMMA {
-            lex_next();
+    if !is_test {                           // (A test has none.)
+        lex_next();                         // (()
+        count: i64 = 0;                     // The parameters become the first
+        while tok.kind != T_RPAREN {        // locals.
+            param_entries[count] = declare_param();     // (name: type)
+            count += 1;
+            if tok.kind == T_COMMA {
+                lex_next();
+            }
         }
+        lex_next();                         // ())
+        _ = skip_results(g.rtypes[..]);     // (The first pass has read them.)
     }
-    lex_next();                             // ())
-    _ = skip_results(g.rtypes[..]);         // (The first pass has read them.)
 
     emit_i(ADDI, SP, SP, -16);              // The prologue.
     emit_s(SD, RA, SP, 8);
@@ -2078,7 +2090,7 @@ fn find_variable() -> (?*Local, ?*Global) {
     kind, l, g = find_name(tok.text);
     switch kind {
         case .local, .global { }
-        case .none { tok_error("unknown name"); }
+        case .none { unknown_name(); }
         case .constant { tok_error("this is a constant: it can't be changed"); }
         case .structure {
             tok_error("this is a structure's name, a type: it can't be assigned");

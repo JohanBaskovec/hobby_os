@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 451 tests...
-451/451 passed
+Running 463 tests...
+463/463 passed
 python3 tests/asm.py
 Running 62 assembler tests...
 62/62 passed
@@ -168,6 +168,13 @@ the `hobc -k` tests show the `.inc` file too.
 `errors/csr_range` and `errors/csr_dropped` test step 70's control
 registers ([docs/70-control-registers.md](../docs/70-control-registers.md)),
 and `tests/shell.py` its trap handler, with the shell's `ebreak`.
+`programs/tests`, `programs/tests_pick`, `programs/tests_panic`,
+`programs/tests_none`, `programs/tests_skipped`, the five `errors/test_*`
+and `tokens/tok_test` test step 71's `test` blocks
+([docs/71-tests.md](../docs/71-tests.md)): a test whose first line is
+`// hobc -t` is compiled with `hobc -t`, then `NAME_test` runs its tests.
+`disk/words.hob`'s own tests run too, expected in
+`programs/disk_words.expect`.
 
 ## When a test fails
 

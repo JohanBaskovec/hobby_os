@@ -41,6 +41,7 @@ const BUILTIN_CSR_READ: i64 = -3;   // csr_read(N) and the others (step 70):
 const BUILTIN_CSR_WRITE: i64 = -4;  // N, the control register's number,
 const BUILTIN_CSR_SET: i64 = -5;    // is in the instruction
 const BUILTIN_CSR_CLEAR: i64 = -6;
+const BUILTIN_EXPECT: i64 = -7;     // expect(condition), in tests (step 71)
 
 const MAX_GLOBALS: i64 = 1024;
 const GLOBAL_SLOTS: i64 = 2048;     // twice as many: at most half full
@@ -139,6 +140,8 @@ reg_used: i64;                      // the registers they take: s1, s2...
 //   csr_read(N) -> i64, csr_write(N, v), csr_set(N, bits),
 //   csr_clear(N, bits)            a control register (step 70): one
 //                                 instruction, csrrs, csrrw, csrrc
+//   expect(condition)             only with hobc -t (step 71): a call of
+//                                 test_expect(condition, its line)
 fn sym_init() {
     globals_count = 0;
     global_slots = slot_table(GLOBAL_SLOTS);    // (on the heap: lexer.hob)
@@ -166,6 +169,12 @@ fn sym_init() {
     csr_builtin("csr_write", BUILTIN_CSR_WRITE);
     csr_builtin("csr_set", BUILTIN_CSR_SET);
     csr_builtin("csr_clear", BUILTIN_CSR_CLEAR);
+    if test_mode {                          // (Otherwise expect is a name
+        g = sym_add_global(Sym.builtin, "expect");  // like any other: hobc
+        g.value = BUILTIN_EXPECT;           // has one.)
+        g.params = 1;
+        g.ptypes[0] = TY_BOOL;
+    }
 }
 
 fn csr_builtin(name: []const u8, value: i64) {

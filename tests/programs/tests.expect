@@ -1,0 +1,7 @@
+ok   max takes the larger
+FAIL a wrong one: "max" isn't min: expect, line 26
+FAIL a wrong one: "max" isn't min: expect, line 28
+ok   a library's function
+ok   locals, loops, globals
+3/4 tests passed
+[exited with code 1]

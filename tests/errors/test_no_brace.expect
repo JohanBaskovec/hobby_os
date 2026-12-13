@@ -1,0 +1,4 @@
+test_no_brace.hob:1:17: error: expected { after the test's name
+test "something";
+                ^
+[exited with code 1]

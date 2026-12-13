@@ -11,7 +11,7 @@
                                           programs with diff -r)
 
 This runs on your computer. For each group of tests it makes a small disk
-with hobc, tokens, std.hob, gfx.hob and the tests' .hob files on it, boots hobby_os
+with hobc, tokens, std.hob, gfx.hob, testing.hob and the tests' .hob files on it, boots hobby_os
 in QEMU, and types into its shell, as you would:
 
     hobby> hobc ptrs.hob
@@ -27,14 +27,17 @@ A test is either:
   the shell's "[exited with code N]";
 - a file in tests/tokens, NAME.hob: the test is what "tokens NAME.hob"
   prints (the lexer's tokens, or its error), expected in NAME.expect;
-- or one of the expressions of tests/exprs.py, generated as a program.
+- or one of the expressions of tests/exprs.py, generated as a program;
+- or the tests of a program of disk/ (DISK_TESTED, step 71).
 
 A test whose first line is "// args: x y" runs as "NAME x y". One whose
 first line is "// hobc -k" is compiled as a part of the kernel: "hobc -k
 NAME.hob", which writes NAME.s and NAME.inc; the test is then what NAME.s
 says, but its .word and .byte lines (its labels and its calls of the
-kernel's functions), then NAME.inc (its structures, step 69). A file named
-lib_*.hob isn't a test: it's put on every disk, for the tests to import.
+kernel's functions), then NAME.inc (its structures, step 69). One whose
+first line is "// hobc -t" is compiled with its tests (step 71): "hobc -t
+NAME.hob", then NAME_test runs them ("// hobc -t x y": NAME_test x y). A file named lib_*.hob isn't a test:
+it's put on every disk, for the tests to import.
 
 A new NAME.hob without a NAME.expect: the output is saved as NAME.expect,
 and shown. Check it! From then on, it's what the test must print.
@@ -56,10 +59,12 @@ from machine import Machine, KERNEL, HOBC, MKFS, STD      # tools/machine.py
 TOKENS = os.path.join(ROOT, "build", "user", "tokens")
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")    # the graphics library (step 33)
+TESTING = os.path.join(ROOT, "disk", "testing.hob")    # for hobc -t (step 71)
 DIRS = ["tests/programs", "tests/errors", "tests/tokens"]
 
 # The disk has 128 directory entries. Each test takes two (NAME.hob, and the
-# program NAME), plus hobc, tokens, std.hob, gfx.hob and the lib_*.hob files.
+# program NAME), plus hobc, tokens, std.hob, gfx.hob, testing.hob and the
+# lib_*.hob files.
 PER_DISK = 29
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -76,14 +81,22 @@ class Test:
         self.output = None              # what it printed
         self.args = ""                  # "// args: x y" on its first line
         self.kernel = False             # "// hobc -k" on its first line
+        self.testing = False            # "// hobc -t" on its first line
         first = source.split("\n", 1)[0]
         if first.startswith("// args:"):
             self.args = " " + first[len("// args:"):].strip()
         if first.strip() == "// hobc -k":
             self.kernel = True
+        if first.startswith("// hobc -t"):     # (and perhaps arguments)
+            self.testing = True
+            rest = first[len("// hobc -t"):].strip()
+            self.args = " " + rest if rest else ""
 
 
 LIBS = []               # tests/*/lib_*.hob: on every disk, for import
+# The programs of disk/ that have tests (step 71): their tests are run too,
+# "hobc -t NAME.hob" then "NAME_test", expected in tests/programs/disk_NAME.expect.
+DISK_TESTED = ["words"]
 
 
 def find_tests():
@@ -103,10 +116,19 @@ def find_tests():
                               "tokens" if d == "tests/tokens" else "hobc"))
     for name, source, expected in exprs.tests():
         tests.append(Test(name, source, None, expected))
+    for name in DISK_TESTED:            # (Their tests: hobc -t, step 71.)
+        expect = os.path.join(ROOT, "tests", "programs", f"disk_{name}.expect")
+        t = Test(name, open(os.path.join(ROOT, "disk", name + ".hob")).read(), expect,
+                 open(expect).read() if os.path.exists(expect) else None)
+        t.testing = True
+        tests.append(t)
     names = [t.name for t in tests]
     for n in names:
         if len(n) + 4 > 23:
             sys.exit(f"{n}.hob: the name is too long for HobbyFS (23 characters)")
+    for t in tests:
+        if t.testing and len(t.name) + 5 > 23:
+            sys.exit(f"{t.name}_test: the name is too long for HobbyFS (23 characters)")
         if names.count(n) > 1:
             sys.exit(f"two tests are named {n}: names must be different")
     return tests
@@ -133,12 +155,13 @@ def run_group(tests, tmp):
         files.append(os.path.join(d, t.name + ".hob"))
         open(files[-1], "w", newline="").write(t.source)
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, CAT, STD, GFX] + LIBS + files,
+    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, CAT, STD, GFX, TESTING] + LIBS + files,
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
     compiled = []
     for i, t in enumerate(tests):
-        out = m.command(f"{t.tool}{' -k' if t.kernel else ''} {t.name}.hob")
+        flag = " -k" if t.kernel else " -t" if t.testing else ""
+        out = m.command(f"{t.tool}{flag} {t.name}.hob")
         if t.kernel and out is not None and WROTE.search(out):
             ran = m.command(f"cat {t.name}.s")
             inc = m.command(f"cat {t.name}.inc")    # (its structures: step 69)
@@ -148,9 +171,10 @@ def run_group(tests, tmp):
         elif t.kernel:
             pass
         elif t.tool == "hobc" and out is not None and WROTE.search(out):
-            compiled.append(t.name)
+            program = t.name + ("_test" if t.testing else "")
+            compiled.append(program)
             out = WROTE.sub("", out)
-            ran = m.command(t.name + t.args)
+            ran = m.command(program + t.args)
             out = None if ran is None else out + CRASH.sub(r"\1(pid N)\2 at ...,", ran)
         if out is None:
             t.output = "(no answer: the test hung or crashed the OS)\n"

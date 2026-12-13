@@ -63,11 +63,15 @@ fn decl_first() {
                 case T_UNION { decl_struct_name(true); }
                 case T_ENUM { skip_enum(); }
                 case T_STATIC_ASSERT { skip_to_semicolon(); }   // (pass 2)
+                case T_TEST { test_first(file); }   // (step 71)
                 else {
-                    tok_error("expected a declaration: fn, const, import, struct, union, enum, static_assert, or a global variable (name: type)");
+                    tok_error("expected a declaration: fn, const, import, struct, union, enum, static_assert, test, or a global variable (name: type)");
                 }
             }
         }
+        if file == 0 && test_mode {         // The main file's tests are
+            add_runner();                   // known: the runner, which this
+        }                                   // loop reads too (step 71).
         file += 1;
     }
     for f: i64 in 0..files_count {          // The enumerations.
@@ -76,7 +80,7 @@ fn decl_first() {
         while tok.kind != T_EOF {
             switch tok.kind {
                 case T_ENUM { decl_enum(); }
-                case T_FN { skip_function(); }
+                case T_FN, T_TEST { skip_function(); }
                 case T_STRUCT, T_UNION { skip_struct(); }
                 else { skip_to_semicolon(); }
             }
@@ -93,6 +97,7 @@ fn decl_pass() {
         while tok.kind != T_EOF {           // a global's value can be one
             switch tok.kind {               // (step 63).
                 case T_FN { decl_function(); }
+                case T_TEST { decl_test(file); }    // (step 71)
                 case T_STRUCT, T_UNION { skip_struct(); }
                 case T_ENUM { skip_enum(); }
                 else { skip_to_semicolon(); }
@@ -104,7 +109,7 @@ fn decl_pass() {
         lex_next();
         while tok.kind != T_EOF {
             switch tok.kind {
-                case T_FN { skip_function(); }
+                case T_FN, T_TEST { skip_function(); }
                 case T_NAME { decl_global(); }
                 case T_STRUCT, T_UNION { skip_struct(); }   // decl_layout
                 case T_ENUM { skip_enum(); }        // Done in decl_first.
@@ -112,9 +117,9 @@ fn decl_pass() {
             }                                       // the first round.
         }
     }
-    if kernel_part {                        // (A part of the kernel doesn't:
-        return;                             // the kernel calls its functions.)
-    }
+    if kernel_part || test_mode {           // (A part of the kernel doesn't:
+        return;                             // the kernel calls its functions.
+    }                                       // Nor tests: the runner's first.)
     m: ?*Global = find_global("main");      // A program needs main.
     if m == null || m.kind != Sym.function {
         lex_select(0);                      // (Reported at the end of the
@@ -269,7 +274,7 @@ fn decl_layout() {
                             case 2 { waits = true; }
                         }
                     }
-                    case T_FN { skip_function(); }
+                    case T_FN, T_TEST { skip_function(); }
                     case T_ENUM { skip_enum(); }
                     else { skip_to_semicolon(); }   // import, const, a global
                 }
@@ -460,6 +465,118 @@ fn layout_union(report: bool) -> i64 {
     g.done = true;
     lex_next();                             // (})
     return 1;
+}
+
+// --- Tests (step 71) -----------------------------------------------------------
+//
+// A test is a function without a name, parameters or results, with a text
+// to say what it checks:
+//
+//   test "max takes the larger" {
+//       expect(max(2, 3) == 3);
+//   }
+//
+// hobc name.hob ignores the tests (it skips them, as it skips a comment).
+// hobc -t name.hob compiles those of the main file, as functions _test_1,
+// _test_2..., and adds a file of its own, the runner, which calls them:
+//
+//   import "testing";
+//   fn _tests(args: []u8) -> i64 {
+//       test_run(args, "max takes the larger", _test_1);
+//       ...
+//       return test_end();
+//   }
+//
+// The program it writes, name_test, starts there instead of main (see
+// hobc.hob). testing.hob, on the disk, says what "running a test" means.
+
+const MAX_TESTS: i64 = 256;
+
+test_mode: bool;                    // hobc -t
+tests_count: i64;                   // the main file's tests
+test_names: [MAX_TESTS][]const u8;  // its text, as written: "adds", quotes
+test_lines: [MAX_TESTS]i64;         // included; where it is
+test_cols: [MAX_TESTS]i64;
+test_globals: [MAX_TESTS]?*Global;  // its function (decl_test)
+
+// test_first: test "name" { ... } (decl_first: the current token is test).
+// In the main file, with hobc -t: note it, for the runner.
+fn test_first(file: i64) {
+    lex_next();                             // (test)
+    if tok.kind != T_STRING {
+        tok_error("expected the test's name, a text: test \"what it checks\" { ... }");
+    }
+    if file == 0 && test_mode {
+        if tests_count >= MAX_TESTS {
+            tok_error("too many tests in one file (256 at most)");
+        }
+        test_names[tests_count] = tok.text;
+        test_lines[tests_count] = tok.line;
+        test_cols[tests_count] = tok.col;
+        tests_count += 1;
+    }
+    lex_next();                             // (its name)
+    if tok.kind != T_LBRACE {
+        tok_error("expected { after the test's name");
+    }
+    skip_block();
+}
+
+// add_runner: the runner's source (see above), added as one more file.
+fn add_runner() {
+    size: i64 = 128;
+    for i: i64 in 0..tests_count {
+        size += test_names[i].len + 48;
+    }
+    text: []u8 = alloc(size);
+    n: i64 = put_text(text, 0, "import \"testing\";\nfn _tests(args: []u8) -> i64 {\n");
+    for i: i64 in 0..tests_count {
+        n = put_text(text, n, "    test_run(args, ");
+        n = put_text(text, n, test_names[i]);
+        n = put_text(text, n, ", _test_");
+        n += format_int(text[n..], i + 1);
+        n = put_text(text, n, ");\n");
+    }
+    n = put_text(text, n, "    return test_end();\n}\n");
+    if lex_add_source("(tests)", text[..n]) < 0 {
+        tok_error("too many files (16 at most), or not enough memory, for the tests' runner");
+    }
+}
+
+// put_text: copy a text into to, at n -> the position after it
+fn put_text(to: []u8, n: i64, text: []const u8) -> i64 {
+    copy(to[n..], text);
+    return n + text.len;
+}
+
+// decl_test: test "name" { ... } (decl_pass): the function _test_K.
+fn decl_test(file: i64) {
+    if file != 0 || !test_mode {            // Not compiled.
+        skip_function();
+        return;
+    }
+    lex_next();                             // (test)
+    k: i64 = test_at(tok.line, tok.col);
+    name: []u8 = alloc(24);                 // "_test_1"
+    copy(name, "_test_");
+    size: i64 = 6 + format_int(name[6..], k + 1);
+    g: *Global = sym_add_global(Sym.function, name[..size]);
+    g.value = -1;                           // (Not compiled yet.)
+    test_globals[k] = g;
+    lex_next();                             // (its name)
+    scan_count = 0;                         // (No parameters.)
+    scan_body();                            // The body: skipped, counting.
+    choose_registers(g);
+}
+
+// test_at: the number of the test whose name is there (line, column)
+fn test_at(line: i64, col: i64) -> i64 {
+    for k: i64 in 0..tests_count {
+        if test_lines[k] == line && test_cols[k] == col {
+            return k;
+        }
+    }
+    return 0;                               // (Not reached: test_first saw it.)
 }
 
 // skip_to_semicolon: skip tokens up to and including the next ; (or to the

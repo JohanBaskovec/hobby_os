@@ -1,0 +1,80 @@
+// testing.hob - what a program's tests need (step 71).
+//
+// hobc -t name.hob compiles the tests of name.hob, test "..." { ... }, into
+// the program name_test, which runs them, one after the other:
+//
+//   hobby> hobc -t calc.hob
+//   hobc: wrote calc_test (31416 bytes)
+//   hobby> calc_test
+//   ok   adds
+//   FAIL divides: expect, line 12
+//   ok   divides by zero
+//   2/3 tests passed
+//   [exited with code 1]
+//
+// "calc_test div" runs only the tests whose name has "div" in it.
+//
+// The runner hobc adds (see user/hob/decl.hob, "Tests") calls test_run for
+// each test, then test_end. Each expect(condition) in a test is a call of
+// test_expect(condition, its line).
+
+import "std";
+
+test_current: []const u8;   // the test running
+test_failed: bool;          // has one of its expects failed?
+tests_run: i64;
+tests_failed: i64;
+
+// test_expect: what expect(ok) does. A test goes on after a failed expect:
+// it says what else is wrong. (A panic, though, ends the whole program.)
+fn test_expect(ok: bool, line: i64) {
+    if ok {
+        return;
+    }
+    print("FAIL ");
+    print(test_current);
+    print(": expect, line ");
+    print_int(line);
+    print("\n");
+    test_failed = true;
+}
+
+// test_run: run one test, unless args names others.
+fn test_run(args: []u8, name: []const u8, body: fn()) {
+    if args.len != 0 && !has_text(name, args) {
+        return;
+    }
+    test_current = name;
+    test_failed = false;
+    body();
+    tests_run += 1;
+    if test_failed {
+        tests_failed += 1;
+    } else {
+        print("ok   ");
+        print(name);
+        print("\n");
+    }
+}
+
+// test_end: the count -> the program's exit code: 0 if all passed
+fn test_end() -> i64 {
+    print_int(tests_run - tests_failed);
+    print("/");
+    print_int(tests_run);
+    print(" tests passed\n");
+    if tests_failed != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// has_text: is part somewhere in text?
+fn has_text(text: []const u8, part: []const u8) -> bool {
+    for start: i64 in 0..text.len - part.len + 1 {
+        if equal(text[start..start + part.len], part) {
+            return true;
+        }
+    }
+    return false;
+}

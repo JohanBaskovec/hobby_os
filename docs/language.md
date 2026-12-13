@@ -704,6 +704,7 @@ shorter, too.
 | `syscall(n, a, b, c, d)` | a system call: `ecall` with `a7 = n` and `a0`-`a3` = `a`-`d` (returns an `i64`) |
 | `csr_read(N)` | a control register (step 70): `csrr`; `N`, its number, a constant 0 to `0xfff` (returns an `i64`) |
 | `csr_write(N, v)`, `csr_set(N, bits)`, `csr_clear(N, bits)` | `csrw`, `csrs`, `csrc`. A program can only read the counters (`cycle`, `time`, `instret`: `0xc00`-`0xc02`); the rest are the kernel's |
+| `expect(condition)` | in a test, with `hobc -t` only (step 71): if the condition is false, the test fails, with this line |
 
 ### Compile errors
 
@@ -733,6 +734,26 @@ names: [_][]const u8 = { "zero", "one", "two" };
 values: [_]i64 = { 0, 1, 2 };
 static_assert(names.len == values.len, "a name without its value");
 ```
+
+### Tests
+
+A file can hold tests (step 71): a text saying what it checks, and a body,
+like a function without parameters or results.
+
+```
+test "max takes the larger" {
+    expect(max(2, 3) == 3);
+    expect(max(-5, -9) == -5);
+}
+```
+
+`hobc NAME.hob` skips them, unchecked. `hobc -t NAME.hob` compiles the
+main file's tests into `NAME_test`, which runs them in order and prints
+`ok   max takes the larger` or `FAIL max takes the larger: expect, line
+8` for each, then `N/M tests passed`; its exit code is 1 if one failed.
+`NAME_test text` runs only the tests whose name has `text` in it. What a
+test does when it runs is in [`disk/testing.hob`](../disk/testing.hob),
+which the tests' program imports.
 
 ### Parts of the kernel
 

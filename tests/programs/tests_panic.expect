@@ -1,0 +1,7 @@
+ok   in bounds
+panic: index 3 out of bounds (length 3), line 6
+  at get, tests_panic.hob:6
+  at test "out of bounds", tests_panic.hob:16
+  at test_run, testing.hob:49
+  at _tests, (tests):4
+[exited with code 255]

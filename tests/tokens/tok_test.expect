@@ -1,0 +1,6 @@
+1:1       keyword   test
+1:6       name      tests
+1:12      name      testing
+1:20      string    "test"  (4 bytes)
+2:1       end       
+4 tokens

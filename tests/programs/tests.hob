@@ -1,0 +1,50 @@
+// hobc -t
+// Tests (step 71): the main file's, in order. A failed expect says its
+// line, and the test goes on; the program exits with 1 if one failed.
+import "std";
+import "lib_tested";
+
+fn max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn main() -> i64 {
+    print("main isn't called\n");
+    return 7;
+}
+
+test "max takes the larger" {
+    expect(max(2, 3) == 3);
+    expect(max(3, 2) == 3);
+    expect(max(-5, -9) == -5);
+}
+
+test "a wrong one: \"max\" isn't min" {
+    expect(max(2, 3) == 2);         // fails
+    expect(max(2, 2) == 2);
+    expect(max(1, 3) == 1);         // fails too: it goes on
+}
+
+test "a library's function" {
+    expect(twice(21) == 42);
+}
+
+counter: i64;
+
+fn bump() {
+    counter += 1;
+}
+
+test "locals, loops, globals" {
+    total: i64 = 0;
+    for i: i64 in 0..10 {
+        total += i;
+        bump();
+    }
+    expect(total == 45);
+    expect(counter == 10);
+    expect(counter > 5 && total < 50);
+}

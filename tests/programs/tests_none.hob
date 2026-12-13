@@ -1,0 +1,5 @@
+// hobc -t
+// No tests: nothing to run.
+fn main() -> i64 {
+    return 3;
+}

@@ -1,0 +1,21 @@
+// hobc -t div
+// tests_pick_test div: only the tests whose name has "div" in it.
+fn div(a: i64, b: i64) -> i64 {
+    return a / b;
+}
+
+test "adds" {
+    expect(1 + 1 == 2);
+}
+
+test "divides" {
+    expect(div(7, 2) == 3);
+}
+
+test "divides negative numbers" {
+    expect(div(-7, 2) == -3);       // toward 0
+}
+
+test "fails, but isn't run" {
+    expect(false);
+}

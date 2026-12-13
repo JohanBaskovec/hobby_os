@@ -1,0 +1,12 @@
+// Without -t, hobc skips the tests: a program as usual. (This test's
+// body has an error: it isn't compiled.)
+import "std";
+
+fn main() -> i64 {
+    print("a program as usual\n");
+    return 0;
+}
+
+test "not compiled" {
+    expect(nothing);
+}

@@ -1,0 +1,4 @@
+test_expect_int.hob:3:12: error: expected bool, found a number
+    expect(3);
+           ^
+[exited with code 1]

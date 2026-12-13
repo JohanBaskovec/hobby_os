@@ -1,0 +1,4 @@
+test_error.hob:4:14: error: expected i64, found []const u8
+    x: i64 = "text";
+             ^
+[exited with code 1]

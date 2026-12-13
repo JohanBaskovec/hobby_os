@@ -3,6 +3,8 @@
 //   hobc <name>.hob        compiles it into the program <name>
 //   hobc -k <name>.hob     compiles a part of the kernel into <name>.s, for
 //                          asm (step 30: see write_part)
+//   hobc -t <name>.hob     compiles its tests into the program <name>_test
+//                          (step 71: see decl.hob, "Tests")
 //
 // Since step 19, it compiles itself: the hobc on the disk was written by
 // another hobc, from this file. The first one was written in assembly
@@ -55,9 +57,12 @@ fn main(args: []u8) -> i64 {
     if args.len > 3 && equal(args[..3], "-k ") {    // A part of the kernel.
         kernel_part = true;
         start = 3;
-        while start < args.len && args[start] == ' ' {
-            start += 1;
-        }
+    } else if args.len > 3 && equal(args[..3], "-t ") {     // Its tests.
+        test_mode = true;
+        start = 3;
+    }
+    while start < args.len && args[start] == ' ' {
+        start += 1;
     }
     end: i64 = start;                       // The source file's name ends at
     while end < args.len && args[end] != ' ' {  // a space or at the end.
@@ -67,6 +72,7 @@ fn main(args: []u8) -> i64 {
     if name.len < 5 || !equal(name[name.len - 4..], ".hob") {
         print("Usage: hobc <name>.hob      (writes the program <name>)\n");
         print("       hobc -k <name>.hob   (writes <name>.s, a part of the kernel)\n");
+        print("       hobc -t <name>.hob   (writes <name>_test, which runs its tests)\n");
         return 1;                           // "x.hob" at least, ending in ".hob".
     }
     file: i64 = lex_add_file(name);         // The main file: number 0.
@@ -104,7 +110,10 @@ fn main(args: []u8) -> i64 {
     errors_stop();                          // (Errors noted: no program.)
     resolve_calls();                        // Every function's position is
                                             // known now.
-    if !kernel_part {                       // The runtime's call of main:
+    if test_mode {                          // The tests: the runner's
+        patch_j(rt_call_main_offset, (find_global("_tests") as *Global).value);
+        test_trace_names();                 // _tests instead (step 71).
+    } else if !kernel_part {                // The runtime's call of main:
         patch_j(rt_call_main_offset, (find_global("main") as *Global).value);   // "jal
     }                                       // ra, main".
     data_finish();                          // The strings, after the code.
@@ -116,6 +125,12 @@ fn main(args: []u8) -> i64 {
     if kernel_part {                                // ".hob".
         return write_part(program, name);
     }
+    if test_mode {                          // name_test
+        with_test: []u8 = alloc(program.len + 5);
+        copy(with_test, program);
+        copy(with_test[program.len..], "_test");
+        program = with_test;
+    }
     if write_file(program, code_buf[..code_pos]) < 0 {
         print("hobc: can't write the program (disk full?)\n");
         return 4;
@@ -126,6 +141,18 @@ fn main(args: []u8) -> i64 {
     print_int(code_pos);
     print(" bytes)\n");
     return 0;
+}
+
+// test_trace_names: a test's function is _test_1 for the runner; in a
+// trace, it's test "what it checks", as written (step 71).
+fn test_trace_names() {
+    for k: i64 in 0..tests_count {
+        g: *Global = test_globals[k] as *Global;
+        name: []u8 = alloc(test_names[k].len + 5);
+        copy(name, "test ");
+        copy(name[5..], test_names[k]);
+        g.name = name;
+    }
 }
 
 fn no_memory() -> i64 {

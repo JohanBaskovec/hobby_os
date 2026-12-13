@@ -1,0 +1,21 @@
+// hobc -t
+// A panic in a test ends the program: its trace names the test.
+import "std";
+
+fn get(a: []i64, i: i64) -> i64 {
+    return a[i];
+}
+
+test "in bounds" {
+    a: [3]i64;
+    expect(get(a[..], 2) == 0);
+}
+
+test "out of bounds" {
+    a: [3]i64;
+    expect(get(a[..], 3) == 0);
+}
+
+test "never reached" {
+    expect(true);
+}

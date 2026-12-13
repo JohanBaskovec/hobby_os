@@ -1,0 +1,4 @@
+// hobc -t
+test "expect takes a bool" {
+    expect(3);
+}

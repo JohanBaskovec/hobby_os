@@ -5,6 +5,11 @@
 //
 // Each different word gets a structure: the word (a slice into the file's
 // text: nothing is copied) and how many times it was seen.
+//
+// Its tests, at the end (step 71), check is_letter, add and sort:
+//
+//   hobc -t words.hob
+//   words_test
 
 import "std";
 
@@ -97,4 +102,37 @@ fn main(args: []u8) -> i64 {
     print_int(table.used);
     print(" different words\n");
     return 0;
+}
+
+// --- Tests (step 71) ---------------------------------------------------------
+//
+// hobc words.hob skips them; hobc -t words.hob writes words_test, which runs
+// them. Each one empties the table first: they don't depend on each other.
+
+test "letters, and the apostrophe" {
+    expect(is_letter('a') && is_letter('z') && is_letter('Q'));
+    expect(is_letter('\''));                    // don't, it's
+    expect(!is_letter(' ') && !is_letter('1') && !is_letter('-'));
+}
+
+test "add counts a word seen again" {
+    table.used = 0;
+    add(&table, "the");
+    add(&table, "cat");
+    add(&table, "the");
+    expect(table.used == 2);
+    expect(equal(table.words[0].text, "the") && table.words[0].count == 2);
+    expect(equal(table.words[1].text, "cat") && table.words[1].count == 1);
+}
+
+test "sort puts the most frequent first" {
+    table.used = 0;
+    text: []const u8 = "a b c b c c";
+    for i: i64 in 0..6 {
+        add(&table, text[i * 2..i * 2 + 1]);
+    }
+    sort(&table);
+    expect(equal(table.words[0].text, "c") && table.words[0].count == 3);
+    expect(equal(table.words[1].text, "b") && table.words[1].count == 2);
+    expect(equal(table.words[2].text, "a") && table.words[2].count == 1);
 }

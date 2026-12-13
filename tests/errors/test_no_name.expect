@@ -1,0 +1,4 @@
+test_no_name.hob:2:6: error: expected the test's name, a text: test "what it checks" { ... }
+test {
+     ^
+[exited with code 1]

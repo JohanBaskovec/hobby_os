@@ -72,6 +72,8 @@ a boot loader, which loads the file `kernel` from the disk (see
 `hobc -k dtb.hob` compiles a part of the kernel written in Hob into
 `dtb.s`, for `asm @kernel.args` (see
 [docs/30-kernel-in-hob.md](docs/30-kernel-in-hob.md)).
+`hobc -t words.hob` compiles the tests at the end of `words.hob` into
+`words_test`, which runs them (see [docs/71-tests.md](docs/71-tests.md)).
 hobby_os is on QEMU's network: `ping 10.0.2.2`, and `host example.com`
 asks a DNS server for a name's address (see
 [docs/41-udp.md](docs/41-udp.md)). `get 10.0.2.2:8000/` fetches a page
@@ -166,6 +168,7 @@ Each step has a lesson in `docs/`:
 | 68 | A panic prints the calls that led to it, with each function's file and line: the frames are a chain, and the compiler adds a table of its calls to the program | [docs/68-stack-traces.md](docs/68-stack-traces.md) |
 | 69 | `hobc -k` writes the structures' sizes and offsets for the assembly, which drops its copies and their checks; `static_assert` checks at compile time | [docs/69-offsets-and-checks.md](docs/69-offsets-and-checks.md) |
 | 70 | `csr_read`, `csr_write`, `csr_set`, `csr_clear`: the control registers from Hob; the kernel's trap handler and its frame move to Hob, the entry stays assembly | [docs/70-control-registers.md](docs/70-control-registers.md) |
+| 71 | `test "..." { ... }` blocks in a file, `expect(condition)`; `hobc -t` writes a program that runs them, with `disk/testing.hob`; `words.hob` gets tests | [docs/71-tests.md](docs/71-tests.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -419,7 +422,7 @@ assembled.
   - [x] 68. Stack traces on a panic
   - [x] 69. Structures' offsets for the assembly; checks at compile time
   - [x] 70. Control registers, and the trap handler, in Hob
-  - [ ] 71. `test` blocks
+  - [x] 71. `test` blocks
   - [ ] 72. Floating point
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
