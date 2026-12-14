@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 527 tests...
-527/527 passed
+Running 528 tests...
+528/528 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -324,6 +324,12 @@ region's room is used again, and that nobody gets more of a region than
 it has. `tests/screen.py` starts `greeter` from desk's menu: its window,
 drawn by its own process, clicks and keys sent to it, its title,
 maximized and resized, closed.
+`programs/buttons` tests step 101's widgets.hob
+([docs/101-calculator.md](../docs/101-calculator.md)): a button pressed,
+moved off and back on, let go on it and off it, another window's release
+ignored; a raised box's pixels. `tests/screen.py` runs step 96's
+Calculator tests on the Calculator as a program of its own, and checks
+it's in Processes, started once.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

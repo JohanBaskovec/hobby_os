@@ -1,0 +1,62 @@
+// buttons (step 101): widgets.hob's push buttons, as desk and its
+// programs both use them: pressed in while held on, out when the pointer
+// leaves, back in when it returns, acting only when let go on them.
+// And a raised box's edges, on a surface.
+import "std";
+import "gfx";
+import "window";
+import "widgets";
+
+fn show(what: []const u8, acted: i64, again: i64) {
+    print(what);
+    print(": acts ");
+    print_int(acted);
+    print(", draw again ");
+    print_int(again);
+    print(", down ");
+    print_int(button_down(7, 1) as i64);
+    print("\n");
+}
+
+fn main() -> i64 {
+    list: [2]Button;
+    list[0] = Button { x: 0, y: 0, w: 50, h: 20, label: "A", key: 'a', color: BLACK };
+    list[1] = Button { x: 60, y: 0, w: 50, h: 20, label: "B", key: 'b', color: BLACK };
+    print("at (70, 5): ");
+    print_int(button_at(list[..], 70, 5));
+    print(", at (55, 5): ");
+    print_int(button_at(list[..], 55, 5));
+    print("\n");
+    acted: i64, again: i64 = button_event(7, list[..], EVENT_PRESS, 70, 5);
+    show("pressed on B", acted, again);
+    acted, again = button_event(7, list[..], EVENT_MOVE, 72, 6);
+    show("moved, still on it", acted, again);
+    acted, again = button_event(7, list[..], EVENT_MOVE, 20, 5);
+    show("off it, onto A", acted, again);
+    acted, again = button_event(8, list[..], EVENT_RELEASE, 70, 5);
+    show("another window's release", acted, again);
+    acted, again = button_event(7, list[..], EVENT_MOVE, 61, 1);
+    show("back on it", acted, again);
+    acted, again = button_event(7, list[..], EVENT_RELEASE, 61, 1);
+    show("let go on it", acted, again);
+    acted, again = button_event(7, list[..], EVENT_PRESS, 70, 5);
+    acted, again = button_event(7, list[..], EVENT_RELEASE, 200, 5);
+    show("pressed, let go off it", acted, again);
+
+    pixels: []u32 = (alloc(10 * 10 * 4).ptr as *u32)[0..100];
+    gfx_surface(pixels, 10, 10);
+    gfx_clear(FACE);
+    button(0, 0, 10, 10, false);
+    print("raised: top left white ");
+    print_int((pixels[0] == WHITE) as i64);
+    print(", bottom right black ");
+    print_int((pixels[99] == BLACK) as i64);
+    print(", inside grey ");
+    print_int((pixels[55] == FACE) as i64);
+    print("\n");
+    button(0, 0, 10, 10, true);
+    print("pressed in: top left black ");
+    print_int((pixels[0] == BLACK) as i64);
+    print("\n");
+    return 0;
+}

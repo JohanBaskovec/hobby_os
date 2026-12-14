@@ -1,0 +1,148 @@
+// widgets.hob - the look of desk's windows, for any program (step 101):
+// boxes lit from the top left, raised or sunken, and push buttons.
+//
+//     import "std";
+//     import "gfx";
+//     import "window";
+//     import "widgets";
+//
+//     widget_font = sans;                 // the buttons' labels' font
+//     ok: [1]Button;
+//     ok[0] = Button { x: 10, y: 10, w: 80, h: 26, label: "OK", key: 0, color: BLACK };
+//     draw_buttons(win.id, ok[..], 0, 0);
+//     ...
+//     m: Message = window_next();         // a press, a move, a release:
+//     acted: i64, again: i64 = button_event(win.id, ok[..], m.kind, m.args[0], m.args[1]);
+//     // again >= 0: that button changed (in, out): draw it again;
+//     // acted >= 0: it was clicked
+//
+// A push button works as the title's buttons do: pressed in while the
+// left button is held on it, out again if the pointer leaves it, and it
+// acts if it's released on it: a click that changed its mind can slide
+// off. Until step 101 this was part of desk; now desk and the programs in
+// its windows both use it, so they look the same. (docs/101-calculator.md)
+
+import "std";
+import "gfx";
+import "window";
+
+const FACE: u32 = 0xc0c0c0;             // buttons, frames, the taskbar
+const LIGHT: u32 = 0xdfdfdf;
+const WHITE: u32 = 0xffffff;
+const SHADOW: u32 = 0x808080;
+const BLACK: u32 = 0x000000;
+
+// A push button, in a window's inside: where it is, from the inside's top
+// left corner, what it says and what it does.
+struct Button {
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    label: []const u8,
+    key: u8,                            // what it does: the program says
+    color: u32,                         // its label's
+}
+
+widget_font: *Font;                     // the labels' (the program loads it)
+_held_owner: i64 = -1;                  // the window whose button is held
+_held_button: i64;                      // (any number for it), that button...
+_held_over: bool;                       // ...and the pointer still on it
+
+// raised: a box's edges, 2 pixels: the outer pair of colours, then the
+// inner pair, light at the top left, dark at the bottom right.
+fn raised(x: i64, y: i64, w: i64, h: i64, out_light: u32, out_dark: u32, in_light: u32, in_dark: u32) {
+    gfx_rect(x, y, w, 1, out_light);
+    gfx_rect(x, y, 1, h, out_light);
+    gfx_rect(x, y + h - 1, w, 1, out_dark);
+    gfx_rect(x + w - 1, y, 1, h, out_dark);
+    gfx_rect(x + 1, y + 1, w - 2, 1, in_light);
+    gfx_rect(x + 1, y + 1, 1, h - 2, in_light);
+    gfx_rect(x + 1, y + h - 2, w - 2, 1, in_dark);
+    gfx_rect(x + w - 2, y + 1, 1, h - 2, in_dark);
+}
+
+// button: raised, or pressed in.
+fn button(x: i64, y: i64, w: i64, h: i64, down: bool) {
+    gfx_rect(x, y, w, h, FACE);
+    if down {
+        raised(x, y, w, h, BLACK, WHITE, SHADOW, LIGHT);
+    } else {
+        raised(x, y, w, h, WHITE, BLACK, LIGHT, SHADOW);
+    }
+}
+
+// sunken: a box pressed into the face, 1 pixel: grey at the top left,
+// white at the bottom right.
+fn sunken(x: i64, y: i64, w: i64, h: i64) {
+    gfx_rect(x, y, w, 1, SHADOW);
+    gfx_rect(x, y, 1, h, SHADOW);
+    gfx_rect(x, y + h - 1, w, 1, WHITE);
+    gfx_rect(x + w - 1, y, 1, h, WHITE);
+}
+
+// push_button: raised, its label in the middle; pressed in, label and
+// all, while held. One pixel of the face shows around the label.
+fn push_button(x: i64, y: i64, w: i64, h: i64, label: []const u8, color: u32, down: bool) {
+    button(x, y, w, h, down);
+    d: i64 = 0;
+    if down {
+        d = 1;
+    }
+    f: *Font = widget_font;
+    gfx_push_clip(x + 2, y + 2, w - 4, h - 4);
+    _ = f.draw(x + (w - f.width(label)) / 2 + d, y + (h - f.height) / 2 + 1 + d, label, color);
+    gfx_pop_clip();
+}
+
+// button_at: the button at (x, y) in the inside, or -1.
+fn button_at(list: []Button, x: i64, y: i64) -> i64 {
+    for i: i64 in 0..list.len {
+        b: *Button = &list[i];
+        if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// button_event: what a press, a move or a release (EVENT_PRESS...: x, y
+// in the inside) does to a window's buttons. owner: the window, any
+// number that says which. -> the button that acts (released on it), or
+// -1; and the button that changed, in or out, to draw again, or -1.
+fn button_event(owner: i64, list: []Button, kind: i64, x: i64, y: i64) -> (i64, i64) {
+    i: i64 = button_at(list, x, y);
+    if kind == EVENT_PRESS && i >= 0 {
+        _held_owner = owner;
+        _held_button = i;
+        _held_over = true;
+        return -1, i;
+    } else if kind == EVENT_MOVE && _held_owner == owner && (i == _held_button) != _held_over {
+        _held_over = !_held_over;       // On it, or off it: drawn again.
+        return -1, _held_button;
+    } else if kind == EVENT_RELEASE && _held_owner == owner {
+        _held_owner = -1;
+        if i == _held_button {
+            return i, i;
+        }
+        return -1, _held_button;
+    }
+    return -1, -1;
+}
+
+// button_down: is this button drawn pressed in?
+fn button_down(owner: i64, i: i64) -> bool {
+    return owner == _held_owner && i == _held_button && _held_over;
+}
+
+// draw_buttons: a window's buttons, at (x, y), its inside's corner.
+fn draw_buttons(owner: i64, list: []Button, x: i64, y: i64) {
+    for i: i64 in 0..list.len {
+        draw_button(owner, list, i, x, y);
+    }
+}
+
+fn draw_button(owner: i64, list: []Button, i: i64, x: i64, y: i64) {
+    b: *Button = &list[i];
+    push_button(x + b.x, y + b.y, b.w, b.h, b.label, b.color, button_down(owner, i));
+}

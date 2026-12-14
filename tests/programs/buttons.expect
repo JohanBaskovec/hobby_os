@@ -1,0 +1,10 @@
+at (70, 5): 1, at (55, 5): -1
+pressed on B: acts -1, draw again 1, down 1
+moved, still on it: acts -1, draw again -1, down 1
+off it, onto A: acts -1, draw again 1, down 0
+another window's release: acts -1, draw again -1, down 0
+back on it: acts -1, draw again 1, down 1
+let go on it: acts 1, draw again 1, down 0
+pressed, let go off it: acts -1, draw again 1, down 0
+raised: top left white 1, bottom right black 1, inside grey 1
+pressed in: top left black 1

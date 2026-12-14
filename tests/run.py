@@ -64,11 +64,12 @@ TESTING = os.path.join(ROOT, "disk", "testing.hob")    # for hobc -t (step 71)
 MATH = os.path.join(ROOT, "disk", "math.hob")  # floats (step 72)
 ORDER = os.path.join(ROOT, "disk", "order.hob")    # sorting anything (step 80)
 WINDOW = os.path.join(ROOT, "disk", "window.hob")  # desk's messages (step 100)
+WIDGETS = os.path.join(ROOT, "disk", "widgets.hob")    # buttons (step 101)
 DIRS = ["tests/programs", "tests/errors", "tests/tokens"]
 
 # The disk has 128 directory entries. Each test takes two (NAME.hob, and the
 # program NAME), plus hobc, tokens, std.hob, gfx.hob, testing.hob, math.hob,
-# order.hob, window.hob and the lib_*.hob files.
+# order.hob, window.hob, widgets.hob and the lib_*.hob files.
 PER_DISK = 29
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -161,7 +162,7 @@ def run_group(tests, tmp):
         files.append(os.path.join(d, t.name + ".hob"))
         open(files[-1], "w", newline="").write(t.source)
     image = os.path.join(d, "disk.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, CAT, STD, GFX, TESTING, MATH, ORDER, WINDOW] + LIBS + files,
+    subprocess.check_call([sys.executable, MKFS, "--new", image, compiler, TOKENS, CAT, STD, GFX, TESTING, MATH, ORDER, WINDOW, WIDGETS] + LIBS + files,
                           stdout=subprocess.DEVNULL)
     m = Machine(image)
     compiled = []

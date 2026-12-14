@@ -26,7 +26,8 @@ compares each cell with src/font.s's characters). It checks:
 - the start menu (step 95): lit items, submenus, raising a window, a
   setting, About, Esc, back to the shell, power off;
 - the Calculator (step 96): its buttons, held and let go, the keyboard,
-  an error, its buttons laid out again when maximized;
+  an error, its buttons laid out again when maximized; a program of its
+  own since step 101, started once;
 - the Editor (step 97): typing, the cursor's keys, saving with a dialog,
   New, Open, a file that isn't there, scrolling four ways, Exit;
 - a program in a window of its own (step 100): greeter, a process that
@@ -64,6 +65,7 @@ RALLY = os.path.join(ROOT, "build", "user", "rally")
 DESK = os.path.join(ROOT, "build", "user", "desk")     # step 93
 DATE = os.path.join(ROOT, "build", "user", "date")
 GREETER = os.path.join(ROOT, "build", "user", "greeter")    # step 100
+CALCULATOR = os.path.join(ROOT, "build", "user", "calculator")    # step 101
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 SANS = os.path.join(ROOT, "disk", "sans.font")          # step 92
@@ -265,6 +267,13 @@ def test_calculator(m):
     m.click(330, 663)
     check("calculator: from Programs, a window",
           text_shown(m, bold, 607, 306, "Calculator", D_WHITE) and calc_shows(m, sans, "0"))
+    m.click(30, 752)                    # Again: the same one (step 101).
+    slide(m, (170, 620), (330, 620), (330, 663))
+    m.click(330, 663)
+    time.sleep(1.2)                     # (Processes: once a second.)
+    check("calculator: a program of its own (step 101), in Processes, started once",
+          text_shown(m, sans, 554, 203, "calculator", D_BLACK)
+          and not text_shown(m, sans, 554, 219, "calculator", D_BLACK))
     for label in ["7", "*", "6", "="]:
         m.click(*calc_button(label))
     check("calculator: its buttons, 7 * 6 =", calc_shows(m, sans, "42"))
@@ -297,6 +306,8 @@ def test_calculator(m):
     m.press("ctrl", "c")
     out = (m.wait_prompt(start) or b"").decode(errors="replace")
     check("calculator: Ctrl-C, back to the shell", "[exited with code 255]" in out, out)
+    out = m.command("calculator") or ""
+    check("calculator: from the shell, no window", "start it from desk" in out, out)
 
 
 CALC_LABELS = ["Back", "CE", "C", "7", "8", "9", "/", "sqrt", "4", "5", "6", "*", "%",
@@ -590,7 +601,7 @@ def main():
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
-                     DESK, DATE, GREETER, escapes, numbers])
+                     DESK, DATE, GREETER, CALCULATOR, escapes, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]

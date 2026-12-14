@@ -1,0 +1,158 @@
+// calculator.hob - the Calculator, a program of its own (step 101)
+//
+// Start it from desk: Start, Programs, Calculator. Its buttons, or the
+// keyboard: the digits, + - * / % =, Enter (=), Backspace, Esc (clear),
+// Delete (clear the entry). Until step 101 it was a part of desk (step
+// 96); it's the same face, drawn by its own process now: calc.hob does
+// the arithmetic, widgets.hob the buttons, window.hob the talking to desk.
+// (docs/96-calculator.md, docs/101-calculator.md)
+
+import "std";
+import "gfx";
+import "window";
+import "widgets";
+import "calc";
+
+const CALC_PAD: i64 = 8;                // around the buttons
+const CALC_GAP: i64 = 6;                // between them
+const CALC_DISPLAY_H: i64 = 28;
+const CALC_BUTTONS: i64 = 23;           // 3 at the top, then 5 x 4
+const DIGIT_BLUE: u32 = 0x0000c0;       // the digits' labels
+const OPERATOR_RED: u32 = 0xc00000;     // the others'
+
+calc_labels: [_][]const u8 = {
+    "Back", "CE", "C",
+    "7", "8", "9", "/", "sqrt",
+    "4", "5", "6", "*", "%",
+    "1", "2", "3", "-", "1/x",
+    "0", "+/-", ".", "+", "=",
+};
+calc: Calc;                             // the arithmetic: calc.hob's
+buttons: [CALC_BUTTONS]Button;
+win: *Win;
+sans: *Font;
+
+fn main() -> i64 {
+    if !window_start() {
+        print("calculator: start it from desk (Start, Programs, Calculator)\n");
+        return 1;
+    }
+    s: ?*Font = gfx_font_load("/sans.font");
+    if s == null {
+        return 1;
+    }
+    sans = s;
+    widget_font = sans;
+    calc.reset();
+    w: ?*Win = window_open("Calculator", 600, 300, 252, 223, true);
+    if w == null {
+        return 1;
+    }
+    win = w;
+    window_smallest(win, 212, 193);     // (Its buttons need room.)
+    while true {
+        m: Message = window_next();
+        k: u8 = 0;
+        if m.kind == EVENT_SIZE {
+            layout(win.w, win.h);
+            window_draw_on(win);
+            draw();
+            window_show(win, 0, 0, win.w, win.h);
+        } else if m.kind == EVENT_KEY {
+            k = calc_key(m.args[0], m.args[1] as u8);
+        } else if m.kind == EVENT_PRESS || m.kind == EVENT_MOVE || m.kind == EVENT_RELEASE {
+            acted: i64, again: i64 = button_event(0, buttons[..], m.kind, m.args[0], m.args[1]);
+            if again >= 0 {             // In, or out again.
+                b: *Button = &buttons[again];
+                window_draw_on(win);
+                draw_button(0, buttons[..], again, 0, 0);
+                window_show(win, b.x, b.y, b.w, b.h);
+            }
+            if acted >= 0 {
+                k = buttons[acted].key;
+            }
+        } else if m.kind == EVENT_CLOSE || m.kind == EVENT_END {
+            return 0;
+        }
+        if k != 0 {
+            calc.key(k);
+            window_draw_on(win);
+            draw_display();
+            window_show(win, 0, 0, win.w, CALC_PAD + CALC_DISPLAY_H);
+        }
+    }
+    return 0;
+}
+
+// layout: where the buttons go, in an inside this big: a row of 3 under
+// the display, then a grid of 5 x 4. They share what room there is: a
+// bigger window has bigger buttons.
+fn layout(iw: i64, ih: i64) {
+    keys: []const u8 = "BEC789/S456*%123-R0N.+=";
+    top: i64 = CALC_PAD + CALC_DISPLAY_H + CALC_GAP;
+    for i: i64 in 0..CALC_BUTTONS {
+        column: i64 = (i - 3) % 5;      // The top row: thirds.
+        columns: i64 = 5;
+        row: i64 = (i - 3) / 5 + 1;
+        if i < 3 {
+            column = i;
+            columns = 3;
+            row = 0;
+        }
+        x: i64, w: i64 = part(column, columns, CALC_PAD, iw - CALC_PAD);
+        y: i64, h: i64 = part(row, 5, top, ih - CALC_PAD);
+        color: u32 = OPERATOR_RED;
+        if keys[i] >= '0' && keys[i] <= '9' || keys[i] == '.' || keys[i] == 'N' {
+            color = DIGIT_BLUE;
+        }
+        buttons[i] = Button { x: x, y: y, w: w, h: h, label: calc_labels[i], key: keys[i], color: color };
+    }
+}
+
+// part: the i-th of n parts of from..to, a gap between each: where it
+// starts, how long it is. The rounding goes into the gaps, so the parts
+// end where they should.
+fn part(i: i64, n: i64, from: i64, to: i64) -> (i64, i64) {
+    start: i64 = from + i * (to - from + CALC_GAP) / n;
+    end: i64 = from + (i + 1) * (to - from + CALC_GAP) / n - CALC_GAP;
+    return start, end - start;
+}
+
+// draw: all of it: the face, the display, the buttons.
+fn draw() {
+    gfx_rect(0, 0, win.w, win.h, FACE);
+    draw_display();
+    draw_buttons(0, buttons[..], 0, 0);
+}
+
+// draw_display: sunk in, white, the number on the right.
+fn draw_display() {
+    dx: i64 = CALC_PAD;
+    dy: i64 = CALC_PAD;
+    dw: i64 = win.w - 2 * CALC_PAD;
+    raised(dx, dy, dw, CALC_DISPLAY_H, SHADOW, WHITE, BLACK, LIGHT);
+    gfx_rect(dx + 2, dy + 2, dw - 4, CALC_DISPLAY_H - 4, WHITE);
+    text: []const u8 = calc.display();
+    gfx_push_clip(dx + 2, dy + 2, dw - 4, CALC_DISPLAY_H - 4);
+    _ = sans.draw(dx + dw - 8 - sans.width(text), dy + (CALC_DISPLAY_H - sans.height) / 2 + 1, text, BLACK);
+    gfx_pop_clip();
+}
+
+// calc_key: a key on the keyboard as calc.hob's: the digits and the
+// operators as they are; Enter is =, Backspace B, Esc C, Delete E.
+fn calc_key(code: i64, c: u8) -> u8 {
+    if c >= '0' && c <= '9' || c == '.' || c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '=' {
+        return c;
+    } else if c == ',' {
+        return '.';
+    } else if c == '\r' {
+        return '=';
+    } else if c == 127 {
+        return 'B';
+    } else if c == 27 || c == 'c' || c == 'C' {
+        return 'C';
+    } else if code == KEY_DELETE {
+        return 'E';
+    }
+    return 0;
+}
