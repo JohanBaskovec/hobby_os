@@ -82,7 +82,7 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               cat grep head sort uniq tee host udp get serve nc chat time \
               ls mkdir rm echo pwd sh ps \
               remote login burn bench desk date greeter calculator editor \
-              processes terminal clear files mv talk view
+              processes terminal clear files mv talk view mk
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -282,7 +282,8 @@ kernel-out:
 # (tests/boot.py), the file system's folders (tests/fs.py), the block
 # cache (tests/cache.py), the disk that sleeps (tests/sleeps.py), power
 # cuts (tests/crash.py), the screen (tests/screen.py), open files
-# (tests/files.py), the shell's command line (tests/shell.py), the network
+# (tests/files.py), the shell's command line (tests/shell.py), mk
+# (tests/mk.py), the network
 # (tests/net.py) and the harts (tests/harts.py). All of them on 4 harts (step 48): programs spread over
 # them, the kernel lock between them. TEST_SMP=1 for one.
 TEST_SMP   ?= 4
@@ -298,6 +299,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 	$(ON_TEST) python3 tests/screen.py
 	$(ON_TEST) python3 tests/files.py
 	$(ON_TEST) python3 tests/shell.py
+	$(ON_TEST) python3 tests/mk.py
 	$(ON_TEST) python3 tests/net.py
 	$(ON_TEST) python3 tests/harts.py
 

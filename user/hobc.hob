@@ -58,12 +58,24 @@ const STACK_BOTTOM: i64 = 0x7ffc0000;
 fn main(args: []u8) -> i64 {
     stack_limit = STACK_BOTTOM + 4096;
     start: i64 = 0;
-    if args.len > 3 && equal(args[..3], "-k ") {    // A part of the kernel.
-        kernel_part = true;
-        start = 3;
-    } else if args.len > 3 && equal(args[..3], "-t ") {     // Its tests.
-        test_mode = true;
-        start = 3;
+    out_name: []const u8 = "";              // -o: the program's name (121)
+    while start + 3 < args.len && args[start] == '-' {
+        option: []const u8 = args[start..start + 3];
+        start += 3;
+        if equal(option, "-k ") {           // A part of the kernel.
+            kernel_part = true;
+        } else if equal(option, "-t ") {    // Its tests.
+            test_mode = true;
+        } else if equal(option, "-o ") {    // hobc -o hobc.new hobc.hob
+            word: []const u8, _: []const u8 = split_word(args[start..]);
+            out_name = word;
+            start += word.len;
+        } else {
+            start = args.len;               // (Unknown: the usage, below.)
+        }
+        while start < args.len && args[start] == ' ' {
+            start += 1;
+        }
     }
     while start < args.len && args[start] == ' ' {
         start += 1;
@@ -75,6 +87,7 @@ fn main(args: []u8) -> i64 {
     name: []const u8 = args[start..end];
     if name.len < 5 || !equal(name[name.len - 4..], ".hob") {
         print("Usage: hobc <name>.hob      (writes the program <name>)\n");
+        print("       hobc -o <program> <name>.hob\n");
         print("       hobc -k <name>.hob   (writes <name>.s, a part of the kernel)\n");
         print("       hobc -t <name>.hob   (writes <name>_test, which runs its tests)\n");
         return 1;                           // "x.hob" at least, ending in ".hob".
@@ -134,7 +147,9 @@ fn main(args: []u8) -> i64 {
     if kernel_part {                                // ".hob".
         return write_part(program, name);
     }
-    if test_mode {                          // name_test
+    if out_name.len > 0 {                   // hobc -o (step 121)
+        program = out_name;
+    } else if test_mode {                   // name_test
         with_test: []u8 = alloc(program.len + 5);
         copy(with_test, program);
         copy(with_test[program.len..], "_test");

@@ -1,0 +1,477 @@
+// mk - a make for hobby_os: what changed, made again (step 121).
+//
+//     mk                  the Mkfile's first target
+//     mk hobc kernel      these
+//     mk -n               say what it would run, and run nothing
+//
+// The Mkfile, in the current folder, says how each file is made, from
+// which files:
+//
+//     # A comment.
+//     hello: hello.hob std.hob
+//         hobc hello.hob
+//
+// A rule: the target, a colon, the files it's made from (its
+// prerequisites); then the commands that make it, each on a line that
+// starts with a space. mk makes the prerequisites first, if they have
+// rules of their own, then runs the commands, one after the other, each a
+// program with its arguments (no < > | &: there's no shell). One that
+// fails (an exit code that isn't 0) stops everything.
+//
+// make, on Unix, compares DATES: a target older than one of its
+// prerequisites is made again. HobbyFS keeps no dates (an entry has 32
+// bytes: a name, a block, a type, a size). So mk compares CONTENTS: a
+// fingerprint of the prerequisites (their names, their bytes, and the
+// commands), kept in .mkstate after the commands ran. The same
+// fingerprint, and the target there: nothing to do. Like Bazel's or
+// Nix's. A file changed and changed back: nothing to do either, which
+// dates can't see. And a prerequisite made again into the same bytes
+// changes nothing for what's made from it: "early cutoff".
+//
+// A target that's no file (all, check) is made every time it's asked for.
+// (docs/121-mk.md)
+import "std";
+
+const RULES: i64 = 256;
+const BUF: i64 = 4096;
+
+state_file: []const u8 = ".mkstate";
+hex: []const u8 = "0123456789abcdef";
+
+struct Rule {
+    target: []const u8,
+    needs: []const u8,                  // the prerequisites, as written
+    commands: []const u8,               // the lines, as written
+    state: i64,                         // NOT_SEEN, MAKING, DONE
+    ran: bool,                          // its commands ran (or would: -n)
+}
+
+const NOT_SEEN: i64 = 0;
+const MAKING: i64 = 1;                  // (Met again while making it: a
+const DONE: i64 = 2;                    // cycle.)
+
+rules: [RULES]Rule;
+rule_count: i64;
+known: [RULES][]const u8;               // .mkstate: targets, and the
+known_prints: [RULES]u64;               // fingerprints they were made from
+known_count: i64;
+dry: bool;                              // -n
+ran_any: bool;
+
+fn main(args: []u8) -> i64 {
+    first: []const u8, rest: []const u8 = split_word(args);
+    if equal(first, "-n") {
+        dry = true;
+    } else {
+        rest = args;
+    }
+    text: []u8, err: i64 = read_file("Mkfile");
+    if err < 0 {
+        print_error("mk: no Mkfile here: ");
+        print_error(error_text(err));
+        print_error("\n");
+        return 2;
+    }
+    if !read_rules(text) {
+        return 2;
+    }
+    if rule_count == 0 {
+        print_error("mk: the Mkfile has no rules\n");
+        return 2;
+    }
+    read_state();
+    if rest.len == 0 {                  // The first rule's target.
+        if !make(rules[0].target, "") {
+            return 1;
+        }
+    }
+    while rest.len > 0 {
+        name: []const u8 = "";
+        name, rest = split_word(rest);
+        if !make(name, "") {
+            return 1;
+        }
+    }
+    if !ran_any {
+        print("mk: nothing to do\n");
+    }
+    return 0;
+}
+
+// --- The Mkfile -------------------------------------------------------------------
+
+// read_rules: the Mkfile's rules -> false (said why) if it's not right.
+fn read_rules(text: []const u8) -> bool {
+    at: i64 = 0;
+    line_number: i64 = 0;
+    while at < text.len {
+        line: []const u8 = "";
+        line, at = next_line(text, at);
+        line_number += 1;
+        if blank(line) || line[0] == '#' {
+            continue;
+        }
+        if line[0] == ' ' || line[0] == '\t' {      // A command, before any
+            return bad(line_number, "a command, but no rule above it");     // rule.
+        }
+        colon: i64 = 0;
+        while colon < line.len && line[colon] != ':' {
+            colon += 1;
+        }
+        if colon == line.len {
+            return bad(line_number, "expected target: prerequisites");
+        }
+        target: []const u8 = trim(line[0..colon]);
+        if target.len == 0 || index_of(target, ' ') >= 0 {
+            return bad(line_number, "a rule makes one target, before the colon");
+        }
+        if find_rule(target) != null {
+            return bad(line_number, "a second rule for this target");
+        }
+        if rule_count == RULES {
+            return bad(line_number, "too many rules (256 at most)");
+        }
+        start: i64 = at;                // Its commands: the lines that
+        end: i64 = at;                  // start with a space (or are
+        while at < text.len {           // blank, or comments).
+            next: []const u8 = "";
+            after: i64 = 0;
+            next, after = next_line(text, at);
+            if next.len > 0 && next[0] != ' ' && next[0] != '\t' && next[0] != '#' {
+                break;
+            }
+            at = after;
+            line_number += 1;
+            if !blank(next) && next[0] != '#' {
+                end = at;
+            }
+        }
+        r: *Rule = &rules[rule_count];
+        rule_count += 1;
+        r.target = target;
+        r.needs = line[colon + 1..];
+        r.commands = text[start..end];
+        r.state = NOT_SEEN;
+        r.ran = false;
+    }
+    return true;
+}
+
+fn bad(line: i64, why: []const u8) -> bool {
+    room: [200]u8;
+    b: Builder = builder(room[..]);
+    b.add("mk: Mkfile:");
+    b.add_int(line);
+    b.add(": ");
+    b.add(why);
+    b.add_char('\n');
+    print_error(b.text());
+    return false;
+}
+
+fn find_rule(target: []const u8) -> ?*Rule {
+    for i: i64 in 0..rule_count {
+        if equal(rules[i].target, target) {
+            return &rules[i];
+        }
+    }
+    return null;
+}
+
+// --- Making ------------------------------------------------------------------------
+
+// make: a target, made if it must be -> false if it can't be (said why).
+// (from: the target that needs it, for the message.)
+fn make(target: []const u8, from: []const u8) -> bool {
+    found: ?*Rule = find_rule(target);
+    if found == null {                  // A file nobody makes: it must be
+        if exists(target) {             // there.
+            return true;
+        }
+        print_error("mk: nothing makes ");
+        print_error(target);
+        if from.len > 0 {
+            print_error(" (for ");
+            print_error(from);
+            print_error(")");
+        }
+        print_error(", and there's no such file\n");
+        return false;
+    }
+    r: *Rule = found;
+    if r.state == DONE {
+        return true;
+    }
+    if r.state == MAKING {
+        print_error("mk: ");
+        print_error(target);
+        print_error(" needs itself (through ");
+        print_error(from);
+        print_error(")\n");
+        return false;
+    }
+    r.state = MAKING;
+    needs: []const u8 = r.needs;        // The prerequisites first.
+    one_ran: bool = false;
+    while true {
+        name: []const u8 = "";
+        name, needs = split_word(needs);
+        if name.len == 0 {
+            break;
+        }
+        if !make(name, target) {
+            return false;
+        }
+        p: ?*Rule = find_rule(name);
+        if p != null && p.ran {
+            one_ran = true;
+        }
+    }
+    r.state = DONE;
+    if blank(r.commands) {              // (A rule with no commands, like
+        return true;                    // all: its prerequisites, made.)
+    }
+    print_now: u64 = fingerprint(r);
+    if exists(target) && print_now == known_print(target) && !(dry && one_ran) {
+        return true;                    // (With -n, nothing was made: a
+    }                                   // prerequisite that would be makes
+    r.ran = true;                       // this one too.)
+    ran_any = true;
+    if !run_commands(r) {
+        return false;
+    }
+    if !dry {
+        note(target, print_now);        // Made: its fingerprint, kept.
+        save_state();
+    }
+    return true;
+}
+
+// run_commands: a rule's, one after the other, each said first -> false if
+// one failed.
+fn run_commands(r: *Rule) -> bool {
+    at: i64 = 0;
+    while at < r.commands.len {
+        line: []const u8 = "";
+        line, at = next_line(r.commands, at);
+        command: []const u8 = trim(line);
+        if command.len == 0 || command[0] == '#' {
+            continue;
+        }
+        print(command);
+        print_char('\n');
+        if dry {
+            continue;
+        }
+        pid: i64 = spawn(command, STDIN, STDOUT);
+        if pid < 0 {
+            word: []const u8, _: []const u8 = split_word(command);
+            print_error("mk: can't start ");
+            print_error(word);
+            print_error(": ");
+            print_error(error_text(pid));
+            print_error("\n");
+            return false;
+        }
+        code: i64 = wait(pid);
+        if code != 0 {
+            room: [200]u8;
+            b: Builder = builder(room[..]);
+            b.add("mk: ");
+            b.add(r.target);
+            b.add(": the command failed (exit code ");
+            b.add_int(code);
+            b.add(")\n");
+            print_error(b.text());
+            return false;
+        }
+    }
+    return true;
+}
+
+// --- Fingerprints -----------------------------------------------------------------
+//
+// FNV-1a, 64 bits: for each byte, xor it in, then multiply by a prime. Two
+// different inputs give the same number once in 2^64 or so: not for
+// passwords (someone could make two files match on purpose), but for "did
+// this change?", enough. git asks the same question with SHA-1.
+
+const FNV_START: u64 = 0xcbf29ce484222325;
+const FNV_PRIME: u64 = 0x100000001b3;
+
+// fingerprint: of what a target is made from: the commands, and each
+// prerequisite's name and bytes (a target that's no file: its name).
+fn fingerprint(r: *Rule) -> u64 {
+    h: u64 = mix(FNV_START, r.commands);
+    needs: []const u8 = r.needs;
+    while true {
+        name: []const u8 = "";
+        name, needs = split_word(needs);
+        if name.len == 0 {
+            break;
+        }
+        h = mix(h, name);
+        h = mix(h, "\n");
+        h = mix_file(h, name);
+    }
+    return h;
+}
+
+fn mix(h: u64, bytes: []const u8) -> u64 {
+    for c: u8 in bytes {
+        h = (h ^ c as u64) * FNV_PRIME;
+    }
+    return h;
+}
+
+fn mix_file(h: u64, name: []const u8) -> u64 {
+    fd: i64 = open(name, OPEN_READ);
+    if fd < 0 {
+        return mix(h, "(none)");
+    }
+    defer _ = close(fd);
+    buf: [BUF]u8;
+    while true {
+        n: i64 = read(fd, buf[..]);
+        if n <= 0 {
+            break;
+        }
+        h = mix(h, buf[0..n]);
+    }
+    return h;
+}
+
+fn exists(name: []const u8) -> bool {
+    fd: i64 = open(name, OPEN_READ);
+    if fd < 0 {
+        return false;
+    }
+    _ = close(fd);
+    return true;
+}
+
+// --- .mkstate: what each target was made from ----------------------------------------
+//
+// A line per target: its fingerprint, 16 hexadecimal digits, then its name.
+//   9c3a6f0b12d4e877 hello
+
+fn read_state() {
+    text: []u8, err: i64 = read_file(state_file);
+    if err < 0 {
+        return;                         // (None yet: nothing was made.)
+    }
+    at: i64 = 0;
+    while at < text.len && known_count < RULES {
+        line: []const u8 = "";
+        line, at = next_line(text, at);
+        if line.len < 18 || line[16] != ' ' {
+            continue;
+        }
+        n: u64 = 0;
+        ok: bool = true;
+        for c: u8 in line[0..16] {
+            d: i64 = hex_digit(c);
+            if d < 0 {
+                ok = false;
+            }
+            n = n << 4 | d as u64;
+        }
+        if ok {
+            known[known_count] = line[17..];
+            known_prints[known_count] = n;
+            known_count += 1;
+        }
+    }
+}
+
+fn known_print(target: []const u8) -> u64 {
+    for i: i64 in 0..known_count {
+        if equal(known[i], target) {
+            return known_prints[i];
+        }
+    }
+    return 0;
+}
+
+fn note(target: []const u8, print_now: u64) {
+    for i: i64 in 0..known_count {
+        if equal(known[i], target) {
+            known_prints[i] = print_now;
+            return;
+        }
+    }
+    if known_count < RULES {
+        known[known_count] = target;
+        known_prints[known_count] = print_now;
+        known_count += 1;
+    }
+}
+
+fn save_state() {
+    room: [RULES * 48]u8;
+    b: Builder = builder(room[..]);
+    for i: i64 in 0..known_count {
+        n: u64 = known_prints[i];
+        for k: i64 in 0..16 {
+            b.add_char(hex[(n >> (60 - 4 * k) & 15) as i64]);
+        }
+        b.add_char(' ');
+        b.add(known[i]);
+        b.add_char('\n');
+    }
+    _ = write_file(state_file, b.text());
+}
+
+fn hex_digit(c: u8) -> i64 {
+    if c >= '0' && c <= '9' {
+        return (c - '0') as i64;
+    }
+    if c >= 'a' && c <= 'f' {
+        return (c - 'a') as i64 + 10;
+    }
+    return -1;
+}
+
+// --- Small things -----------------------------------------------------------------
+
+// next_line: the line at `at` (without its \n), and where the next starts.
+fn next_line(text: []const u8, at: i64) -> ([]const u8, i64) {
+    end: i64 = at;
+    while end < text.len && text[end] != '\n' {
+        end += 1;
+    }
+    if end < text.len {
+        return text[at..end], end + 1;
+    }
+    return text[at..end], end;
+}
+
+fn blank(text: []const u8) -> bool {
+    for c: u8 in text {
+        if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn trim(text: []const u8) -> []const u8 {
+    a: i64 = 0;
+    b: i64 = text.len;
+    while a < b && (text[a] == ' ' || text[a] == '\t') {
+        a += 1;
+    }
+    while b > a && (text[b - 1] == ' ' || text[b - 1] == '\t' || text[b - 1] == '\r') {
+        b -= 1;
+    }
+    return text[a..b];
+}
+
+fn index_of(text: []const u8, c: u8) -> i64 {
+    for i: i64 in 0..text.len {
+        if text[i] == c {
+            return i;
+        }
+    }
+    return -1;
+}

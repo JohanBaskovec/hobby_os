@@ -435,6 +435,11 @@ functions and in a generic's instance: each is reported, by a copy of
 hobc that skips the functions the copies before stopped in;
 `errors/stops_too_many` stops after 20. `screen.py`'s `test_build` lists
 two errors from one Ctrl-B.
+Step 121 ([docs/121-mk.md](../docs/121-mk.md)): `mk.py` runs mk on a
+small Mkfile: everything made the first time, prerequisites first, then
+nothing; `mk -n`; a comment changed, the program made again into the same
+bytes, and what's made from it not (early cutoff); a target that's no
+file; each mistake; and `hobc -o`.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

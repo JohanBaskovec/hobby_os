@@ -226,6 +226,7 @@ Each step has a lesson in `docs/`:
 | 118 | `min`, `max`, `clamp` and `abs` in std.hob, generic (step 78), for any type `<` works on; the eleven programs that had their own copies, and math.hob's `abs` and order.hob's `min`, lose them; a new seed first, since hobc imports std.hob and the seed knew no generics | [docs/118-min-max.md](docs/118-min-max.md) |
 | 119 | Putting text together: std.hob's `Builder` writes pieces (`add`, `add_char`, `add_int`, `add_padded`) one after the other into room it's given, and cuts what doesn't fit (`cut`), never writing past it; the Editor, the Page Viewer, desk's settings, chat, get and serve use it instead of their own `put`s and `say`s | [docs/119-builder.md](docs/119-builder.md) |
 | 120 | Every function's error at once: hobc compiles the bodies in a copy of itself (fork); a copy that stops at an error says in which function, through a pipe, and the next copy skips it and goes on, without printing the same errors again; without fork (the seed's kernel), as before; the Editor lists them all | [docs/120-errors-in-copies.md](docs/120-errors-in-copies.md) |
+| 121 | `mk`, a make for hobby_os: a Mkfile's rules (target, prerequisites, commands), the prerequisites made first; HobbyFS has no dates, so a target is made again when the FNV-1a fingerprint of its prerequisites' bytes and commands differs from the one kept in `.mkstate` (a prerequisite made into the same bytes stops there: early cutoff); `mk -n`; `hobc -o` names the program | [docs/121-mk.md](docs/121-mk.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -589,7 +590,7 @@ assembled.
   - [x] 119. Building strings
   - [x] 120. Several errors at once from hobc
 - [ ] 121-123. Rebuilding the OS from the desktop
-  - [ ] 121. A make inside hobby_os
+  - [x] 121. mk: a make inside hobby_os
   - [ ] 122. hobc and the kernel rebuilt inside, and checked
   - [ ] 123. Restart into the new kernel, from the desktop
 - [ ] 124-127. The network, further
