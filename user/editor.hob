@@ -29,10 +29,19 @@ const DO_OPEN: i64 = 1;                 // (desk says which: EVENT_MENU)
 const DO_SAVE: i64 = 2;
 const DO_SAVE_AS: i64 = 3;
 const DO_EXIT: i64 = 5;                 // (4: a separator)
-const DO_CUT: i64 = 0;                  // the Edit menu's (step 106)
-const DO_COPY: i64 = 1;
-const DO_PASTE: i64 = 2;
-const DO_SELECT_ALL: i64 = 4;           // (3: a separator)
+const DO_UNDO: i64 = 0;                 // the Edit menu's (step 106; 113:
+const DO_CUT: i64 = 2;                  // Undo, Find; 1, 5 and 7: lines)
+const DO_COPY: i64 = 3;
+const DO_PASTE: i64 = 4;
+const DO_SELECT_ALL: i64 = 6;
+const DO_FIND: i64 = 8;
+const DO_FIND_NEXT: i64 = 9;
+const FOR_FIND: i64 = 100;              // the dialog, for Find (not a file)
+const FIND_MAX: i64 = 40;               // a text to find, at most
+const KIND_OTHER: i64 = 0;              // keys, for Undo's groups (113)
+const KIND_TYPING: i64 = 1;
+const KIND_BACKSPACE: i64 = 2;
+const KIND_DELETE: i64 = 3;
 const SELECTED: u32 = 0xb4d0f4;         // behind the selected text
 const EDITOR: i64 = 0;                  // our windows' numbers
 const DIALOG: i64 = 1;
@@ -57,6 +66,10 @@ message_len: i64;
 anchor: i64 = -1;                       // the selection: from here to the
                                         // cursor (-1: none) (step 106)
 selecting: bool;                        // the mouse's button held, in it
+last_kind: i64;                         // the last key's KIND_ (113)
+last_char: u8;                          // and, typing, its character
+wanted: [FIND_MAX]u8;                   // what Find looks for (113)
+wanted_len: i64;
 
 fn main(args: []u8) -> i64 {
     if !window_start() {
@@ -78,7 +91,7 @@ fn main(args: []u8) -> i64 {
     editor_ready = true;
     window_smallest(editor, 252, 113);
     window_menu(editor, 0, "File\nNew\nOpen...\nSave\nSave As...\n\nExit");
-    window_menu(editor, 1, "Edit\nCut\nCopy\nPaste\n\nSelect All");
+    window_menu(editor, 1, "Edit\nUndo\n\nCut\nCopy\nPaste\n\nSelect All\n\nFind...\nFind Next");
     if args.len > 0 && args.len <= NAME_MAX {   // "editor notes.txt": that
         load(args);                             // file (step 107: Files).
     }
@@ -212,7 +225,22 @@ fn delete_selected() -> bool {
 
 // edit: the Edit menu's items, and their keys: Ctrl-X, Ctrl-C, Ctrl-V,
 // Ctrl-A (step 106). The clipboard is desk's: window_copy, window_paste.
+// Since step 113: Ctrl-Z, Ctrl-F, F3. Each is a group of its own, for Undo.
 fn edit(action: i64) {
+    doc.new_group();
+    last_kind = KIND_OTHER;
+    if action == DO_UNDO {
+        anchor = -1;
+        if !doc.undo() {
+            say("Nothing to undo", "", "", "");
+        }
+    } else if action == DO_FIND {
+        open_dialog(FOR_FIND);
+        return;
+    } else if action == DO_FIND_NEXT {
+        find_next();
+        return;
+    }
     from: i64, to: i64 = selected();
     if action == DO_COPY || action == DO_CUT {
         if from == to {
@@ -234,6 +262,26 @@ fn edit(action: i64) {
     } else if action == DO_SELECT_ALL {
         anchor = 0;
         doc.cursor = doc.length;
+    }
+    in_sight(editor.h);
+    editor_changed();
+}
+
+// find_next: the text wanted, after the cursor (round to the start if
+// need be): selected. Asked for first, if there's none yet.
+fn find_next() {
+    if wanted_len == 0 {
+        open_dialog(FOR_FIND);
+        return;
+    }
+    what: []const u8 = wanted[0..wanted_len];
+    at: i64 = doc.find(what, doc.cursor);
+    if at < 0 {
+        say("Not found: ", what, "", "");
+    } else {
+        anchor = at;
+        doc.cursor = at + wanted_len;
+        message_len = 0;
     }
     in_sight(editor.h);
     editor_changed();
@@ -499,9 +547,33 @@ fn editor_key(code: i64, c: u8, mods: i64, ih: i64) {
             edit(DO_PASTE);
         } else if code == KEY_A {
             edit(DO_SELECT_ALL);
+        } else if code == KEY_Z {
+            edit(DO_UNDO);              // (Step 113.)
+        } else if code == KEY_F {
+            edit(DO_FIND);
         }
         return;
     }
+    if code == KEY_F3 {
+        edit(DO_FIND_NEXT);
+        return;
+    }
+    // Undo's groups: a word typed (with the space after it), a run of
+    // Backspaces, of Deletes; anything else, a group of its own.
+    kind: i64 = KIND_OTHER;
+    if code == KEY_DELETE {
+        kind = KIND_DELETE;
+    } else if c == 127 {
+        kind = KIND_BACKSPACE;
+    } else if c >= ' ' && c < 127 {
+        kind = KIND_TYPING;
+    }
+    if kind != last_kind || kind == KIND_OTHER
+       || (kind == KIND_TYPING && c != ' ' && last_char == ' ') {
+        doc.new_group();
+    }
+    last_kind = kind;
+    last_char = c;
     moving: bool = code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP || code == KEY_DOWN
         || code == KEY_PAGEUP || code == KEY_PAGEDOWN || code == KEY_HOME || code == KEY_END;
     if moving && mods & MOD_SHIFT != 0 {    // Shift: the selection grows
@@ -588,6 +660,16 @@ fn open_dialog(purpose: i64) {
     title: []const u8 = "Open";
     if purpose == DO_SAVE_AS {
         title = "Save As";
+    } else if purpose == FOR_FIND {     // (113) What was looked for last;
+        title = "Find";                 // or what's selected, a word or
+        from: i64, to: i64 = selected();    // so.
+        if to > from && to - from <= FIND_MAX && !has_newline(doc.content()[from..to]) {
+            copy(field[..], doc.content()[from..to]);
+            field_len = to - from;
+        } else {
+            copy(field[..], wanted[0..wanted_len]);
+            field_len = wanted_len;
+        }
     }
     if dialog_open {
         window_title(dialog, title);
@@ -612,7 +694,11 @@ fn draw_dialog() {
     width: i64 = dialog.w;
     height: i64 = dialog.h;
     gfx_rect(0, 0, width, height, FACE);
-    _ = sans.draw(12, 12, "File name:", BLACK);
+    label: []const u8 = "File name:";
+    if dialog_for == FOR_FIND {
+        label = "Find:";
+    }
+    _ = sans.draw(12, 12, label, BLACK);
     draw_field();
     dialog_layout(width, height);
     draw_buttons(DIALOG, dialog_buttons[..], 0, 0);
@@ -650,6 +736,9 @@ fn dialog_event(m: *Message) {
         } else if c > ' ' && c < 127 && field_len < NAME_MAX {
             field[field_len] = c;       // (No spaces: the shell's names
             field_len += 1;             // have none.)
+        } else if c == ' ' && dialog_for == FOR_FIND && field_len < FIND_MAX {
+            field[field_len] = c;       // (A text to find may.)
+            field_len += 1;
         }
         window_draw_on(dialog);
         draw_field();
@@ -674,13 +763,27 @@ fn dialog_done(ok: bool) {
     window_close(dialog);
     dialog_open = false;
     name: []const u8 = field[0..field_len];
-    if ok && field_len > 0 && dialog_for == DO_OPEN {
+    if ok && field_len > 0 && dialog_for == FOR_FIND {
+        n: i64 = min(field_len, FIND_MAX);
+        copy(wanted[..], field[0..n]);
+        wanted_len = n;
+        find_next();
+    } else if ok && field_len > 0 && dialog_for == DO_OPEN {
         load(name);
     } else if ok && field_len > 0 {
         copy(file_name[..], name);
         file_name_len = field_len;
         save();
     }
+}
+
+fn has_newline(text: []const u8) -> bool {
+    for c: u8 in text {
+        if c == '\n' {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn inside(px: i64, py: i64, x: i64, y: i64, w: i64, h: i64) -> bool {

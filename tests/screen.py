@@ -524,6 +524,21 @@ def test_editor(m):
           text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE)
           and editor_status(m, sans, "A new text", "Ln 1, Col 1")
           and pixel(m, 135, 136) == D_WHITE)
+    m.type_text("one two three")        # (Step 113: Undo, a word at a time.)
+    m.press("ctrl", "z")
+    check("editor: Ctrl-Z, the last word undone",
+          editor_line(m, sans, 0, "one two") and not editor_line(m, sans, 0, "one two three")
+          and editor_status(m, sans, None, "Ln 1, Col 9"))
+    m.press("ctrl", "z")
+    check("editor: Ctrl-Z again, the word before",
+          editor_line(m, sans, 0, "one") and not editor_line(m, sans, 0, "one two")
+          and editor_status(m, sans, None, "Ln 1, Col 5"))
+    m.press("ctrl", "z")
+    m.click(178, 113)                   # Edit, Undo: nothing left.
+    m.click(220, 136)
+    check("editor: Edit, Undo: nothing left to undo",
+          editor_status(m, sans, "Nothing to undo", "Ln 1, Col 1")
+          and not editor_line(m, sans, 0, "one"))
     m.click(140, 113)                   # File, Open...
     m.click(180, 158)
     m.type_text("notes.txt")
@@ -561,6 +576,20 @@ def test_editor(m):
     m.drag([(666, y), (666, y + 100), (666, 700)])
     check("editor: its thumb, dragged to the end",
           editor_line(m, sans, 0, "line 81") and editor_line(m, sans, 19, "line 100"))
+    m.press("ctrl", "f")                # (Step 113: Find, from the cursor.)
+    check("editor: Ctrl-F, a dialog for what to find",
+          text_shown(m, bold, 237, 146, "Find", D_WHITE)
+          and text_shown(m, sans, 246, 175, "Find:", D_BLACK))
+    m.type_text("line 5")
+    m.press("ret")
+    check("editor: found after the cursor, selected",
+          editor_status(m, sans, None, "Ln 50, Col 7"))
+    m.press("f3")
+    check("editor: F3, the next one", editor_status(m, sans, None, "Ln 51, Col 7"))
+    m.type_text("five")                 # In place of what's selected...
+    m.press("ctrl", "z")                # ...and back.
+    check("editor: typed over the selection, undone",
+          editor_status(m, sans, None, "Ln 51, Col 7"))
     m.click(140, 113)                   # File, Exit.
     m.click(180, 232)
     check("editor: File, Exit", wait_pixel(m, 400, 300, D_DESKTOP))
@@ -885,7 +914,7 @@ def test_clipboard(m):
                and editor_status(m, sans, None, "Ln 1, Col 16")))
     m.press("ctrl", "a")
     m.click(178, 113)                   # Edit, Cut.
-    m.click(220, 136)
+    m.click(220, 166)
     check("clipboard: Edit, Cut", soon(lambda: editor_status(m, sans, "Copied 15 bytes", "Ln 1, Col 1"))
           and pixel(m, 135, 136) == D_WHITE)
     m.type_text("7*6=")

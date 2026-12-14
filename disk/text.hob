@@ -14,17 +14,37 @@
 // cursor so that nothing moves: docs/16-programs-in-hob.md.) A line is
 // what's between two newlines; lines and columns count from 0, a column
 // in bytes. (docs/97-editor.md)
+//
+// Since step 113, each change is noted, in a log: what was put in or taken
+// away, and where. undo takes the last ones back. Changes come in groups
+// (new_group): one Undo undoes a group, a word typed, a paste, a cut.
+// find looks for a text. (docs/113-undo-and-find.md)
 
 import "std";
 
 const TEXT_SIZE: i64 = 65536;           // bytes, at most
 const TEXT_TOO_BIG: i64 = 1;            // load's answer for a bigger file
+const UNDOS: i64 = 256;                 // changes the log keeps, at most
+const UNDO_BYTES: i64 = 16384;          // and the bytes they put in or took
+
+struct Change {                         // a change, to undo (step 113)
+    at: i64,                            // where in the text
+    start: i64,                         // its bytes, in undo_bytes
+    len: i64,
+    inserted: bool,                     // put in; or taken away
+    group: i64,                         // one Undo, one group
+}
 
 struct Text {
     bytes: [TEXT_SIZE]u8,
     length: i64,
     cursor: i64,                        // where typing goes: 0 to length
     changed: bool,                      // since set: to save
+    changes: [UNDOS]Change,             // the log, oldest first (113)
+    count: i64,
+    undo_bytes: [UNDO_BYTES]u8,         // their bytes, in the same order
+    used: i64,
+    group: i64,                         // the group of the changes now
 }
 
 fn Text.content(t: *Text) -> []const u8 {
@@ -41,6 +61,7 @@ fn Text.set(t: *Text, text: []const u8) -> bool {
     t.length = text.len;
     t.cursor = 0;
     t.changed = false;
+    t.forget();
     return true;
 }
 
@@ -62,6 +83,7 @@ fn Text.load(t: *Text, name: []const u8) -> i64 {
     t.length = size;
     t.cursor = 0;
     t.changed = false;
+    t.forget();
     return 0;
 }
 
@@ -70,16 +92,35 @@ fn Text.insert(t: *Text, c: u8) -> bool {
     if t.length == TEXT_SIZE {
         return false;
     }
-    i: i64 = t.length;
-    while i > t.cursor {
-        t.bytes[i] = t.bytes[i - 1];
-        i -= 1;
-    }
-    t.bytes[t.cursor] = c;
-    t.length += 1;
+    one: [1]u8;
+    one[0] = c;
+    t.note(true, t.cursor, one[..]);
+    t.put(t.cursor, one[..]);
     t.cursor += 1;
     t.changed = true;
     return true;
+}
+
+// put: bytes in at `at` (there's room), what follows moved along. No note,
+// no cursor: insert's part, and undo's.
+fn Text.put(t: *Text, at: i64, text: []const u8) {
+    n: i64 = text.len;
+    i: i64 = t.length + n - 1;
+    while i >= at + n {
+        t.bytes[i] = t.bytes[i - n];
+        i -= 1;
+    }
+    copy(t.bytes[at..], text);
+    t.length += n;
+}
+
+// take: the bytes from `from` to `to` away, what follows moved back.
+fn Text.take(t: *Text, from: i64, to: i64) {
+    n: i64 = to - from;
+    for i: i64 in from..t.length - n {
+        t.bytes[i] = t.bytes[i + n];
+    }
+    t.length -= n;
 }
 
 // insert_text: bytes at the cursor, the cursor after them (step 106:
@@ -98,14 +139,11 @@ fn Text.insert_text(t: *Text, text: []const u8) -> bool {
 fn Text.remove(t: *Text, from: i64, to: i64) {
     from = _clamp(from, 0, t.length);
     to = _clamp(to, from, t.length);
-    n: i64 = to - from;
-    if n == 0 {
+    if to == from {
         return;
     }
-    for i: i64 in from..t.length - n {
-        t.bytes[i] = t.bytes[i + n];
-    }
-    t.length -= n;
+    t.note(false, from, t.bytes[from..to]);
+    t.take(from, to);
     t.cursor = from;
     t.changed = true;
 }
@@ -125,10 +163,8 @@ fn Text.erase(t: *Text) {
     if t.cursor == t.length {
         return;
     }
-    for i: i64 in t.cursor..t.length - 1 {
-        t.bytes[i] = t.bytes[i + 1];
-    }
-    t.length -= 1;
+    t.note(false, t.cursor, t.bytes[t.cursor..t.cursor + 1]);
+    t.take(t.cursor, t.cursor + 1);
     t.changed = true;
 }
 
@@ -228,6 +264,123 @@ fn Text.move_to(t: *Text, line: i64, column: i64) {
     }
 }
 
+// --- Undo (step 113) -----------------------------------------------------------
+
+// new_group: the changes from now on are another Undo's.
+fn Text.new_group(t: *Text) {
+    t.group += 1;
+}
+
+// forget: no changes to undo (a new text).
+fn Text.forget(t: *Text) {
+    t.count = 0;
+    t.used = 0;
+}
+
+// note: a change, into the log. Typing on (bytes put in right after the
+// last ones), Backspace and Delete again, in the same group, add to the
+// last change rather than making a new one. When the log is full, the
+// oldest changes go: they can't be undone any more.
+fn Text.note(t: *Text, inserted: bool, at: i64, text: []const u8) {
+    n: i64 = text.len;
+    if n > UNDO_BYTES {                 // Too big to keep: nothing before
+        t.forget();                     // it can be undone either.
+        return;
+    }
+    if t.count > 0 && t.used + n <= UNDO_BYTES {
+        last: *Change = &t.changes[t.count - 1];
+        if last.group == t.group && last.inserted == inserted {
+            if inserted && at == last.at + last.len {   // Typing on.
+                copy(t.undo_bytes[t.used..], text);
+                t.used += n;
+                last.len += n;
+                return;
+            }
+            if !inserted && at == last.at {             // Delete again:
+                copy(t.undo_bytes[t.used..], text);     // what follows.
+                t.used += n;
+                last.len += n;
+                return;
+            }
+            if !inserted && at + n == last.at {         // Backspace again:
+                i: i64 = t.used - 1;                    // what's before,
+                while i >= last.start {                 // in front.
+                    t.undo_bytes[i + n] = t.undo_bytes[i];
+                    i -= 1;
+                }
+                copy(t.undo_bytes[last.start..], text);
+                t.used += n;
+                last.len += n;
+                last.at = at;
+                return;
+            }
+        }
+    }
+    while t.count == UNDOS || t.used + n > UNDO_BYTES {
+        t.drop_oldest();
+    }
+    t.changes[t.count] = Change { at: at, start: t.used, len: n, inserted: inserted, group: t.group };
+    copy(t.undo_bytes[t.used..], text);
+    t.used += n;
+    t.count += 1;
+}
+
+fn Text.drop_oldest(t: *Text) {
+    n: i64 = t.changes[0].len;
+    for i: i64 in 0..t.count - 1 {
+        t.changes[i] = t.changes[i + 1];
+        t.changes[i].start -= n;
+    }
+    for i: i64 in 0..t.used - n {
+        t.undo_bytes[i] = t.undo_bytes[i + n];
+    }
+    t.used -= n;
+    t.count -= 1;
+}
+
+// undo: the last group of changes, taken back, the last first. The cursor
+// where the first of them was -> false if there was nothing to undo.
+fn Text.undo(t: *Text) -> bool {
+    if t.count == 0 {
+        return false;
+    }
+    group: i64 = t.changes[t.count - 1].group;
+    while t.count > 0 && t.changes[t.count - 1].group == group {
+        c: Change = t.changes[t.count - 1];
+        if c.inserted {
+            t.take(c.at, c.at + c.len);
+            t.cursor = c.at;
+        } else {
+            t.put(c.at, t.undo_bytes[c.start..c.start + c.len]);
+            t.cursor = c.at + c.len;
+        }
+        t.used = c.start;
+        t.count -= 1;
+    }
+    t.changed = true;
+    t.group += 1;                       // (What comes next: another.)
+    return true;
+}
+
+// --- Find (step 113) -------------------------------------------------------------
+
+// find: where `what` is, from `from` on, round to the start if it's not
+// after it -> its place, or -1.
+fn Text.find(t: *Text, what: []const u8, from: i64) -> i64 {
+    if what.len == 0 || what.len > t.length {
+        return -1;
+    }
+    places: i64 = t.length - what.len + 1;     // where it could start
+    from = _clamp(from, 0, places);
+    for k: i64 in 0..places {
+        i: i64 = (from + k) % places;
+        if equal(t.bytes[i..i + what.len], what) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 fn _typed(t: *Text, text: []const u8) {
     for c: u8 in text {
         _ = t.insert(c);
@@ -322,4 +475,68 @@ test "full" {
     t.cursor = t.length;
     expect(t.insert('a'));
     expect(!t.insert('b') && t.length == TEXT_SIZE);
+}
+
+test "undo: typing, a group at a time" {
+    t: Text;
+    _ = t.set("");
+    _typed(&t, "one ");
+    t.new_group();
+    _typed(&t, "two");
+    expect(equal(t.content(), "one two") && t.count == 2);
+    expect(t.undo() && equal(t.content(), "one ") && t.cursor == 4);
+    expect(t.undo() && equal(t.content(), "") && t.cursor == 0);
+    expect(!t.undo());
+}
+
+test "undo: Backspace and Delete, a run of them at once" {
+    t: Text;
+    _ = t.set("abcdef");
+    t.cursor = 4;
+    t.backspace();
+    t.backspace();                      // "cd" gone, before the cursor
+    expect(equal(t.content(), "abef") && t.count == 1);
+    t.new_group();
+    t.erase();
+    t.erase();                          // "ef" gone, after it
+    expect(equal(t.content(), "ab") && t.count == 2);
+    expect(t.undo() && equal(t.content(), "abef"));
+    expect(t.undo() && equal(t.content(), "abcdef") && t.cursor == 4);
+}
+
+test "undo: a part removed, a paste" {
+    t: Text;
+    _ = t.set("one two three");
+    t.remove(3, 7);
+    t.new_group();
+    _ = t.insert_text("2");
+    expect(equal(t.content(), "one2 three"));
+    expect(t.undo() && equal(t.content(), "one three"));
+    expect(t.undo() && equal(t.content(), "one two three"));
+    _ = t.set("new");                   // A new text: nothing to undo.
+    expect(!t.undo());
+}
+
+test "undo: the oldest forgotten when the log is full" {
+    t: Text;
+    _ = t.set("");
+    for i: i64 in 0..UNDOS + 10 {
+        t.new_group();
+        _ = t.insert('x');
+    }
+    expect(t.count == UNDOS);
+    for i: i64 in 0..UNDOS {
+        _ = t.undo();
+    }
+    expect(t.length == 10 && !t.undo());
+}
+
+test "find" {
+    t: Text;
+    _ = t.set("find me here and me");
+    expect(t.find("me", 0) == 5);
+    expect(t.find("me", 6) == 17);
+    expect(t.find("me", 18) == 5);      // Round to the start.
+    expect(t.find("you", 0) == -1 && t.find("", 0) == -1);
+    expect(t.find("find me here and me!", 0) == -1);
 }

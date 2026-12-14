@@ -5,4 +5,9 @@ ok   a newline typed splits a line
 ok   a part removed, a text inserted
 ok   a file that isn't there
 ok   full
-7/7 tests passed
+ok   undo: typing, a group at a time
+ok   undo: Backspace and Delete, a run of them at once
+ok   undo: a part removed, a paste
+ok   undo: the oldest forgotten when the log is full
+ok   find
+12/12 tests passed
