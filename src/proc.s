@@ -48,6 +48,7 @@
 .include "riscv.inc"
 .include "trap.inc"
 .include "hart.inc"
+.include "share.inc"            # Shares.SIZE: hobc -k writes it (step 98)
 
 .equ PAGE_SIZE,     4096
 .equ PTE_R,         1 << 1      # (Same values as in vm.s.)
@@ -150,6 +151,8 @@
 .global proc_foreground
 .global proc_pid
 .global proc_pagetable
+.global proc_number
+.global share_table
 .global proc_exe
 .global exe_keeps
 .global proc_kept
@@ -1078,7 +1081,13 @@ proc_exit:
     mv      s0, a0
     call    files_exit          # Close its files (step 35): that may write
     call    exe_exit            # to the disk, so it comes first. Its file's
-    mv      a0, s0              # blocks too, if they were kept (step 74).
+                                # blocks too, if they were kept (step 74).
+    csrrci  s1, sstatus, SSTATUS_SIE    # Its shared memory (step 98): the
+    la      a0, share_table             # last one to have a region frees
+    call    share_exit                  # it. (Interrupts off, as for
+    andi    s1, s1, SSTATUS_SIE         # share.)
+    csrs    sstatus, s1
+    mv      a0, s0
     li      t0, SSTATUS_SIE
     csrc    sstatus, t0
     mv      s0, a0              # s0 = exit code, all 64 bits (Unix keeps
@@ -1591,6 +1600,16 @@ proc_pagetable:
     ld      a0, P_PAGETABLE(t0)
     ret
 
+# proc_number: -> a0 = the running process's slot, 0 to 7 (for share.hob,
+# step 98)
+proc_number:
+    ld      t0, H_PROC(tp)
+    la      t1, proc_table
+    sub     t0, t0, t1
+    li      t1, PROC_SIZE
+    divu    a0, t0, t1
+    ret
+
 # proc_files: -> a0 = the address of the running process's 8 file
 # descriptors (for file.hob, step 35)
 proc_files:
@@ -1957,6 +1976,7 @@ state_names:    .dword state_unused, state_ready, state_sleeping, state_zombie
 .section .bss
 .balign 8
 proc_table:     .space PROC_SIZE * MAX_PROCS
+share_table:    .space Shares.SIZE  # Memory processes share (share.hob)
 sched_last:     .dword 0        # The slot that got the last turn
 next_pid:       .dword 0        # PID for the next process
 fg_group:       .dword 0        # The foreground group, 0 if none

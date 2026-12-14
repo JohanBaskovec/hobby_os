@@ -1,0 +1,25 @@
+// hold: share a region of memory (step 98), and sleep. "hold 5 3": key 5,
+// 3 pages, for 60 seconds; "hold 5 3 0": not at all. For tests/shell.py:
+// "mem" says how many regions there are, while it runs and after.
+import "std";
+
+fn main(args: []u8) -> i64 {
+    key_text: []const u8, rest: []const u8 = split_word(args);
+    pages_text: []const u8, ms_text: []const u8 = split_word(rest);
+    key: i64, _: bool = parse_int(key_text);
+    pages: i64, _: bool = parse_int(pages_text);
+    ms: i64 = 60000;
+    if ms_text.len > 0 {
+        ms, _ = parse_int(ms_text);
+    }
+    memory: []u8, err: i64 = share(key, pages * 4096);
+    if err < 0 {
+        print_error("hold: ");
+        print_error(error_text(err));
+        print_error("\n");
+        return 1;
+    }
+    memory[0] = 1;
+    sleep(ms);
+    return 0;
+}

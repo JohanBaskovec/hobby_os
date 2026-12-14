@@ -38,6 +38,8 @@ const SYS_SHUTDOWN: i64 = 31;
 const SYS_FORK: i64 = 32;
 const SYS_CLOCK: i64 = 34;            // (33 is gfx.hob's: the mouse)
 const SYS_POWER: i64 = 35;
+const SYS_SHARE: i64 = 36;
+const SYS_UNSHARE: i64 = 37;
 
 // File descriptors (step 35): what open returns, for read, write, close.
 // A program starts with three, the console unless the shell says otherwise.
@@ -577,6 +579,25 @@ fn power_off() {
 
 fn restart() {
     _ = syscall(SYS_POWER, 1, 0, 0, 0);
+}
+
+// share: memory that other processes can have too (step 98): the region
+// with this key (any number but 0), made, size bytes of zeros, if nobody
+// has it yet -> its bytes, and 0; or no bytes, and an error code. What a
+// process writes there, the others that share the key see.
+fn share(key: i64, size: i64) -> ([]u8, i64) {
+    none: []u8;
+    address: i64 = syscall(SYS_SHARE, key, size, 0, 0);
+    if address < 0 {
+        return none, address;
+    }
+    return (address as *u8)[0..size], 0;
+}
+
+// unshare: the region isn't in this process's memory any more -> 0, or
+// an error code. The last process to have it frees it (ending does too).
+fn unshare(memory: []u8) -> i64 {
+    return syscall(SYS_UNSHARE, memory.ptr as i64, 0, 0, 0);
 }
 
 // clock: the time of day: seconds since 1970-01-01 00:00 UTC (step 93).

@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 523 tests...
-523/523 passed
+Running 524 tests...
+524/524 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -303,6 +303,12 @@ dialog, File's New, Open and Exit, a click that places the cursor, a
 file that isn't there, Page Down, the scroll bar's arrow, the wheel and
 its thumb, and what it saved, read back in the shell. `disk/text.hob`'s
 own tests run as `words`' do, expected in `programs/disk_text.expect`.
+`programs/share` tests step 98's shared memory
+([docs/98-shared-memory.md](../docs/98-shared-memory.md)): a parent and
+its child writing and reading the same region, a second key, `unshare`,
+a region made again zeroed once nobody has it, and the errors;
+`tests/shell.py` counts regions with `mem` (`shell/hold.hob` holds one):
+one for two holders, freed when the last ends, by `kill` or Ctrl-C too.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

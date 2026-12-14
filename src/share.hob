@@ -1,0 +1,282 @@
+// share.hob - memory that processes share (step 98)
+//
+// A part of the kernel, in Hob (hobc -k). Two system calls:
+//
+//     share(key, size) -> address     the region with this key, mapped in
+//                                     the caller's memory (made, zeroed,
+//                                     if there's none yet)
+//     unshare(address)                not in the caller's memory any more
+//
+// Processes agree on a key, a number: any number but 0. The first to share
+// it makes the region: its pages, zeroed. The others get the same pages,
+// mapped in their memory: what one writes there, the others read, at
+// once. That's how desk and its programs share a window's pixels (step
+// 100). Unix's System V did it this way (shmget, 1983), with keys too.
+//
+// Each process has the region at its own address: in the room between
+// the screen's pixels and the stack, SHARE_BASE to SHARE_END. A region is
+// freed when the last process that has it unshares it, or ends.
+//
+//     0x60000000  the screen's pixels, for the program that has it (33)
+//     0x64000000  SHARE_BASE: regions, one after the other
+//         ...
+//     0x7f000000  SHARE_END
+//     0x7f700000  the stack's guard, then the stack (step 73)
+//
+// Their pages are marked SHARED in the page tables, as the screen's are:
+// vm_free_user doesn't free them when the program ends (share_exit has
+// done the counting), and fork doesn't give them to the child.
+//
+// Who has a region: for each of the 8 slots of the process table, the
+// address it's at there, or 0. A region has no count: that table says it.
+//
+// Anyone can share any key: a program that guesses desk's keys can read
+// its windows. Systems with users check who may (System V: permissions,
+// like a file's). Later systems pass the memory itself, as a file
+// descriptor, to the processes it's for. (docs/98-shared-memory.md)
+
+const PAGE: i64 = 4096;
+const MAX_PROCS: i64 = 8;               // the process table's slots (proc.s)
+const SHARES: i64 = 32;                 // regions at once, at most
+const LIST: i64 = PAGE / 8;             // a page of pages' addresses: 512
+const LISTS: i64 = 2;
+const SHARE_PAGES: i64 = LIST * LISTS;  // a region's pages, at most: 4 MiB
+const SHARE_BASE: i64 = 0x64000000;
+const SHARE_END: i64 = 0x7f000000;
+
+const PTE_V: i64 = 1 << 0;              // (vm.s)
+const PTE_R: i64 = 1 << 1;
+const PTE_W: i64 = 1 << 2;
+const PTE_U: i64 = 1 << 4;
+const PTE_A: i64 = 1 << 6;
+const PTE_D: i64 = 1 << 7;
+const PTE_SHARED: i64 = 1 << 8;         // not the program's own
+
+const ERR_BAD_NAME: i64 = 2;            // a key that's 0 (std.hob's errors)
+const ERR_BAD_ADDRESS: i64 = 6;         // unshare: not a region's address
+const ERR_NO_MEMORY: i64 = 14;          // no pages, or no room for them
+
+static_assert(SHARE_PAGES * PAGE >= 1024 * 768 * 4, "a region can hold the screen");
+
+struct Region {
+    key: i64,                           // 0: a free place in the table
+    pages: i64,                         // how many
+    lists: [LISTS]i64,                  // the pages' addresses, LIST a page
+    at: [MAX_PROCS]i64,                 // where each slot has it, or 0
+}
+
+struct Shares {
+    lock: i64,                          // (harts: spin_lock)
+    regions: [SHARES]Region,
+    next: [MAX_PROCS]i64,               // each slot's next address, past
+}                                       // its regions (0: SHARE_BASE)
+
+// The kernel's functions.
+fn proc_number() -> i64;                // the running process's slot (proc.s)
+fn proc_pagetable() -> i64;
+fn vm_walk(root: i64, address: i64, create: i64) -> i64;    // (vm.s)
+fn vm_flush();
+fn page_alloc() -> i64;                 // (page.s)
+fn page_free(page: i64);
+fn spin_lock(lock: i64);                // (harts.s)
+fn spin_unlock(lock: i64);
+
+// share: system call 36 (syscall.s calls it with the table, interrupts
+// off) -> the address, or an error (negative).
+fn share(s: *Shares, key: i64, size: i64) -> i64 {
+    if key == 0 {
+        return -ERR_BAD_NAME;
+    }
+    if size <= 0 || size > SHARE_PAGES * PAGE {
+        return -ERR_NO_MEMORY;
+    }
+    spin_lock(&s.lock as i64);
+    defer spin_unlock(&s.lock as i64);
+    slot: i64 = proc_number();
+    r: ?*Region = region_find(s, key);
+    if r == null {
+        r = region_make(s, key, (size + PAGE - 1) / PAGE);
+        if r == null {
+            return -ERR_NO_MEMORY;
+        }
+    }
+    region: *Region = r;
+    if region.at[slot] != 0 {           // (It has it already.)
+        return region.at[slot];
+    }
+    address: i64 = s.next[slot];
+    if address == 0 {
+        address = SHARE_BASE;
+    }
+    if address + region.pages * PAGE > SHARE_END || !region_map(region, address) {
+        if region_unused(region) {
+            region_drop(region);
+        }
+        return -ERR_NO_MEMORY;
+    }
+    region.at[slot] = address;
+    s.next[slot] = address + region.pages * PAGE;
+    return address;
+}
+
+// unshare: system call 37 -> 0, or an error (negative).
+fn unshare(s: *Shares, address: i64) -> i64 {
+    spin_lock(&s.lock as i64);
+    defer spin_unlock(&s.lock as i64);
+    slot: i64 = proc_number();
+    for i: i64 in 0..SHARES {
+        r: *Region = &s.regions[i];
+        if r.key != 0 && r.at[slot] == address {
+            region_unmap(r, address);
+            r.at[slot] = 0;
+            if region_unused(r) {
+                region_drop(r);
+            }
+            return 0;
+        }
+    }
+    return -ERR_BAD_ADDRESS;
+}
+
+// share_exit: the running process ends (proc_exit). Its regions aren't
+// its any more: the last one to have a region frees it. Its page table
+// goes too, entries and all: no need to unmap.
+fn share_exit(s: *Shares) {
+    spin_lock(&s.lock as i64);
+    defer spin_unlock(&s.lock as i64);
+    slot: i64 = proc_number();
+    for i: i64 in 0..SHARES {
+        r: *Region = &s.regions[i];
+        if r.key != 0 && r.at[slot] != 0 {
+            r.at[slot] = 0;
+            if region_unused(r) {
+                region_drop(r);
+            }
+        }
+    }
+    s.next[slot] = 0;
+}
+
+// share_count: how many regions there are, and their pages, in all (for
+// the shell's "mem").
+fn share_count(s: *Shares) -> (i64, i64) {
+    regions: i64 = 0;
+    pages: i64 = 0;
+    for i: i64 in 0..SHARES {
+        if s.regions[i].key != 0 {
+            regions += 1;
+            pages += s.regions[i].pages;
+        }
+    }
+    return regions, pages;
+}
+
+fn region_find(s: *Shares, key: i64) -> ?*Region {
+    for i: i64 in 0..SHARES {
+        if s.regions[i].key == key {
+            return &s.regions[i];
+        }
+    }
+    return null;
+}
+
+// region_make: a new region, its pages zeroed (page_alloc does) -> null if the table is full, or
+// memory is.
+fn region_make(s: *Shares, key: i64, pages: i64) -> ?*Region {
+    r: ?*Region = region_find(s, 0);
+    if r == null {
+        return null;
+    }
+    region: *Region = r;
+    region.key = key;                   // (drop frees what's been taken,
+    region.pages = 0;                   // if we stop halfway.)
+    for i: i64 in 0..LISTS {
+        region.lists[i] = 0;
+    }
+    for i: i64 in 0..MAX_PROCS {
+        region.at[i] = 0;
+    }
+    for i: i64 in 0..(pages + LIST - 1) / LIST {
+        region.lists[i] = page_alloc();
+        if region.lists[i] == 0 {
+            region_drop(region);
+            return null;
+        }
+    }
+    while region.pages < pages {
+        page: i64 = page_alloc();
+        if page == 0 {
+            region_drop(region);
+            return null;
+        }
+        *(region_slot(region, region.pages) as *i64) = page;
+        region.pages += 1;
+    }
+    return region;
+}
+
+// region_slot: where page i's address is kept, in the lists.
+fn region_slot(r: *Region, i: i64) -> i64 {
+    return r.lists[i / LIST] + 8 * (i % LIST);
+}
+
+fn region_page(r: *Region, i: i64) -> i64 {
+    return *(region_slot(r, i) as *i64);
+}
+
+// region_map: the region's pages, from address on, in the running process's
+// page table -> false if a page table can't be made (then none of it is
+// mapped).
+fn region_map(r: *Region, address: i64) -> bool {
+    root: i64 = proc_pagetable();
+    for i: i64 in 0..r.pages {
+        entry: i64 = vm_walk(root, address + i * PAGE, 1);
+        if entry == 0 {
+            region_unmap_pages(r, address, i);
+            return false;
+        }
+        *(entry as *i64) = (region_page(r, i) >> 12) << 10 | PTE_R | PTE_W | PTE_U | PTE_V
+                           | PTE_A | PTE_D | PTE_SHARED;
+    }
+    vm_flush();
+    return true;
+}
+
+fn region_unmap(r: *Region, address: i64) {
+    region_unmap_pages(r, address, r.pages);
+}
+
+fn region_unmap_pages(r: *Region, address: i64, pages: i64) {
+    root: i64 = proc_pagetable();
+    for i: i64 in 0..pages {
+        entry: i64 = vm_walk(root, address + i * PAGE, 0);
+        if entry != 0 {
+            *(entry as *i64) = 0;
+        }
+    }
+    vm_flush();
+}
+
+fn region_unused(r: *Region) -> bool {
+    for i: i64 in 0..MAX_PROCS {
+        if r.at[i] != 0 {
+            return false;
+        }
+    }
+    return true;
+}
+
+// region_drop: the region's pages, and its lists, given back; its place free.
+fn region_drop(r: *Region) {
+    for i: i64 in 0..r.pages {
+        page_free(region_page(r, i));
+    }
+    for i: i64 in 0..LISTS {
+        if r.lists[i] != 0 {
+            page_free(r.lists[i]);
+            r.lists[i] = 0;
+        }
+    }
+    r.pages = 0;
+    r.key = 0;
+}

@@ -720,8 +720,10 @@ cmd_translate:
 
 # --- mem: show the memory map and the page allocator's state -----------------
 cmd_mem:
-    addi    sp, sp, -16
-    sd      ra, 8(sp)
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
 
     la      a0, label_ram
     la      a1, ram_start
@@ -764,8 +766,25 @@ cmd_mem:
     la      a0, msg_mib_free
     call    uart_puts
 
-    ld      ra, 8(sp)
-    addi    sp, sp, 16
+    la      a0, share_table     # "Shared       2 regions, 470 pages" (98)
+    call    share_count
+    mv      s0, a0
+    mv      s1, a1
+    la      a0, label_shared
+    call    uart_puts
+    mv      a0, s0
+    call    print_dec
+    la      a0, msg_regions
+    call    uart_puts
+    mv      a0, s1
+    call    print_dec
+    la      a0, msg_pages_end
+    call    uart_puts
+
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
 
 # print_range: print "<label>0x... - 0x...  (size)".
@@ -1027,6 +1046,9 @@ label_firmware:   .asciz "  firmware   "
 label_kernel:     .asciz "  kernel     "
 label_dtb:        .asciz "  dev. tree  "
 label_pages:      .asciz "Pages        "
+label_shared:     .asciz "Shared       "
+msg_regions:      .asciz " regions, "
+msg_pages_end:    .asciz " pages\r\n"
 msg_dash:         .asciz " - "
 msg_open_paren:   .asciz "  ("
 msg_mib:          .asciz " MiB)\r\n"

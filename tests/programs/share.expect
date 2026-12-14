@@ -1,0 +1,13 @@
+share: 0
+zeroed: 0
+the same address again: 1
+child's share: 0
+child reads: 709
+the child's exit code: 0
+parent reads what the child wrote: 11
+another key, another region: 1
+unshare: 0
+unshare again: -6
+a key nobody has any more: zeros again: 0
+key 0: -2
+too big: -14

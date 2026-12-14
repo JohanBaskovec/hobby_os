@@ -17,7 +17,9 @@ checks what they print and the files they write:
 - pipes: from the shell's commands and from programs, of 2 to 4 commands,
   more than the pipe holds (16 KiB), with < and >, a reader that stops
   early, in the background, Ctrl-C and Ctrl-D;
-- the tools: cat, grep, head, sort and tee, reading files and pipes.
+- the tools: cat, grep, head, sort and tee, reading files and pipes;
+- shared memory (step 98): mem counts the regions; one region for two
+  holders of a key; freed when the last one ends, killed or not.
 """
 
 import os
@@ -477,6 +479,30 @@ def main():
             if re.fullmatch(alone, out or ""):
                 break
         check("...nothing left running", re.fullmatch(alone, out or ""), repr(out))
+
+        # Step 98: shared memory, counted by mem, freed when nobody has it.
+        def shared():
+            found = re.search(r"Shared +(\d+) regions, (\d+) pages", m.command("mem") or "")
+            return (int(found.group(1)), int(found.group(2))) if found else None
+        run("hold 5 3 0", "", "hold: a region, for no time")
+        check("...freed as it ended", shared() == (0, 0), repr(shared()))
+        holders = []
+        for _ in range(2):
+            found = re.match(r"\[started in the background: pid (\d+)\]", m.command("hold 5 3 &") or "")
+            holders.append(found.group(1) if found else "?")
+        time.sleep(0.3)
+        check("two holders of key 5: one region, 3 pages", shared() == (1, 3), repr(shared()))
+        m.command(f"kill {holders[0]}")
+        time.sleep(0.3)
+        check("...one killed: it's still there", shared() == (1, 3), repr(shared()))
+        m.command(f"kill {holders[1]}")
+        time.sleep(0.3)
+        check("...both: freed", shared() == (0, 0), repr(shared()))
+        m.send("hold 6 2\r")
+        time.sleep(0.5)
+        m.send(CTRL_C)
+        m.wait_prompt(0)
+        check("Ctrl-C on a holder: freed too", shared() == (0, 0), repr(shared()))
         m.stop()
     finally:
         shutil.rmtree(tmp)

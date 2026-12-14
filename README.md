@@ -203,6 +203,7 @@ Each step has a lesson in `docs/`:
 | 95 | A start menu: menus as data, a stack of open menus, submenus that open on hover, text written upward; a system call to power off or restart | [docs/95-start-menu.md](docs/95-start-menu.md) |
 | 96 | Buttons, and a calculator: a window's events (press, move, release, keys) and capture, push buttons that act on release, a layout that shares the room; the arithmetic in `disk/calc.hob`, tested without a screen | [docs/96-calculator.md](docs/96-calculator.md) |
 | 97 | A text editor in a window: `disk/text.hob` (one array, lines found when needed), a cursor in a proportional font, a menu bar with File, a dialog for a file's name, a scroll bar, a status bar; windows found by their program, buttons in any window | [docs/97-editor.md](docs/97-editor.md) |
+| 98 | Memory that processes share: `share(key, size)` and `unshare` (system calls 36 and 37), regions in a kernel table that says which slot has each where, freed when the last one unshares or ends; `mem` counts them | [docs/98-shared-memory.md](docs/98-shared-memory.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -514,6 +515,13 @@ assembled.
   - [x] 95. A start menu
   - [x] 96. Buttons, and a calculator
   - [x] 97. A text editor in a window
+- [ ] 98-103. Programs in windows: each its own process
+  - [x] 98. Memory that processes share
+  - [ ] 99. 16 file descriptors; gfx.hob draws into any memory
+  - [ ] 100. Windows for other programs: desk as a window server
+  - [ ] 101. The Calculator, a program of its own
+  - [ ] 102. The Editor and Processes: menus and dialogs across processes
+  - [ ] 103. A program that crashes doesn't take the desktop down
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

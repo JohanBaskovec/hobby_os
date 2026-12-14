@@ -96,6 +96,10 @@
 #                                                clock: step 93)
 #   35  power       a0 = 0: power off, 1:        only if the firmware
 #                   restart                      refused: -1 (step 95)
+#   36  share       a0 = key (not 0),            the address it's at, or
+#                   a1 = size in bytes           < 0 (share.hob, step 98)
+#   37  unshare     a0 = the address share       0, or < 0
+#                   gave
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -122,8 +126,9 @@
 # =============================================================================
 
 .include "trap.inc"
+.include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         36
+.equ SYS_COUNT,         38
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -356,6 +361,36 @@ sys_power:
     call    uart_puts
     call    sbi_reboot
 2:  li      a0, -1
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# --- 36: share(key, size), 37: unshare(address) (step 98) ------------------
+# Memory that processes share: share.hob does the work, with the table
+# (proc.s), interrupts off: it holds a spin lock, and a hart mustn't be
+# switched to another process that wants the same lock while it does.
+sys_share:
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, share_table
+    la      t2, share
+    j       with_interrupts_off
+
+sys_unshare:
+    mv      a1, a0
+    la      a0, share_table
+    la      t2, unshare
+
+# with_interrupts_off: call t2 (a0 to a2 for it), interrupts off.
+with_interrupts_off:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    csrrci  t0, sstatus, SSTATUS_SIE
+    andi    t0, t0, SSTATUS_SIE
+    sd      t0, 0(sp)
+    jalr    t2
+    ld      t0, 0(sp)
+    csrs    sstatus, t0
     ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
@@ -833,6 +868,7 @@ syscall_table:
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
     .dword proc_fork, display_mouse, sys_clock, sys_power
+    .dword sys_share, sys_unshare
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

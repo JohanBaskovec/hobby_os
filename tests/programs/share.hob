@@ -1,0 +1,44 @@
+// share (step 98): memory two processes have at once. A parent and its
+// child (fork) share the same key: what one writes, the other reads.
+import "std";
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print(": ");
+    print_int(n);
+    print("\n");
+}
+
+fn main() -> i64 {
+    a: []u8, err: i64 = share(42, 10000);       // 3 pages, zeroed
+    show("share", err);
+    show("zeroed", a[0] as i64 + a[9999] as i64);
+    a[0] = 7;
+    a[9999] = 9;
+    again: []u8, _: i64 = share(42, 10000);     // Again: the same place.
+    show("the same address again", (again.ptr == a.ptr) as i64);
+
+    pid: i64 = fork();
+    if pid == 0 {                               // (fork doesn't give the
+        c: []u8, e: i64 = share(42, 10000);     // child the region: it asks.)
+        show("child's share", e);
+        show("child reads", c[0] as i64 * 100 + c[9999] as i64);
+        c[1] = 11;                              // The parent will see it.
+        return 0;
+    }
+    show("the child's exit code", wait(pid));
+    show("parent reads what the child wrote", a[1] as i64);
+
+    other: []u8, _: i64 = share(43, 100);       // Another key: other pages.
+    show("another key, another region", (other.ptr != a.ptr && other[0] == 0) as i64);
+
+    show("unshare", unshare(a));
+    show("unshare again", unshare(a));
+    fresh: []u8, _: i64 = share(42, 10000);     // Nobody had it: made again.
+    show("a key nobody has any more: zeros again", fresh[0] as i64 + fresh[1] as i64);
+    _, err = share(0, 100);
+    show("key 0", err);
+    _, err = share(44, 5 << 20);                // More than 4 MiB.
+    show("too big", err);
+    return 0;
+}
