@@ -1,0 +1,14 @@
+// clear: an empty screen, the cursor at the top (step 105).
+//
+//     sh> clear
+//
+// The kernel's shell has a clear of its own. sh hasn't: in a terminal
+// (Start, Programs, Terminal), this is it. It writes what the console
+// and the terminal understand: ESC [ 2 J, clear everything, then ESC [ H,
+// the cursor to the top left. (docs/105-terminal.md)
+import "std";
+
+fn main() -> i64 {
+    print("\x1b[2J\x1b[H");
+    return 0;
+}

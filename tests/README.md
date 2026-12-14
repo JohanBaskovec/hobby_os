@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 529 tests...
-529/529 passed
+Running 530 tests...
+530/530 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -349,6 +349,13 @@ fills 32 descriptors and polls 32 (33 refused), `programs/files` and
 `programs/folders` open 28 files and 14 pipes; `tests/screen.py` runs
 desk with 10 programs from the serial port, 8 of them greeters, checks
 `ps` and `mem`, and kills desk: all 10 end.
+`programs/kill_down` tests step 105's `kill`
+([docs/105-terminal.md](../docs/105-terminal.md)): a grandchild, yes;
+a sibling's child, or a PID that isn't there, no. `tests/screen.py`
+opens a Terminal: sh's prompt, a line typed and changed, `spin` stopped
+with Ctrl-C, a line dropped at the prompt, `escapes` drawn as on the
+console, `ps`, a maximized grid, `exit`, and the close button with
+`spin` running. desk catches Ctrl-C now: its tests leave by Shut Down.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

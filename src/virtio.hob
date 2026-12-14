@@ -444,6 +444,7 @@ struct Keyboard {
 }
 
 fn console_input(c: u8);                // a typed character (console.s)
+fn proc_kill_foreground() -> i64;       // Ctrl-C: 1 if it stopped one (proc.s)
 
 // kbd_init: find the keyboard, and give it its buffers. -> its interrupt
 // number, or 0 if there's no keyboard (or it refused).
@@ -575,11 +576,15 @@ fn kbd_event(k: *Keyboard, type: i64, code: i64, value: i64) {
 
 // kbd_raw_event: a key for the program that has the keyboard: into the
 // ring, as +code (down) or -code (up). Repeats are left out: the program
-// knows the key is still down. Ctrl-C stops the program, as always.
+// knows the key is still down. Ctrl-C stops the program, as always;
+// unless it catches Ctrl-C (step 105: desk): then it's a key like the
+// others, for the program.
 fn kbd_raw_event(k: *Keyboard, code: i64, value: i64) {
     if code == KEY_C && value == 1 && (k.down[KEY_LEFTCTRL] || k.down[KEY_RIGHTCTRL]) {
-        console_input(3);
-        return;
+        if proc_kill_foreground() != 0 {
+            console_input(3);           // (Its "^C", as on the console.)
+            return;
+        }
     }
     if value == 2 {
         return;

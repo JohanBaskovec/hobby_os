@@ -8,7 +8,8 @@
 // maximize it (or double-click its title), close it. Drag its edges or
 // corners to resize it. At the bottom, the taskbar: a start button, a
 // button for each window, and the time. The start button opens a menu:
-// programs, settings, shutting down. Ctrl-C goes back to the shell too.
+// programs, settings, shutting down. desk catches Ctrl-C (step 105): it
+// goes to the window in front, as a key.
 // The Editor: a file's text, a menu bar, a scroll bar.
 // It needs make screen (a screen, a mouse).
 //
@@ -106,6 +107,8 @@ const ICON_CALCULATOR: i64 = 7;
 const ICON_EDITOR: i64 = 8;
 const FRAME_MS: i64 = 20;
 const DO_GREETER: i64 = 18;             // (step 100: a program of its own)
+const DO_TERMINAL: i64 = 19;            // (step 105)
+const ICON_TERMINAL: i64 = 9;
 const CLIENTS: i64 = 12;                // programs in windows (step 100):
                                         // 6 until step 104. Two pipes each:
                                         // 24 descriptors, of desk's 32
@@ -185,7 +188,7 @@ welcome: [_][]const u8 = {
     "its title), close. The taskbar has a button for each.",
     "",
     "Everything here is drawn by one program, desk, with",
-    "gfx.hob. Ctrl-C: back to the shell.",
+    "gfx.hob. Shut Down: back to the shell.",
 };
 about: [_][]const u8 = {
     "A RISC-V operating system, written from",
@@ -230,6 +233,8 @@ fn main(args: []u8) -> i64 {
         print("desk: no screen (make screen has one)\n");
         return 1;
     }
+    catch_ctrl_c(true);                 // Ctrl-C: a key, for the window in
+                                        // front (step 105). Shut Down leaves.
     s: ?*Font = gfx_font_load("/sans.font");
     b: ?*Font = gfx_font_load("/sans_bold.font");
     if s == null || b == null {
@@ -783,7 +788,9 @@ fn start_program(command: []const u8) {
     hello.args[2] = key;
     hello.args[3] = WINDOW_MAGIC;
     _ = write_message(events[1], &hello);
-    pid: i64 = spawn(command, events[0], requests[1]);
+    // In a group of its own (step 105): Ctrl-C at the console is desk's,
+    // and desk catches it.
+    pid: i64 = spawn_job(command, events[0], requests[1], STDERR, NEW_GROUP, false, true);
     _ = close(events[0]);               // Those ends are the program's.
     _ = close(requests[1]);
     if pid < 0 {
@@ -1327,6 +1334,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Calculator", ICON_CALCULATOR, -1, DO_CALCULATOR);
     add(PROGRAMS_MENU, "Editor", ICON_EDITOR, -1, DO_EDITOR);
     add(PROGRAMS_MENU, "Greeter", ICON_WINDOW, -1, DO_GREETER);
+    add(PROGRAMS_MENU, "Terminal", ICON_TERMINAL, -1, DO_TERMINAL);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -1532,6 +1540,8 @@ fn act(action: i64) {
         show_program("calculator");     // (step 101: a program of its own)
     } else if action == DO_GREETER {
         start_program("greeter");       // (Another one each time.)
+    } else if action == DO_TERMINAL {
+        start_program("terminal");      // (Another one each time.)
     } else if action == DO_ABOUT {
         show_window(DO_ABOUT, 300, 220, 400, 190, "About hobby_os", paint_about, no_event);
     } else if action == DO_EDITOR {
@@ -1631,6 +1641,11 @@ fn draw_icon(kind: i64, x: i64, y: i64, action: i64) {
         for k: i64 in 0..4 {
             gfx_rect(x + 4, y + 3 + k * 3, 8 - k % 2 * 3, 1, SHADOW);
         }
+    } else if kind == ICON_TERMINAL {
+        gfx_rect(x, y + 1, 16, 14, BLACK);              // a small screen,
+        gfx_rect(x + 1, y + 2, 14, 12, 0x101820);       // a prompt on it
+        gfx_text(x + 3, y + 4, ">", 0xd8d8d0, 1);
+        gfx_rect(x + 9, y + 10, 4, 1, 0xd8d8d0);
     } else if kind == ICON_CALCULATOR {
         gfx_rect(x + 2, y, 12, 16, BLACK);              // a pocket
         gfx_rect(x + 3, y + 1, 10, 14, SHADOW);         // calculator:

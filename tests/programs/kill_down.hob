@@ -1,0 +1,67 @@
+// kill_down (step 105): kill stops a program we started, or one it
+// started, and so on down; not one started by someone else. A terminal
+// stops what its shell runs this way.
+import "std";
+
+fn main(args: []u8) -> i64 {
+    word: []const u8, rest: []const u8 = split_word(args);
+    if equal(word, "middle") {          // Starts one, waits for it: its
+        pid: i64 = spawn("kill_down bottom", STDIN, STDOUT);    // code is
+        return wait(pid);               // ours.
+    }
+    if equal(word, "bottom") {
+        while true {                    // Until it's killed.
+            sleep(50);
+        }
+    }
+    if equal(word, "other") {           // Tries to kill its sibling's
+        pid: i64, ok: bool = parse_int(rest);   // child: not its own.
+        print("someone else's: ");
+        print_int(kill(pid));
+        print("\n");
+        return 0;
+    }
+
+    middle: i64 = spawn("kill_down middle", STDIN, STDOUT);
+    bottom: i64 = 0;
+    for i: i64 in 0..100 {              // The one it started.
+        bottom = child_of(middle);
+        if bottom != 0 {
+            break;
+        }
+        sleep(10);
+    }
+    print("the middle one started one: ");
+    print_int((bottom > middle) as i64);
+    print("\n");
+    command: [64]u8;                    // "kill_down other 5"
+    start: []const u8 = "kill_down other ";
+    for i: i64 in 0..start.len {
+        command[i] = start[i];
+    }
+    n: i64 = start.len + format_int(command[start.len..], bottom);
+    other: i64 = spawn(command[0..n], STDIN, STDOUT);
+    _ = wait(other);
+    print("a program its child started: ");
+    print_int(kill(bottom));
+    print("\n");
+    print("the middle one's code, its child's: ");
+    print_int(wait(middle));
+    print("\n");
+    print("not ours: ");
+    print_int(kill(12345));
+    print("\n");
+    return 0;
+}
+
+// child_of: the PID of a program pid started, or 0.
+fn child_of(pid: i64) -> i64 {
+    table: [32]Process;
+    n: i64 = processes(table[..]);
+    for i: i64 in 0..n {
+        if table[i].parent == pid {
+            return table[i].pid;
+        }
+    }
+    return 0;
+}

@@ -33,6 +33,9 @@ compares each cell with src/font.s's characters). It checks:
   New, Open, a file that isn't there, scrolling four ways, Exit; a
   program of its own since step 102, its menu drawn by desk, its dialog
   its second window; Processes too;
+- a terminal (step 105): sh in a window, its output, a line typed and
+  changed, Ctrl-C for what sh runs and at its prompt, the console's
+  escape sequences, a new size, exit, the close button;
 - room for more (step 104): desk with 10 programs, 12 processes;
 - programs that go wrong (step 103): one that crashes, its window gone,
   desk carrying on; one that doesn't read its events, not responding,
@@ -75,6 +78,8 @@ GREETER = os.path.join(ROOT, "build", "user", "greeter")    # step 100
 CALCULATOR = os.path.join(ROOT, "build", "user", "calculator")    # step 101
 EDITOR = os.path.join(ROOT, "build", "user", "editor")      # step 102
 PROCESSES = os.path.join(ROOT, "build", "user", "processes")
+TERMINAL = os.path.join(ROOT, "build", "user", "terminal")  # step 105, with
+SH, ECHO, PS, CLEAR = (os.path.join(ROOT, "build", "user", p) for p in ("sh", "echo", "ps", "clear"))
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
@@ -327,9 +332,11 @@ def test_desk(m):
           and pixel(m, 557, 567) == D_WHITE and pixel(m, 140, 450) == D_WHITE)
     m.drag([(607, 619), (250, 400)])    # Not smaller than 200 x 100.
     check("desk: not too small", wait_pixel(m, 289, 439, D_BLACK) and pixel(m, 295, 400) == D_DESKTOP)
-    m.press("ctrl", "c")
-    out = (m.wait_prompt(start) or b"").decode(errors="replace")
-    check("desk: Ctrl-C, back to the shell", "[exited with code 255]" in out, out)
+    m.press("ctrl", "c")                # Caught since step 105: a key.
+    check("desk: Ctrl-C doesn't end it", not m.wait_prompt_for(start, 1)
+          and pixel(m, 5, 5) == D_DESKTOP)
+    out = leave_desk(m, start)
+    check("desk: Shut Down, back to the shell", "exited" not in out, out)
 
 
 def test_calculator(m):
@@ -382,9 +389,8 @@ def test_calculator(m):
     check("calculator: maximized, its buttons are bigger, where they should be",
           calc_shows(m, sans, "2.828427125", inside)
           and text_shown(m, sans, *label_at("=", sans, inside), "=", (0xc0, 0, 0)))
-    m.press("ctrl", "c")
-    out = (m.wait_prompt(start) or b"").decode(errors="replace")
-    check("calculator: Ctrl-C, back to the shell", "[exited with code 255]" in out, out)
+    out = leave_desk(m, start)
+    check("calculator: back to the shell", "exited" not in out, out)
     out = m.command("calculator") or ""
     check("calculator: from the shell, no window", "start it from desk" in out, out)
 
@@ -517,8 +523,7 @@ def test_editor(m):
     check("editor: File, Exit: a program of its own (step 102), it ended",
           text_shown(m, sans, 554, 203, "processes", D_BLACK)
           and not text_shown(m, sans, 554, 219, "editor", D_BLACK))
-    m.press("ctrl", "c")
-    m.wait_prompt(start)
+    leave_desk(m, start)
     out = m.command("cat notes.txt") or ""
     check("editor: what it saved, in the shell",
           re.search(r"Hello, des\r?\nmy line two", out) is not None, out)
@@ -568,8 +573,7 @@ def test_greeter(m):
     check("greeter: closed, its process ended",
           not text_shown(m, sans, 554, 219, "greeter", D_BLACK)
           and text_shown(m, sans, 554, 187, "desk", D_BLACK))
-    m.press("ctrl", "c")
-    m.wait_prompt(start)
+    leave_desk(m, start)
     out = m.command("greeter") or ""
     check("greeter: from the shell, no window", "start it from desk" in out, out)
 
@@ -618,19 +622,123 @@ def test_crashes(m):
     time.sleep(1.2)
     check("not responding: its process gone",
           not text_shown(m, sans, 554, 219, "hang", D_BLACK))
-    m.press("ctrl", "c")
-    m.wait_prompt(start)
+    leave_desk(m, start)
 
     start = len(m.out)
     m.type_text("desk greeter")
     m.press("ret")
     wait_pixel(m, 5, 5, D_DESKTOP)
     time.sleep(1)
-    m.press("ctrl", "c")                # Ctrl-C: desk, and its programs.
-    m.wait_prompt(start)
-    out = m.command("ps") or ""
-    check("Ctrl-C on desk ends its programs too",
+    m.press("ctrl", "c")                # (Step 105: a key for greeter.)
+    check("Ctrl-C on desk: a key, nothing ends",
+          not m.wait_prompt_for(start, 1)
+          and text_shown(m, bold, 187, 126, "Greeter", D_WHITE))
+    leave_desk(m, start)
+    for _ in range(20):
+        out = m.command("ps") or ""
+        if "greeter" not in out:
+            break
+        time.sleep(0.1)
+    check("desk's end ends its programs too",
           "desk" not in out and "greeter" not in out and "processes" not in out, out)
+
+
+TERM_GRID = (24, 78, 80, 24)            # the Terminal's grid, where it opens
+
+
+def term_text(m, area=TERM_GRID):
+    """The Terminal's lines (step 105), read back with the font."""
+    return ["".join(c for c, _ in line).rstrip() for line in m.screen_cells(area)]
+
+
+def term_shows(m, lines, area=TERM_GRID):
+    """Its first lines are these, within 3 seconds."""
+    return soon(lambda: term_text(m, area)[:len(lines)] == lines)
+
+
+def test_terminal(m):
+    """The shell in a window (step 105): terminal runs sh with pipes for
+    its input and output, shows what it writes in a grid, as the console
+    does, and sends what's typed a line at a time. Ctrl-C, a key for
+    desk's windows now, stops what sh runs."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    m.click(30, 752)
+    slide(m, (170, 620), (330, 620), (330, 723))    # Programs, Terminal.
+    m.click(330, 723)
+    check("terminal: from Programs, a window, sh's prompt",
+          term_shows(m, ["sh>"]) and text_shown(m, bold, 23, 56, "Terminal", D_WHITE),
+          "\n".join(term_text(m)))
+    m.type_text("echo hello")
+    m.press("ret")
+    m.type_text("echo tyop")            # A line, changed before it's sent.
+    for _ in range(3):
+        m.press("backspace")
+    m.type_text("ypo")
+    m.press("ret")
+    check("terminal: what sh writes; a line typed, Backspace",
+          term_shows(m, ["sh> echo hello", "hello", "sh> echo typo", "typo", "sh>"]),
+          "\n".join(term_text(m)))
+    m.type_text("clear")
+    m.press("ret")
+    m.type_text("spin")
+    m.press("ret")
+    time.sleep(0.5)
+    m.press("ctrl", "c")                # What sh runs: it stops.
+    m.type_text("half a line")
+    m.press("ctrl", "c")                # At the prompt: dropped.
+    lines = []
+    if soon(lambda: "sh> half a line^C" in term_text(m)):
+        lines = term_text(m)
+    check("terminal: Ctrl-C stops what sh runs, and drops a line",
+          len(lines) > 4 and lines[0] == "sh> spin" and lines[1].endswith("^C")
+          and lines[2] == "[exited with code 255]" and lines[3] == "sh> half a line^C"
+          and lines[4] == "sh>", "\n".join(lines))
+    m.type_text("escapes")              # (Compiled by the console's test.)
+    m.press("ret")
+    check("terminal: the escape sequences, as the console's",
+          soon(lambda: term_text(m)[:9] == ["first line", "", "", "", " " * 9 + "at row 5, column 10",
+                                           "", " reversed  and not", "", "gone"]),
+          "\n".join(term_text(m)))
+    cells = m.screen_cells(TERM_GRID)
+    check("terminal: reverse video", "".join(c for c, r in cells[6] if r) == " reversed ")
+    m.type_text("ps")
+    m.press("ret")
+    check("terminal: sh and its programs, processes of their own",
+          soon(lambda: any(l.endswith(" terminal") for l in term_text(m))
+               and any(l.endswith(" sh") for l in term_text(m))), "\n".join(term_text(m)))
+    m.click(400, 56)                    # Its title, twice: maximized.
+    m.click(400, 56)
+    m.move(600, 760)                    # (The pointer: out of the way.)
+    big = (8, 28, 84, 39)               # (1016 x 711: 84 columns, 39 rows.)
+    m.type_text("clear")
+    m.press("ret")
+    m.type_text("echo " + "x" * 79)     # 84 columns: on one line.
+    m.press("ret")
+    check("terminal: maximized, a bigger grid",
+          term_shows(m, ["sh> echo " + "x" * 75, "xxxx", "x" * 79, "sh>"], big),
+          "\n".join(term_text(m, big)))
+    m.type_text("exit")                 # sh ends: so does the terminal.
+    m.press("ret")
+    check("terminal: exit, its window goes", wait_pixel(m, 300, 400, D_DESKTOP))
+
+    m.click(30, 752)                    # Another, and its close button
+    slide(m, (170, 620), (330, 620), (330, 723))    # while spin runs.
+    m.click(330, 723)
+    term_shows(m, ["sh>"])
+    m.type_text("spin")
+    m.press("ret")
+    time.sleep(0.5)
+    m.click(975, 61)
+    check("terminal: closed while a program runs, its window goes",
+          wait_pixel(m, 300, 400, D_DESKTOP))
+    leave_desk(m, start)
+    out = m.command("ps") or ""
+    check("terminal: closed, sh and spin end too",
+          "terminal" not in out and not re.search(r" sh$", out, re.M) and "spin" not in out, out)
 
 
 def test_many(m):
@@ -698,10 +806,11 @@ def test_start_menu(m):
     slide(m, (170, 620))                # On Programs: lit, its submenu.
     check("start menu: the item under the pointer is lit, its submenu opens",
           text_shown(m, sans, 57, 617, "Programs", D_WHITE)
-          and text_shown(m, sans, 222, 613, "Welcome", D_BLACK))
+          and text_shown(m, sans, 222, 608, "Welcome", D_BLACK)    # (Up 5 pixels since
+          and text_shown(m, sans, 222, 718, "Terminal", D_BLACK))  # step 105: room.)
     slide(m, (330, 620), (330, 615))    # On Welcome, in the submenu.
     check("start menu: and the submenu's items",
-          text_shown(m, sans, 222, 613, "Welcome", D_WHITE)
+          text_shown(m, sans, 222, 608, "Welcome", D_WHITE)
           and text_shown(m, sans, 57, 617, "Programs", D_WHITE))
     m.click(330, 615)
     check("start menu: an item: the menus close, Welcome comes to the front",
@@ -758,6 +867,16 @@ def soon(test):
     return False
 
 
+def leave_desk(m, start):
+    """Start, Shut Down, Back to the shell (Ctrl-C is a key for desk's
+    windows since step 105) -> what was printed until the prompt."""
+    m.press("esc")                      # (A menu open: closed.)
+    m.click(30, 752)
+    slide(m, (100, 720), (250, 720), (250, 680))
+    m.click(250, 680)
+    return (m.wait_prompt(start) or b"").decode(errors="replace")
+
+
 def slide(m, *points):
     """Move the pointer through these points, a pause at each: desk sees
     where the pointer is once a frame, and must see each."""
@@ -798,6 +917,7 @@ def main():
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
+                     TERMINAL, SH, ECHO, PS, CLEAR,
                      crash, hang, numbers])
 
         m = Machine(image, screen=True)
@@ -1033,6 +1153,7 @@ def main():
         test_greeter(m)
         test_crashes(m)
         test_many(m)
+        test_terminal(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 

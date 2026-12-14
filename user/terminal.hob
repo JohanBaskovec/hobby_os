@@ -1,0 +1,454 @@
+// terminal.hob - the shell, in a window (step 105)
+//
+// Start it from desk: Start, Programs, Terminal. It starts sh, with two
+// pipes for its standard input and output, and does what a terminal
+// does with them: it shows what sh and its programs write, a grid of
+// characters with the escape sequences the console understands (clear,
+// move the cursor, clear a line, reverse video); and it sends what's
+// typed. As a terminal in "line mode", it shows the line being typed
+// itself (sh's input is a pipe: nobody else would), lets Backspace
+// change it, and sends it on Enter. Ctrl-C stops sh's programs: the ones
+// it waits for, and theirs. (docs/105-terminal.md)
+
+import "std";
+import "gfx";
+import "window";
+
+const MAX_COLS: i64 = 84;               // the grid, as big as it can be:
+const MAX_ROWS: i64 = 40;               // a maximized window's
+const COLS: i64 = 80;                   // the window's size, at first
+const ROWS: i64 = 24;
+const CELL_W: i64 = 12;                 // a character's cell: the kernel's
+const CELL_H: i64 = 18;                 // font (gfx_char), at scale 2
+const MARGIN: i64 = 4;                  // around the grid
+const FOREGROUND: u32 = 0xd8d8d0;       // the console's colours (src/
+const BACKGROUND: u32 = 0x101820;       // screen.hob)
+const LINE_MAX: i64 = 250;              // a line typed, at most
+const PARAMS: i64 = 4;                  // numbers in an escape sequence
+const PROCS: i64 = 32;                  // the process table (step 104)
+
+win: *Win;
+sh: i64;                                // sh's PID
+to_sh: i64;                             // its input: what's typed
+from_sh: i64;                           // its output, and its programs'
+cols: i64 = COLS;                       // the grid's size now
+rows: i64 = ROWS;
+text: [MAX_COLS * MAX_ROWS]u8;          // the characters, row after row
+attr: [MAX_COLS * MAX_ROWS]u8;          // 1: in reverse video
+x: i64;                                 // the cursor (x can be cols: the
+y: i64;                                 // next character starts a line)
+reverse: bool;                          // ESC [ 7 m
+escape: i64;                            // 0, 1 after ESC, 2 after ESC [
+params: [PARAMS]i64;
+nparams: i64;
+first_dirty: i64 = 0;                   // the rows to draw again
+last_dirty: i64 = -1;
+drawn_x: i64 = -1;                      // where the cursor was drawn
+drawn_y: i64 = -1;
+line: [LINE_MAX]u8;                     // the line being typed
+line_len: i64;
+
+fn main() -> i64 {
+    if !window_start() {
+        print("terminal: start it from desk (Start, Programs, Terminal)\n");
+        return 1;
+    }
+    input: [2]i64;
+    output: [2]i64;
+    if pipe(&input) != 0 || pipe(&output) != 0 {
+        return 1;
+    }
+    // sh, in a group of its own: Ctrl-C at the console is desk's. Its
+    // input is our pipe's read end, its output and errors the other's
+    // write end.
+    sh = spawn_job("sh", input[0], output[1], output[1], NEW_GROUP, false, true);
+    _ = close(input[0]);                // (Those ends are sh's now.)
+    _ = close(output[1]);
+    if sh < 0 {
+        return 1;
+    }
+    to_sh = input[1];
+    from_sh = output[0];
+    for i: i64 in 0..text.len {
+        text[i] = ' ';
+    }
+    w: ?*Win = window_open("Terminal", 16, 50, COLS * CELL_W + 2 * MARGIN,
+                           ROWS * CELL_H + 2 * MARGIN, true);
+    if w == null {
+        return 1;
+    }
+    win = w;
+    window_smallest(win, 20 * CELL_W + 2 * MARGIN, 5 * CELL_H + 2 * MARGIN);
+    fds: [2]i64;
+    fds[0] = STDIN;                     // desk's events
+    fds[1] = from_sh;                   // what sh writes
+    while true {
+        ready: i64 = poll(fds[..], -1);
+        if ready & 2 != 0 {
+            if !take_output() {         // sh has ended (exit): so do we.
+                window_close(win);
+                _ = wait(sh);
+                return 0;
+            }
+        }
+        if ready & 1 != 0 {
+            m: Message = window_next();
+            if m.kind == EVENT_END || m.kind == EVENT_CLOSE {
+                _ = stop_programs();    // The end, for sh: its input's.
+                _ = close(to_sh);
+                if m.kind == EVENT_CLOSE {
+                    window_close(win);
+                }
+                _ = wait(sh);
+                return 0;
+            }
+            event(&m);
+        }
+        show();
+    }
+    return 0;
+}
+
+// take_output: what sh and its programs wrote, into the grid. A program
+// that writes a lot is read in big pieces, and shown once. -> false at
+// the end: nobody can write any more (sh has ended).
+fn take_output() -> bool {
+    buf: [4096]u8;
+    one: [1]i64;
+    one[0] = from_sh;
+    for i: i64 in 0..16 {               // (At most 64 KiB, then a look at
+        n: i64 = read(from_sh, buf[..]);    // the keys.)
+        if n <= 0 {
+            return false;
+        }
+        for k: i64 in 0..n {
+            put(buf[k]);
+        }
+        if poll(one[..], 0) == 0 {      // Nothing more just now.
+            return true;
+        }
+    }
+    return true;
+}
+
+// event: what desk says: a new size, a key.
+fn event(m: *Message) {
+    if m.kind == EVENT_SIZE {
+        cols = gfx_min((win.w - 2 * MARGIN) / CELL_W, MAX_COLS);
+        rows = gfx_min((win.h - 2 * MARGIN) / CELL_H, MAX_ROWS);
+        cols = gfx_max(cols, 1);
+        rows = gfx_max(rows, 1);
+        if y >= rows {                  // The cursor's line stays in view.
+            scroll(y - rows + 1);
+            y = rows - 1;
+        }
+        x = gfx_min(x, cols);
+        dirty(0, MAX_ROWS - 1);
+    } else if m.kind == EVENT_KEY {
+        key(m.args[0], m.args[1] as u8, m.args[2]);
+    }
+}
+
+// key: a key typed. The line is ours until Enter: shown, and changed by
+// Backspace, then sent to sh, with its "\n".
+fn key(code: i64, c: u8, mods: i64) {
+    if mods & MOD_CTRL != 0 {
+        if code == KEY_C {
+            interrupt();
+        }
+        return;
+    }
+    if c == '\r' {
+        line[line_len] = '\n';
+        _ = write(to_sh, line[0..line_len + 1]);
+        line_len = 0;
+        put('\r');
+        put('\n');
+    } else if c == 127 {                // Backspace: the last one goes.
+        if line_len > 0 {
+            line_len -= 1;
+            if x > 0 {
+                x -= 1;
+                set(x, y, ' ');
+            }
+        }
+    } else if c >= ' ' && c <= '~' && line_len < LINE_MAX - 1 {
+        line[line_len] = c;
+        line_len += 1;
+        put(c);
+    }
+}
+
+// interrupt: Ctrl-C. What sh runs stops; at sh's prompt, the line typed
+// is dropped, and sh shows its prompt again (an empty line).
+fn interrupt() {
+    line_len = 0;
+    put('^');
+    put('C');
+    put('\r');
+    put('\n');
+    if !stop_programs() {
+        _ = write(to_sh, "\n");
+    }
+}
+
+// stop_programs: kill what sh runs: its programs it waits for (not the
+// ones in the background, with &), and theirs ("time cat": cat too).
+// -> false if there were none. sh itself catches Ctrl-C: it isn't
+// killed, it waits for them, and shows its prompt.
+fn stop_programs() -> bool {
+    table: [PROCS]Process;
+    n: i64 = gfx_min(processes(table[..]), PROCS);
+    doomed: [PROCS]i64;                 // PIDs, sh's first
+    count: i64 = 0;
+    added: bool = true;
+    while added {                       // Each pass adds their children.
+        added = false;
+        for i: i64 in 0..n {
+            p: *Process = &table[i];
+            if p.state == ZOMBIE || among(doomed[0..count], p.pid) {
+                continue;
+            }
+            if (p.parent == sh && !p.background) || among(doomed[0..count], p.parent) {
+                doomed[count] = p.pid;
+                count += 1;
+                added = true;
+            }
+        }
+    }
+    for i: i64 in 0..count {
+        _ = kill(doomed[i]);
+    }
+    return count > 0;
+}
+
+fn among(list: []const i64, pid: i64) -> bool {
+    for i: i64 in 0..list.len {
+        if list[i] == pid {
+            return true;
+        }
+    }
+    return false;
+}
+
+// --- The grid, as the console's (src/screen.hob) --------------------------------
+
+// put: one more character, as a terminal takes it.
+fn put(c: u8) {
+    if escape == 1 {                    // After ESC: only ESC [ is known.
+        escape = 0;
+        if c == '[' {
+            escape = 2;
+            nparams = 0;
+            for i: i64 in 0..PARAMS {
+                params[i] = 0;
+            }
+        }
+        return;
+    }
+    if escape == 2 {                    // ESC [ numbers ; numbers letter
+        if c >= '0' && c <= '9' {
+            if nparams == 0 {
+                nparams = 1;
+            }
+            if params[nparams - 1] < 10000 {
+                params[nparams - 1] = params[nparams - 1] * 10 + (c - '0') as i64;
+            }
+        } else if c == ';' {
+            if nparams == 0 {
+                nparams = 1;
+            }
+            if nparams < PARAMS {
+                nparams += 1;
+            }
+        } else if c != '?' {            // The letter: what to do.
+            escape = 0;
+            sequence(c);
+        }
+        return;
+    }
+    if c == 27 {
+        escape = 1;
+    } else if c == '\r' {
+        x = 0;
+    } else if c == '\n' {
+        newline();
+    } else if c == 8 {                  // Backspace: back one column.
+        x = gfx_max(x - 1, 0);
+    } else if c == '\t' {
+        x = gfx_min((x / 8 + 1) * 8, cols);
+    } else if c >= ' ' && c <= '~' {
+        if x >= cols {                  // The line is full: a new one.
+            newline();
+        }
+        set(x, y, c);
+        x += 1;
+    }
+}
+
+// sequence: ESC [ params letter, the letter being c.
+fn sequence(c: u8) {
+    p0: i64 = params[0];
+    n: i64 = gfx_max(p0, 1);            // A count: 1 if not given.
+    col: i64 = gfx_min(x, cols - 1);
+    if c == 'H' || c == 'f' {           // ESC [ row ; col H (from 1)
+        y = clamp(p0 - 1, 0, rows - 1);
+        x = clamp(params[1] - 1, 0, cols - 1);
+    } else if c == 'A' {                // The cursor up, down, right,
+        y = clamp(y - n, 0, rows - 1);  // left.
+    } else if c == 'B' {
+        y = clamp(y + n, 0, rows - 1);
+    } else if c == 'C' {
+        x = clamp(x + n, 0, cols - 1);
+    } else if c == 'D' {
+        x = clamp(x - n, 0, cols - 1);
+    } else if c == 'J' {                // Clear: 0 to the end, 1 to the
+        if p0 == 0 {                    // cursor, 2 everything.
+            clear_line(y, col, cols);
+            for r: i64 in y + 1..rows {
+                clear_line(r, 0, cols);
+            }
+        } else if p0 == 1 {
+            for r: i64 in 0..y {
+                clear_line(r, 0, cols);
+            }
+            clear_line(y, 0, col + 1);
+        } else {
+            for r: i64 in 0..rows {
+                clear_line(r, 0, cols);
+            }
+        }
+    } else if c == 'K' {                // The same, in the cursor's line.
+        if p0 == 0 {
+            clear_line(y, col, cols);
+        } else if p0 == 1 {
+            clear_line(y, 0, col + 1);
+        } else {
+            clear_line(y, 0, cols);
+        }
+    } else if c == 'm' {                // 7: reverse video, 0: none.
+        if nparams == 0 {
+            reverse = false;
+        }
+        for i: i64 in 0..nparams {
+            if params[i] == 0 || params[i] == 27 {
+                reverse = false;
+            } else if params[i] == 7 {
+                reverse = true;
+            }
+        }
+    } else if c == 'n' && p0 == 6 {     // "Where is the cursor?" The
+        answer: [32]u8;                 // answer, as if typed: ESC [ row
+        k: i64 = 0;                     // ; col R.
+        answer[0] = 27;
+        answer[1] = '[';
+        k = 2 + format_int(answer[2..], y + 1);
+        answer[k] = ';';
+        k += 1;
+        k += format_int(answer[k..], col + 1);
+        answer[k] = 'R';
+        _ = write(to_sh, answer[0..k + 1]);
+    }
+}
+
+fn clamp(n: i64, low: i64, high: i64) -> i64 {
+    return gfx_max(low, gfx_min(n, high));
+}
+
+// set: a character at (col, row), in the attribute now.
+fn set(col: i64, row: i64, c: u8) {
+    i: i64 = row * MAX_COLS + col;
+    text[i] = c;
+    attr[i] = reverse as u8;
+    dirty(row, row);
+}
+
+fn clear_line(row: i64, from: i64, to: i64) {
+    for col: i64 in from..to {
+        text[row * MAX_COLS + col] = ' ';
+        attr[row * MAX_COLS + col] = 0;
+    }
+    dirty(row, row);
+}
+
+// newline: to the start of the next line; at the bottom, everything up.
+fn newline() {
+    x = 0;
+    if y < rows - 1 {
+        y += 1;
+    } else {
+        scroll(1);
+    }
+}
+
+// scroll: the lines up by n, blank lines at the bottom.
+fn scroll(n: i64) {
+    for row: i64 in 0..rows {
+        for col: i64 in 0..MAX_COLS {
+            i: i64 = row * MAX_COLS + col;
+            if row + n < rows {
+                text[i] = text[i + n * MAX_COLS];
+                attr[i] = attr[i + n * MAX_COLS];
+            } else {
+                text[i] = ' ';
+                attr[i] = 0;
+            }
+        }
+    }
+    dirty(0, rows - 1);
+}
+
+fn dirty(from: i64, to: i64) {
+    first_dirty = gfx_min(first_dirty, from);
+    last_dirty = gfx_max(last_dirty, to);
+}
+
+// show: draw the rows that changed, and the cursor, and tell desk.
+fn show() {
+    cy: i64 = y;                        // The cursor, where it's drawn: a
+    cx: i64 = gfx_min(x, cols - 1);     // reversed cell.
+    if cx != drawn_x || cy != drawn_y {
+        if drawn_y >= 0 {
+            dirty(drawn_y, drawn_y);
+        }
+        dirty(cy, cy);
+    }
+    if last_dirty < first_dirty {
+        return;
+    }
+    first: i64 = gfx_max(first_dirty, 0);
+    last: i64 = gfx_min(last_dirty, rows - 1);
+    window_draw_on(win);
+    if first == 0 && last == rows - 1 {     // Everything: the margins too.
+        gfx_rect(0, 0, win.w, win.h, BACKGROUND);
+    }
+    for row: i64 in first..last + 1 {
+        top: i64 = MARGIN + row * CELL_H;
+        gfx_rect(MARGIN, top, cols * CELL_W, CELL_H, BACKGROUND);
+        for col: i64 in 0..cols {
+            i: i64 = row * MAX_COLS + col;
+            lit: bool = attr[i] != 0;
+            if row == cy && col == cx {
+                lit = !lit;
+            }
+            left: i64 = MARGIN + col * CELL_W;
+            ink: u32 = FOREGROUND;
+            if lit {
+                gfx_rect(left, top, CELL_W, CELL_H, FOREGROUND);
+                ink = BACKGROUND;
+            }
+            if text[i] != ' ' {
+                gfx_char(left, top + 1, text[i], ink, 2);
+            }
+        }
+    }
+    drawn_x = cx;
+    drawn_y = cy;
+    if first == 0 && last == rows - 1 {
+        window_show(win, 0, 0, win.w, win.h);
+    } else {
+        window_show(win, 0, MARGIN + first * CELL_H, win.w, (last - first + 1) * CELL_H);
+    }
+    first_dirty = MAX_ROWS;
+    last_dirty = -1;
+}

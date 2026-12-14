@@ -1266,14 +1266,15 @@ proc_child_group:
     ret
 
 # proc_kill_child: the kill system call (step 45): stop a program the
-# running program started.
+# running program started; since step 105, or one that program started,
+# and so on down (a terminal stops what its shell runs).
 #   a0 = its PID -> a0 = 0, or -ERR_NO_CHILD (not ours, or gone)
 proc_kill_child:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     sd      s0, 0(sp)
     mv      s0, a0
-    call    proc_child_group
+    call    proc_descendant
     li      t0, -ERR_NO_CHILD
     beqz    a0, 1f
     mv      a0, s0
@@ -1285,6 +1286,32 @@ proc_kill_child:
     ld      ra, 8(sp)
     ld      s0, 0(sp)
     addi    sp, sp, 16
+    ret
+
+# proc_descendant: a0 = PID -> a0 = 1 if the running process started
+# it, or started the one that did, and so on up its parents; else 0
+# (step 105). A chain is never longer than the table.
+proc_descendant:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    ld      t0, H_PROC(tp)
+    ld      s0, P_PID(t0)       # Us.
+    li      s1, MAX_PROCS
+1:  call    find_pid
+    beqz    a0, 2f              # Gone: not ours (or not any more).
+    ld      a0, P_PARENT(a0)    # Its parent: us?
+    beq     a0, s0, 3f
+    addi    s1, s1, -1          # Else the parent's parent...
+    bnez    s1, 1b
+2:  li      a0, 0
+    j       4f
+3:  li      a0, 1
+4:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
 
 # proc_catch_ctrl_c: the catch_ctrl_c system call (step 45).

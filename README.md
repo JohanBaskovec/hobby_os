@@ -210,6 +210,7 @@ Each step has a lesson in `docs/`:
 | 102 | The Editor and Processes, programs of their own: desk draws a program's menu bar and menus and says which item was chosen; a dialog, a program's second window, in front of its first; Ctrl and Shift sent with the keys; Processes waits for events a second at most | [docs/102-editor-and-processes.md](docs/102-editor-and-processes.md) |
 | 103 | A program that crashes doesn't take the desktop down: the end of its requests pipe closes its windows; `try_write` (system call 38) never waits and never ends the writer, so a program that hangs is "Not Responding" and its close button kills it; desk's end, by Ctrl-C or Back to the shell, ends its programs; `desk greeter calculator` starts programs | [docs/103-crashes.md](docs/103-crashes.md) |
 | 104 | Room for more: 32 processes (8 before), 32 descriptors each, `poll` on 32, 128 open files; desk takes 12 programs and 16 windows; what fixed tables cost, and the four copies of `MAX_PROCS` | [docs/104-more-processes.md](docs/104-more-processes.md) |
+| 105 | A terminal: `sh` in a window, through two pipes; a grid with the console's escape sequences, drawn row by row as it changes; line mode; desk catches Ctrl-C and gives it to the window in front, its programs in groups of their own; `kill` reaches a child's children; `clear` | [docs/105-terminal.md](docs/105-terminal.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -537,7 +538,7 @@ assembled.
   - [x] 103. A program that crashes doesn't take the desktop down
 - [ ] 104-109. A desktop to live in
   - [x] 104. Room for more: 32 processes, 32 descriptors
-  - [ ] 105. A terminal: the shell in a window
+  - [x] 105. A terminal: the shell in a window
   - [ ] 106. A clipboard between programs
   - [ ] 107. A file browser
   - [ ] 108. sketch and rally in windows

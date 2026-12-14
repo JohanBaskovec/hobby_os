@@ -448,7 +448,8 @@ fn catch_ctrl_c(on: bool) {
     _ = syscall(SYS_CATCH_CTRL_C, on as i64, 0, 0, 0);
 }
 
-// kill: stop a program we started -> 0, or an error.
+// kill: stop a program we started, or one it started, and so on down
+// (step 105) -> 0, or an error.
 fn kill(pid: i64) -> i64 {
     return syscall(SYS_KILL, pid, 0, 0, 0);
 }

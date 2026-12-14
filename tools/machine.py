@@ -165,6 +165,19 @@ class Machine:
             if r:
                 self.out += self.p.stdout.read() or b""
 
+    def wait_prompt_for(self, start, seconds):
+        """Does the shell's prompt appear after position start, within
+        these seconds? (A program that should still be running.) Nothing
+        is taken from the output."""
+        end = time.time() + seconds
+        while time.time() < end and self.p.poll() is None:
+            if PROMPT.search(self.out, start):
+                return True
+            r, _, _ = select.select([self.p.stdout], [], [], 0.05)
+            if r:
+                self.out += self.p.stdout.read() or b""
+        return PROMPT.search(self.out, start) is not None
+
     def send(self, text):
         """Type text on the serial port, as is (no Enter added)."""
         for ch in text.encode():
@@ -225,9 +238,11 @@ class Machine:
         width, height = int(header[1]), int(header[2])
         return width, height, data[len(data) - width * height * 3:]
 
-    def screen_cells(self):
+    def screen_cells(self, area=None):
         """What the screen shows, read back with the font: a list of rows,
-        each a list of (character, reverse video?)."""
+        each a list of (character, reverse video?). area: (left, top, cols,
+        rows), a grid drawn elsewhere than the console's (a terminal in a
+        window, step 105)."""
         font = read_font()
         # The screen shows the output a moment after the serial port: the
         # kernel draws it when the output pauses. Wait until it stops
@@ -240,6 +255,8 @@ class Machine:
                 break
         cols, rows = width // CELL_W, height // CELL_H
         left, top = (width - cols * CELL_W) // 2, (height - rows * CELL_H) // 2
+        if area:
+            left, top, cols, rows = area
 
         def pixel(x, y):
             i = (y * width + x) * 3

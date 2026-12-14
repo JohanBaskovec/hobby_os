@@ -71,7 +71,8 @@
 #                   the caller (it reads it as a
 #                   key), 0: it does
 #   27  kill        a0 = PID (a program the      0, or < 0
-#                   caller started)
+#                   caller started, or one it
+#                   started, and so on: 105)
 #   28  processes   a0 = buffer, a1 = how many   how many processes there
 #                   entries fit there (64 bytes  are (only what fits is
 #                   each)                        copied: proc_entries)
