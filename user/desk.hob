@@ -171,6 +171,8 @@ struct Client {                         // A program in windows (step 100).
     requests: i64,                      // the pipe desk reads requests from
     key: i64,                           // its windows' keys: key + number
     titles: [WINS][TEXT]u8,             // its windows' titles
+    stuck: bool,                        // its events' pipe is full: it
+                                        // doesn't read them (step 103)
     menus: [WINS][BAR_MENUS][TEXT]u8,   // their menus: title, then items,
 }                                       // a line each (step 102)
 
@@ -222,7 +224,7 @@ clients: [CLIENTS]Client;               // (step 100)
 started: i64;                           // programs ever started: their keys
 no_pixels: [1]u32;                      // (desk's own windows' pixels)
 
-fn main() -> i64 {
+fn main(args: []u8) -> i64 {
     if !gfx_open() {
         print("desk: no screen (make screen has one)\n");
         return 1;
@@ -239,6 +241,14 @@ fn main() -> i64 {
     make_menus();
     open_window(DO_WELCOME, 40, 40, 420, 230, "Welcome", paint_welcome, no_event);
     start_program("processes");         // (A program since step 102.)
+    rest: []const u8 = args;            // "desk greeter calculator": those
+    while rest.len > 0 {                // too (step 103).
+        name: []const u8, after: []const u8 = split_word(rest);
+        if name.len > 0 {
+            start_program(name);
+        }
+        rest = after;
+    }
     mx: i64, my: i64, _: i64 = gfx_mouse();
     mouse_x = mx;
     mouse_y = my;
@@ -411,6 +421,9 @@ fn release() {
         bx: i64, by: i64 = title_button(w, b);
         if !inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H) {
             paint(bx, by, BUTTON_W, BUTTON_H);
+        } else if b == CLOSE && w.client >= 0 && clients[w.client].stuck {
+            _ = kill(clients[w.client].pid);        // Not responding: it
+                                                    // ends (step 103).
         } else if b == CLOSE && w.client >= 0 {     // A program's: it
             tell(w, EVENT_CLOSE, 0, 0);             // decides (step 100).
         } else if b == CLOSE {
@@ -779,6 +792,7 @@ fn start_program(command: []const u8) {
     }
     cl: *Client = &clients[c];
     cl.pid = pid;
+    cl.stuck = false;
     cl.command = command;
     cl.events = events[1];
     cl.requests = requests[0];
@@ -1019,6 +1033,11 @@ fn tell_size(w: *Window) {
     }
 }
 
+// tell: an event, to a window's program. Without waiting: a program that
+// doesn't read its events, its pipe full, doesn't stop desk; it misses
+// them, and its windows say it's not responding, until one goes in again
+// (step 103). Nor does one that has just ended: write would stop desk,
+// try_write says so, and desk will see the end of its requests.
 fn tell(w: *Window, kind: i64, a: i64, b: i64) {
     m: Message = window_message(kind, w.number);
     m.args[0] = a;
@@ -1031,7 +1050,16 @@ fn tell(w: *Window, kind: i64, a: i64, b: i64) {
             m.args[2] |= MOD_CTRL;
         }
     }
-    _ = write_message(clients[w.client].events, &m);
+    cl: *Client = &clients[w.client];
+    done: i64 = try_write(cl.events, (&m as i64 as *u8)[0..MESSAGE]);
+    if (done == 0) != cl.stuck {        // Stuck, or not any more: its
+        cl.stuck = done == 0;           // windows' titles say it.
+        for i: i64 in 0..count {
+            if windows[i].client == w.client {
+                paint(windows[i].x, windows[i].y, windows[i].w, EDGE + TITLE_H);
+            }
+        }
+    }
 }
 
 // --- Drawing --------------------------------------------------------------------
@@ -1078,7 +1106,10 @@ fn draw_window(w: *Window, front: bool) {
     }
     bx: i64, by: i64 = title_button(w, MINIMIZE);
     gfx_push_clip(tx, ty, bx - tx - 2, TITLE_H);    // (A long title stops
-    _ = bold.draw(tx + 4, ty + 3, w.title, title_color);    // at the buttons.)
+    e: i64 = bold.draw(tx + 4, ty + 3, w.title, title_color);    // at the buttons.)
+    if w.client >= 0 && clients[w.client].stuck {
+        _ = bold.draw(e, ty + 3, " (Not Responding)", title_color);
+    }
     gfx_pop_clip();
     for b: i64 in 0..3 {
         draw_title_button(w, b, front);

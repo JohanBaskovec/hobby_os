@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 528 tests...
-528/528 passed
+Running 529 tests...
+529/529 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -334,6 +334,14 @@ Step 102 ([docs/102-editor-and-processes.md](../docs/102-editor-and-processes.md
 runs step 97's Editor tests on the Editor as a program, its menu bar
 desk's, its dialog a second window; File, Exit ends its process;
 Processes is in its own table.
+`programs/try_write` tests step 103's `try_write`
+([docs/103-crashes.md](../docs/103-crashes.md)): all or nothing into a
+pipe, nothing once it's full, an error code for a pipe nobody reads,
+and the program still running. `tests/screen.py` compiles two programs
+that go wrong, `crash` and `hang`, and runs `desk crash hang`: the one
+that crashes loses its window and desk carries on; the one that stops
+reading its events is "Not Responding", and its close button ends it;
+Ctrl-C on desk, and Back to the shell, end desk's programs too.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

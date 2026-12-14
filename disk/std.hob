@@ -600,6 +600,16 @@ fn unshare(memory: []u8) -> i64 {
     return syscall(SYS_UNSHARE, memory.ptr as i64, 0, 0, 0);
 }
 
+const SYS_TRY_WRITE: i64 = 38;
+
+// try_write: write, without waiting (step 103). Into a pipe: all of data
+// if there's room for it, or nothing -> data.len, 0 (no room), or an
+// error code: -13 for a pipe that nobody reads any more, where write
+// would stop the program.
+fn try_write(fd: i64, data: []const u8) -> i64 {
+    return syscall(SYS_TRY_WRITE, fd, data.ptr as i64, data.len, 0);
+}
+
 // clock: the time of day: seconds since 1970-01-01 00:00 UTC (step 93).
 // calendar.hob turns it into a date.
 fn clock() -> i64 {

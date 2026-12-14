@@ -1,0 +1,12 @@
+into an empty pipe: 100
+written until 4000 more didn't fit: 16100
+then what fits: 284
+then one byte more: 0
+100 read back: 100
+the first, the same: 1
+101 into 100 bytes' room: 0
+100 into them: 100
+into a file, as write: 26
+a descriptor that isn't open: -12
+into a pipe nobody reads: -13
+and still here

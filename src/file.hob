@@ -500,6 +500,35 @@ fn file_write(t: *Files, fds: i64, fd: i64, data: i64, n: i64) -> i64 {
     return done;
 }
 
+// file_try_write: system call 38, try_write(fd, data, n) (step 103):
+// write, but never wait, and never stop the caller. Into a pipe: all of
+// it if there's room, else nothing (0): a message is never cut in two. A
+// pipe nobody reads any more: -ERR_BROKEN_PIPE, returned (write stops
+// the program instead). Anything else: as write. A window server writes
+// to its programs this way: a program that hangs, or crashed, mustn't
+// stop it.
+fn file_try_write(t: *Files, fds: i64, fd: i64, data: i64, n: i64) -> i64 {
+    f: ?*File = file_get(fds, fd);
+    if f == null {
+        return -ERR_BAD_FD;
+    }
+    if n <= 0 {
+        return 0;
+    }
+    from: []const u8 = (data as *u8)[0..n];
+    if f.kind == KIND_PIPE_WRITE {
+        if f.other == 0 {
+            return -ERR_BROKEN_PIPE;
+        }
+        r: *File = f.other as *File;
+        if PIPE_SIZE - (r.size - r.pos) < n {
+            return 0;                   // No room for all of it.
+        }
+        return file_write_pipe(f, from, false);
+    }
+    return file_put(f, from, true);
+}
+
 // file_put_char: one character, for a File the shell's own command prints
 // into (step 36: "ls > list.txt"; files.s, capture_putc). Into a pipe,
 // without waiting: the shell mustn't sleep in the middle of a command.

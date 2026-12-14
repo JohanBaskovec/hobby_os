@@ -100,6 +100,9 @@
 #                   a1 = size in bytes           < 0 (share.hob, step 98)
 #   37  unshare     a0 = the address share       0, or < 0
 #                   gave
+#   38  try_write   a0 = fd, a1 = data,          bytes written: all, or 0
+#                   a2 = its length              (no room in the pipe); or
+#                                                < 0 (file.hob, step 103)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -128,7 +131,7 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         38
+.equ SYS_COUNT,         39
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -469,6 +472,11 @@ sys_close:
 # it must all be the program's.
 sys_read:
     la      a3, file_read
+    j       1f
+# --- 38: try_write(fd, data, length) (step 103) ---------------------------------
+# As write_fd, without waiting for room, or stopping the caller.
+sys_try_write:
+    la      a3, file_try_write
     j       1f
 sys_write_fd:
     la      a3, file_write
@@ -868,7 +876,7 @@ syscall_table:
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
     .dword proc_fork, display_mouse, sys_clock, sys_power
-    .dword sys_share, sys_unshare
+    .dword sys_share, sys_unshare, sys_try_write
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

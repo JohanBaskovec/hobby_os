@@ -1,0 +1,49 @@
+// try_write (step 103): a write that never waits, and never stops the
+// program: all of it into a pipe if there's room, or nothing; a pipe
+// nobody reads, an error code (write would end the program). As desk
+// writes to its programs.
+import "std";
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print(": ");
+    print_int(n);
+    print("\n");
+}
+
+fn main() -> i64 {
+    ends: [2]i64;
+    _ = pipe(&ends);
+    block: [4000]u8;
+    for i: i64 in 0..block.len {
+        block[i] = 'a' + (i % 26) as u8;
+    }
+    show("into an empty pipe", try_write(ends[1], block[0..100]));
+    total: i64 = 100;
+    while true {                        // Until it's full: all or nothing.
+        n: i64 = try_write(ends[1], block[..]);
+        if n == 0 {
+            break;
+        }
+        total += n;
+    }
+    show("written until 4000 more didn't fit", total);
+    rest: i64 = 16384 - total;
+    show("then what fits", try_write(ends[1], block[0..rest]));
+    show("then one byte more", try_write(ends[1], block[0..1]));
+    back: [100]u8;
+    show("100 read back", read(ends[0], back[..]));
+    show("the first, the same", (back[0] == 'a' && back[99] == block[99]) as i64);
+    show("101 into 100 bytes' room", try_write(ends[1], block[0..101]));
+    show("100 into them", try_write(ends[1], block[0..100]));
+
+    file: i64 = open("try.txt", OPEN_WRITE);
+    show("into a file, as write", try_write(file, block[0..26]));
+    _ = close(file);
+    show("a descriptor that isn't open", try_write(9, block[0..1]));
+
+    _ = close(ends[0]);                 // Nobody reads it any more.
+    show("into a pipe nobody reads", try_write(ends[1], block[0..1]));
+    print("and still here\n");
+    return 0;
+}
