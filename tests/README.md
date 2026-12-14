@@ -373,6 +373,12 @@ runs sketch and rally from desk's Programs menu, in windows: an arrow
 held draws and stops when it's let go (`EVENT_KEY_UP`), Space, a drag,
 a new page when maximized; rally's title, its paddles, S held and let
 go; Esc ends both.
+Step 109 ([docs/109-desk-polish.md](../docs/109-desk-polish.md)) adds
+a third program to `desk crash hang`: `slow`, which sleeps 8 seconds
+when clicked. The crash leaves a notice with its exit code; `hang` is
+Not Responding only after desk's pings go unanswered; its close button
+asks, Wait leaves it, End It ends it; `slow`, maximized while its pipe
+is full, gets its new size once it reads again.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

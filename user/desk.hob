@@ -110,6 +110,11 @@ const DO_GREETER: i64 = 18;             // (step 100: a program of its own)
 const DO_TERMINAL: i64 = 19;            // (step 105)
 const ICON_TERMINAL: i64 = 9;
 const DO_FILES: i64 = 20;               // (step 107)
+const DO_END_IT: i64 = 23;              // desk's dialogs (step 109): a
+const DO_NOTICE: i64 = 24;              // program not responding, one ended
+const PING_MS: i64 = 1000;              // each program asked this often if
+const LATE_MS: i64 = 5000;              // it's there; this long without an
+                                        // answer: Not Responding (109)
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
 const ICON_SKETCH: i64 = 10;
@@ -181,8 +186,10 @@ struct Client {                         // A program in windows (step 100).
     requests: i64,                      // the pipe desk reads requests from
     key: i64,                           // its windows' keys: key + number
     titles: [WINS][TEXT]u8,             // its windows' titles
-    stuck: bool,                        // its events' pipe is full: it
-                                        // doesn't read them (step 103)
+    stuck: bool,                        // it doesn't read its events
+                                        // (step 103): for LATE_MS (109)
+    answered: i64,                      // when it last answered a ping
+    ended_by_us: bool,                  // desk killed it: no notice
     menus: [WINS][BAR_MENUS][TEXT]u8,   // their menus: title, then items,
 }                                       // a line each (step 102)
 
@@ -237,6 +244,15 @@ clients: [CLIENTS]Client;               // (step 100)
 started: i64;                           // programs ever started: their keys
 no_pixels: [1]u32;                      // (desk's own windows' pixels)
 clipboard: []u8;                        // shared with the programs (106)
+next_ping: i64;                         // (step 109)
+end_it: i64 = -1;                       // the client the dialog asks about
+end_it_name: [TEXT]u8;                  // its window's title
+end_it_len: i64;
+end_buttons: [2]Button;                 // End It, Wait
+notice_name: [TEXT]u8;                  // a program that ended badly:
+notice_len: i64;                        // its command's first word,
+notice_code: i64;                       // and its exit code
+notice_buttons: [1]Button;              // OK
 
 fn main(args: []u8) -> i64 {
     if !gfx_open() {
@@ -332,6 +348,10 @@ fn frame() {
                 key_up(-key);
             }
         }
+    }
+    if uptime() >= next_ping {          // Each second: are they there?
+        next_ping = uptime() + PING_MS;
+        ping_all();
     }
     t: i64 = clock();                   // Once a minute, the clock.
     if t / 60 != minute {
@@ -445,8 +465,8 @@ fn release() {
         if !inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H) {
             paint(bx, by, BUTTON_W, BUTTON_H);
         } else if b == CLOSE && w.client >= 0 && clients[w.client].stuck {
-            _ = kill(clients[w.client].pid);        // Not responding: it
-                                                    // ends (step 103).
+            ask_end_it(w);                          // Not responding: end
+                                                    // it? (103, 109)
         } else if b == CLOSE && w.client >= 0 {     // A program's: it
             tell(w, EVENT_CLOSE, 0, 0);             // decides (step 100).
         } else if b == CLOSE {
@@ -818,6 +838,8 @@ fn start_program(command: []const u8) {
     cl: *Client = &clients[c];
     cl.pid = pid;
     cl.stuck = false;
+    cl.answered = uptime();
+    cl.ended_by_us = false;
     n: i64 = gfx_min(command.len, TEXT);    // (A copy: the command can be
     for i: i64 in 0..n {                    // a message's, step 107.)
         cl.line[i] = command[i];
@@ -920,6 +942,17 @@ fn request(c: i64) {
     m: Message;
     if !read_message(cl.requests, &m) {
         client_gone(c);
+        return;
+    }
+    if m.kind == REQUEST_PONG {         // It's there (step 109).
+        cl.answered = uptime();
+        if cl.stuck {
+            cl.stuck = false;
+            retitle_client(c);
+            if end_it == c {
+                close_desk_window(DO_END_IT);
+            }
+        }
         return;
     }
     if m.kind == REQUEST_COPY {         // (Any window's, or none.)
@@ -1077,8 +1110,14 @@ fn client_gone(c: i64) {
     _ = close(cl.events);
     _ = close(cl.requests);
     _ = kill(cl.pid);
-    _ = wait(cl.pid);
+    code: i64 = wait(cl.pid);
     cl.pid = 0;
+    if end_it == c {                    // (Its dialog: no more question.)
+        close_desk_window(DO_END_IT);
+    }
+    if code != 0 && !cl.ended_by_us {   // It crashed, or gave up: said so
+        notice(cl.command, code);       // (step 109).
+    }
 }
 
 // paint_client: a program's window's inside: its pixels, as it last
@@ -1132,12 +1171,132 @@ fn tell(w: *Window, kind: i64, a: i64, b: i64) {
     }
     cl: *Client = &clients[w.client];
     done: i64 = try_write(cl.events, (&m as i64 as *u8)[0..MESSAGE]);
-    if (done == 0) != cl.stuck {        // Stuck, or not any more: its
-        cl.stuck = done == 0;           // windows' titles say it.
+    if done == 0 && kind == EVENT_SIZE {    // A size it missed: told again
+        w.told_w = 0;                       // later (step 109), by
+        w.told_h = 0;                       // ping_all.
+    }
+}
+
+// ping_all: each program, asked if it's there (step 109); window.hob
+// answers as the program reads its events. One that hasn't answered for
+// LATE_MS is Not Responding: it's stuck in a loop, or waiting for
+// something else. A size it missed (its pipe was full) is sent again.
+fn ping_all() {
+    for c: i64 in 0..CLIENTS {
+        cl: *Client = &clients[c];
+        if cl.pid == 0 {
+            continue;
+        }
+        m: Message = window_message(EVENT_PING, 0);
+        m.args[0] = uptime();
+        _ = try_write(cl.events, (&m as i64 as *u8)[0..MESSAGE]);
+        late: bool = uptime() - cl.answered > LATE_MS;
+        if late && !cl.stuck {
+            cl.stuck = true;
+            retitle_client(c);
+        }
         for i: i64 in 0..count {
-            if windows[i].client == w.client {
-                paint(windows[i].x, windows[i].y, windows[i].w, EDGE + TITLE_H);
+            if windows[i].client == c {
+                tell_size(&windows[i]);
             }
+        }
+    }
+}
+
+// retitle_client: its windows' titles, drawn again: Not Responding, or
+// not any more.
+fn retitle_client(c: i64) {
+    for i: i64 in 0..count {
+        if windows[i].client == c {
+            paint(windows[i].x, windows[i].y, windows[i].w, EDGE + TITLE_H);
+        }
+    }
+}
+
+// --- desk's dialogs (step 109) --------------------------------------------------
+
+// ask_end_it: a program's window that isn't responding was closed: end
+// it? Its title, in a dialog: End It kills it, Wait leaves it be.
+fn ask_end_it(w: *Window) {
+    end_it = w.client;
+    end_it_len = min(w.title.len, TEXT);
+    for i: i64 in 0..end_it_len {
+        end_it_name[i] = w.title[i];
+    }
+    close_desk_window(DO_END_IT);
+    show_window(DO_END_IT, 312, 280, 400, 130, "Not Responding", paint_end_it, end_it_event);
+}
+
+fn paint_end_it(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    gfx_rect(x, y, width, height, FACE);
+    gfx_rect(x + 16, y + 16, 32, 32, 0xe0a000);     // A warning: "!"
+    gfx_rect(x + 30, y + 21, 4, 14, BLACK);
+    gfx_rect(x + 30, y + 39, 4, 4, BLACK);
+    e: i64 = bold.draw(x + 64, y + 16, end_it_name[0..end_it_len], BLACK);
+    _ = bold.draw(e, y + 16, " is not responding.", BLACK);
+    _ = sans.draw(x + 64, y + 36, "End it now? What it hasn't saved is lost.", BLACK);
+    end_buttons[0] = Button { x: width - 180, y: height - 36, w: 80, h: 26, label: "End It", key: 0, color: BLACK };
+    end_buttons[1] = Button { x: width - 92, y: height - 36, w: 80, h: 26, label: "Wait", key: 0, color: BLACK };
+    draw_buttons(w.id, end_buttons[..], x, y);
+}
+
+fn end_it_event(w: *Window, kind: i64, a: i64, b: i64) {
+    acted: i64 = window_button_event(w, end_buttons[..], kind, a, b);
+    if acted < 0 {
+        return;
+    }
+    c: i64 = end_it;
+    close_desk_window(DO_END_IT);
+    if acted == 0 && c >= 0 && clients[c].pid != 0 {
+        clients[c].ended_by_us = true;  // (Its end: no notice.)
+        _ = kill(clients[c].pid);       // Its requests end: client_gone.
+    }
+}
+
+// notice: a program ended badly (step 109): crashed (the kernel's 255),
+// or gave up with an error. Its windows are gone: a dialog says why.
+fn notice(command: []const u8, code: i64) {
+    name: []const u8, _: []const u8 = split_word(command);
+    notice_len = min(name.len, TEXT);
+    for i: i64 in 0..notice_len {
+        notice_name[i] = name[i];
+    }
+    notice_code = code;
+    close_desk_window(DO_NOTICE);
+    show_window(DO_NOTICE, 332, 280, 360, 130, "Program Ended", paint_notice, notice_event);
+}
+
+fn paint_notice(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    gfx_rect(x, y, width, height, FACE);
+    gfx_rect(x + 16, y + 16, 32, 32, 0xc03030);     // A stop: "x"
+    for k: i64 in 0..16 {
+        gfx_rect(x + 24 + k, y + 24 + k, 2, 2, WHITE);
+        gfx_rect(x + 38 - k, y + 24 + k, 2, 2, WHITE);
+    }
+    e: i64 = bold.draw(x + 64, y + 16, notice_name[0..notice_len], BLACK);
+    _ = bold.draw(e, y + 16, " ended unexpectedly.", BLACK);
+    number: [24]u8;
+    e = sans.draw(x + 64, y + 36, "Its exit code: ", BLACK);
+    e = sans.draw(e, y + 36, number[0..format_int(number[..], notice_code)], BLACK);
+    if notice_code == 255 {
+        _ = sans.draw(e, y + 36, " (it crashed, or was killed)", BLACK);
+    }
+    notice_buttons[0] = Button { x: width - 92, y: height - 36, w: 80, h: 26, label: "OK", key: 0, color: BLACK };
+    draw_buttons(w.id, notice_buttons[..], x, y);
+}
+
+fn notice_event(w: *Window, kind: i64, a: i64, b: i64) {
+    if window_button_event(w, notice_buttons[..], kind, a, b) == 0 {
+        close_desk_window(DO_NOTICE);
+    }
+}
+
+// close_desk_window: desk's own window for this, if it's open.
+fn close_desk_window(program: i64) {
+    for i: i64 in 0..count {
+        if windows[i].program == program {
+            close_window(i);
+            return;
         }
     }
 }

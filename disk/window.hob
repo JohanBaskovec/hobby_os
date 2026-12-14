@@ -74,6 +74,8 @@ const EVENT_CLOSE: i64 = 6;             // its close button was clicked
 const EVENT_HELLO: i64 = 7;             // the first: the biggest inside,
                                         // w and h, the first key, MAGIC
 const EVENT_KEY_UP: i64 = 9;            // a key let go: its code (step 108)
+const EVENT_PING: i64 = 10;             // are you there? a number: window_next
+                                        // answers it (step 109)
 const EVENT_MENU: i64 = 8;              // an item of its menu bar chosen:
                                         // the menu, the item (step 102)
 
@@ -99,6 +101,8 @@ const CLIPBOARD_SIZE: i64 = 16384;      // shared: its length (8 bytes),
 const CLIPBOARD_MAX: i64 = 16376;       // then the text
 const REQUEST_START: i64 = 8;           // a program, in windows of its
                                         // own: its command line (step 107)
+const REQUEST_PONG: i64 = 9;            // here: EVENT_PING's number back
+                                        // (step 109)
 
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
@@ -432,7 +436,8 @@ fn frame_pointer_hide() {
 }
 
 // window_next: wait for desk's next event. Its window's size is noted
-// (EVENT_SIZE) before the program sees it.
+// (EVENT_SIZE) before the program sees it; desk's EVENT_PING is answered
+// (step 109), and given as EVENT_NONE.
 fn window_next() -> Message {
     m: Message;
     if !read_message(STDIN, &m) {
@@ -445,6 +450,12 @@ fn window_next() -> Message {
             win.w = m.args[0];
             win.h = m.args[1];
         }
+    }
+    if m.kind == EVENT_PING {           // desk asks if we're there (109):
+        pong: Message = window_message(REQUEST_PONG, 0);    // we are, as
+        pong.args[0] = m.args[0];       // long as we read our events. The
+        send(&pong);                    // program sees nothing (as if the
+        m.kind = EVENT_NONE;            // time ran out).
     }
     return m;
 }

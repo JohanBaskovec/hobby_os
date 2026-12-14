@@ -214,6 +214,7 @@ Each step has a lesson in `docs/`:
 | 106 | A clipboard between programs: desk keeps it in shared memory that any program maps to paste; a copy reaches desk in pieces (`REQUEST_COPY`), desk the only writer; the Editor selects (Shift, the mouse), with an Edit menu and Ctrl-X/C/V/A; the Terminal selects cells with the mouse and copies with Ctrl-Shift-C; the Calculator copies its display and takes a paste as keys | [docs/106-clipboard.md](docs/106-clipboard.md) |
 | 107 | A file browser: `files` lists a folder (folders first, a picture, a size), opens a folder in place, a text in the Editor, a program in its own window or in a Terminal; New Folder, Delete with a dialog, Terminal Here; a program asks desk to start another (`REQUEST_START`); `editor` and `terminal` take an argument | [docs/107-files.md](docs/107-files.md) |
 | 108 | sketch and rally in windows: window.hob's frames (`frame_open`, `frame_key`, `frame_show`...) run a program drawn in frames on the screen or in a window, the same code; desk tells a window a key went up (`EVENT_KEY_UP`), to the one it went down in; rally's title placed from the middle; Sketch and Rally in Programs | [docs/108-games-in-windows.md](docs/108-games-in-windows.md) |
+| 109 | desk, more patient: it pings each program once a second (`EVENT_PING`, answered by `window_next`), and a program that hasn't answered for 5 seconds is Not Responding; its close button asks (End It, Wait); a program that ends with an error leaves a notice; a size a busy program missed is sent again | [docs/109-desk-polish.md](docs/109-desk-polish.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -543,13 +544,13 @@ assembled.
   - [x] 101. The Calculator, a program of its own
   - [x] 102. The Editor and Processes: menus and dialogs across processes
   - [x] 103. A program that crashes doesn't take the desktop down
-- [ ] 104-109. A desktop to live in
+- [x] 104-109. A desktop to live in
   - [x] 104. Room for more: 32 processes, 32 descriptors
   - [x] 105. A terminal: the shell in a window
   - [x] 106. A clipboard between programs
   - [x] 107. A file browser
   - [x] 108. sketch and rally in windows
-  - [ ] 109. desk, more patient with programs that hang
+  - [x] 109. desk, more patient with programs that hang
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

@@ -20,6 +20,9 @@ compares each cell with src/font.s's characters). It checks:
 - a program that draws (sketch, step 33): its pixels, the keys it gets
   as they go down and up, Esc and Ctrl-C giving the shell its text back,
   one program at a time;
+- desk, more patient (step 109): Not Responding after 5 seconds without
+  an answer to its pings, a dialog before it ends a program, a notice
+  when one crashes, a size a busy program missed sent again;
 - the fonts (step 92): sketch's bar, the pixels the .font files say;
 - the desktop (step 93): windows drawn, raised, dragged, closed; the
   start button, the clock; and date;
@@ -153,6 +156,37 @@ fn main() -> i64 {
         } else if m.kind == EVENT_PRESS {
             nowhere: *i64 = 8 as *i64;
             *nowhere = 1;                   // a store page fault
+        } else if m.kind == EVENT_END {
+            return 0;
+        }
+    }
+    return 0;
+}
+"""
+
+# A program that reads its events again after 8 seconds (step 109).
+SLOW_HOB = """import "std";
+import "gfx";
+import "window";
+
+fn main() -> i64 {
+    if !window_start() {
+        return 1;
+    }
+    w: ?*Win = window_open("Slow", 620, 440, 200, 100, true);
+    if w == null {
+        return 1;
+    }
+    win: *Win = w;
+    while true {
+        m: Message = window_next();
+        if m.kind == EVENT_SIZE {
+            for i: i64 in 0..win.w * win.h {
+                win.pixels[i] = 0xd0ffd0;
+            }
+            window_show(win, 0, 0, win.w, win.h);
+        } else if m.kind == EVENT_PRESS {
+            sleep(8000);                    // busy: its events wait
         } else if m.kind == EVENT_END {
             return 0;
         }
@@ -593,19 +627,26 @@ def test_crashes(m):
     not responding, its close button ends it; desk's end ends its
     programs, Back to the shell or Ctrl-C."""
     sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
-    out = (m.command("hobc crash.hob") or "") + (m.command("hobc hang.hob") or "")
-    check("crash and hang compiled", "rror" not in out, out)
+    out = ((m.command("hobc crash.hob") or "") + (m.command("hobc hang.hob") or "")
+           + (m.command("hobc slow.hob") or ""))
+    check("crash, hang and slow compiled", "rror" not in out, out)
     start = len(m.out)
-    m.type_text("desk crash hang")      # (desk starts the programs named.)
+    m.type_text("desk crash hang slow")     # (desk starts the programs named.)
     m.press("ret")
-    check("desk crash hang: their windows",
+    check("desk crash hang slow: their windows",
           wait_pixel(m, 160, 520, (0xff, 0xd0, 0xd0))
-          and wait_pixel(m, 440, 520, (0xd0, 0xd0, 0xff)))
+          and wait_pixel(m, 440, 520, (0xd0, 0xd0, 0xff))
+          and wait_pixel(m, 720, 520, (0xd0, 0xff, 0xd0)))
     m.click(160, 520)
     check("a program that crashes: its window goes",
           wait_pixel(m, 100, 500, D_DESKTOP))  # (Not under the pointer.)
     out = m.expect(rb"killed: store page fault") or ""
     check("a program that crashes: the kernel says so", "*** crash (pid" in out, out)
+    check("a program that crashes: desk says so (step 109)",
+          text_shown(m, bold, 400, 319, "crash ended unexpectedly.", D_BLACK)
+          and text_shown(m, sans, 400, 339, "Its exit code: 255", D_BLACK))
+    m.click(636, 383)                   # OK.
+    check("...OK: the notice goes", wait_pixel(m, 400, 330, D_DESKTOP))
     m.click(30, 752)
     check("a program that crashes: desk carries on, its start menu",
           text_shown(m, sans, 57, 715, "Shut Down", D_BLACK))
@@ -619,18 +660,37 @@ def test_crashes(m):
     check("a program that reads its events: responding",
           not text_shown(m, bold, 347, 446, "Hang (Not", D_WHITE))
     m.type_text("x" * 140)              # Its pipe: 128 events, full.
+    for _ in range(80):                 # Not at once: 5 seconds without
+        if text_shown(m, bold, 347, 446, "Hang (Not", D_WHITE):    # an
+            break                       # answer to desk's pings (109).
     check("a program that doesn't read its events: not responding",
-          soon(lambda: text_shown(m, bold, 347, 446, "Hang (Not", D_WHITE)))
+          text_shown(m, bold, 347, 446, "Hang (Not", D_WHITE))
     m.click(30, 752)
     check("a program that doesn't read its events: desk carries on",
           text_shown(m, sans, 57, 715, "Shut Down", D_BLACK))
     m.press("esc")
-    m.click(533, 452)                   # Its close button: desk kills it.
-    check("not responding: its close button ends it, its window goes",
-          wait_pixel(m, 440, 520, D_DESKTOP))     # (The pointer's on its title.)
+    m.click(533, 452)                   # Its close button: end it?
+    check("not responding: its close button asks (step 109)",
+          text_shown(m, bold, 380, 319, "Hang is not responding.", D_BLACK))
+    m.click(660, 383)                   # Wait: it stays.
+    check("...Wait: the dialog goes, the program stays",
+          wait_pixel(m, 380, 330, D_DESKTOP) and pixel(m, 440, 520) == (0xd0, 0xd0, 0xff))
+    m.click(533, 452)
+    m.click(568, 383)                   # End It.
+    check("not responding: End It ends it, its window goes",
+          wait_pixel(m, 440, 520, D_DESKTOP)
+          and not text_shown(m, bold, 400, 319, "hang ended", D_BLACK))
     time.sleep(1.2)
     check("not responding: its process gone",
           not text_shown(m, sans, 554, 219, "hang", D_BLACK))
+
+    m.click(720, 520)                   # slow: 8 seconds without reading.
+    m.type_text("x" * 140)              # Its pipe: full. And then a new
+    m.click(720, 451)                   # size, maximized: missed.
+    m.click(720, 451)
+    m.move(600, 760)
+    check("a size that was missed, sent again (step 109)",
+          any(wait_pixel(m, 900, 600, (0xd0, 0xff, 0xd0)) for _ in range(10)))
     leave_desk(m, start)
 
     start = len(m.out)
@@ -1165,12 +1225,14 @@ def main():
         open(crash, "w").write(CRASH_HOB)
         hang = os.path.join(tmp, "hang.hob")
         open(hang, "w").write(HANG_HOB)
+        slow = os.path.join(tmp, "slow.hob")
+        open(slow, "w").write(SLOW_HOB)
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES,
-                     crash, hang, numbers])
+                     crash, hang, slow, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
