@@ -277,7 +277,6 @@ starts: [CLIENTS][TEXT]u8;              // the programs desk starts with
 start_lens: [CLIENTS]i64;
 start_count: i64;
 saved: [SETTINGS_SIZE]u8;               // the settings file, as written
-saved_len: i64;
 
 fn main(args: []u8) -> i64 {
     if !gfx_open() {
@@ -2151,49 +2150,41 @@ fn keep_label() {
 
 // save_settings: all of them, into /desk.txt.
 fn save_settings() {
-    saved_len = 0;
-    put("# desk's settings (step 115): Start, Settings changes them\n");
-    put("desktop ");
+    t: Builder = builder(saved[..]);
+    t.add("# desk's settings (step 115): Start, Settings changes them\n");
+    t.add("desktop ");
     if desktop == NIGHT {
-        put("night\n");
+        t.add("night\n");
     } else if desktop == SAND {
-        put("sand\n");
+        t.add("sand\n");
     } else {
-        put("teal\n");
+        t.add("teal\n");
     }
     if keep_places {
-        put("places on\n");
+        t.add("places on\n");
     } else {
-        put("places off\n");
+        t.add("places off\n");
     }
     for i: i64 in 0..place_count {
         p: *Place = &places[i];
-        put("place ");
-        put(p.name[0..p.len]);
-        put_number(p.x);
-        put_number(p.y);
-        put_number(p.w);
-        put_number(p.h);
-        put("\n");
+        t.add("place ");                // "place calculator 300 200 252 223"
+        t.add(p.name[0..p.len]);
+        t.add_char(' ');
+        t.add_int(p.x);
+        t.add_char(' ');
+        t.add_int(p.y);
+        t.add_char(' ');
+        t.add_int(p.w);
+        t.add_char(' ');
+        t.add_int(p.h);
+        t.add_char('\n');
     }
     for i: i64 in 0..start_count {
-        put("start ");
-        put(starts[i][0..start_lens[i]]);
-        put("\n");
+        t.add("start ");
+        t.add(starts[i][0..start_lens[i]]);
+        t.add_char('\n');
     }
-    _ = write_file("/desk.txt", saved[0..saved_len]);
-}
-
-fn put(text: []const u8) {
-    n: i64 = min(text.len, SETTINGS_SIZE - saved_len);
-    copy(saved[saved_len..], text[0..n]);
-    saved_len += n;
-}
-
-fn put_number(n: i64) {
-    number: [24]u8;
-    put(" ");
-    put(number[0..format_int(number[..], n)]);
+    _ = write_file("/desk.txt", t.text());
 }
 
 // note_place: where a program's main window is, kept (not a maximized

@@ -34,30 +34,6 @@ struct Client {
     line_len: i64,
 }
 
-// Text: a message being written, before it's sent.
-struct Text {
-    bytes: [512]u8,
-    len: i64,
-}
-
-fn Text.add(t: *Text, s: []const u8) {
-    n: i64 = s.len;
-    if n > t.bytes.len - t.len {
-        n = t.bytes.len - t.len;
-    }
-    copy(t.bytes[t.len..t.len + n], s[0..n]);
-    t.len += n;
-}
-
-fn Text.add_int(t: *Text, n: i64) {
-    digits: [20]u8;
-    t.add(digits[0..format_int(digits[..], n)]);
-}
-
-fn Text.text(t: *Text) -> []const u8 {
-    return t.bytes[0..t.len];
-}
-
 clients: [CLIENTS]Client;
 guests: i64;                            // newcomers so far: guest1, guest2...
 
@@ -78,7 +54,8 @@ fn main(args: []u8) -> i64 {
         print_error("\n");
         return 1;
     }
-    t: Text;
+    room: [512]u8;                  // A message, put together before
+    t: Builder = builder(room[..]);  // it's sent (step 119).
     t.add("Chat on port ");
     t.add_int(port);
     t.add(". What you type goes to everyone; Ctrl-D stops.\n");
@@ -169,17 +146,18 @@ fn join(fd: i64) {
     c.fd = fd;
     c.line_len = 0;
     guests += 1;
-    t: Text;
+    room: [512]u8;
+    t: Builder = builder(room[..]);
     t.add("guest");
     t.add_int(guests);
     c.name_len = t.len;
     copy(c.name[..], t.text());
-    t.len = 0;
+    t.clear();
     t.add("* ");
     t.add(name(c));
     t.add(" joined\n");
     send_all(t.text(), c);
-    t.len = 0;
+    t.clear();
     t.add("Welcome, ");
     t.add(name(c));
     t.add(". ");
@@ -192,7 +170,8 @@ fn join(fd: i64) {
 fn leave(c: *Client) {
     _ = close(c.fd);
     c.fd = 0;
-    t: Text;
+    room: [512]u8;
+    t: Builder = builder(room[..]);
     t.add("* ");
     t.add(name(c));
     t.add(" left\n");
@@ -223,7 +202,8 @@ fn said(c: *Client, line: []const u8) {
     if line.len == 0 {
         return;
     }
-    t: Text;
+    room: [512]u8;
+    t: Builder = builder(room[..]);
     if line[0] != '/' {                 // A message: "alice: hello".
         t.add(name(c));
         t.add(": ");
@@ -267,7 +247,7 @@ fn said(c: *Client, line: []const u8) {
 }
 
 // add_who: "Here: alice, bob." -- the others, for c.
-fn add_who(t: *Text, c: *Client) {
+fn add_who(t: *Builder, c: *Client) {
     n: i64 = 0;
     for i: i64 in 0..CLIENTS {
         if clients[i].fd != 0 && &clients[i] != c {
@@ -314,7 +294,8 @@ fn say_from_server(bytes: []const u8) {
     for i: i64 in 0..bytes.len {
         if bytes[i] == '\n' {
             if i > start {
-                t: Text;
+                room: [512]u8;
+                t: Builder = builder(room[..]);
                 t.add("server: ");
                 t.add(bytes[start..i]);
                 t.add("\n");

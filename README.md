@@ -224,6 +224,7 @@ Each step has a lesson in `docs/`:
 | 116 | A chat window: the kernel delivers packets to our own address itself (loopback: 127.0.0.1 too), in a ring, so that TCP to ourselves works (it found TCP counting a segment as sent after sending it); `talk`, Start, Programs, Chat, joins `chat` running in a Terminal | [docs/116-chat-window.md](docs/116-chat-window.md) |
 | 117 | A page viewer: `view` (Page Viewer) fetches a page with HTTP (from `serve` on this computer, through the loopback, or a file), turns its HTML into words, breaks and links, lays them out at the window's width, and follows a clicked link; Back, an address bar, scrolling | [docs/117-page-viewer.md](docs/117-page-viewer.md) |
 | 118 | `min`, `max`, `clamp` and `abs` in std.hob, generic (step 78), for any type `<` works on; the eleven programs that had their own copies, and math.hob's `abs` and order.hob's `min`, lose them; a new seed first, since hobc imports std.hob and the seed knew no generics | [docs/118-min-max.md](docs/118-min-max.md) |
+| 119 | Putting text together: std.hob's `Builder` writes pieces (`add`, `add_char`, `add_int`, `add_padded`) one after the other into room it's given, and cuts what doesn't fit (`cut`), never writing past it; the Editor, the Page Viewer, desk's settings, chat, get and serve use it instead of their own `put`s and `say`s | [docs/119-builder.md](docs/119-builder.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -582,7 +583,7 @@ assembled.
   - [x] 117. A page viewer
 - [ ] 118-120. Hob, more comfortable
   - [x] 118. min, max, clamp and abs in std
-  - [ ] 119. Building strings
+  - [x] 119. Building strings
   - [ ] 120. Several errors at once from hobc
 - [ ] 121-123. Rebuilding the OS from the desktop
   - [ ] 121. A make inside hobby_os

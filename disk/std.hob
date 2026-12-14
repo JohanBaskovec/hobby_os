@@ -239,6 +239,85 @@ fn parse_int(text: []const u8) -> (i64, bool) {
     return n, text.len > 0;
 }
 
+// --- Putting text together (step 119) -----------------------------------------
+//
+// Hob has no + for texts: a text is a slice, and a new one needs memory
+// somebody chooses. A Builder writes the pieces one after the other, in
+// room you give it (an array of yours, on the stack or not):
+//
+//   room: [40]u8;
+//   b: Builder = builder(room[..]);
+//   b.add("Ln ");
+//   b.add_int(line);
+//   b.add(", Col ");
+//   b.add_int(column);
+//   draw(b.text());                         "Ln 3, Col 11"
+//
+// What doesn't fit is left out, and b.cut says so: the text is cut short,
+// never written past its room.
+
+struct Builder {
+    room: []u8,                         // where the text goes
+    len: i64,                           // how much of it there is
+    cut: bool,                          // something didn't fit
+}
+
+// builder: a Builder, empty, that writes into room.
+fn builder(room: []u8) -> Builder {
+    return Builder { room: room, len: 0, cut: false };
+}
+
+// add: text, at the end (as much of it as fits).
+fn Builder.add(b: *Builder, text: []const u8) {
+    n: i64 = text.len;
+    if n > b.room.len - b.len {
+        n = b.room.len - b.len;
+        b.cut = true;
+    }
+    for i: i64 in 0..n {
+        b.room[b.len + i] = text[i];
+    }
+    b.len += n;
+}
+
+// add_char: one character, at the end.
+fn Builder.add_char(b: *Builder, c: u8) {
+    if b.len == b.room.len {
+        b.cut = true;
+        return;
+    }
+    b.room[b.len] = c;
+    b.len += 1;
+}
+
+// add_int: n, in decimal: -42.
+fn Builder.add_int(b: *Builder, n: i64) {
+    digits: [20]u8;
+    b.add(digits[0..format_int(digits[..], n)]);
+}
+
+// add_padded: n, in decimal, after enough spaces to take width characters:
+// for numbers in a column, lined up on the right. ("  42", for 4.)
+fn Builder.add_padded(b: *Builder, n: i64, width: i64) {
+    digits: [20]u8;
+    k: i64 = format_int(digits[..], n);
+    for i: i64 in k..width {
+        b.add_char(' ');
+    }
+    b.add(digits[0..k]);
+}
+
+// text: what's been put together.
+fn Builder.text(b: *Builder) -> []u8 {
+    return b.room[0..b.len];
+}
+
+// clear: empty again, to put another text together in the same room.
+fn Builder.clear(b: *Builder) {
+    b.len = 0;
+    b.cut = false;
+}
+
 // --- Files -------------------------------------------------------------------
 
 // read_file: a whole file -> its bytes, and 0. Or, if it can't be read: no

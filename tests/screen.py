@@ -530,12 +530,12 @@ def test_editor(m):
     m.type_text("one two three")        # (Step 113: Undo, a word at a time.)
     m.press("ctrl", "z")
     check("editor: Ctrl-Z, the last word undone",
-          editor_line(m, sans, 0, "one two") and not editor_line(m, sans, 0, "one two three")
-          and editor_status(m, sans, None, "Ln 1, Col 9"))
+          soon(lambda: editor_line(m, sans, 0, "one two") and not editor_line(m, sans, 0, "one two three")
+               and editor_status(m, sans, None, "Ln 1, Col 9")))
     m.press("ctrl", "z")
     check("editor: Ctrl-Z again, the word before",
-          editor_line(m, sans, 0, "one") and not editor_line(m, sans, 0, "one two")
-          and editor_status(m, sans, None, "Ln 1, Col 5"))
+          soon(lambda: editor_line(m, sans, 0, "one") and not editor_line(m, sans, 0, "one two")
+               and editor_status(m, sans, None, "Ln 1, Col 5")))
     m.press("ctrl", "z")
     m.click(178, 113)                   # Edit, Undo: nothing left.
     m.click(220, 136)

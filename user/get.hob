@@ -52,13 +52,14 @@ fn main(args: []u8) -> i64 {
         return fail(url.host, error_text(fd));
     }
     defer _ = close(fd);                // however we leave (step 58)
-    request: [800]u8;
-    n: i64 = add(request[..], 0, "GET ");
-    n = add(request[..], n, url.path);
-    n = add(request[..], n, " HTTP/1.0\r\nHost: ");
-    n = add(request[..], n, url.host);
-    n = add(request[..], n, "\r\nUser-Agent: hobby_os\r\n\r\n");
-    sent: i64 = write(fd, request[0..n]);
+    room: [800]u8;
+    request: Builder = builder(room[..]);   // (step 119)
+    request.add("GET ");
+    request.add(url.path);
+    request.add(" HTTP/1.0\r\nHost: ");
+    request.add(url.host);
+    request.add("\r\nUser-Agent: hobby_os\r\n\r\n");
+    sent: i64 = write(fd, request.text());
     if sent < 0 {
         return fail(url.host, error_text(sent));
     }
@@ -150,12 +151,6 @@ fn parse_url(url: *Url, text: []const u8) -> bool {
         url.path = text[end..];
     }
     return url.host.len > 0 && url.path.len < 400;
-}
-
-// add: text into buf at `at` -> where it ends.
-fn add(buf: []u8, at: i64, text: []const u8) -> i64 {
-    copy(buf[at..], text);
-    return at + text.len;
 }
 
 fn fail(host: []const u8, why: []const u8) -> i64 {

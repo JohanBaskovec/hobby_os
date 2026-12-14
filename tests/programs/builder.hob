@@ -1,0 +1,51 @@
+// Putting text together (step 119): std.hob's Builder writes pieces one
+// after the other in room it's given, and cuts what doesn't fit.
+import "std";
+
+fn show(b: *Builder) {
+    print("[");
+    print(b.text());
+    print("]");
+    if b.cut {
+        print(" cut");
+    }
+    print("\n");
+}
+
+fn main() -> i64 {
+    room: [40]u8;
+    b: Builder = builder(room[..]);
+    show(&b);                           // nothing yet
+    b.add("Ln ");
+    b.add_int(3);
+    b.add(", Col ");
+    b.add_int(11);
+    show(&b);
+
+    b.clear();
+    b.add_int(-42);
+    b.add_char(' ');
+    b.add_int(0);
+    b.add_char(' ');
+    b.add_int(-9223372036854775807 - 1);    // the smallest i64
+    show(&b);
+
+    b.clear();                          // Numbers in a column.
+    b.add_padded(7, 4);
+    b.add_padded(123, 4);
+    b.add_padded(12345, 4);             // wider: not cut, just longer
+    show(&b);
+
+    small: [8]u8;                       // Too long: cut, never past the
+    s: Builder = builder(small[..]);    // room.
+    s.add("hello, ");
+    s.add("world");
+    show(&s);
+    s.add_char('!');                    // full: still cut
+    s.add_int(5);
+    show(&s);
+    s.clear();
+    s.add("ok");
+    show(&s);
+    return 0;
+}

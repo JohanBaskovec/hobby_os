@@ -166,13 +166,14 @@ fn status(fd: i64, code: []const u8, type: []const u8, text: []const u8) {
 // head: the status line and the headers. No Content-Length: the
 // connection's end is the page's end (HTTP/1.0).
 fn head(fd: i64, code: []const u8, type: []const u8) {
-    buf: [256]u8;
-    n: i64 = add(buf[..], 0, "HTTP/1.0 ");
-    n = add(buf[..], n, code);
-    n = add(buf[..], n, "\r\nContent-Type: ");
-    n = add(buf[..], n, type);
-    n = add(buf[..], n, "\r\nServer: hobby_os\r\n\r\n");
-    _ = write(fd, buf[0..n]);
+    room: [256]u8;
+    b: Builder = builder(room[..]);     // (step 119)
+    b.add("HTTP/1.0 ");
+    b.add(code);
+    b.add("\r\nContent-Type: ");
+    b.add(type);
+    b.add("\r\nServer: hobby_os\r\n\r\n");
+    _ = write(fd, b.text());
 }
 
 fn content_type(name: []const u8) -> []const u8 {
@@ -200,7 +201,3 @@ fn has_dots(path: []const u8) -> bool {
     return false;
 }
 
-fn add(buf: []u8, at: i64, text: []const u8) -> i64 {
-    copy(buf[at..], text);
-    return at + text.len;
-}

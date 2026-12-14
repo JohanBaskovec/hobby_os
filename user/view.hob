@@ -86,13 +86,14 @@ field_len: i64;
 history: [HISTORY][ADDRESS_MAX]u8;      // the pages before
 history_lens: [HISTORY]i64;
 history_count: i64;
-status: [120]u8;
-status_len: i64;
+status: [120]u8;                        // the status bar's text, put
+said: Builder;                          // together in it (step 119)
 top: i64;                               // scrolled: the page's y at the top
 page_h: i64;                            // the page's height, laid out
 back_button: [1]Button;
 
 fn main(args: []u8) -> i64 {
+    said = builder(status[..]);
     if !window_start() {
         print("view: start it from desk (Start, Programs, Page Viewer)\n");
         return 1;
@@ -218,13 +219,14 @@ fn fetch(to: []const u8) -> bool {
         return false;
     }
     defer _ = close(fd);
-    request: [ADDRESS_MAX + 100]u8;
-    n: i64 = put(request[..], 0, "GET ");
-    n = put(request[..], n, path);
-    n = put(request[..], n, " HTTP/1.0\r\nHost: ");
-    n = put(request[..], n, host);
-    n = put(request[..], n, "\r\nUser-Agent: hobby_os view\r\n\r\n");
-    if write(fd, request[0..n]) < 0 {
+    room: [ADDRESS_MAX + 100]u8;
+    request: Builder = builder(room[..]);
+    request.add("GET ");
+    request.add(path);
+    request.add(" HTTP/1.0\r\nHost: ");
+    request.add(host);
+    request.add("\r\nUser-Agent: hobby_os view\r\n\r\n");
+    if write(fd, request.text()) < 0 {
         say("Can't send the request to ", host, "", "");
         return false;
     }
@@ -248,10 +250,10 @@ fn fetch(to: []const u8) -> bool {
     if line_end < 0 {
         line_end = head.len;
     }
-    _: []const u8, said: []const u8 = split_word(head[0..line_end]);
+    _: []const u8, answer: []const u8 = split_word(head[0..line_end]);
     code: [40]u8;                       // (A copy: the page goes where
-    n = min(said.len, code.len);        // the headers were.)
-    copy(code[..], said[0..n]);
+    n: i64 = min(answer.len, code.len); // the headers were.)
+    copy(code[..], answer[0..n]);
     body: i64 = end + 4;                // The page, moved to the start.
     for i: i64 in body..page_len {
         page[i - body] = page[i];
@@ -266,8 +268,10 @@ fn fetch(to: []const u8) -> bool {
 }
 
 fn done(size: i64) {
-    number: [24]u8;
-    say("Done: ", number[0..format_int(number[..], size)], " bytes", "");
+    said.clear();
+    said.add("Done: ");
+    said.add_int(size);
+    said.add(" bytes");
 }
 
 // split_url: "http://host:port/path" -> host, port (80), path ("/").
@@ -302,11 +306,11 @@ fn split_url(to: []const u8) -> ([]const u8, i64, []const u8, bool) {
 // as it is. "/a.html": on the same computer, from its root. "a.html":
 // next to the page.
 fn follow(href: []const u8) {
-    to: [ADDRESS_MAX]u8;
-    n: i64 = 0;
+    room: [ADDRESS_MAX]u8;              // (Too long: cut.)
+    to: Builder = builder(room[..]);
     base: []const u8 = address[0..address_len];
     if starts(href, "http://") {
-        n = put(to[..], 0, href[0..min(href.len, ADDRESS_MAX)]);
+        to.add(href);
     } else if starts(href, "/") {
         keep: i64 = 0;                  // The scheme and host, if any.
         if starts(base, "http://") {
@@ -315,22 +319,22 @@ fn follow(href: []const u8) {
                 keep += 1;
             }
         }
-        n = put(to[..], 0, base[0..keep]);
-        n = put(to[..], n, href[0..min(href.len, ADDRESS_MAX - n)]);
+        to.add(base[0..keep]);
+        to.add(href);
     } else {
         keep: i64 = base.len;           // Up to the last /.
         while keep > 0 && base[keep - 1] != '/' {
             keep -= 1;
         }
         if keep <= 7 && starts(base, "http://") {   // "http://host":
-            n = put(to[..], 0, base);               // its root.
-            n = put(to[..], n, "/");
+            to.add(base);                           // its root.
+            to.add("/");
         } else {
-            n = put(to[..], 0, base[0..keep]);
+            to.add(base[0..keep]);
         }
-        n = put(to[..], n, href[0..min(href.len, ADDRESS_MAX - n)]);
+        to.add(href);
     }
-    go(to[0..n], true);
+    go(to.text(), true);
 }
 
 // --- HTML ---------------------------------------------------------------------------
@@ -723,7 +727,7 @@ fn show() {
     sy: i64 = height - STATUS_H + 2;
     sunken(0, sy, width, STATUS_H - 2);
     gfx_push_clip(1, sy + 1, width - 2, STATUS_H - 4);
-    _ = sans.draw(6, sy + 4, status[0..status_len], BLACK);
+    _ = sans.draw(6, sy + 4, said.text(), BLACK);
     gfx_pop_clip();
     window_show(win, 0, 0, width, height);
 }
@@ -798,15 +802,15 @@ fn click(kind: i64, x: i64, y: i64) {
 // --- Small things ---------------------------------------------------------------------
 
 fn retitle() {
-    t: [120]u8;
-    n: i64 = 0;
+    room: [120]u8;
+    t: Builder = builder(room[..]);
     if title_len > 0 {
-        n = put(t[..], 0, trimmed(title[0..title_len]));
+        t.add(trimmed(title[0..title_len]));
     } else {
-        n = put(t[..], 0, address[0..min(address_len, 80)]);
+        t.add(address[0..min(address_len, 80)]);
     }
-    n = put(t[..], n, " - Page Viewer");
-    window_title(win, t[0..n]);
+    t.add(" - Page Viewer");
+    window_title(win, t.text());
 }
 
 fn trimmed(text: []const u8) -> []const u8 {
@@ -821,17 +825,13 @@ fn trimmed(text: []const u8) -> []const u8 {
     return text[a..b];
 }
 
+// say: a message on the status bar, in up to four pieces.
 fn say(a: []const u8, b: []const u8, c: []const u8, d: []const u8) {
-    status_len = 0;
-    status_len = put(status[..], status_len, a[0..min(a.len, status.len - status_len)]);
-    status_len = put(status[..], status_len, b[0..min(b.len, status.len - status_len)]);
-    status_len = put(status[..], status_len, c[0..min(c.len, status.len - status_len)]);
-    status_len = put(status[..], status_len, d[0..min(d.len, status.len - status_len)]);
-}
-
-fn put(to: []u8, at: i64, text: []const u8) -> i64 {
-    copy(to[at..], text);
-    return at + text.len;
+    said.clear();
+    said.add(a);
+    said.add(b);
+    said.add(c);
+    said.add(d);
 }
 
 fn starts(text: []const u8, start: []const u8) -> bool {
