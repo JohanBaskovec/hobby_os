@@ -873,7 +873,7 @@ fn start_program(command: []const u8) {
     cl.stuck = false;
     cl.answered = uptime();
     cl.ended_by_us = false;
-    n: i64 = gfx_min(command.len, TEXT);    // (A copy: the command can be
+    n: i64 = min(command.len, TEXT);    // (A copy: the command can be
     for i: i64 in 0..n {                    // a message's, step 107.)
         cl.line[i] = command[i];
     }
@@ -1596,7 +1596,6 @@ fn mix(a: u32, b: u32, i: i64, n: i64) -> u32 {
     return c;
 }
 
-
 // --- The start menu (step 95) ----------------------------------------------------------
 
 fn make_menus() {
@@ -2060,30 +2059,6 @@ fn inside(px: i64, py: i64, x: i64, y: i64, w: i64, h: i64) -> bool {
 
 fn overlaps(ax: i64, ay: i64, aw: i64, ah: i64, bx: i64, by: i64, bw: i64, bh: i64) -> bool {
     return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
-}
-
-fn clamp(n: i64, low: i64, high: i64) -> i64 {
-    if n < low {
-        return low;
-    }
-    if n > high {
-        return high;
-    }
-    return n;
-}
-
-fn max(a: i64, b: i64) -> i64 {
-    if a > b {
-        return a;
-    }
-    return b;
-}
-
-fn min(a: i64, b: i64) -> i64 {
-    if a < b {
-        return a;
-    }
-    return b;
 }
 
 // --- Settings (step 115) --------------------------------------------------------

@@ -1,0 +1,8 @@
+// min's two arguments must be of the same type (step 118): T is one type.
+import "std";
+
+fn main() -> i64 {
+    n: i64 = 3;
+    x: f64 = 2.5;
+    return min(n, x);
+}

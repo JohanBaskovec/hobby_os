@@ -174,16 +174,16 @@ fn take_output() -> bool {
 // event: what desk says: a new size, a key.
 fn event(m: *Message) {
     if m.kind == EVENT_SIZE {
-        cols = gfx_min((win.w - 2 * MARGIN) / CELL_W, MAX_COLS);
-        rows = gfx_min((win.h - 2 * MARGIN) / CELL_H, MAX_ROWS);
-        cols = gfx_max(cols, 1);
-        rows = gfx_max(rows, 1);
+        cols = min((win.w - 2 * MARGIN) / CELL_W, MAX_COLS);
+        rows = min((win.h - 2 * MARGIN) / CELL_H, MAX_ROWS);
+        cols = max(cols, 1);
+        rows = max(rows, 1);
         if y >= rows {                  // The cursor's line stays in view.
             scroll(y - rows + 1);
             y = rows - 1;
         }
-        x = gfx_min(x, cols);
-        back = gfx_min(back, kept());
+        x = min(x, cols);
+        back = min(back, kept());
         dirty_all();
     } else if m.kind == EVENT_KEY {
         key(m.args[0], m.args[1] as u8, m.args[2]);
@@ -216,7 +216,7 @@ fn marked(i: i64) -> bool {
     if mark < 0 || mark_end < 0 {
         return false;
     }
-    return i >= gfx_min(mark, mark_end) && i <= gfx_max(mark, mark_end);
+    return i >= min(mark, mark_end) && i <= max(mark, mark_end);
 }
 
 fn unmark() {
@@ -233,8 +233,8 @@ fn copy_marked() {
     if mark < 0 || mark_end < 0 {
         return;
     }
-    from: i64 = gfx_min(mark, mark_end);
-    to: i64 = gfx_max(mark, mark_end);
+    from: i64 = min(mark, mark_end);
+    to: i64 = max(mark, mark_end);
     out: [CLIPBOARD_MAX]u8;
     n: i64 = 0;
     for row: i64 in from / MAX_COLS..to / MAX_COLS + 1 {
@@ -247,7 +247,7 @@ fn copy_marked() {
             first = from % MAX_COLS;
         }
         if row == to / MAX_COLS {
-            last = gfx_min(to % MAX_COLS, cols - 1);
+            last = min(to % MAX_COLS, cols - 1);
         }
         while last >= first && char_at(row, last) == ' ' {
             last -= 1;
@@ -271,7 +271,7 @@ fn key(code: i64, c: u8, mods: i64) {
     if code == BTN_WHEEL_UP || code == BTN_WHEEL_DOWN || pages {
         step: i64 = WHEEL_LINES;        // Back in the history (111).
         if pages {
-            step = gfx_max(rows - 1, 1);
+            step = max(rows - 1, 1);
         }
         if code == BTN_WHEEL_DOWN || code == KEY_PAGEDOWN {
             step = -step;
@@ -396,7 +396,7 @@ fn interrupt() {
 // killed, it waits for them, and shows its prompt.
 fn stop_programs() -> bool {
     table: [PROCS]Process;
-    n: i64 = gfx_min(processes(table[..]), PROCS);
+    n: i64 = min(processes(table[..]), PROCS);
     doomed: [PROCS]i64;                 // PIDs, sh's first
     count: i64 = 0;
     added: bool = true;
@@ -475,9 +475,9 @@ fn put(c: u8) {
     } else if c == '\n' {
         newline();
     } else if c == 8 {                  // Backspace: back one column.
-        x = gfx_max(x - 1, 0);
+        x = max(x - 1, 0);
     } else if c == '\t' {
-        x = gfx_min((x / 8 + 1) * 8, cols);
+        x = min((x / 8 + 1) * 8, cols);
     } else if c >= ' ' && c <= '~' {
         if x >= cols {                  // The line is full: a new one.
             newline();
@@ -502,8 +502,8 @@ fn sequence(c: u8) {
         }
         return;
     }
-    n: i64 = gfx_max(p0, 1);            // A count: 1 if not given.
-    col: i64 = gfx_min(x, cols - 1);
+    n: i64 = max(p0, 1);            // A count: 1 if not given.
+    col: i64 = min(x, cols - 1);
     if c == 'H' || c == 'f' {           // ESC [ row ; col H (from 1)
         y = clamp(p0 - 1, 0, rows - 1);
         x = clamp(params[1] - 1, 0, cols - 1);
@@ -577,10 +577,6 @@ fn sequence(c: u8) {
     }
 }
 
-fn clamp(n: i64, low: i64, high: i64) -> i64 {
-    return gfx_max(low, gfx_min(n, high));
-}
-
 // set: a character at (col, row), in the attribute now.
 fn set(col: i64, row: i64, c: u8) {
     i: i64 = row * MAX_COLS + col;
@@ -625,7 +621,7 @@ fn scroll(n: i64) {
         pushed += 1;
     }
     if back > 0 {
-        back = gfx_min(back + n, kept());
+        back = min(back + n, kept());
         dirty_all();
     }
     for row: i64 in 0..rows {
@@ -644,8 +640,8 @@ fn scroll(n: i64) {
 }
 
 fn dirty(from: i64, to: i64) {
-    first_dirty = gfx_min(first_dirty, from);
-    last_dirty = gfx_max(last_dirty, to);
+    first_dirty = min(first_dirty, from);
+    last_dirty = max(last_dirty, to);
 }
 
 // dirty_all: the whole view, whatever it shows (the grid's rows above
@@ -658,7 +654,7 @@ fn dirty_all() {
 
 // kept: how many lines the history holds.
 fn kept() -> i64 {
-    return gfx_min(pushed, HISTORY);
+    return min(pushed, HISTORY);
 }
 
 // view: so many lines back (0: the grid, as before).
@@ -719,7 +715,7 @@ fn pick(bright: bool, normal: u32, light: u32) -> u32 {
 // show: draw the rows that changed, and the cursor, and tell desk.
 fn show() {
     cy: i64 = y;                        // The cursor, where it's drawn: a
-    cx: i64 = gfx_min(x, cols - 1);     // reversed cell.
+    cx: i64 = min(x, cols - 1);     // reversed cell.
     if cx != drawn_x || cy != drawn_y {
         if drawn_y >= 0 {
             dirty(drawn_y, drawn_y);
@@ -729,8 +725,8 @@ fn show() {
     if last_dirty < first_dirty {
         return;
     }
-    first: i64 = gfx_max(first_dirty + back, 0);    // The grid's rows, as
-    last: i64 = gfx_min(last_dirty + back, rows - 1);   // the view shows
+    first: i64 = max(first_dirty + back, 0);    // The grid's rows, as
+    last: i64 = min(last_dirty + back, rows - 1);   // the view shows
     if last < first {                               // them.
         first_dirty = MAX_ROWS;
         last_dirty = -1;
@@ -767,7 +763,7 @@ fn show() {
     }
     if back > 0 && first == 0 && last == rows - 1 {     // Scrolled back: a
         h: i64 = rows * CELL_H;                         // thumb, in the
-        th: i64 = gfx_max(h * rows / (kept() + rows), 8);   // right margin.
+        th: i64 = max(h * rows / (kept() + rows), 8);   // right margin.
         ty: i64 = MARGIN + (h - th) * (kept() - back) / kept();
         gfx_rect(win.w - 3, ty, 2, th, FOREGROUND);
     }

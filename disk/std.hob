@@ -165,6 +165,48 @@ fn equal(a: []const u8, b: []const u8) -> bool {
     return true;
 }
 
+// --- Numbers (step 118) -------------------------------------------------------
+//
+// Generic (step 78): for any type < works on, one copy per type used.
+//   min(3, 7) = 3      max(c, 'a') with c a u8      clamp(x, 0.0, 1.0)
+
+// min: the smaller of a and b.
+fn min[T](a: T, b: T) -> T {
+    if b < a {
+        return b;
+    }
+    return a;
+}
+
+// max: the larger of a and b.
+fn max[T](a: T, b: T) -> T {
+    if b > a {
+        return b;
+    }
+    return a;
+}
+
+// clamp: n, brought between low and high: low if it's below, high if it's
+// above. If low > high, low wins: clamp(5, 0, -3) = 0. (A list scrolled
+// at most to its length minus a page: a short list stays at 0.)
+fn clamp[T](n: T, low: T, high: T) -> T {
+    if n > high {
+        n = high;
+    }
+    if n < low {
+        n = low;
+    }
+    return n;
+}
+
+// abs: n without its sign: abs(-3) = 3, abs(-2.5) = 2.5.
+fn abs[T](n: T) -> T {
+    if n < n - n {                      // (n - n: a zero of type T)
+        return -n;
+    }
+    return n;
+}
+
 // split_word: the first word of text, and what comes after it, with the
 // spaces around them skipped. For a program's arguments:
 //   split_word("  from.txt  to.txt") -> "from.txt", "to.txt"

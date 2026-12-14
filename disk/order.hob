@@ -64,13 +64,6 @@ fn is_sorted[T](xs: []T, before: fn(T, T) -> bool) -> bool {
     return true;
 }
 
-fn min(a: i64, b: i64) -> i64 {
-    if a < b {
-        return a;
-    }
-    return b;
-}
-
 // --- Tests (step 71): hobc -t order.hob, then order_test ----------------------
 
 fn less(a: i64, b: i64) -> bool {

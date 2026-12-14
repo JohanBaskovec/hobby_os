@@ -16,13 +16,6 @@ const PI: f64 = 3.141592653589793;
 const E: f64 = 2.718281828459045;
 const BIGGEST: f64 = 1.7976931348623157e308;    // the largest finite f64
 
-fn abs(x: f64) -> f64 {
-    if x < 0.0 {
-        return -x;
-    }
-    return x;
-}
-
 // is_nan: is x "not a number" (0.0 / 0.0, say)? The only value not equal
 // to itself.
 fn is_nan(x: f64) -> bool {

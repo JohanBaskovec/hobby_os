@@ -420,28 +420,3 @@ fn parse_number(word: []const u8) -> i64 {
     }
     return n;
 }
-
-fn clamp(n: i64, low: i64, high: i64) -> i64 {
-    return max(low, min(n, high));
-}
-
-fn min(a: i64, b: i64) -> i64 {
-    if a < b {
-        return a;
-    }
-    return b;
-}
-
-fn max(a: i64, b: i64) -> i64 {
-    if a > b {
-        return a;
-    }
-    return b;
-}
-
-fn abs(n: i64) -> i64 {
-    if n < 0 {
-        return -n;
-    }
-    return n;
-}

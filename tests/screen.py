@@ -1477,8 +1477,13 @@ def test_page_viewer(m):
     leave_desk(m, start)
     pid = re.search(r"^\s*(\d+)\s.*\bserve\b", m.command("ps") or "", re.M)
     if pid:                             # serve, still in the background:
-        m.command("kill " + pid.group(1))   # stopped.
-    out = m.command("ps") or ""
+        m.command("kill " + pid.group(1))   # stopped (when its turn
+    out = ""                            # comes: it may take a moment).
+    t0 = time.time()
+    while time.time() - t0 < 10:
+        out = m.command("ps") or ""
+        if "serve" not in out:
+            break
     check("page viewer: serve stopped", "serve" not in out, out)
 
 

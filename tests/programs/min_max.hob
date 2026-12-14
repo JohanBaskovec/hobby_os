@@ -1,0 +1,43 @@
+// min, max, clamp and abs (step 118): std.hob's, generic, for any type <
+// works on. No program has to write its own any more.
+import "std";
+import "math";
+
+fn show(n: i64) {
+    print_int(n);
+    print(" ");
+}
+
+fn main() -> i64 {
+    show(min(3, 7));
+    show(max(3, 7));
+    show(min(-3, -7));
+    show(max(-3, -7));
+    print("\n");
+
+    show(clamp(15, 0, 10));             // above: high
+    show(clamp(-5, 0, 10));             // below: low
+    show(clamp(4, 0, 10));              // between: itself
+    show(clamp(5, 0, -3));              // low > high: low wins
+    print("\n");
+
+    show(abs(-42));
+    show(abs(42));
+    show(abs(0));
+    print("\n");
+
+    c: u8 = 'q';                        // T = u8: compared without a sign
+    print_char(max(c, 'a'));
+    print_char(min(c, 'a'));
+    b: u8 = 200;
+    show(max(b, 100) as i64);           // 200, not -56
+    print("\n");
+
+    print_float(abs(-2.5), 2);          // T = f64: abs is math.hob's no more
+    print(" ");
+    print_float(clamp(1.5, 0.0, 1.0), 1);
+    print(" ");
+    print_float(min(0.25, 0.5), 2);
+    print("\n");
+    return 0;
+}

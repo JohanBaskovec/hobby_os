@@ -159,13 +159,6 @@ fn line(x0: i64, y0: i64, x1: i64, y1: i64) {
     gfx_damage(left, top, max(x0, x1) - left + PEN, max(y0, y1) - top + PEN);
 }
 
-fn abs(n: i64) -> i64 {
-    if n < 0 {
-        return -n;
-    }
-    return n;
-}
-
 // draw_bar: the title, the help, and the colour.
 fn draw_bar() {
     frame_pointer_hide();
@@ -183,22 +176,4 @@ fn draw_bar() {
     gfx_rect(screen_width - 40, 8, 24, 24, PAPER);
     gfx_rect(screen_width - 37, 11, 18, 18, colors[color]);
     gfx_damage(0, 0, screen_width, BAR_H);
-}
-
-fn clamp(n: i64, low: i64, high: i64) -> i64 {
-    return max(low, min(n, high));
-}
-
-fn min(a: i64, b: i64) -> i64 {
-    if a < b {
-        return a;
-    }
-    return b;
-}
-
-fn max(a: i64, b: i64) -> i64 {
-    if a > b {
-        return a;
-    }
-    return b;
 }

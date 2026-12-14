@@ -234,17 +234,3 @@ fn show() {
     gfx_pop_clip();
     window_show(win, 0, 0, width, height);
 }
-
-fn max(a: i64, b: i64) -> i64 {
-    if a > b {
-        return a;
-    }
-    return b;
-}
-
-fn min(a: i64, b: i64) -> i64 {
-    if a < b {
-        return a;
-    }
-    return b;
-}

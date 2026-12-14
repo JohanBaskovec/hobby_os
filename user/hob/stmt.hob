@@ -1783,10 +1783,10 @@ fn compile_declaration() {
                 compile_expr_to(type);      // a0 = e's address
                 if decl_names[0].len != 0 && code_pos == fresh_end {
                     used: i64 = frame_used; // A new value (a call's, a
-                    max: i64 = frame_max;   // literal's): p takes its
+                    most: i64 = frame_max;  // literal's): p takes its
                     l: *Local = local_add(decl_names[0], type);     // place.
                     frame_used = used;
-                    frame_max = max;
+                    frame_max = most;
                     l.offset = fresh_slot;
                     fresh_end = -1;
                 } else if decl_names[0].len != 0 {

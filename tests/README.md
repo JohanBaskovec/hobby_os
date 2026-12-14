@@ -421,6 +421,10 @@ Step 117 ([docs/117-page-viewer.md](../docs/117-page-viewer.md)):
 `http://127.0.0.1/` in the Page Viewer: the heading, the title, a
 paragraph, the links; a link followed, Back, a 404, and the page from the
 disk.
+Step 118 ([docs/118-min-max.md](../docs/118-min-max.md)):
+`programs/min_max` uses std.hob's generic `min`, `max`, `clamp` (`low`
+wins over `high`) and `abs` on `i64`s, `u8`s and `f64`s;
+`errors/min_two_types` gives `min` an `i64` and an `f64`.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -124,10 +124,3 @@ fn draw() {
 }
 
 const SHADOW_INK: u32 = 0x808080;
-
-fn min(a: i64, b: i64) -> i64 {
-    if a < b {
-        return a;
-    }
-    return b;
-}

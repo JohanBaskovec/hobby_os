@@ -137,8 +137,8 @@ fn Text.insert_text(t: *Text, text: []const u8) -> bool {
 // remove: the bytes from `from` to `to` (not included), the cursor where
 // they were (step 106: a selection cut).
 fn Text.remove(t: *Text, from: i64, to: i64) {
-    from = _clamp(from, 0, t.length);
-    to = _clamp(to, from, t.length);
+    from = clamp(from, 0, t.length);
+    to = clamp(to, from, t.length);
     if to == from {
         return;
     }
@@ -146,16 +146,6 @@ fn Text.remove(t: *Text, from: i64, to: i64) {
     t.take(from, to);
     t.cursor = from;
     t.changed = true;
-}
-
-fn _clamp(n: i64, low: i64, high: i64) -> i64 {
-    if n < low {
-        return low;
-    }
-    if n > high {
-        return high;
-    }
-    return n;
 }
 
 // erase: the byte after the cursor (Delete). Backspace is left, then erase.
@@ -371,7 +361,7 @@ fn Text.find(t: *Text, what: []const u8, from: i64) -> i64 {
         return -1;
     }
     places: i64 = t.length - what.len + 1;     // where it could start
-    from = _clamp(from, 0, places);
+    from = clamp(from, 0, places);
     for k: i64 in 0..places {
         i: i64 = (from + k) % places;
         if equal(t.bytes[i..i + what.len], what) {

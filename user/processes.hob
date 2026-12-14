@@ -84,17 +84,3 @@ fn draw() {
         _ = sans.draw(e, row, " KiB", BLACK);
     }
 }
-
-fn min(a: i64, b: i64) -> i64 {
-    if a < b {
-        return a;
-    }
-    return b;
-}
-
-fn max(a: i64, b: i64) -> i64 {
-    if a > b {
-        return a;
-    }
-    return b;
-}

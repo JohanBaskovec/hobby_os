@@ -1,0 +1,4 @@
+min_two_types.hob:7:19: error: expected i64, found f64
+    return min(n, x);
+                  ^
+[exited with code 1]
