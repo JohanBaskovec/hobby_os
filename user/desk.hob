@@ -112,6 +112,7 @@ const ICON_TERMINAL: i64 = 9;
 const DO_FILES: i64 = 20;               // (step 107)
 const DO_CHAT: i64 = 28;                // (step 116)
 const DO_VIEW: i64 = 29;                // (step 117)
+const DO_PICTURES: i64 = 30;            // (step 128)
 const DO_END_IT: i64 = 23;              // desk's dialogs (step 109): a
 const DO_NOTICE: i64 = 24;              // program not responding, one ended
 const PING_MS: i64 = 1000;              // each program asked this often if
@@ -127,6 +128,7 @@ const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
 const ICON_SKETCH: i64 = 10;
 const ICON_RALLY: i64 = 11;
+const ICON_PICTURE: i64 = 12;           // (step 128)
 const CLIENTS: i64 = 12;                // programs in windows (step 100):
                                         // 6 until step 104. Two pipes each:
                                         // 24 descriptors, of desk's 32
@@ -1614,6 +1616,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Rally", ICON_RALLY, -1, DO_RALLY);
     add(PROGRAMS_MENU, "Chat", ICON_WINDOW, -1, DO_CHAT);
     add(PROGRAMS_MENU, "Page Viewer", ICON_WINDOW, -1, DO_VIEW);
+    add(PROGRAMS_MENU, "Pictures", ICON_PICTURE, -1, DO_PICTURES);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -1827,6 +1830,8 @@ fn act(action: i64) {
         start_program("terminal");      // (Another one each time.)
     } else if action == DO_VIEW {
         start_program("view");          // (step 117)
+    } else if action == DO_PICTURES {
+        start_program("pictures");      // (step 128)
     } else if action == DO_CHAT {
         start_program("talk");          // (step 116)
     } else if action == DO_FILES {
@@ -1967,6 +1972,14 @@ fn draw_icon(kind: i64, x: i64, y: i64, action: i64) {
         for k: i64 in 0..8 {
             gfx_rect(x + 3 + k, y + 11 - k, 2, 2, 0xe63946);
         }
+    } else if kind == ICON_PICTURE {
+        gfx_rect(x, y + 1, 16, 14, BLACK);              // a framed picture:
+        gfx_rect(x + 1, y + 2, 14, 12, 0x78a8d8);       // sky, a sun, a hill
+        gfx_rect(x + 10, y + 4, 3, 3, 0xfff0b0);
+        for k: i64 in 0..7 {
+            gfx_rect(x + 1 + k, y + 13 - k / 2 - k % 2, 14 - 2 * k, 1, 0x3c7848);
+        }
+        gfx_rect(x + 1, y + 11, 14, 3, 0x3c7848);
     } else if kind == ICON_RALLY {
         gfx_rect(x, y + 1, 16, 14, 0x13293d);           // a court: two
         gfx_rect(x + 1, y + 4, 2, 6, 0xff6b6b);         // paddles, a ball

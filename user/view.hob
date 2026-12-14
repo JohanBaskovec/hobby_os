@@ -22,6 +22,10 @@
 // chunks), and their letters beyond ASCII (UTF-8, &#233;), as near as
 // our fonts' 95 characters come: "Café — déjà vu" is "Cafe - deja vu".
 // (docs/127-pages-from-outside.md)
+//
+// Since step 128, pictures: <img src="hills.bmp" alt="...">, from the disk
+// or a server, in BMP (bmp.hob). Another kind (PNG, JPEG...), or one
+// that can't be fetched: a box with its alt text. (docs/128-pictures.md)
 
 import "std";
 import "gfx";
@@ -29,6 +33,7 @@ import "window";
 import "widgets";
 import "dns";
 import "http";
+import "bmp";
 
 const PAGE_MAX: i64 = 65536;            // a page, at most
 const ADDRESS_MAX: i64 = 200;           // an address, at most
@@ -36,6 +41,11 @@ const TOKENS: i64 = 8192;               // words and breaks, at most
 const LINKS: i64 = 128;                 // links on a page, at most
 const BOXES: i64 = 512;                 // links' places, as laid out
 const HISTORY: i64 = 16;                // addresses Back goes to
+const IMAGES: i64 = 32;                 // pictures on a page, at most
+const POOL: i64 = 1024 * 1024;          // their pixels, all together
+const IMAGE_FILE: i64 = 2 * 1024 * 1024;    // a picture's file, at most
+                                        // (Both asked for the first time a
+                                        // page has a picture.)
 const BAR_H: i64 = 30;                  // the address bar
 const STATUS_H: i64 = 22;               // the status bar
 const MARGIN: i64 = 12;
@@ -49,6 +59,7 @@ const WORD: i64 = 0;                    // tokens' kinds: a word,
 const BREAK: i64 = 1;                   // a new line,
 const GAP: i64 = 2;                     // a new paragraph (a blank line
 const BULLET: i64 = 3;                  // between), a list's item
+const IMAGE: i64 = 4;                   // a picture: images[start]
 const PLAIN: i64 = 0;                   // words' styles
 const BOLD: i64 = 1;
 const HEAD: i64 = 2;
@@ -66,7 +77,19 @@ struct Box {                            // a link's word, where it's drawn
     x: i64,                             // (in the page: from its top)
     y: i64,
     w: i64,
+    h: i64,
     link: i64,
+}
+
+struct Image {                          // a picture on the page
+    src: [ADDRESS_MAX]u8,               // where it is, as written
+    src_len: i64,
+    alt_start: i64,                     // its alt text, in words
+    alt_len: i64,
+    want_w: i64,                        // width="...", height="...": 0 if
+    want_h: i64,                        // not said
+    picture: Picture,
+    why: []const u8,                    // "": it's in picture
 }
 
 win: *Win;
@@ -97,6 +120,11 @@ said: Builder;                          // together in it (step 119)
 top: i64;                               // scrolled: the page's y at the top
 page_h: i64;                            // the page's height, laid out
 back_button: [1]Button;
+images: [IMAGES]Image;
+image_count: i64;
+pool: []u32;                            // the pictures' pixels
+pool_used: i64;
+image_file: []u8;                       // a picture's file, fetched
 
 fn main(args: []u8) -> i64 {
     said = builder(status[..]);
@@ -178,7 +206,103 @@ fn go(to: []const u8, remember: bool) {
         parse_text(page[0..page_len]);
     }
     retitle();
+    if image_count > 0 {
+        show();                         // The text first, then the
+        load_images();                  // pictures.
+    }
     show();
+}
+
+// load_images: the page's pictures, fetched, read into pool. What's not
+// shown, and why, on the status bar.
+fn load_images() {
+    pool_used = 0;
+    if pool.len == 0 {                  // (The globals, [POOL]u32, would be
+        bytes: []u8 = try_alloc(POOL * 4);      // taken when view starts,
+        pool = (bytes.ptr as i64 as *u32)[0..bytes.len / 4];  // pictures or
+        image_file = try_alloc(IMAGE_FILE);     // not.)
+    }
+    shown: i64 = 0;
+    first_why: []const u8 = "";
+    kept: [120]u8;                      // (The status, as fetch left it.)
+    kept_len: i64 = min(said.len, 120);
+    copy(kept[..], said.text()[0..kept_len]);
+    for i: i64 in 0..image_count {
+        m: *Image = &images[i];
+        room: [ADDRESS_MAX]u8;
+        to: Builder = builder(room[..]);
+        url_join(&to, address[0..address_len], m.src[0..m.src_len]);
+        say("Loading ", to.text(), "...", "");
+        show();
+        size: i64, why: []const u8 = fetch_bytes(to.text(), image_file);
+        m.why = why;
+        if m.why.len == 0 {
+            m.why = bmp_read(&m.picture, image_file[0..size], pool[pool_used..]);
+        }
+        if m.why.len == 0 {
+            pool_used += m.picture.w * m.picture.h;
+            shown += 1;
+        } else if first_why.len == 0 {
+            first_why = m.why;
+        }
+    }
+    said.clear();
+    said.add(kept[0..kept_len]);
+    said.add(", ");
+    said.add_int(shown);
+    if shown == 1 {
+        said.add(" picture");
+    } else {
+        said.add(" pictures");
+    }
+    if shown < image_count {
+        said.add(" (");
+        said.add_int(image_count - shown);
+        said.add(" not shown: ");
+        said.add(first_why);
+        said.add(")");
+    }
+}
+
+// fetch_bytes: a file's bytes, from the disk or a server, into to ->
+// how many, and "" (or why not).
+fn fetch_bytes(from: []const u8, to: []u8) -> (i64, []const u8) {
+    n: i64 = 0;
+    if !starts(from, "http://") && !starts(from, "https://") {
+        fd: i64 = open(from, OPEN_READ);
+        if fd < 0 {
+            return 0, error_text(fd);
+        }
+        while n < to.len {
+            got: i64 = read(fd, to[n..]);
+            if got <= 0 {
+                break;
+            }
+            n += got;
+        }
+        _ = close(fd);
+    } else {
+        h: Http;
+        why: []const u8 = http_get(&h, from);
+        defer http_close(&h);
+        if why.len > 0 {
+            return 0, why;
+        }
+        if h.status < 200 || h.status > 299 {
+            return 0, "not there";
+        }
+        while n < to.len {
+            got: i64 = http_read(&h, to[n..]);
+            if got <= 0 {
+                break;
+            }
+            n += got;
+        }
+    }
+    if n == to.len {
+        return 0, "too big";
+    }
+    return n, "";
 }
 
 fn back() {
@@ -348,6 +472,7 @@ fn words_of_title(text: []const u8) {
 
 fn reset_parse() {
     token_count = 0;
+    image_count = 0;
     words_len = 0;
     link_count = 0;
     style_now = PLAIN;
@@ -401,6 +526,8 @@ fn element(tag: []const u8, closing: bool, inside: []const u8) {
         } else {
             bold_depth += 1;
         }
+    } else if equal(tag, "img") && !closing {
+        image(inside);
     } else if equal(tag, "a") {
         link_now = -1;
         if !closing {
@@ -419,6 +546,77 @@ fn element(tag: []const u8, closing: bool, inside: []const u8) {
     } else if bold_depth > 0 {
         style_now = BOLD;
     }
+}
+
+// image: an <img> tag: a picture, loaded once the page is read (go).
+fn image(inside: []const u8) {
+    src: []const u8 = attribute(inside, "src");
+    if image_count == IMAGES || token_count == TOKENS || src.len == 0 || src.len > ADDRESS_MAX {
+        return;
+    }
+    m: *Image = &images[image_count];
+    copy(m.src[..], src);
+    m.src_len = src.len;
+    alt: []const u8 = attribute(inside, "alt");
+    m.alt_start = words_len;
+    i: i64 = 0;
+    while i < alt.len && words_len < PAGE_MAX - 4 {     // (Entities too.)
+        c: i64 = 0;
+        c, i = character(alt, i);
+        words_len = put(words[..], words_len, c);
+    }
+    m.alt_len = words_len - m.alt_start;
+    w: i64, ok: bool = parse_int(attribute(inside, "width"));
+    h: i64, ok2: bool = parse_int(attribute(inside, "height"));
+    m.want_w = 0;
+    m.want_h = 0;
+    if ok && w > 0 {
+        m.want_w = min(w, 4096);
+    }
+    if ok2 && h > 0 {
+        m.want_h = min(h, 4096);
+    }
+    m.why = "not loaded";
+    m.picture.w = 0;
+    tokens[token_count] = Token { kind: IMAGE, start: image_count, len: 0, style: PLAIN,
+                                  link: link_now, space: spaced };
+    token_count += 1;
+    spaced = false;
+    image_count += 1;
+}
+
+// image_size: how big a picture is drawn, at most `most` wide -> (w, h).
+// Its own size, or what the page says (width, height: one of them, and
+// its shape kept); if it isn't there, a box for its alt text.
+fn image_size(m: *Image, most: i64) -> (i64, i64) {
+    w: i64 = m.picture.w;
+    h: i64 = m.picture.h;
+    if m.why.len > 0 {
+        alt: []const u8 = words[m.alt_start..m.alt_start + m.alt_len];
+        if alt.len == 0 {
+            alt = "picture";
+        }
+        w = sans.width(alt) + 12;
+        h = LINE_H + 4;
+        if m.want_w > 0 && m.want_h > 0 {
+            w = max(w, m.want_w);
+            h = max(h, m.want_h);
+        }
+    } else if m.want_w > 0 && m.want_h > 0 {
+        w = m.want_w;
+        h = m.want_h;
+    } else if m.want_w > 0 {
+        h = max(h * m.want_w / w, 1);
+        w = m.want_w;
+    } else if m.want_h > 0 {
+        w = max(w * m.want_h / h, 1);
+        h = m.want_h;
+    }
+    if w > most {                       // Wider than the page: made to fit.
+        h = max(h * most / w, 1);
+        w = most;
+    }
+    return w, h;
 }
 
 // attribute: name="value" in a tag -> value ("" if it's not there).
@@ -666,12 +864,14 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
     y: i64 = MARGIN;
     indent: i64 = left;
     line_used: bool = false;            // something on this line
+    line_h: i64 = LINE_H;               // its height (a picture: more)
     gapped: bool = false;               // a gap just made
     for k: i64 in 0..token_count {
         t: *Token = &tokens[k];
         if t.kind == BREAK || t.kind == GAP || t.kind == BULLET {
             if line_used || t.kind == BREAK {
-                y += LINE_H;
+                y += line_h;
+                line_h = LINE_H;
             }
             if t.kind == GAP && y > MARGIN && !gapped {     // (One gap,
                 y += LINE_H / 2;                            // for </h1><p>.)
@@ -688,6 +888,33 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
             } else if t.kind == GAP {
                 indent = left;
             }
+            continue;
+        }
+        if t.kind == IMAGE {            // A picture: in the line, as a word,
+            m: *Image = &images[t.start];   // the line as tall as it.
+            w: i64, h: i64 = image_size(m, right - left);
+            space: i64 = 0;
+            if t.space && line_used {
+                space = sans.width(" ");
+            }
+            if line_used && x + space + w > right {
+                y += line_h;
+                line_h = LINE_H;
+                x = indent;
+                space = 0;
+            }
+            x += space;
+            if draw && y - top + h > 0 && y - top < height {
+                draw_image(m, ox + x, oy + y - top, w, h, t.link >= 0);
+            }
+            if t.link >= 0 && box_count < BOXES {
+                boxes[box_count] = Box { x: x, y: y, w: w, h: h, link: t.link };
+                box_count += 1;
+            }
+            x += w;
+            line_h = max(line_h, h + 4);
+            line_used = true;
+            gapped = false;
             continue;
         }
         f: *Font = sans;
@@ -708,7 +935,8 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
             space = sans.width(" ");
         }
         if line_used && x + space + w > right {     // Too long: the next
-            y += LINE_H;                            // line.
+            y += line_h;                            // line.
+            line_h = LINE_H;
             x = indent;
             space = 0;
         }
@@ -724,7 +952,7 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
             }
         }
         if t.link >= 0 && box_count < BOXES {
-            boxes[box_count] = Box { x: x, y: y, w: w, link: t.link };
+            boxes[box_count] = Box { x: x, y: y, w: w, h: LINE_H, link: t.link };
             box_count += 1;
         }
         x += w;
@@ -732,9 +960,36 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
         gapped = false;
     }
     if line_used {
-        y += LINE_H;
+        y += line_h;
     }
     return y + MARGIN;
+}
+
+// draw_image: a picture, or, if it isn't there, a box with its alt text.
+// In a link: a blue frame around it.
+fn draw_image(m: *Image, x: i64, y: i64, w: i64, h: i64, linked: bool) {
+    if m.why.len == 0 {
+        bmp_draw(&m.picture, x, y, w, h);
+    } else {
+        frame(x, y, w, h, SHADOW);
+        alt: []const u8 = words[m.alt_start..m.alt_start + m.alt_len];
+        if alt.len == 0 {
+            alt = "picture";
+        }
+        gfx_push_clip(x + 1, y + 1, w - 2, h - 2);
+        _ = sans.draw(x + 6, y + 3, alt, SHADOW);
+        gfx_pop_clip();
+    }
+    if linked {
+        frame(x - 2, y - 2, w + 4, h + 4, LINK);
+    }
+}
+
+fn frame(x: i64, y: i64, w: i64, h: i64, color: u32) {
+    gfx_rect(x, y, w, 1, color);
+    gfx_rect(x, y + h - 1, w, 1, color);
+    gfx_rect(x, y, 1, h, color);
+    gfx_rect(x + w - 1, y, 1, h, color);
 }
 
 fn dot(x: i64, y: i64, clip_y: i64, height: i64) {
@@ -839,7 +1094,7 @@ fn click(kind: i64, x: i64, y: i64) {
     in_y: i64 = y - py + top;
     for i: i64 in 0..box_count {
         b: *Box = &boxes[i];
-        if in_x >= b.x && in_x < b.x + b.w && in_y >= b.y && in_y < b.y + LINE_H {
+        if in_x >= b.x && in_x < b.x + b.w && in_y >= b.y && in_y < b.y + b.h {
             l: i64 = b.link;
             follow(links[l][0..link_lens[l]]);
             return;

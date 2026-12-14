@@ -17,10 +17,15 @@
 // Sketch): window.hob's frames give it desk's events as keys, and show
 // what it drew. The page is the window's inside; a new size, a new page.
 // (docs/33-graphics.md, docs/108-games-in-windows.md)
+//
+// Since step 128, S saves the page in a picture: sketch1.bmp, then
+// sketch2.bmp..., in the folder it started in (bmp.hob). Pictures shows
+// them, and a page can too. (docs/128-pictures.md)
 
 import "std";
 import "gfx";
 import "window";
+import "bmp";
 
 const PAPER: u32 = 0xf4f0e6;            // warm white
 const BAR: u32 = 0x1d3557;              // the title bar: a dark blue
@@ -38,6 +43,8 @@ sans: ?*Font;                           // the fonts (step 92)
 bold: ?*Font;
 mouse_x: i64;                           // where the pointer is (-1: no
 mouse_y: i64;                           // mouse)
+note: [40]u8;                           // on the bar: "saved sketch1.bmp"
+note_len: i64;
 
 fn main() -> i64 {
     if !frame_open("Sketch", 60, 40, 760, 480, true) {
@@ -130,6 +137,8 @@ fn read_keys() -> bool {
                 draw_bar();
             } else if key == KEY_C {
                 new_page();
+            } else if key == KEY_S {
+                save();
             } else if key == BTN_LEFT {     // A dot, even without moving.
                 frame_pointer_hide();
                 line(x, y, x, y);
@@ -137,6 +146,38 @@ fn read_keys() -> bool {
         }
     }
     return true;
+}
+
+// save: the page, under the bar, into the first sketchN.bmp that isn't
+// there yet; the bar says which (or why not).
+fn save() {
+    frame_pointer_hide();               // (Not in the picture.)
+    name: [24]u8;
+    b: Builder = builder(name[..]);
+    for n: i64 in 1..1000 {
+        b.clear();
+        b.add("sketch");
+        b.add_int(n);
+        b.add(".bmp");
+        fd: i64 = open(b.text(), OPEN_READ);
+        if fd < 0 {
+            break;
+        }
+        _ = close(fd);
+    }
+    why: []const u8 = bmp_save(b.text(), screen_width, screen_height - BAR_H,
+                               screen[BAR_H * screen_width..], screen_width);
+    t: Builder = builder(note[..]);
+    if why.len == 0 {
+        t.add("saved ");
+        t.add(b.text());
+    } else {
+        t.add("not saved: ");
+        t.add(why);
+    }
+    note_len = t.len;
+    draw_bar();                         // (Said once: the next time, the
+    note_len = 0;                       // help again.)
 }
 
 fn new_page() {
@@ -163,7 +204,10 @@ fn line(x0: i64, y0: i64, x1: i64, y1: i64) {
 fn draw_bar() {
     frame_pointer_hide();
     gfx_rect(0, 0, screen_width, BAR_H, BAR);
-    help: []const u8 = "arrows or mouse: draw     space or right button: colour     c: clear     esc: quit";
+    help: []const u8 = "arrows or mouse: draw     space or right button: colour     c: clear     s: save     esc: quit";
+    if note_len > 0 {                   // Just saved: said in its place.
+        help = note[0..note_len];
+    }
     b: ?*Font = bold;                   // The fonts of step 92, if they're
     t: ?*Font = sans;                   // on the disk.
     if b != null && t != null {

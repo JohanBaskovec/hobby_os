@@ -82,7 +82,7 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               cat grep head sort uniq tee host udp get serve nc chat time \
               ls mkdir rm echo pwd sh ps \
               remote login burn bench desk date greeter calculator editor \
-              processes terminal clear files mv talk view mk dhcp
+              processes terminal clear files mv talk view mk dhcp pictures
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -98,9 +98,11 @@ USER_BINS  := $(HOB_BINS) $(HOBC) $(ASM_BINS)
 # replaced on the disk: what you wrote from inside hobby_os is kept.
 DISK       := disk.img
 DISK_FILES := $(wildcard disk/*)
+# A picture for the disk (step 128): drawn by a script, not kept in git.
+PICTURES   := $(BUILD)/hills.bmp
 # Everything on a new disk (make newdisk; tests/rebuild.py makes one too).
 # disk/Mkfile says how hobby_os makes it all again, inside (step 123).
-NEWDISK_FILES := $(DISK_FILES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) \
+NEWDISK_FILES := $(DISK_FILES) $(PICTURES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) \
               $(KERNEL_SRCS) $(KERNEL) $(LOADER_SRCS)
 
 QEMU       := qemu-system-riscv64
@@ -186,12 +188,13 @@ $(LOADER): $(LOADER_SRCS) $(BUILD)/user/asm user/user.ld | $(SEED_KERNEL)
 # copy the result out of its disk. (| $(SEED_KERNEL): the kernel must exist,
 # but changing it doesn't mean compiling the programs again.)
 $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
-	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/http.hob disk/order.hob disk/calendar.hob disk/math.hob disk/calc.hob disk/text.hob disk/window.hob disk/widgets.hob,$^)
+	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/http.hob disk/bmp.hob disk/order.hob disk/calendar.hob disk/math.hob disk/calc.hob disk/text.hob disk/window.hob disk/widgets.hob,$^)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/desk: disk/gfx.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally: disk/window.hob
+$(BUILD)/user/sketch: disk/bmp.hob
 $(BUILD)/user/desk: disk/window.hob disk/widgets.hob
 $(BUILD)/user/editor: disk/gfx.hob disk/window.hob disk/widgets.hob disk/text.hob
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
@@ -199,7 +202,8 @@ $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob
 $(BUILD)/user/terminal: disk/gfx.hob disk/window.hob
 $(BUILD)/user/files: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/talk: disk/gfx.hob disk/window.hob disk/widgets.hob
-$(BUILD)/user/view: disk/gfx.hob disk/window.hob disk/widgets.hob disk/dns.hob disk/http.hob
+$(BUILD)/user/view: disk/gfx.hob disk/window.hob disk/widgets.hob disk/dns.hob disk/http.hob disk/bmp.hob
+$(BUILD)/user/pictures: disk/gfx.hob disk/window.hob disk/widgets.hob disk/bmp.hob
 $(BUILD)/user/calculator: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calc.hob disk/math.hob
 $(BUILD)/user/date: disk/calendar.hob
 $(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc: disk/dns.hob
@@ -251,8 +255,12 @@ seed: $(HOBC) $(KERNEL)
 # $? = the prerequisites that changed (all of them if disk.img is missing).
 # build/kernel goes on the disk as "kernel", for the boot loader.
 $(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) $(KERNEL_SRCS) $(DISK_FILES) \
-         $(KERNEL) $(LOADER_SRCS)
+         $(KERNEL) $(LOADER_SRCS) $(PICTURES)
 	python3 tools/mkfs.py $(DISK) $?
+
+$(PICTURES): tools/picture.py
+	@mkdir -p $(dir $@)
+	python3 tools/picture.py $@
 
 # --if-missing: if the disk has no "kernel" (you deleted it from hobby_os,
 # say), build/kernel goes back on it; the loader would have nothing to load.
@@ -293,7 +301,7 @@ kernel-out:
 # them, the kernel lock between them. TEST_SMP=1 for one.
 TEST_SMP   ?= 4
 ON_TEST    := HOBBY_SMP=$(TEST_SMP)
-test: $(KERNEL) $(LOADER) $(USER_BINS)
+test: $(KERNEL) $(LOADER) $(USER_BINS) $(PICTURES)
 	$(ON_TEST) python3 tests/run.py $(TESTS)
 	$(ON_TEST) python3 tests/asm.py $(TESTS)
 	$(ON_TEST) python3 tests/boot.py
@@ -313,7 +321,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 fuzz: $(KERNEL) $(HOBC)
 	python3 tests/fuzz.py $(FUZZ)
 
-newdisk: $(USER_BINS) $(KERNEL)
+newdisk: $(USER_BINS) $(KERNEL) $(PICTURES)
 	python3 tools/mkfs.py --new $(DISK) $(NEWDISK_FILES)
 
 clean:

@@ -336,6 +336,12 @@ fn read_file(name: []const u8) -> ([]u8, i64) {
     return data, 0;
 }
 
+// file_size: a file's size, in bytes, without reading it (step 128) ->
+// it, or the kernel's error code (negative).
+fn file_size(name: []const u8) -> i64 {
+    return syscall(SYS_READ_FILE, name.ptr as i64, name.len, 0, 0);
+}
+
 // write_file: make the file hold these bytes -> 0, or an error code.
 fn write_file(name: []const u8, data: []const u8) -> i64 {
     return syscall(SYS_WRITE_FILE, name.ptr as i64, name.len, data.ptr as i64, data.len);

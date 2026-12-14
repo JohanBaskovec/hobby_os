@@ -80,7 +80,7 @@ hobc3: hobc2 hobc.hob std.hob lexer.hob emit.hob runtime.hob symbols.hob types.h
 
 # --- The programs -----------------------------------------------------
 
-programs: hello upper wc cp cmp spin ticker edit tokens asm sketch rally cat grep head sort uniq tee host udp get serve nc chat time ls mkdir rm echo pwd sh ps remote login burn bench desk date greeter calculator editor processes terminal clear files mv talk view mk dhcp evil fregs
+programs: hello upper wc cp cmp spin ticker edit tokens asm sketch rally cat grep head sort uniq tee host udp get serve nc chat time ls mkdir rm echo pwd sh ps remote login burn bench desk date greeter calculator editor processes terminal clear files mv talk view mk dhcp pictures evil fregs
 
 hello: hello.hob std.hob
     hobc hello.hob
@@ -112,7 +112,7 @@ tokens: tokens.hob std.hob lexer.hob
 asm: asm.hob std.hob
     hobc asm.hob
 
-sketch: sketch.hob std.hob gfx.hob window.hob
+sketch: sketch.hob std.hob gfx.hob window.hob bmp.hob
     hobc sketch.hob
 
 rally: rally.hob std.hob gfx.hob window.hob
@@ -223,7 +223,7 @@ mv: mv.hob std.hob
 talk: talk.hob std.hob gfx.hob window.hob widgets.hob
     hobc talk.hob
 
-view: view.hob std.hob gfx.hob window.hob widgets.hob dns.hob http.hob
+view: view.hob std.hob gfx.hob window.hob widgets.hob dns.hob http.hob bmp.hob
     hobc view.hob
 
 mk: mk.hob std.hob
@@ -231,6 +231,9 @@ mk: mk.hob std.hob
 
 dhcp: dhcp.hob std.hob
     hobc dhcp.hob
+
+pictures: pictures.hob std.hob gfx.hob window.hob widgets.hob bmp.hob
+    hobc pictures.hob
 
 evil: lib.s evil.s user.ld
     asm evil lib.s evil.s

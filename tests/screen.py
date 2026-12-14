@@ -72,6 +72,7 @@ import subprocess
 import sys
 import tempfile
 import shutil
+import struct
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -97,6 +98,7 @@ SH, ECHO, PS, CLEAR = (os.path.join(ROOT, "build", "user", p) for p in ("sh", "e
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 TALK, CHAT = (os.path.join(ROOT, "build", "user", p) for p in ("talk", "chat"))     # step 116
 VIEW, SERVE = (os.path.join(ROOT, "build", "user", p) for p in ("view", "serve"))  # step 117
+PICTURES = os.path.join(ROOT, "build", "user", "pictures")     # step 128
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
@@ -280,7 +282,7 @@ def bar_text(m):
     the .font files say, and none more."""
     pixels, _ = font_pixels(read_hob_font(SANS_BOLD), 12, 14, "sketch")
     help_pixels, _ = font_pixels(read_hob_font(SANS), 80, 14, "arrows or mouse: draw     "
-                                 "space or right button: colour     c: clear     esc: quit")
+                                 "space or right button: colour     c: clear     s: save     esc: quit")
     pixels |= help_pixels
     width, _, rgb = m.screenshot()
     wrong = [(x, y) for y in range(0, 40) for x in range(0, 900)
@@ -850,7 +852,7 @@ def test_terminal(m):
 # The Programs menu's items, in order (step 107): it sits on the taskbar,
 # so each one more moves the others up.
 PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files",
-            "Sketch", "Rally", "Chat", "Page Viewer"]
+            "Sketch", "Rally", "Chat", "Page Viewer", "Pictures"]
 
 
 def program_y(name):
@@ -973,8 +975,10 @@ def test_files(m):
           and files_status(m, sans, ""))
     m.click(200, 103)                   # File, Terminal Here.
     m.click(240, 222)
-    check("files: a Terminal, its sh in the folder",
-          term_shows(m, ["sh> cd /new-folder", "sh:/new-folder>"]), "\n".join(term_text(m)))
+    check("files: a Terminal, its sh in the folder",    # (Its cd may come
+          soon(lambda: any(l.endswith("sh:/new-folder>")    # before sh's first
+                           for l in term_text(m)[:2])),     # prompt, or after.)
+          "\n".join(term_text(m)))
     m.type_text("echo hi > note.txt")
     m.press("ret")
     m.type_text("exit")
@@ -1493,6 +1497,27 @@ def test_page_viewer(m):
         m.click(place[0] + 4, place[1] + 3)
     check("page viewer: a link, ../hello.txt, from /accents.html: /hello.txt",
           soon(lambda: view_line(m, sans, 0, "Hello! This file was copied")))
+    for _ in range(len("/hello.txt")):
+        m.press("backspace")
+    m.type_text("/pics.html")
+    m.press("ret")
+    x0, y0 = 158, 154                   # Under the heading, after its gap.
+    space = font_pixels(sans, 0, 0, " ")[1]
+    x1 = x0 + 40 + space                # The second: a link.
+    check("page viewer: pictures in a page, from the disk and from serve (step 128)",
+          until(lambda: view_status(m, sans, f"Done: {len(PICS_HTML)} bytes, 2 pictures "
+                                            "(1 not shown: no such file or folder)")
+               and all(pixel(m, x0 + x, y0 + y) == quadrant(x, y)
+                       for x, y in [(5, 5), (35, 5), (5, 25), (35, 25)])
+               and pixel(m, x1 + 5, y0 + 5) == QUADRANTS[0]
+               and pixel(m, x1 + 35, y0 + 5) == QUADRANTS[2]
+               and pixel(m, x1 - 2, y0 + 10) == D_LINK, 15))
+    check("page viewer: one that isn't there: a box, its alt text",
+          pixel(m, x0, y0 + 43) == (0x80, 0x80, 0x80)
+          and text_shown(m, sans, x0 + 6, y0 + 46, "No such picture", (0x80, 0x80, 0x80)))
+    m.click(x1 + 10, y0 + 10)
+    check("page viewer: a picture in a link: followed",
+          soon(lambda: view_line(m, sans, 0, "Hello! This file was copied")))
     leave_desk(m, start)
     pid = re.search(r"^\s*(\d+)\s.*\bserve\b", m.command("ps") or "", re.M)
     if pid:                             # serve, still in the background:
@@ -1506,6 +1531,155 @@ def test_page_viewer(m):
         time.sleep(0.3)                 # (ps after ps, without a pause,
                                         # keeps the harts busy: step 125.)
     check("page viewer: serve stopped", "serve" not in out, out)
+
+
+QUADRANTS = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)]   # TL, TR, BL, BR
+
+
+def quadrant(x, y, w=40, h=30):
+    """The test pictures' colour at (x, y): 4 quadrants."""
+    return QUADRANTS[(y >= h // 2) * 2 + (x >= w // 2)]
+
+
+def bmp_file(w, h, bits, pixel, top_down=False, compression=None, palette=None):
+    """A BMP file, w x h, as programs write them: bits 1, 4, 8 (pixel
+    gives an index in palette), 16 (5-6-5, with bitfields), 24 or 32
+    (bitfields too)."""
+    row_size = (w * bits + 31) // 32 * 4
+    rows = []
+    for y in (range(h) if top_down else reversed(range(h))):
+        if bits <= 8:
+            bit_row = 0
+            for x in range(w):
+                bit_row = bit_row << bits | pixel(x, y)
+            bit_row <<= row_size * 8 - w * bits
+            row = bit_row.to_bytes(row_size, "big")
+        else:
+            row = b""
+            for x in range(w):
+                r, g, b = pixel(x, y)
+                if bits == 16:
+                    row += struct.pack("<H", (r >> 3) << 11 | (g >> 2) << 5 | b >> 3)
+                elif bits == 24:
+                    row += bytes((b, g, r))
+                else:
+                    row += struct.pack("<I", r << 16 | g << 8 | b)
+            row += b"\0" * (row_size - len(row))
+        rows.append(row)
+    data = b"".join(rows)
+    fields = b""
+    if compression is None:
+        compression = 3 if bits in (16, 32) else 0
+    if compression == 3:                # Bitfields: where red, green, blue are.
+        masks = (0xf800, 0x7e0, 0x1f) if bits == 16 else (0xff0000, 0xff00, 0xff)
+        fields = struct.pack("<III", *masks)
+    colors = b"".join(bytes((b, g, r, 0)) for r, g, b in (palette or []))
+    start = 54 + len(fields) + len(colors)
+    head = struct.pack("<2sIHHI", b"BM", start + len(data), 0, 0, start)
+    info = struct.pack("<IiiHHIIiiII", 40, w, -h if top_down else h, 1, bits, compression,
+                       len(data), 2835, 2835, len(palette or []), 0)
+    return head + info + fields + colors + data
+
+
+def test_pictures_files(tmp):
+    """The pictures Pictures and the Page Viewer show (step 128): the
+    same 4 quadrants in each of BMP's usual kinds, one it can't read
+    (RLE), one too big for the window."""
+    q = QUADRANTS
+    files = {
+        "a1.bmp": bmp_file(40, 30, 24, quadrant),
+        "a2.bmp": bmp_file(40, 30, 32, quadrant, top_down=True),
+        "a3.bmp": bmp_file(40, 30, 8, lambda x, y: q.index(quadrant(x, y)) + 10,
+                           palette=[(9, 9, 9)] * 10 + q),
+        "a4.bmp": bmp_file(40, 30, 4, lambda x, y: q.index(quadrant(x, y)), palette=q),
+        "a5.bmp": bmp_file(40, 30, 1, lambda x, y: int(x >= 20), palette=[q[0], q[2]]),
+        "a6.bmp": bmp_file(40, 30, 16, quadrant),
+        "a7.bmp": bmp_file(40, 30, 8, lambda x, y: 0, compression=1, palette=q),
+        "big.bmp": bmp_file(1100, 800, 24, lambda x, y: q[0] if x < 550 else q[2]),
+    }
+    paths = []
+    for name, data in files.items():
+        path = os.path.join(tmp, name)
+        open(path, "wb").write(data)
+        paths.append(path)
+    return paths
+
+
+PICS_HTML = """<html><head><title>Pictures</title></head><body>
+<h1>Pictures</h1>
+<p><img src="a1.bmp" alt="quadrants"> <a href="hello.txt"><img src="http://127.0.0.1/a5.bmp" alt="a link"></a></p>
+<p><img src="nothere.png" alt="No such picture"></p>
+</body></html>
+"""                                     # Pictures in a page (step 128).
+
+PIC = (104, 73)                         # Pictures: its inside, on the screen
+PIC_W, PIC_H = 400, 200                 # its picture's part (a1: too small)
+
+
+def pic_status(m, sans, text):
+    return text_shown(m, sans, PIC[0] + 6, PIC[1] + PIC_H + 5, text, D_BLACK)
+
+
+def test_pictures(m):
+    """Pictures (step 128): BMP files of every kind, whole, then at their
+    real size; the next one, the last; one it can't read; and Sketch's,
+    saved with S."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Pictures")         # The first one in / : a1.bmp.
+    x0, y0 = PIC[0] + (PIC_W - 40) // 2, PIC[1] + (PIC_H - 30) // 2
+    def quadrants_shown():
+        return all(pixel(m, x0 + x, y0 + y) == quadrant(x, y) for x, y in
+                   [(5, 5), (35, 5), (5, 25), (35, 25), (19, 14), (20, 15)])
+    check("pictures: a1.bmp, 24 bits, its title, its status",
+          soon(lambda: quadrants_shown()
+               and text_shown(m, bold, 107, 56, "a1.bmp - Pictures", D_WHITE)
+               and pic_status(m, sans, "a1.bmp   40 x 30, 24 bits   100%   1 of 9")))
+    for name, bits in [("a2.bmp", "32 bits"), ("a3.bmp", "8 bits"), ("a4.bmp", "4 bits")]:
+        m.press("pgdn")
+        check(f"pictures: Page Down: {name}, {bits}",
+              soon(lambda: pic_status(m, sans, f"{name}   40 x 30, {bits}") and quadrants_shown()))
+    m.press("pgdn")
+    check("pictures: a5.bmp, 1 bit, 2 colours",
+          soon(lambda: pic_status(m, sans, "a5.bmp   40 x 30, 1 bit")
+               and pixel(m, x0 + 19, y0 + 25) == QUADRANTS[0]
+               and pixel(m, x0 + 20, y0 + 5) == QUADRANTS[2]))
+    m.press("pgdn")
+    check("pictures: a6.bmp, 16 bits (5, 6 and 5 bits a colour)",
+          soon(lambda: pic_status(m, sans, "a6.bmp   40 x 30, 16 bits") and quadrants_shown()))
+    m.press("pgdn")
+    why = "Can't show a7.bmp: compressed (RLE): not read"
+    _, width = font_pixels(sans, 0, 0, why)
+    check("pictures: a7.bmp, compressed: said",
+          soon(lambda: text_shown(m, sans, PIC[0] + max((PIC_W - width) // 2, 4),
+                                  PIC[1] + PIC_H // 2 - 8, why, D_WHITE)))
+    m.press("pgdn")                     # 1100 x 800 in 400 x 200: 275 x 200.
+    bx, by = PIC[0] + (PIC_W - 275) // 2, PIC[1]
+    check("pictures: big.bmp, made to fit the window",
+          soon(lambda: pic_status(m, sans, "big.bmp   1100 x 800, 24 bits   25%   8 of 9")
+               and pixel(m, bx + 5, by + 70) == QUADRANTS[0]
+               and pixel(m, bx + 270, by + 70) == QUADRANTS[2]
+               and pixel(m, bx - 2, by + 70) == (0x40, 0x40, 0x40)))
+    m.press("spc")                      # Real size: its middle, from x 350.
+    check("pictures: Space, its real size, around its middle",
+          soon(lambda: pic_status(m, sans, "big.bmp   1100 x 800, 24 bits   100%")
+               and pixel(m, PIC[0] + 199, PIC[1] + 70) == QUADRANTS[0]
+               and pixel(m, PIC[0] + 200, PIC[1] + 70) == QUADRANTS[2]))
+    m.press("left")                     # 48 pixels: the stripes' edge moves.
+    check("pictures: an arrow moves it",
+          soon(lambda: pixel(m, PIC[0] + 247, PIC[1] + 70) == QUADRANTS[0]
+               and pixel(m, PIC[0] + 248, PIC[1] + 70) == QUADRANTS[2]))
+    m.press("end")                      # 760 x 440 in 400 x 200: 345 x 200,
+    sx = PIC[0] + (PIC_W - 345) // 2    # its red line at y 134.
+    check("pictures: End: the last, Sketch's (saved with S), its red line",
+          soon(lambda: pic_status(m, sans, "sketch1.bmp   760 x 440, 24 bits   45%   9 of 9")
+               and text_shown(m, bold, 107, 56, "sketch1.bmp - Pictures", D_WHITE)
+               and pixel(m, sx + 84, PIC[1] + 134) == RED
+               and pixel(m, sx + 84, PIC[1] + 60) == PAPER))
+    leave_desk(m, start)
 
 
 def held(m, key, seconds):
@@ -1542,6 +1716,9 @@ def test_games_in_windows(m):
     m.drag([(200, 400), (250, 400), (300, 400)])
     check("sketch in a window: the mouse draws",
           wait_pixel(m, 250, 400, RED))
+    m.press("s")                        # Saved (step 128): the bar says so.
+    check("sketch in a window: S saves the page: sketch1.bmp",
+          text_shown(m, sans, 64 + 80, 63 + 14, "saved sketch1.bmp", PAPER))
     m.click(400, 46)                    # Its title, twice: maximized, a
     m.click(400, 46)                    # new page.
     m.move(600, 760)
@@ -1754,6 +1931,8 @@ def main():
         open(hang, "w").write(HANG_HOB)
         slow = os.path.join(tmp, "slow.hob")
         open(slow, "w").write(SLOW_HOB)
+        pics = os.path.join(tmp, "pics.html")           # (Step 128.)
+        open(pics, "w").write(PICS_HTML)
         accents = os.path.join(tmp, "accents.html")     # (Step 127.)
         open(accents, "w", encoding="utf-8").write(ACCENTS_HTML)
         numbers = os.path.join(tmp, "numbers.txt")
@@ -1761,7 +1940,8 @@ def main():
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
-                     TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers])
+                     TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers,
+                     PICTURES, pics] + test_pictures_files(tmp))
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -2007,6 +2187,7 @@ def main():
         test_chat_window(m)
         test_page_viewer(m)
         test_games_in_windows(m)
+        test_pictures(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 

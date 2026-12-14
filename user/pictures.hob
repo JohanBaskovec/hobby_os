@@ -1,0 +1,360 @@
+// pictures.hob - a picture viewer (step 128)
+//
+//     pictures /photos/hills.bmp
+//
+// Start, Programs, Pictures; or a .bmp opened in Files. It shows a BMP
+// picture (bmp.hob), whole: made smaller if the window is, its shape
+// kept. Space: its real size, one of its pixels on one of the screen's;
+// then the arrows and the wheel move it, if it's bigger than the window.
+// Page Down and Page Up: the next picture in its folder, the one before
+// (by name); Home and End, the first and the last.
+// (docs/128-pictures.md)
+
+import "std";
+import "gfx";
+import "window";
+import "widgets";
+import "bmp";
+
+const MOST: i64 = 4096 * 1024;          // pixels in a picture, at most
+const NAMES: i64 = 128;                 // pictures in a folder, at most
+const PATH: i64 = 200;
+const STATUS_H: i64 = 22;
+const BACKGROUND: u32 = 0x404040;
+const STEP: i64 = 48;                   // an arrow moves the picture this far
+
+win: *Win;
+sans: *Font;
+room: []u32;                            // the picture's pixels, and its
+file: []u8;                             // file: as big as the biggest yet
+picture: Picture;
+why: []const u8;                        // "": the picture is there
+folder: [PATH]u8;                       // where it is: "/photos/"
+folder_len: i64;
+names: [NAMES][24]u8;                   // the pictures there, by name
+name_lens: [NAMES]i64;
+count: i64;
+at: i64;                                // the one shown
+shown: [24]u8;                          // its name
+shown_len: i64;
+status_room: [160]u8;
+whole: bool = true;                     // made to fit, or its real size
+left: i64;                              // real size: the part shown starts
+top: i64;                               // here, in the picture
+
+fn main(args: []u8) -> i64 {
+    if !window_start() {
+        print("pictures: start it from desk (Start, Programs, Pictures)\n");
+        return 1;
+    }
+    s: ?*Font = gfx_font_load("/sans.font");
+    if s == null {
+        return 1;
+    }
+    sans = s;
+    widget_font = sans;
+    path: [PATH]u8;                     // The picture: its whole path.
+    p: Builder = builder(path[..]);
+    if args.len == 0 || args[0] != '/' {
+        cwd: [PATH]u8;
+        n: i64 = min(getcwd(cwd[..]), PATH);
+        p.add(cwd[0..n]);
+        if n > 1 {
+            p.add("/");
+        }
+    }
+    p.add(args);
+    find_pictures(p.text());
+    w: i64 = 400;                       // The window: the picture's size,
+    h: i64 = 200;                       // up to 800 x 560.
+    if why.len == 0 {
+        w, h = bmp_fit(picture.w, picture.h, 800, 560);
+        w = max(w, 400);                // (Room for the status bar.)
+        h = max(h, 200);
+    }
+    opened: ?*Win = window_open("Pictures", 100, 50, w, h + STATUS_H, true);
+    if opened == null {
+        return 1;
+    }
+    win = opened;
+    window_smallest(win, 200, 120);
+    retitle();
+    while true {
+        m: Message = window_next();
+        if m.kind == EVENT_END || m.kind == EVENT_CLOSE {
+            return 0;
+        } else if m.kind == EVENT_SIZE {
+            show();
+        } else if m.kind == EVENT_KEY {
+            key(m.args[0], m.args[1] as u8);
+        }
+    }
+    return 0;
+}
+
+// find_pictures: the pictures in path's folder, by name; path's shown.
+// (No name, path a folder: its first picture.)
+fn find_pictures(path: []const u8) {
+    slash: i64 = path.len;              // Its folder: up to its last /.
+    while slash > 0 && path[slash - 1] != '/' {
+        slash -= 1;
+    }
+    folder_len = slash;
+    copy(folder[..], path[0..slash]);
+    entries: [NAMES]Entry;
+    there: []const u8 = "/";
+    if slash > 1 {
+        there = path[0..slash - 1];     // (Without its last /.)
+    }
+    listed: i64 = list(there, entries[..]);
+    count = 0;
+    for i: i64 in 0..min(listed, NAMES) {
+        e: *Entry = &entries[i];
+        name: []const u8 = entry_name(e);
+        if e.folder || !is_picture(name) {
+            continue;
+        }
+        k: i64 = count;                 // In its place, by name.
+        while k > 0 && before(name, names[k - 1][0..name_lens[k - 1]]) {
+            copy(names[k][..], names[k - 1][0..name_lens[k - 1]]);
+            name_lens[k] = name_lens[k - 1];
+            k -= 1;
+        }
+        copy(names[k][..], name);
+        name_lens[k] = name.len;
+        count += 1;
+    }
+    at = 0;
+    for i: i64 in 0..count {
+        if equal(names[i][0..name_lens[i]], path[slash..]) {
+            at = i;
+        }
+    }
+    if slash < path.len && (count == 0 || !equal(names[at][0..name_lens[at]], path[slash..])) {
+        load(path);                     // (Not a .bmp, say: we try.)
+        return;
+    }
+    if count == 0 {
+        why = "No pictures here";       // (Shown alone: no name.)
+        picture.w = 0;
+        return;
+    }
+    load_at(at);
+}
+
+fn is_picture(name: []const u8) -> bool {
+    if name.len < 4 {
+        return false;
+    }
+    end: []const u8 = name[name.len - 4..];
+    return equal(end, ".bmp") || equal(end, ".BMP");
+}
+
+// before: a before b, by their bytes (by name: "B" before "a").
+fn before(a: []const u8, b: []const u8) -> bool {
+    for i: i64 in 0..min(a.len, b.len) {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+    }
+    return a.len < b.len;
+}
+
+fn load_at(i: i64) {
+    path: [PATH]u8;
+    p: Builder = builder(path[..]);
+    p.add(folder[0..folder_len]);
+    p.add(names[i][0..name_lens[i]]);
+    load(p.text());
+}
+
+// load: the picture in this file, into room -> why, "" if it's there.
+fn load(path: []const u8) {
+    slash: i64 = path.len;              // Its name: after its last /.
+    while slash > 0 && path[slash - 1] != '/' {
+        slash -= 1;
+    }
+    shown_len = min(path.len - slash, 24);
+    copy(shown[..], path[slash..slash + shown_len]);
+    whole = true;
+    left = 0;
+    top = 0;
+    size: i64 = file_size(path);
+    if size < 0 {
+        why = error_text(size);
+        picture.w = 0;
+        return;
+    }
+    if size > file.len {                // Memory, as much as it needs. (The
+        file = try_alloc(size);         // heap never shrinks: what was
+    }                                   // taken before is lost, but rarely.)
+    if file.len < size {
+        why = "not enough memory";
+        picture.w = 0;
+        return;
+    }
+    fd: i64 = open(path, OPEN_READ);
+    if fd < 0 {
+        why = error_text(fd);
+        picture.w = 0;
+        return;
+    }
+    n: i64 = 0;
+    while n < size {
+        got: i64 = read(fd, file[n..size]);
+        if got <= 0 {
+            break;
+        }
+        n += got;
+    }
+    _ = close(fd);
+    why = bmp_read(&picture, file[0..n], room);
+    if equal(why, "too big") && picture.w * picture.h <= MOST {
+        bytes: []u8 = try_alloc(picture.w * picture.h * 4);     // Room for
+        if bytes.len > 0 {                                      // it: again.
+            room = (bytes.ptr as i64 as *u32)[0..bytes.len / 4];
+            why = bmp_read(&picture, file[0..n], room);
+        }
+    }
+}
+
+// --- Drawing ---------------------------------------------------------------------------
+
+fn show() {
+    window_draw_on(win);
+    w: i64 = win.w;
+    h: i64 = win.h - STATUS_H;
+    gfx_rect(0, 0, w, h, BACKGROUND);
+    gfx_push_clip(0, 0, w, h);
+    if why.len > 0 {
+        room_text: [160]u8;
+        t: Builder = builder(room_text[..]);
+        if shown_len > 0 {
+            t.add("Can't show ");
+            t.add(shown_name());
+            t.add(": ");
+        }
+        t.add(why);
+        if equal(why, "too big") && picture.w > 0 {
+            t.add(" (");
+            t.add_int(picture.w);
+            t.add(" x ");
+            t.add_int(picture.h);
+            t.add(")");
+        }
+        _ = sans.draw(max((w - sans.width(t.text())) / 2, 4), h / 2 - 8, t.text(), WHITE);
+    } else if whole {
+        dw: i64, dh: i64 = bmp_fit(picture.w, picture.h, w, h);
+        bmp_draw(&picture, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    } else {
+        left = clamp(left, 0, max(picture.w - w, 0));
+        top = clamp(top, 0, max(picture.h - h, 0));
+        x: i64 = max((w - picture.w) / 2, 0) - left;    // Centred, if it
+        y: i64 = max((h - picture.h) / 2, 0) - top;     // fits.
+        bmp_draw(&picture, x, y, picture.w, picture.h);
+    }
+    gfx_pop_clip();
+    sy: i64 = win.h - STATUS_H;         // The status bar.
+    gfx_rect(0, sy, w, STATUS_H, FACE);
+    sunken(0, sy + 1, w, STATUS_H - 1);
+    gfx_push_clip(1, sy + 2, w - 2, STATUS_H - 4);
+    _ = sans.draw(6, sy + 5, status(w, h), BLACK);
+    gfx_pop_clip();
+    window_show(win, 0, 0, win.w, win.h);
+}
+
+// status: "hills.bmp   320 x 200, 24 bits   50%   2 of 5".
+fn status(w: i64, h: i64) -> []const u8 {
+    text: Builder = builder(status_room[..]);
+    if why.len > 0 {
+        text.add(shown_name());
+    } else {
+        text.add(shown_name());
+        text.add("   ");
+        text.add_int(picture.w);
+        text.add(" x ");
+        text.add_int(picture.h);
+        text.add(", ");
+        text.add_int(picture.bits);
+        if picture.bits == 1 {
+            text.add(" bit   ");
+        } else {
+            text.add(" bits   ");
+        }
+        dw: i64 = picture.w;
+        if whole {
+            dw, _ = bmp_fit(picture.w, picture.h, w, h);
+        }
+        text.add_int(dw * 100 / picture.w);
+        text.add("%");
+    }
+    if count > 1 && equal(shown_name(), names[at][0..name_lens[at]]) {
+        text.add("   ");
+        text.add_int(at + 1);
+        text.add(" of ");
+        text.add_int(count);
+    }
+    return text.text();
+}
+
+fn shown_name() -> []const u8 {
+    return shown[0..shown_len];
+}
+
+fn retitle() {
+    t_room: [80]u8;
+    t: Builder = builder(t_room[..]);
+    if shown_len > 0 {
+        t.add(shown_name());
+        t.add(" - ");
+    }
+    t.add("Pictures");
+    window_title(win, t.text());
+}
+
+// --- Keys -------------------------------------------------------------------------------
+
+fn key(code: i64, c: u8) {
+    if code == KEY_PAGEDOWN || code == KEY_PAGEUP || code == KEY_HOME || code == KEY_END {
+        if count == 0 {
+            return;
+        }
+        to: i64 = at;
+        if code == KEY_PAGEDOWN {
+            to = (at + 1) % count;      // (After the last: the first.)
+        } else if code == KEY_PAGEUP {
+            to = (at + count - 1) % count;
+        } else if code == KEY_HOME {
+            to = 0;
+        } else {
+            to = count - 1;
+        }
+        at = to;
+        load_at(at);
+        retitle();
+        show();
+    } else if c == ' ' {
+        whole = !whole;
+        left = 0;
+        top = 0;
+        if !whole {                     // Its real size: around the
+            w: i64 = win.w;             // middle.
+            h: i64 = win.h - STATUS_H;
+            left = (picture.w - w) / 2;
+            top = (picture.h - h) / 2;
+        }
+        show();
+    } else if !whole && (code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP
+                         || code == KEY_DOWN || code == BTN_WHEEL_UP || code == BTN_WHEEL_DOWN) {
+        if code == KEY_LEFT {
+            left -= STEP;
+        } else if code == KEY_RIGHT {
+            left += STEP;
+        } else if code == KEY_UP || code == BTN_WHEEL_UP {
+            top -= STEP;
+        } else {
+            top += STEP;
+        }
+        show();
+    }
+}

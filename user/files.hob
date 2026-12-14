@@ -15,6 +15,9 @@
 // desk's clipboard ("/docs/a.txt": a Terminal or the Editor pastes it as
 // text); Paste, in another folder, copies the file there; after a Cut it
 // moves it, file or folder, with the system call rename. (docs/110-rename.md)
+//
+// Since step 128, a .bmp opens in Pictures, an .html in the Page Viewer.
+// (docs/128-pictures.md)
 
 import "std";
 import "gfx";
@@ -343,7 +346,13 @@ fn open_chosen() {
     }
     command: [PATH_MAX + 48]u8;
     n: i64 = 0;
-    if r.kind == KIND_TEXT {
+    if ends(name, ".bmp") || ends(name, ".BMP") {   // (Step 128.)
+        copy(command[..], "pictures ");
+        n = 9;
+    } else if ends(name, ".html") || ends(name, ".htm") {
+        copy(command[..], "view ");
+        n = 5;
+    } else if r.kind == KIND_TEXT {
         copy(command[..], "editor ");
         n = 7;
     } else if !window_program(name) {   // Its output needs somewhere to go.
@@ -359,7 +368,12 @@ fn open_chosen() {
 fn window_program(name: []const u8) -> bool {
     return equal(name, "calculator") || equal(name, "editor") || equal(name, "files")
         || equal(name, "greeter") || equal(name, "processes") || equal(name, "terminal")
-        || equal(name, "sketch") || equal(name, "rally");
+        || equal(name, "sketch") || equal(name, "rally") || equal(name, "view")
+        || equal(name, "talk") || equal(name, "pictures");
+}
+
+fn ends(name: []const u8, end: []const u8) -> bool {
+    return name.len >= end.len && equal(name[name.len - end.len..], end);
 }
 
 // start: desk starts it (a message's text: TEXT bytes at most).

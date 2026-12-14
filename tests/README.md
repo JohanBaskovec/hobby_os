@@ -477,6 +477,14 @@ the length, says what it can't (https) and what went wrong (a loop, a
 page cut short). `screen.py`'s Page Viewer shows a page in UTF-8 with
 entities, accents taken off, and follows a relative link from a file on
 the disk.
+Step 128 ([docs/128-pictures.md](../docs/128-pictures.md)): `screen.py`
+writes the same 4 coloured quarters as BMP of 24, 32 (top down), 8, 4, 1
+and 16 bits, and Pictures shows each, its quarters' colours where they
+belong; one in RLE, said unread; one of 1100 x 800, made to fit, then at
+its real size, moved by an arrow; and Sketch's page, saved with S. The
+Page Viewer shows a page's pictures, from the disk and from `serve`, one
+in a link (followed), and a box with the alt text of one that isn't
+there.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

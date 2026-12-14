@@ -1,0 +1,286 @@
+// bmp.hob - pictures in BMP files: read, drawn, saved (step 128)
+//
+//     import "std";
+//     import "gfx";
+//     import "bmp";
+//
+//     p: Picture;
+//     why: []const u8 = bmp_read(&p, data, room[..]); // data: a file's bytes
+//     if why.len > 0 {
+//         ...not a picture we can read: why says why
+//     }
+//     ...p.w x p.h pixels, in room: row after row, from the top, each
+//     0xRRGGBB, as the screen's
+//     bmp_draw(&p, x, y, w, h);           // drawn, made w x h
+//     why = bmp_save("a.bmp", w, h, pixels, stride);
+//
+// BMP is the simplest of the usual formats: no compression (most of the
+// time), the pixels one after the other. A file:
+//
+//     offset  size
+//      0      2     "BM"
+//      2      4     the file's size
+//     10      4     where the pixels start
+//     14      4     the next header's size: 40 (or 108, 124: the same,
+//                   and more; 12: an old, smaller one)
+//     18      4     the width
+//     22      4     the height: > 0, the rows go from the BOTTOM up;
+//                   < 0, from the top down
+//     28      2     bits per pixel: 1, 4, 8 (a palette's colours), 16,
+//                   24, 32
+//     30      4     compression: 0 none, 3 "bitfields" (where each
+//                   colour's bits are, in a pixel of 16 or 32 bits)
+//     46      4     how many colours the palette has (0: 2 ^ bits)
+//     54            then the palette: blue, green, red, 0, for each
+//                   colour; then the pixels
+//
+// Each row of pixels takes a multiple of 4 bytes: zeros after its last
+// pixel, if it needs them. 24 bits: blue, green, red, in that order.
+// Numbers are little-endian, as RISC-V's (step 2).
+// (docs/128-pictures.md)
+
+const BMP_SIDE: i64 = 16384;            // a width or height, at most
+const BMP_ROW: i64 = 4096;              // bmp_save: a row, at most
+
+struct Picture {
+    w: i64,
+    h: i64,
+    bits: i64,                          // per pixel, in its file
+    pixels: []u32,                      // w * h of them, row after row
+}
+
+// bmp_read: the picture in a BMP file's bytes, into room (w * h pixels
+// at least), described by p -> "", or why it isn't one we can read.
+fn bmp_read(p: *Picture, data: []const u8, room: []u32) -> []const u8 {
+    if data.len < 26 || data[0] != 'B' || data[1] != 'M' {
+        return "not a BMP picture";
+    }
+    start: i64 = bmp_u32(data, 10);     // where the pixels are
+    header: i64 = bmp_u32(data, 14);
+    w: i64 = 0;
+    h: i64 = 0;
+    bits: i64 = 0;
+    compression: i64 = 0;
+    colors: i64 = 0;
+    entry: i64 = 4;                     // a palette's colour: its bytes
+    if header == 12 {                   // The old header: 16-bit sizes,
+        w = bmp_u16(data, 18);          // colours of 3 bytes.
+        h = bmp_u16(data, 20);
+        bits = bmp_u16(data, 24);
+        entry = 3;
+    } else if header >= 40 && data.len >= 54 {
+        w = bmp_i32(data, 18);
+        h = bmp_i32(data, 22);
+        bits = bmp_u16(data, 28);
+        compression = bmp_u32(data, 30);
+        colors = bmp_u32(data, 46);
+    } else {
+        return "not a BMP picture";
+    }
+    top_down: bool = h < 0;
+    if top_down {
+        h = -h;
+    }
+    if w <= 0 || h <= 0 || w > BMP_SIDE || h > BMP_SIDE {
+        return "a size it can't have";
+    }
+    p.w = w;
+    p.h = h;
+    p.bits = bits;
+    if w * h > room.len {
+        return "too big";
+    }
+    // Where red, green and blue are in a pixel of 16, 24 or 32 bits.
+    red: i64 = 0xff0000;
+    green: i64 = 0xff00;
+    blue: i64 = 0xff;
+    if bits == 16 {
+        red = 0x7c00;                   // 5 bits each: 0rrrrrgg gggbbbbb
+        green = 0x3e0;
+        blue = 0x1f;
+    }
+    if compression == 3 && data.len >= 66 {     // Bitfields: they say.
+        red = bmp_u32(data, 54);
+        green = bmp_u32(data, 58);
+        blue = bmp_u32(data, 62);
+    } else if compression == 1 || compression == 2 {
+        return "compressed (RLE): not read";
+    } else if compression != 0 {
+        return "compressed: not read";
+    }
+    palette: [256]u32;
+    if bits == 1 || bits == 4 || bits == 8 {
+        count: i64 = 1 << bits;
+        if colors > 0 && colors < count {
+            count = colors;
+        }
+        at: i64 = 14 + header;
+        for i: i64 in 0..count {
+            c: i64 = at + i * entry;
+            if c + 2 < data.len {       // blue, green, red
+                palette[i] = (data[c + 2] as u32) << 16 | (data[c + 1] as u32) << 8 | data[c] as u32;
+            }
+        }
+    } else if bits != 16 && bits != 24 && bits != 32 {
+        return "its bits per pixel: not read";
+    }
+    row_size: i64 = (w * bits + 31) / 32 * 4;   // (A multiple of 4 bytes.)
+    if start < 14 || start + row_size * h > data.len {
+        return "the file is cut short";
+    }
+    for y: i64 in 0..h {
+        row: i64 = start + row_size * (h - 1 - y);  // From the bottom up,
+        if top_down {                               // or not.
+            row = start + row_size * y;
+        }
+        line: []const u8 = data[row..row + row_size];
+        out: []u32 = room[y * w..y * w + w];
+        if bits <= 8 {                  // Indexes into the palette, several
+            per: i64 = 8 / bits;        // in a byte, the first on the left.
+            mask: i64 = (1 << bits) - 1;
+            for x: i64 in 0..w {
+                b: i64 = line[x / per] as i64;
+                shift: i64 = 8 - bits - x % per * bits;
+                out[x] = palette[b >> shift & mask];
+            }
+        } else if bits == 24 {
+            for x: i64 in 0..w {
+                c: []const u8 = line[x * 3..x * 3 + 3];
+                out[x] = (c[2] as u32) << 16 | (c[1] as u32) << 8 | c[0] as u32;
+            }
+        } else {
+            size: i64 = bits / 8;
+            for x: i64 in 0..w {
+                v: i64 = bmp_u16(line, x * size);
+                if size == 4 {
+                    v = bmp_u32(line, x * size);
+                }
+                out[x] = (bmp_channel(v, red) << 16 | bmp_channel(v, green) << 8
+                          | bmp_channel(v, blue)) as u32;
+            }
+        }
+    }
+    p.pixels = room[0..w * h];
+    return "";
+}
+
+// bmp_channel: a colour's bits in a pixel (mask says where) -> 0 to 255.
+// 5 bits, 0 to 31: 31 is 255.
+fn bmp_channel(pixel: i64, mask: i64) -> i64 {
+    if mask == 0 {
+        return 0;
+    }
+    shift: i64 = 0;
+    while mask >> shift & 1 == 0 {
+        shift += 1;
+    }
+    top: i64 = mask >> shift;           // 11111: 31
+    v: i64 = (pixel & mask) >> shift;
+    return v * 255 / top;
+}
+
+fn bmp_u16(d: []const u8, at: i64) -> i64 {
+    return d[at] as i64 | (d[at + 1] as i64) << 8;
+}
+
+fn bmp_u32(d: []const u8, at: i64) -> i64 {
+    return bmp_u16(d, at) | bmp_u16(d, at + 2) << 16;
+}
+
+fn bmp_i32(d: []const u8, at: i64) -> i64 {
+    v: i64 = bmp_u32(d, at);
+    if v >= 0x80000000 {                // Negative: two's complement, in
+        v -= 0x100000000;               // 32 bits.
+    }
+    return v;
+}
+
+// bmp_draw: the picture on the surface, at (x, y), made w x h: each pixel
+// drawn takes the colour of the picture's pixel nearest to its middle.
+// (Made smaller, some of the picture's pixels aren't drawn at all.) Cut
+// by the clip, as everything.
+fn bmp_draw(p: *Picture, x: i64, y: i64, w: i64, h: i64) {
+    if w == p.w && h == p.h {
+        gfx_copy(x, y, w, h, p.pixels, p.w);
+        return;
+    }
+    left: i64 = gfx_max(x, gfx_clip_left);
+    right: i64 = gfx_min(x + w, gfx_clip_right);
+    top: i64 = gfx_max(y, gfx_clip_top);
+    bottom: i64 = gfx_min(y + h, gfx_clip_bottom);
+    if left >= right || top >= bottom {
+        return;
+    }
+    for row: i64 in top..bottom {
+        from: i64 = ((row - y) * 2 + 1) * p.h / (h * 2) * p.w;
+        to: []u32 = screen[row * screen_width..row * screen_width + right];
+        for col: i64 in left..right {
+            to[col] = p.pixels[from + ((col - x) * 2 + 1) * p.w / (w * 2)];
+        }
+    }
+}
+
+// bmp_fit: a size for a w x h picture in a box of most_w x most_h: as it
+// is if it fits, else as big as fits, its shape kept -> (w, h).
+fn bmp_fit(w: i64, h: i64, most_w: i64, most_h: i64) -> (i64, i64) {
+    if w <= most_w && h <= most_h {
+        return w, h;
+    }
+    if w * most_h > h * most_w {        // Wider than the box: its width.
+        return most_w, gfx_max(h * most_w / w, 1);
+    }
+    return gfx_max(w * most_h / h, 1), most_h;
+}
+
+// bmp_save: w x h pixels into a BMP file, 24 bits per pixel (rows of
+// pixels stride apart: a part of the screen, say) -> "", or why not.
+fn bmp_save(name: []const u8, w: i64, h: i64, pixels: []const u32, stride: i64) -> []const u8 {
+    if w <= 0 || h <= 0 || w > BMP_ROW {
+        return "a size it can't have";
+    }
+    row_size: i64 = (w * 3 + 3) / 4 * 4;
+    head: [54]u8;
+    head[0] = 'B';
+    head[1] = 'M';
+    bmp_put32(head[..], 2, 54 + row_size * h);
+    bmp_put32(head[..], 10, 54);        // the pixels, after this
+    bmp_put32(head[..], 14, 40);        // the header's size
+    bmp_put32(head[..], 18, w);
+    bmp_put32(head[..], 22, h);         // > 0: from the bottom up
+    head[26] = 1;                       // planes: always 1
+    head[28] = 24;                      // bits per pixel
+    bmp_put32(head[..], 34, row_size * h);
+    bmp_put32(head[..], 38, 2835);      // pixels per metre: 72 an inch
+    bmp_put32(head[..], 42, 2835);
+    fd: i64 = open(name, OPEN_WRITE);
+    if fd < 0 {
+        return error_text(fd);
+    }
+    defer _ = close(fd);
+    if write(fd, head[..]) != 54 {
+        return "the disk is full";
+    }
+    line: [BMP_ROW * 3 + 3]u8;
+    for y: i64 in 0..h {                // The bottom row first.
+        row: []const u32 = pixels[(h - 1 - y) * stride..(h - 1 - y) * stride + w];
+        for x: i64 in 0..w {
+            c: u32 = row[x];
+            line[x * 3] = (c & 0xff) as u8;
+            line[x * 3 + 1] = (c >> 8 & 0xff) as u8;
+            line[x * 3 + 2] = (c >> 16 & 0xff) as u8;
+        }
+        for x: i64 in w * 3..row_size {
+            line[x] = 0;
+        }
+        if write(fd, line[0..row_size]) != row_size {
+            return "the disk is full";
+        }
+    }
+    return "";
+}
+
+fn bmp_put32(d: []u8, at: i64, v: i64) {
+    for i: i64 in 0..4 {
+        d[at + i] = (v >> (i * 8) & 0xff) as u8;
+    }
+}
