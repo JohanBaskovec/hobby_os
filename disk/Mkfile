@@ -1,0 +1,236 @@
+# hobby_os, made by hobby_os (step 123): this is its Mkfile, for mk.
+# In the root folder:
+#
+#   mk              everything that changed: the kernel, the compiler,
+#                   the programs
+#   mk kernel       the kernel: then Start, Shut Down, Restart starts it
+#   mk compiler     hobc2, by hobc, then hobc3, by hobc2: the same bytes
+#   mk -n           what it would do
+#
+# mk compares contents, not dates (docs/121-mk.md): the first time, it
+# makes everything; after that, what changed, and what's made from it.
+# (Written by tools/mkfile.py, from the Makefile.)
+
+all: kernel compiler programs
+
+# --- The kernel -------------------------------------------------------
+# asm assembles it from the files kernel.args lists. Those written in
+# Hob are .s files first: hobc -k (docs/30-kernel-in-hob.md).
+
+kernel: kernel.args linker.ld kernel.s trap.s traps.s traps.inc fault.s fault.inc hobrt.s dtb.s dtb.inc page.s vm.s timer.s plic.s uart.s console.s disk.s fs.s proc.s syscall.s shell.s string.s print.s sbi.s display.s keyboard.s virtio.s virtio.inc screen.s screen.inc font.s files.s file.s file.inc cmdline.s cmdline.inc network.s net.s net.inc spawn.s spawn.inc harts.s cache.s cache.inc check.s check.inc journal.s journal.inc share.s share.inc hart.inc riscv.inc trap.inc
+    asm @kernel.args
+
+cache.s: cache.hob
+    hobc -k cache.hob
+
+check.s: check.hob
+    hobc -k check.hob
+
+cmdline.s: cmdline.hob
+    hobc -k cmdline.hob
+
+dtb.s: dtb.hob
+    hobc -k dtb.hob
+
+fault.s: fault.hob
+    hobc -k fault.hob
+
+file.s: file.hob
+    hobc -k file.hob
+
+journal.s: journal.hob
+    hobc -k journal.hob
+
+net.s: net.hob
+    hobc -k net.hob
+
+screen.s: screen.hob
+    hobc -k screen.hob
+
+share.s: share.hob
+    hobc -k share.hob
+
+spawn.s: spawn.hob
+    hobc -k spawn.hob
+
+traps.s: traps.hob
+    hobc -k traps.hob
+
+virtio.s: virtio.hob
+    hobc -k virtio.hob
+
+# The boot loader. (QEMU loads the one made outside, from build/boot.)
+boot: boot.args boot.ld boot.s
+    asm @boot.args
+
+# --- The compiler -----------------------------------------------------
+# hobc, the compiler on the disk, compiles hobc.hob into hobc2; hobc2
+# compiles it again into hobc3, which must be the same bytes: the
+# compiler compiles itself (docs/19-self-hosting.md). hobc itself is
+# left alone, while it runs: cp hobc2 hobc, to use the new one.
+
+compiler: hobc3
+
+hobc2: hobc.hob std.hob lexer.hob emit.hob runtime.hob symbols.hob types.hob expr.hob data.hob decl.hob stmt.hob
+    hobc -o hobc2 hobc.hob
+
+hobc3: hobc2 hobc.hob std.hob lexer.hob emit.hob runtime.hob symbols.hob types.hob expr.hob data.hob decl.hob stmt.hob
+    hobc2 -o hobc3 hobc.hob
+    cmp hobc2 hobc3
+
+# --- The programs -----------------------------------------------------
+
+programs: hello upper wc cp cmp spin ticker edit tokens asm sketch rally cat grep head sort uniq tee host udp get serve nc chat time ls mkdir rm echo pwd sh ps remote login burn bench desk date greeter calculator editor processes terminal clear files mv talk view mk evil fregs
+
+hello: hello.hob std.hob
+    hobc hello.hob
+
+upper: upper.hob std.hob
+    hobc upper.hob
+
+wc: wc.hob std.hob
+    hobc wc.hob
+
+cp: cp.hob std.hob
+    hobc cp.hob
+
+cmp: cmp.hob std.hob
+    hobc cmp.hob
+
+spin: spin.hob std.hob
+    hobc spin.hob
+
+ticker: ticker.hob std.hob
+    hobc ticker.hob
+
+edit: edit.hob std.hob
+    hobc edit.hob
+
+tokens: tokens.hob std.hob lexer.hob
+    hobc tokens.hob
+
+asm: asm.hob std.hob
+    hobc asm.hob
+
+sketch: sketch.hob std.hob gfx.hob window.hob
+    hobc sketch.hob
+
+rally: rally.hob std.hob gfx.hob window.hob
+    hobc rally.hob
+
+cat: cat.hob std.hob
+    hobc cat.hob
+
+grep: grep.hob std.hob
+    hobc grep.hob
+
+head: head.hob std.hob
+    hobc head.hob
+
+sort: sort.hob std.hob order.hob
+    hobc sort.hob
+
+uniq: uniq.hob std.hob
+    hobc uniq.hob
+
+tee: tee.hob std.hob
+    hobc tee.hob
+
+host: host.hob std.hob dns.hob
+    hobc host.hob
+
+udp: udp.hob std.hob
+    hobc udp.hob
+
+get: get.hob std.hob dns.hob
+    hobc get.hob
+
+serve: serve.hob std.hob
+    hobc serve.hob
+
+nc: nc.hob std.hob dns.hob
+    hobc nc.hob
+
+chat: chat.hob std.hob
+    hobc chat.hob
+
+time: time.hob std.hob
+    hobc time.hob
+
+ls: ls.hob std.hob
+    hobc ls.hob
+
+mkdir: mkdir.hob std.hob
+    hobc mkdir.hob
+
+rm: rm.hob std.hob
+    hobc rm.hob
+
+echo: echo.hob std.hob
+    hobc echo.hob
+
+pwd: pwd.hob std.hob
+    hobc pwd.hob
+
+sh: sh.hob std.hob
+    hobc sh.hob
+
+ps: ps.hob std.hob
+    hobc ps.hob
+
+remote: remote.hob std.hob
+    hobc remote.hob
+
+login: login.hob std.hob
+    hobc login.hob
+
+burn: burn.hob std.hob
+    hobc burn.hob
+
+bench: bench.hob std.hob
+    hobc bench.hob
+
+desk: desk.hob std.hob gfx.hob window.hob widgets.hob
+    hobc desk.hob
+
+date: date.hob std.hob calendar.hob
+    hobc date.hob
+
+greeter: greeter.hob std.hob gfx.hob window.hob
+    hobc greeter.hob
+
+calculator: calculator.hob std.hob gfx.hob window.hob widgets.hob calc.hob math.hob
+    hobc calculator.hob
+
+editor: editor.hob std.hob gfx.hob window.hob widgets.hob text.hob
+    hobc editor.hob
+
+processes: processes.hob std.hob gfx.hob window.hob widgets.hob
+    hobc processes.hob
+
+terminal: terminal.hob std.hob gfx.hob window.hob
+    hobc terminal.hob
+
+clear: clear.hob std.hob
+    hobc clear.hob
+
+files: files.hob std.hob gfx.hob window.hob widgets.hob
+    hobc files.hob
+
+mv: mv.hob std.hob
+    hobc mv.hob
+
+talk: talk.hob std.hob gfx.hob window.hob widgets.hob
+    hobc talk.hob
+
+view: view.hob std.hob gfx.hob window.hob widgets.hob dns.hob
+    hobc view.hob
+
+mk: mk.hob std.hob
+    hobc mk.hob
+
+evil: lib.s evil.s user.ld
+    asm evil lib.s evil.s
+
+fregs: lib.s fregs.s user.ld
+    asm fregs lib.s fregs.s

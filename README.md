@@ -228,6 +228,7 @@ Each step has a lesson in `docs/`:
 | 120 | Every function's error at once: hobc compiles the bodies in a copy of itself (fork); a copy that stops at an error says in which function, through a pipe, and the next copy skips it and goes on, without printing the same errors again; without fork (the seed's kernel), as before; the Editor lists them all | [docs/120-errors-in-copies.md](docs/120-errors-in-copies.md) |
 | 121 | `mk`, a make for hobby_os: a Mkfile's rules (target, prerequisites, commands), the prerequisites made first; HobbyFS has no dates, so a target is made again when the FNV-1a fingerprint of its prerequisites' bytes and commands differs from the one kept in `.mkstate` (a prerequisite made into the same bytes stops there: early cutoff); `mk -n`; `hobc -o` names the program | [docs/121-mk.md](docs/121-mk.md) |
 | 122 | An 8 MiB disk, so hobby_os can rebuild itself: 16384 blocks, a FAT of 64 blocks (the most `fs_fat_dirty`'s 64 bits can mark), the root at 65, a journal of 80 blocks a change (deleting a file as big as the disk touches all 64 FAT blocks); `check` within its page; 4 MiB disks still read, and upgraded by `make run` | [docs/122-bigger-disk.md](docs/122-bigger-disk.md) |
+| 123 | hobby_os's Mkfile: one `mk`, inside hobby_os, makes the kernel (each Hob part by `hobc -k`, then `asm @kernel.args`), the compiler twice (hobc2, then hobc3, compared) and every program; `tools/mkfile.py` writes `disk/Mkfile` from the Makefile and the import lines; all of it comes out byte for byte as the Makefile made it outside | [docs/123-mkfile.md](docs/123-mkfile.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -595,7 +596,7 @@ assembled.
 - [ ] 121-124. Rebuilding the OS from the desktop
   - [x] 121. mk: a make inside hobby_os
   - [x] 122. An 8 MiB disk
-  - [ ] 123. hobby_os's Mkfile: the kernel and hobc rebuilt inside, and checked
+  - [x] 123. hobby_os's Mkfile: the kernel and hobc rebuilt inside, and checked
   - [ ] 124. Build and restart into the new kernel, from the desktop
 - [ ] 125-128. The network, further
   - [ ] 125. TCP when packets are lost

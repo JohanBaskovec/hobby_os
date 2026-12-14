@@ -445,6 +445,11 @@ disk is 8 MiB. `fs.py` fills it with one file and deletes it, a change
 of 65 blocks (the whole FAT and the root's), and reads, writes and
 upgrades a disk of the 4 MiB layout; `crash.py` counts `cp k2 kernel`'s
 change from where the copy landed.
+Step 123 ([docs/123-mkfile.md](../docs/123-mkfile.md)): `rebuild.py`
+checks that `disk/Mkfile` is what `tools/mkfile.py` writes, then runs
+`mk` on a disk like `make newdisk`'s: the kernel, hobc (twice, compared)
+and every program, each the same bytes as the Makefile's; then nothing to
+do, and a comment in a part of the kernel makes only that part again.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

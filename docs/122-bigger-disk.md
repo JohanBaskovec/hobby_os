@@ -16,7 +16,7 @@ hobc: can't write the program (disk full?)
 
 The disk has been 4 MiB since step 44: 8192 blocks of 512 bytes. Since
 then it filled up with everything `make newdisk` puts on it: every
-program, every source of every program, the kernel's sources (step 79's
+program, every source of every program, the kernel's sources (step 25's
 `asm` can assemble the kernel inside), and the compiler's. On a fresh
 disk, 209 files left 941 blocks free: 470 KiB.
 

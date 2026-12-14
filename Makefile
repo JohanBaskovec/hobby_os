@@ -98,6 +98,10 @@ USER_BINS  := $(HOB_BINS) $(HOBC) $(ASM_BINS)
 # replaced on the disk: what you wrote from inside hobby_os is kept.
 DISK       := disk.img
 DISK_FILES := $(wildcard disk/*)
+# Everything on a new disk (make newdisk; tests/rebuild.py makes one too).
+# disk/Mkfile says how hobby_os makes it all again, inside (step 123).
+NEWDISK_FILES := $(DISK_FILES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) \
+              $(KERNEL_SRCS) $(KERNEL) $(LOADER_SRCS)
 
 QEMU       := qemu-system-riscv64
 # -machine virt  : a simple generic RISC-V board
@@ -283,7 +287,7 @@ kernel-out:
 # cache (tests/cache.py), the disk that sleeps (tests/sleeps.py), power
 # cuts (tests/crash.py), the screen (tests/screen.py), open files
 # (tests/files.py), the shell's command line (tests/shell.py), mk
-# (tests/mk.py), the network
+# (tests/mk.py), hobby_os making itself with mk (tests/rebuild.py), the network
 # (tests/net.py) and the harts (tests/harts.py). All of them on 4 harts (step 48): programs spread over
 # them, the kernel lock between them. TEST_SMP=1 for one.
 TEST_SMP   ?= 4
@@ -300,6 +304,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS)
 	$(ON_TEST) python3 tests/files.py
 	$(ON_TEST) python3 tests/shell.py
 	$(ON_TEST) python3 tests/mk.py
+	$(ON_TEST) python3 tests/rebuild.py $(NEWDISK_FILES)
 	$(ON_TEST) python3 tests/net.py
 	$(ON_TEST) python3 tests/harts.py
 
@@ -308,8 +313,7 @@ fuzz: $(KERNEL) $(HOBC)
 	python3 tests/fuzz.py $(FUZZ)
 
 newdisk: $(USER_BINS) $(KERNEL)
-	python3 tools/mkfs.py --new $(DISK) $(DISK_FILES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) \
-	    $(KERNEL_SRCS) $(KERNEL) $(LOADER_SRCS)
+	python3 tools/mkfs.py --new $(DISK) $(NEWDISK_FILES)
 
 clean:
 	rm -rf $(BUILD)
