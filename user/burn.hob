@@ -94,16 +94,16 @@ fn main(args: []u8) -> i64 {
 fn memory(n: i64, seed: i64) -> bool {
     first: i64 = 0;                     // Where the first page starts: the
     for i: i64 in 0..n {                // others follow it (the heap grows).
-        page: []u8 = try_alloc(PAGE);
-        if page.len != PAGE {
-            print_error("burn: out of memory\n");
+        start: i64 = syscall(SYS_SBRK, PAGE, 0, 0, 0);  // (Not alloc: its
+        if start == -1 {                // blocks have headers between them,
+            print_error("burn: out of memory\n");  // since step 133.)
             return false;
         }
         if i == 0 {
-            first = page.ptr as i64;
+            first = start;
         }
-        words: []i64 = (page.ptr as *i64)[0..PAGE / 8];
-        at: i64 = (page.ptr as i64 - first) / 8;    // Its first word's number.
+        words: []i64 = (start as *i64)[0..PAGE / 8];
+        at: i64 = (start - first) / 8;  // Its first word's number.
         for w: i64 in 0..words.len {
             if words[w] != 0 {
                 print_error("burn: a new page that isn't empty\n");

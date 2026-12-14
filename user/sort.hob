@@ -126,28 +126,26 @@ fn comes_first(a: Line, b: Line) -> bool {
 }
 
 // read_all: everything fd gives, in one block from the heap -> it, and
-// true; false if there's no more memory. The heap grows CHUNK bytes at a
-// time; each piece comes right after the one before (sbrk), so they make
-// one block.
+// true; false if there's no more memory. The block doubles when it's
+// full (resize: in place when it can, else moved, since step 133).
 fn read_all(fd: i64) -> ([]u8, bool) {
-    start: i64 = alloc(CHUNK).ptr as i64;
-    room: i64 = CHUNK;
+    data: []u8 = alloc(CHUNK);
     size: i64 = 0;
     while true {
-        if size == room {
-            more: []u8 = try_alloc(CHUNK);
-            if more.len == 0 || more.ptr as i64 != start + room {
-                return (start as *u8)[0..0], false;
+        if size == data.len {
+            more: []u8 = resize(data, data.len * 2);
+            if more.len == 0 {
+                return data[0..0], false;
             }
-            room += CHUNK;
+            data = more;
         }
-        n: i64 = read(fd, (start as *u8)[size..room]);
+        n: i64 = read(fd, data[size..]);
         if n <= 0 {
             break;
         }
         size += n;
     }
-    return (start as *u8)[0..size], true;
+    return data[0..size], true;
 }
 
 // split_lines: data's lines (a last one may have no "\n"), from the heap.

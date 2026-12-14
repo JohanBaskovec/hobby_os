@@ -122,9 +122,141 @@ fn getc_timeout(ms: i64) -> i64 {
 }
 
 // --- Memory ------------------------------------------------------------------
+//
+// Since step 133, memory can be given back: free. alloc takes it from the
+// HEAP, a list of blocks: each one used or free, its size before it and
+// after it (a "boundary tag": the blocks on either side can be found from
+// it). Free blocks are on lists by size (_heap_bins: the list for sizes
+// from 2^k to 2^(k+1)); alloc takes the first that's big enough, and cuts
+// it if it's much bigger. free puts a block back, joined with free ones on
+// either side. Only when none is big enough does the heap grow (sbrk).
+// (docs/133-free.md)
+//
+//   a block, at an address that's a multiple of 16:
+//     +0    its size (a multiple of 16), | HEAP_USED, | HEAP_DIRTY
+//     +8    used: HEAP_MAGIC ^ its address (free checks it)
+//     +16   used: what alloc gave; free: the next and the one before on
+//           its list
+//     size - 8   its size again (the "footer")
+//   a region sbrk gave: a "fence" (a used block of 16 bytes: its header is
+//   its footer) at each end, so that no block is joined across.
 
-// alloc: size new bytes, all 0. The program's heap grows (sbrk); nothing
-// is ever given back. Out of memory, the program stops.
+const HEAP_USED: i64 = 1;               // a block's flags, in its size
+const HEAP_DIRTY: i64 = 2;              // it may hold old bytes: zeroed
+const HEAP_FLAGS: i64 = 15;             // before alloc gives it
+const HEAP_MAGIC: i64 = 0x6865617021;   // "heap!"
+const HEAP_MIN: i64 = 48;               // the smallest block
+const HEAP_EXTRA: i64 = 24;             // a used block's bytes not given
+const HEAP_GROW: i64 = 65536;           // the heap grows by this at least
+const HEAP_BINS: i64 = 48;
+
+_heap_bins: [HEAP_BINS]i64;             // each list's first block, or 0
+_heap_end: i64;                         // the last region's end, and
+_heap_fence: i64;                       // the fence there
+_heap_size: i64;                        // all the regions' bytes
+_heap_used: i64;                        // the used blocks' bytes
+
+fn _heap_get(a: i64) -> i64 {
+    p: *i64 = a as *i64;
+    return *p;
+}
+
+fn _heap_set(a: i64, v: i64) {
+    p: *i64 = a as *i64;
+    *p = v;
+}
+
+// _heap_bin: the list for blocks of this size: the highest bit set.
+fn _heap_bin(size: i64) -> i64 {
+    k: i64 = 0;
+    while size > 1 && k < HEAP_BINS - 1 {
+        size = size >> 1;
+        k += 1;
+    }
+    return k;
+}
+
+// _heap_mark: a block's size and flags, in its header and its footer.
+fn _heap_mark(b: i64, size: i64, flags: i64) {
+    _heap_set(b, size | flags);
+    _heap_set(b + size - 8, size | flags);
+}
+
+fn _heap_link(b: i64) {
+    k: i64 = _heap_bin(_heap_get(b) & ~HEAP_FLAGS);
+    first: i64 = _heap_bins[k];
+    _heap_set(b + 16, first);
+    _heap_set(b + 24, 0);
+    if first != 0 {
+        _heap_set(first + 24, b);
+    }
+    _heap_bins[k] = b;
+}
+
+fn _heap_unlink(b: i64) {
+    next: i64 = _heap_get(b + 16);
+    before: i64 = _heap_get(b + 24);
+    if before != 0 {
+        _heap_set(before + 16, next);
+    } else {
+        _heap_bins[_heap_bin(_heap_get(b) & ~HEAP_FLAGS)] = next;
+    }
+    if next != 0 {
+        _heap_set(next + 24, before);
+    }
+}
+
+// _heap_free_block: a free block, joined with the free ones on either
+// side, on its list.
+fn _heap_free_block(b: i64, size: i64, flags: i64) {
+    after: i64 = _heap_get(b + size);
+    if after & HEAP_USED == 0 {         // The next one is free: one block.
+        _heap_unlink(b + size);
+        flags |= after & HEAP_DIRTY;
+        size += after & ~HEAP_FLAGS;
+    }
+    footer: i64 = _heap_get(b - 8);
+    if footer & HEAP_USED == 0 {        // And the one before.
+        before: i64 = b - (footer & ~HEAP_FLAGS);
+        _heap_unlink(before);
+        flags |= footer & HEAP_DIRTY;
+        size += footer & ~HEAP_FLAGS;
+        b = before;
+    }
+    _heap_mark(b, size, flags);
+    _heap_link(b);
+}
+
+// _heap_grow: room for a block of need bytes, from sbrk -> false if there
+// is no more memory. Right after the last region: the same region, longer.
+fn _heap_grow(need: i64) -> bool {
+    more: i64 = max(need + 48, HEAP_GROW);
+    more = (more + 4095) & ~4095;
+    start: i64 = syscall(SYS_SBRK, more, 0, 0, 0);
+    if start == -1 {
+        return false;
+    }
+    end: i64 = start + more;
+    b: i64 = 0;
+    if start == _heap_end && _heap_end != 0 {
+        b = _heap_fence;                // (The old end fence: in the block.)
+    } else {
+        b = (start + 15) & ~15;         // A new region: a fence first.
+        _heap_set(b, 16 | HEAP_USED);
+        _heap_set(b + 8, 16 | HEAP_USED);
+        b += 16;
+    }
+    fence: i64 = (end - 16) & ~15;
+    _heap_set(fence, 16 | HEAP_USED);
+    _heap_set(fence + 8, 16 | HEAP_USED);
+    _heap_size += end - start;
+    _heap_end = end;
+    _heap_fence = fence;
+    _heap_free_block(b, fence - b, 0);
+    return true;
+}
+
+// alloc: size new bytes, all 0. Out of memory, the program stops.
 fn alloc(size: i64) -> []u8 {
     bytes: []u8 = try_alloc(size);
     if bytes.len != size {
@@ -138,11 +270,102 @@ fn alloc(size: i64) -> []u8 {
 // length 0): for a program that can carry on without them.
 fn try_alloc(size: i64) -> []u8 {
     none: []u8;
-    start: i64 = syscall(SYS_SBRK, (size + 7) & ~7, 0, 0, 0);
-    if start == -1 {
+    if size <= 0 {
         return none;
     }
-    return (start as *u8)[0..size];
+    need: i64 = max((size + HEAP_EXTRA + 15) & ~15, HEAP_MIN);
+    b: i64 = 0;
+    for k: i64 in _heap_bin(need)..HEAP_BINS {   // The first big enough.
+        c: i64 = _heap_bins[k];
+        while c != 0 && b == 0 {
+            if _heap_get(c) & ~HEAP_FLAGS >= need {
+                b = c;
+            }
+            c = _heap_get(c + 16);
+        }
+        if b != 0 {
+            break;
+        }
+    }
+    if b == 0 {
+        if !_heap_grow(need) {
+            return none;
+        }
+        return try_alloc(size);
+    }
+    _heap_unlink(b);
+    have: i64 = _heap_get(b) & ~HEAP_FLAGS;
+    dirty: i64 = _heap_get(b) & HEAP_DIRTY;
+    if have - need >= HEAP_MIN {        // Much bigger: the rest stays free.
+        _heap_mark(b + need, have - need, dirty);
+        _heap_link(b + need);
+        have = need;
+    }
+    _heap_mark(b, have, HEAP_USED);
+    _heap_set(b + 8, HEAP_MAGIC ^ b);
+    _heap_used += have;
+    if dirty != 0 {                     // Old bytes: zeroed (sbrk's are 0).
+        words: []i64 = ((b + 16) as *i64)[0..(have - HEAP_EXTRA) / 8];
+        for i: i64 in 0..words.len {
+            words[i] = 0;
+        }
+    }
+    return ((b + 16) as *u8)[0..size];
+}
+
+// free: give back what alloc gave (the whole of it: its first byte is
+// enough). Used again, it's a mistake; given back twice, or what alloc
+// didn't give: the program stops, with a message.
+fn free(bytes: []const u8) {
+    if bytes.len == 0 {
+        return;
+    }
+    b: i64 = bytes.ptr as i64 - 16;
+    head: i64 = 0;
+    if b & 15 == 0 && _heap_get(b + 8) == HEAP_MAGIC ^ b {
+        head = _heap_get(b);
+    }
+    if head & HEAP_USED == 0 {
+        print_error("free: not memory alloc gave, or given back twice\n");
+        exit(98);
+    }
+    size: i64 = head & ~HEAP_FLAGS;
+    _heap_set(b + 8, 0);
+    _heap_used -= size;
+    _heap_free_block(b, size, HEAP_DIRTY);
+}
+
+// resize: bytes alloc gave, now size long: in place if there's room,
+// else moved (copied; the old ones given back). New bytes are 0. Out of
+// memory: no bytes, and the old ones are still there.
+fn resize(bytes: []u8, size: i64) -> []u8 {
+    if bytes.len == 0 {
+        return try_alloc(size);
+    }
+    b: i64 = bytes.ptr as i64 - 16;
+    room: i64 = (_heap_get(b) & ~HEAP_FLAGS) - HEAP_EXTRA;
+    if size <= room {
+        grown: []u8 = bytes.ptr[0..size];
+        for i: i64 in bytes.len..size {
+            grown[i] = 0;
+        }
+        return grown;
+    }
+    moved: []u8 = try_alloc(size);
+    if moved.len == size {
+        copy(moved, bytes);
+        free(bytes);
+    }
+    return moved;
+}
+
+// heap_used, heap_size: the bytes of the used blocks, and of the heap.
+fn heap_used() -> i64 {
+    return _heap_used;
+}
+
+fn heap_size() -> i64 {
+    return _heap_size;
 }
 
 // copy: from's bytes into the start of to (which must be long enough).

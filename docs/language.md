@@ -903,8 +903,11 @@ It's [`disk/std.hob`](../disk/std.hob):
 | `getc_timeout(ms: i64) -> i64` | the same, waiting `ms` at most (-2: no key) |
 | `read_file(name: []const u8) -> ([]u8, i64)` | read a whole file: contents, error |
 | `write_file(name: []const u8, data: []const u8) -> i64` | write a file: error |
-| `alloc(n: i64) -> []u8` | n bytes of memory (zeroed, never freed) |
+| `alloc(n: i64) -> []u8` | n bytes of memory (zeroed) |
 | `try_alloc(n: i64) -> []u8` | the same, but no bytes when out of memory, instead of stopping |
+| `free(bytes: []const u8)` | give back what `alloc` gave: the next `alloc` can use it (step 133) |
+| `resize(bytes: []u8, n: i64) -> []u8` | the same bytes, n long: in place if there's room, else moved (step 133) |
+| `heap_used() -> i64`, `heap_size() -> i64` | the bytes alloc gave and not given back; the heap's bytes |
 | `split_word(s: []const u8) -> ([]const u8, []const u8)` | the first word of `s`, and the rest |
 | `equal(a: []const u8, b: []const u8) -> bool` | compare two slices |
 | `copy(to: []u8, from: []const u8)` | copy bytes (`to` must be long enough: it's checked) |
@@ -931,9 +934,11 @@ It's [`disk/std.hob`](../disk/std.hob):
 | `order.sort[T](xs: []T, before: fn(T, T) -> bool)` | put `xs` in order: `before(a, b)` says if `a` comes first. A merge sort, stable (what's neither before nor after keeps its order) |
 | `order.is_sorted[T](xs: []T, before: fn(T, T) -> bool) -> bool` | is `xs` in that order? |
 
-`alloc` only ever grows the heap (with `sbrk`), and memory is never given
-back. That sounds crude, but it's how many compilers manage memory: they run
-for a moment, then exit, and the kernel takes everything back.
+Until step 133, `alloc` only ever grew the heap (with `sbrk`), and memory
+was never given back. That's how many compilers manage memory: they run
+for a moment, then exit, and the kernel takes everything back. A program
+that runs for hours (desk, a window) can now `free` what it no longer
+needs: [docs/133-free.md](133-free.md).
 
 ## Later
 

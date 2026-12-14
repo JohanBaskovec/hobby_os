@@ -506,6 +506,15 @@ opens About hobby_os: a row for each thing (processors, memory, disk,
 programs, network, up for), the harts QEMU was given, the address
 10.0.2.15, the memory and disk bars partly filled (system call 42), the
 time up changing each second, and one process more with the Calculator.
+Step 133 ([docs/133-free.md](../docs/133-free.md)): `programs/heap.hob`
+gives memory back with std's `free` and takes it again: the same block,
+zeroed; three blocks side by side joined into one a bigger block fits in;
+`resize` smaller and bigger in place, then moved; 64 blocks taken and
+given back three times without the heap growing; `heap_used()` back to
+where it started after each part. `programs/heap_twice.hob` gives a block
+back twice: `free` sees it and stops the program, with code 98. (`sort`
+and `burn -m` counted on blocks one after the other: they no longer
+do.)
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

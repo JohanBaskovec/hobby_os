@@ -238,6 +238,7 @@ Each step has a lesson in `docs/`:
 | 130 | Drag and drop: a file dragged out of Files (6 pixels from the press), its path carried by desk (`REQUEST_DRAG`, a pointer with a page), dropped on a program's window (`EVENT_DROP`): the Editor opens it (a new Editor if the text has changes), a Terminal types it, the Page Viewer and Pictures show it, Files copies it; on a desktop icon, its program starts with it | [docs/130-drag-and-drop.md](docs/130-drag-and-drop.md) |
 | 131 | Bigger text, a setting: the font drawn again at 15 pixels (`sans_big.font`, `sans_bold_big.font`); desk says so in `EVENT_HELLO` and, when it changes, `EVENT_TEXT_SIZE`; `window_text_font` gives the font; the Editor, Files and the Page Viewer work out their lines' height from it, and change at once | [docs/131-bigger-text.md](docs/131-bigger-text.md) |
 | 132 | About, the system as it is: system call 42 (`system`) gives the memory's pages and the disk's blocks, used and free (`fs_space`, with the file system's lock); About shows the harts and how busy they are, memory and disk with bars, the processes, the network's address, the time up, measured again each second | [docs/132-about.md](docs/132-about.md) |
+| 133 | `free`, and a heap allocator in std: blocks with their size at both ends (boundary tags), free blocks on lists by size, joined with free neighbours when given back; `alloc`'s bytes still 0 (dirty blocks zeroed); `resize`; `heap_used`, `heap_size`; a block given back twice stops the program | [docs/133-free.md](docs/133-free.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -627,6 +628,26 @@ assembled.
   - [x] 130. Files dragged into the Editor and the Terminal
   - [x] 131. A bigger font, as a setting
   - [x] 132. An About window
+- [ ] 133-136. Memory that comes back
+  - [x] 133. `free`, and a heap allocator in std
+  - [ ] 134. Programs give memory back: pictures, pages, big files
+  - [ ] 135. The kernel takes it back: the heap shrinks
+  - [ ] 136. A long test: memory comes back to where it was
+- [ ] 137-140. Files, grown up
+  - [ ] 137. Longer names: a new disk format
+  - [ ] 138. When a file was changed: in Files and `ls -l`
+  - [ ] 139. Several files chosen, dragged and copied together
+  - [ ] 140. A Trash on the desktop
+- [ ] 141-144. Sound
+  - [ ] 141. A virtio-sound driver
+  - [ ] 142. Tones: a system call, and the first beep
+  - [ ] 143. A WAV player
+  - [ ] 144. Sounds in Rally and desk
+- [ ] 145-148. The desktop, by keyboard and right click
+  - [ ] 145. Right-click menus
+  - [ ] 146. Alt-Tab, and keys for windows
+  - [ ] 147. A picture as wallpaper
+  - [ ] 148. A task manager
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

@@ -1,0 +1,115 @@
+// Memory that comes back (step 133): std.hob's free gives a block back to
+// the heap, and the next alloc takes it again, zeroed. Free blocks side by
+// side are joined into one; resize grows in place when it can.
+import "std";
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print(" ");
+    print_int(n);
+    print("\n");
+}
+
+fn same(a: []const u8, b: []const u8) -> i64 {
+    if a.ptr == b.ptr {
+        return 1;
+    }
+    return 0;
+}
+
+fn zeros(bytes: []const u8) -> bool {
+    for i: i64 in 0..bytes.len {
+        if bytes[i] != 0 {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn fill(bytes: []u8, v: u8) {
+    for i: i64 in 0..bytes.len {
+        bytes[i] = v;
+    }
+}
+
+fn main() -> i64 {
+    start: i64 = heap_used();
+    a: []u8 = alloc(100);
+    fill(a, 7);
+    show("a: 100 bytes, a block of", heap_used() - start);
+    free(a);
+    show("given back:", heap_used() - start);
+
+    b: []u8 = alloc(100);           // The same block, all 0 again.
+    show("the same block:", same(a, b));
+    if zeros(b) {
+        print("zeroed\n");
+    }
+
+    // Three side by side; the middle one, then its neighbours, given back:
+    // one free block again, as big as all three, so a bigger one fits.
+    c: []u8 = alloc(200);
+    d: []u8 = alloc(200);
+    show("used:", heap_used() - start);
+    free(c);
+    free(b);
+    free(d);
+    show("all back:", heap_used() - start);
+    e: []u8 = alloc(500);
+    show("500 where the three were:", same(e, b));
+    free(e);
+
+    // resize: smaller, then bigger in the same room, then much bigger.
+    f: []u8 = alloc(64);
+    fill(f, 9);
+    g: []u8 = resize(f, 10);
+    show("smaller, in place:", same(f, g));
+    g = resize(g, 64);
+    show("bigger again, in place:", same(f, g));
+    print_int(g[9] as i64);
+    print_int(g[10] as i64);
+    print_int(g[63] as i64);
+    print("\n");
+    g[0] = 5;
+    h: []u8 = resize(g, 5000);
+    show("much bigger, its length:", h.len);
+    print_int(h[0] as i64);
+    print_int(h[9] as i64);
+    print_int(h[10] as i64);
+    print_int(h[4999] as i64);
+    print("\n");
+    free(h);
+    show("all back:", heap_used() - start);
+
+    // Many, given back in another order: the heap doesn't grow for them
+    // the second time.
+    blocks: [64][]u8;
+    for round: i64 in 0..3 {
+        for i: i64 in 0..64 {
+            blocks[i] = alloc(16 + i * 40);
+        }
+        size: i64 = heap_size();
+        for i: i64 in 0..64 {
+            free(blocks[(i * 37) % 64]);
+        }
+        if round > 0 {
+            show("the heap, grown again:", size - first_size);
+        }
+        first_size = size;
+    }
+    show("all back:", heap_used() - start);
+
+    // Bigger than the heap grows at once: it grows more.
+    big: []u8 = alloc(300000);
+    big[299999] = 1;
+    show("300000 bytes:", big.len);
+    free(big);
+    show("all back:", heap_used() - start);
+
+    none: []u8 = try_alloc(0);
+    show("nothing:", none.len);
+    free(none);
+    return 0;
+}
+
+first_size: i64;

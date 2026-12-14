@@ -1,0 +1,19 @@
+a: 100 bytes, a block of 128
+given back: 0
+the same block: 1
+zeroed
+used: 576
+all back: 0
+500 where the three were: 1
+smaller, in place: 1
+bigger again, in place: 1
+900
+much bigger, its length: 5000
+5900
+all back: 0
+the heap, grown again: 0
+the heap, grown again: 0
+all back: 0
+300000 bytes: 300000
+all back: 0
+nothing: 0

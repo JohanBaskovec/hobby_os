@@ -1,0 +1,11 @@
+// Given back twice (step 133): free sees it, and stops the program.
+import "std";
+
+fn main() -> i64 {
+    a: []u8 = alloc(40);
+    free(a);
+    print("once\n");
+    free(a);
+    print("twice?\n");
+    return 0;
+}
