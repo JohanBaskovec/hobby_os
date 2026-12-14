@@ -26,7 +26,7 @@
 #   4   write_file  a0 = name, a1 = its length,  0, or < 0
 #                   a2 = data, a3 = its length
 #   5   uptime      -                            milliseconds since boot
-#   6   sbrk        a0 = bytes                   start of the new memory, or -1
+#   6   sbrk        a0 = bytes (< 0: given back) start of the new memory, or -1
 #   7   sleep       a0 = milliseconds            0
 #   8   getc_timeout a0 = milliseconds           a character, -1 (as getc),
 #                                                or -2 if none came in time
@@ -178,7 +178,9 @@
 #
 #   5   uptime  reads the time counter;
 #   6   sbrk    the program's own page table and memory, and pages from the
-#               page allocator, which has its own lock now (page.s);
+#               page allocator, which has its own lock now (page.s). Unless
+#               it gives memory back (step 135): a page may be another
+#               program's too, after a fork; asking takes the lock;
 #   22  getcwd  the program's own current folder (only chdir, which the
 #               program itself calls, changes it). Unless its buffer's
 #               pages aren't all there yet: reading one from the disk
@@ -195,6 +197,7 @@
 # -----------------------------------------------------------------------------
 .equ LOCK_FREE,         0x400060    # Bits 5, 6 and 22: uptime, sbrk, getcwd
 .equ SYS_GETCWD,        22
+.equ SYS_SBRK,          6
 
 # syscall_unlocked: a0 = the trap frame of a system call. If it's one of
 # those, run it -> a0 = 1; else -> a0 = 0, and nothing done.
@@ -206,7 +209,11 @@ syscall_unlocked:
     srl     t1, t1, t0
     andi    t1, t1, 1
     beqz    t1, 1f
-    addi    sp, sp, -16
+    li      t1, SYS_SBRK        # sbrk giving memory back (step 135) asks
+    bne     t1, t0, 3f          # whether other programs have its pages
+    ld      t1, F_A0(a0)        # (fork): it reads their page tables. With
+    bltz    t1, 1f              # the lock.
+3:  addi    sp, sp, -16
     sd      ra, 8(sp)
     li      t1, SYS_GETCWD      # getcwd writes in the program's memory:
     bne     t0, t1, 2f          # are its pages there, writable (steps 74,

@@ -1663,6 +1663,65 @@ def test_big_file(m):
           out.strip() == f"line {BIG_LINES}: {BIG_LINE} end", out)
 
 
+TASK_EDITOR, TASK_TERMINAL = 465, 625  # Their taskbar buttons: the 3rd and
+                                        # 4th (Welcome, Processes, then them)
+
+
+def term_memory(m, name, seen=0):
+    """ps in the Terminal (in front): this program's memory, in KiB, from
+    the last of its lines, and how many there are, once there are more
+    than seen (None, 0 if none come)."""
+    m.type_text("ps")
+    m.press("ret")
+    found = [None, 0]
+
+    def look():
+        found[:] = [None, 0]
+        for line in term_text(m):
+            hit = re.match(r"^\s*\d+\s+\d+\s+\w+\s+(\d+)K\s+" + name + r"\b", line)
+            if hit:
+                found[:] = [int(hit.group(1)), found[1] + 1]
+        return found[1] > seen
+    until(look, 5)
+    return found[0], found[1]
+
+
+def test_heap_shrinks(m):
+    """The heap shrinks (step 135): the Editor opens a big file, then a
+    small one in its place; the big text's room, given back with free, at
+    the end of the heap, goes back to the kernel (sbrk, negative): ps says
+    the Editor has fewer pages."""
+    sans = read_hob_font(SANS)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Editor")
+    m.press("ctrl", "o")
+    m.type_text("/big.txt")
+    m.press("ret")
+    until(lambda: editor_status(m, sans, "Opened /big.txt", None), 10)
+    open_program(m, "Terminal")
+    term_shows(m, ["sh>"])
+    big, lines = term_memory(m, "editor")
+    check("heap shrinks: the Editor, a big file open",
+          big is not None and big >= 200, "\n".join(term_text(m)))
+    m.click(TASK_EDITOR, 752)           # The Editor, in front again.
+    m.press("ctrl", "o")
+    for _ in range(len("/big.txt")):
+        m.press("backspace")
+    m.type_text("/hello.txt")
+    m.press("ret")
+    check("heap shrinks: a small file in its place",
+          until(lambda: editor_status(m, sans, "Opened /hello.txt", None), 10))
+    m.click(TASK_TERMINAL, 752)
+    small, _ = term_memory(m, "editor", lines)
+    check("heap shrinks: the Editor's pages given back (ps)",
+          small is not None and big is not None and small <= big - 120,
+          f"{big} KiB, then {small} KiB\n" + "\n".join(term_text(m)))
+    leave_desk(m, start)
+
+
 def chat_line(m, sans, row, text, color=D_BLACK):
     """The Chat window (talk), where it opens, shows text on this row."""
     return text_shown(m, sans, 570, 428 + 16 * row, text, color)
@@ -2502,6 +2561,7 @@ def main():
         test_bigger_text(m)
         test_about(m)
         test_big_file(m)
+        test_heap_shrinks(m)
         test_chat_window(m)
         test_page_viewer(m)
         test_games_in_windows(m)

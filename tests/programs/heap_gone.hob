@@ -1,0 +1,19 @@
+// Memory given back to the kernel is gone (step 135): past the heap's new
+// end, it isn't the program's any more. A system call with an address
+// there is refused, as for any address that isn't the program's.
+import "std";
+
+fn main() -> i64 {
+    big: []u8 = alloc(1 << 20);
+    copy(big[900000..], "hello\n");
+    n: i64 = write(1, big[900000..900006]);
+    print_int(n);
+    print(" bytes written from there\n");
+    there: []u8 = big[900000..900006];
+    free(big);
+    n = write(1, there);
+    print("given back, then: ");
+    print(error_text(n));
+    print("\n");
+    return 0;
+}

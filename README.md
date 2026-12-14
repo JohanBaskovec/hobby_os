@@ -240,6 +240,7 @@ Each step has a lesson in `docs/`:
 | 132 | About, the system as it is: system call 42 (`system`) gives the memory's pages and the disk's blocks, used and free (`fs_space`, with the file system's lock); About shows the harts and how busy they are, memory and disk with bars, the processes, the network's address, the time up, measured again each second | [docs/132-about.md](docs/132-about.md) |
 | 133 | `free`, and a heap allocator in std: blocks with their size at both ends (boundary tags), free blocks on lists by size, joined with free neighbours when given back; `alloc`'s bytes still 0 (dirty blocks zeroed); `resize`; `heap_used`, `heap_size`; a block given back twice stops the program | [docs/133-free.md](docs/133-free.md) |
 | 134 | Programs give memory back: the Editor's text on the heap, its room doubling as it grows and given back for a smaller one (files bigger than 64 KiB); Pictures gives back each file once it's decoded, and a room much too big; the page viewer its pictures' memory; `edit`, fonts, desk's settings | [docs/134-giving-back.md](docs/134-giving-back.md) |
+| 135 | The kernel takes memory back: `sbrk` with a negative size unmaps the heap's pages past its new end (not below its start, `P_HEAP`), freeing those no fork shares, with the kernel lock; std's `free` gives back a big free block at the heap's end, but 64 KiB; the Editor's old room given back first | [docs/135-heap-shrinks.md](docs/135-heap-shrinks.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -634,7 +635,7 @@ assembled.
 - [ ] 133-136. Memory that comes back
   - [x] 133. `free`, and a heap allocator in std
   - [x] 134. Programs give memory back: pictures, pages, big files
-  - [ ] 135. The kernel takes it back: the heap shrinks
+  - [x] 135. The kernel takes it back: the heap shrinks
   - [ ] 136. A long test: memory comes back to where it was
 - [ ] 137-140. Files, grown up
   - [ ] 137. Longer names: a new disk format

@@ -80,7 +80,17 @@ fn _fit(t: *Text, n: i64) -> bool {
     if n <= t.bytes.len && t.bytes.len <= 2 * n + TEXT_SPARE {
         return true;
     }
-    fresh: []u8 = try_alloc(max(n + n / 4, TEXT_ROOM));
+    size: i64 = max(n + n / 4, TEXT_ROOM);
+    if size < t.bytes.len {             // Smaller: the old room given back
+        free(t.bytes);                  // first, so that the new one can be
+        t.bytes = try_alloc(size);      // where it was, and the heap's end
+        if t.bytes.len == 0 {           // go back to the kernel (step 135).
+            t.drop();                   // (No memory even so: rare. The
+            return false;               // old text is gone too.)
+        }
+        return true;
+    }
+    fresh: []u8 = try_alloc(size);
     if fresh.len == 0 {
         return n <= t.bytes.len;
     }

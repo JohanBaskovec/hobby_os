@@ -1,0 +1,42 @@
+// The heap shrinks after a fork (step 135): the child gives back a block
+// whose pages the parent has too (copy on write, not written yet). The
+// kernel takes them from the child's page table only: the parent's stay.
+import "std";
+
+fn sum(bytes: []const u8) -> i64 {
+    n: i64 = 0;
+    for i: i64 in 0..bytes.len {
+        n += bytes[i] as i64;
+    }
+    return n;
+}
+
+fn main() -> i64 {
+    big: []u8 = alloc(1 << 20);
+    for i: i64 in 0..big.len {
+        big[i] = (i % 7) as u8;
+    }
+    before: i64 = sum(big);
+    pid: i64 = fork();
+    if pid == 0 {
+        free(big);                      // Its pages: the parent's too.
+        more: []u8 = alloc(1 << 20);    // New ones: 0, not the parent's.
+        if sum(more) == 0 {
+            print("child: given back, and new memory is 0\n");
+        }
+        return 3;
+    }
+    code: i64 = wait(pid);
+    print("child's code: ");
+    print_int(code);
+    print("\n");
+    if sum(big) == before {
+        print("parent: its block untouched\n");
+    }
+    big[12345] = 99;                    // And it can still write there.
+    if sum(big) == before - (12345 % 7) + 99 {
+        print("parent: written\n");
+    }
+    free(big);
+    return 0;
+}

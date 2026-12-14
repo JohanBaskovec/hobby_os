@@ -368,6 +368,28 @@ fn fork_pages(parent: i64, child: i64) -> bool {
     return true;
 }
 
+// heap_unmap: for sbrk (proc.s), when a program gives memory back (step
+// 135): its heap's pages from `from` to `to` unmapped, and given back to
+// the kernel's list, unless another program has the page too (a COW page
+// of a fork, not written yet: sharers). A page with W is its own.
+fn heap_unmap(from: i64, to: i64) {
+    root: i64 = proc_pagetable();
+    page: i64 = from;
+    while page < to {
+        entry: i64 = vm_walk(root, page, 0);
+        if entry != 0 && (*(entry as *i64) & PTE_V) != 0 {
+            e: i64 = *(entry as *i64);
+            memory: i64 = (e >> 10) << 12;
+            if (e & PTE_W) != 0 || sharers(root, page, memory) == 0 {
+                page_free(memory);
+            }
+            *(entry as *i64) = 0;
+        }
+        page += PAGE;
+    }
+    vm_flush();                         // (The TLB forgets them.)
+}
+
 // page_shared: for vm_free_user (vm.s), freeing an ended program's pages:
 // does a running program have that page of memory, at that address? Then
 // it isn't freed. (The ended one is in no slot any more.) Asked for every

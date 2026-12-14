@@ -1,0 +1,9 @@
+1 MiB: the heap grew by it: yes
+given back: the heap shrank, 64 KiB kept: yes
+heap_size too: yes
+1 MiB again, all 0: yes
+...every byte: yes
+all back: yes
+40 blocks: the heap grew: yes
+all given back: it shrank: yes
+sbrk below the heap's start: refused: yes

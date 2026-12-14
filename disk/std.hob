@@ -132,6 +132,10 @@ fn getc_timeout(ms: i64) -> i64 {
 // either side. Only when none is big enough does the heap grow (sbrk).
 // (docs/133-free.md)
 //
+// Since step 135 it shrinks too: a big free block at the heap's end goes
+// back to the kernel (sbrk, with a negative size), but for HEAP_KEEP
+// bytes, kept for the next allocs. (docs/135-heap-shrinks.md)
+//
 //   a block, at an address that's a multiple of 16:
 //     +0    its size (a multiple of 16), | HEAP_USED, | HEAP_DIRTY
 //     +8    used: HEAP_MAGIC ^ its address (free checks it)
@@ -148,6 +152,7 @@ const HEAP_MAGIC: i64 = 0x6865617021;   // "heap!"
 const HEAP_MIN: i64 = 48;               // the smallest block
 const HEAP_EXTRA: i64 = 24;             // a used block's bytes not given
 const HEAP_GROW: i64 = 65536;           // the heap grows by this at least
+const HEAP_KEEP: i64 = 65536;           // free at its end, kept (step 135)
 const HEAP_BINS: i64 = 48;
 
 _heap_bins: [HEAP_BINS]i64;             // each list's first block, or 0
@@ -207,8 +212,8 @@ fn _heap_unlink(b: i64) {
 }
 
 // _heap_free_block: a free block, joined with the free ones on either
-// side, on its list.
-fn _heap_free_block(b: i64, size: i64, flags: i64) {
+// side, on its list -> where the joined block starts.
+fn _heap_free_block(b: i64, size: i64, flags: i64) -> i64 {
     after: i64 = _heap_get(b + size);
     if after & HEAP_USED == 0 {         // The next one is free: one block.
         _heap_unlink(b + size);
@@ -224,6 +229,40 @@ fn _heap_free_block(b: i64, size: i64, flags: i64) {
         b = before;
     }
     _heap_mark(b, size, flags);
+    _heap_link(b);
+    return b;
+}
+
+// _heap_trim: the free block b, if it's at the end of the heap and big:
+// its pages past HEAP_KEEP bytes given back to the kernel (step 135).
+// Unless the program has asked sbrk for memory itself since (then the end
+// of the heap isn't the end of its memory). (free's, not _heap_grow's:
+// what the heap just grew by would go straight back.)
+fn _heap_trim(b: i64) {
+    size: i64 = _heap_get(b) & ~HEAP_FLAGS;
+    if b + size != _heap_fence || size < HEAP_KEEP + HEAP_GROW {
+        return;
+    }
+    if syscall(SYS_SBRK, 0, 0, 0, 0) != _heap_end {
+        return;
+    }
+    cut: i64 = (_heap_end - (b + HEAP_KEEP)) & ~4095;   // Whole pages.
+    if syscall(SYS_SBRK, -cut, 0, 0, 0) == -1 {
+        return;
+    }
+    flags: i64 = _heap_get(b) & HEAP_DIRTY;
+    _heap_unlink(b);
+    _heap_end -= cut;
+    _heap_size -= cut;
+    _heap_fence = (_heap_end - 16) & ~15;
+    _heap_set(_heap_fence, 16 | HEAP_USED);     // A new fence at the end.
+    _heap_set(_heap_fence + 8, 16 | HEAP_USED);
+    a: i64 = _heap_fence + 16;          // (Past it, to its page's end: 0,
+    while a & 4095 != 0 {               // as new memory from sbrk is.)
+        _heap_set(a, 0);
+        a += 8;
+    }
+    _heap_mark(b, _heap_fence - b, flags);
     _heap_link(b);
 }
 
@@ -252,7 +291,7 @@ fn _heap_grow(need: i64) -> bool {
     _heap_size += end - start;
     _heap_end = end;
     _heap_fence = fence;
-    _heap_free_block(b, fence - b, 0);
+    _ = _heap_free_block(b, fence - b, 0);
     return true;
 }
 
@@ -332,7 +371,7 @@ fn free(bytes: []const u8) {
     size: i64 = head & ~HEAP_FLAGS;
     _heap_set(b + 8, 0);
     _heap_used -= size;
-    _heap_free_block(b, size, HEAP_DIRTY);
+    _heap_trim(_heap_free_block(b, size, HEAP_DIRTY));
 }
 
 // resize: bytes alloc gave, now size long: in place if there's room,

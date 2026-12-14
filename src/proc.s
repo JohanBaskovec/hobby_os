@@ -110,7 +110,9 @@
 .equ P_FILES,       712         # Its file descriptors (step 35): 32 since
                                 # step 104 (8, then 16 at step 99), each
                                 # the address of an open File, or 0
-.equ PROC_SIZE,     968
+.equ P_HEAP,        968         # Where its heap starts (step 135: sbrk
+                                # gives back down to there, no further)
+.equ PROC_SIZE,     976
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -315,6 +317,7 @@ locked_spawn:
     sd      t0, P_SATP(s3)
     sd      s6, P_BRK(s3)       # The heap starts right after the program.
     sd      s6, P_MAPPED(s3)
+    sd      s6, P_HEAP(s3)
     sd      zero, P_KILLED(s3)
     sd      zero, P_CHAN(s3)
     sd      zero, P_EXIT(s3)
@@ -527,6 +530,8 @@ locked_fork:
     sd      t0, P_BRK(s1)
     ld      t0, P_MAPPED(s0)
     sd      t0, P_MAPPED(s1)
+    ld      t0, P_HEAP(s0)
+    sd      t0, P_HEAP(s1)
     ld      t0, P_EXE(s0)       # the file it runs from (fault.hob reads
     sd      t0, P_EXE(s1)       # its pages there: those that neither
     ld      t0, P_EXE_SIZE(s0)  # has touched yet),
@@ -1898,10 +1903,11 @@ proc_cwd:
     ret
 
 # -----------------------------------------------------------------------------
-# proc_sbrk: grow the running program's heap.
-#   a0 = number of bytes to add
+# proc_sbrk: grow the running program's heap; or, since step 135, shrink
+# it: its pages past the new end are given back (heap_unmap, fault.hob).
+#   a0 = number of bytes to add (negative: to take away)
 #   returns a0 = the start of the new bytes (the old end of the heap),
-#           or -1 if that's too much
+#           or -1 if that's too much, or below where the heap starts
 # -----------------------------------------------------------------------------
 proc_sbrk:
     addi    sp, sp, -48
@@ -1913,7 +1919,8 @@ proc_sbrk:
     ld      s3, H_PROC(tp)      # s3 = the process
     ld      s0, P_BRK(s3)       # s0 = old end
     add     s1, s0, a0          # s1 = new end
-    bltu    s1, s0, .Lsbrk_fail # Wrapped around (or a negative size).
+    bltz    a0, .Lsbrk_shrink
+    bltu    s1, s0, .Lsbrk_fail # Wrapped around.
     li      t0, HEAP_LIMIT
     bgtu    s1, t0, .Lsbrk_fail
     ld      s2, P_MAPPED(s3)    # s2 = end of the pages mapped so far
@@ -1928,6 +1935,21 @@ proc_sbrk:
     sd      s2, P_MAPPED(s3)
     j       1b
 2:  sfence.vma zero, zero       # Forget any cached "not mapped" answers.
+    sd      s1, P_BRK(s3)
+    mv      a0, s0
+    j       3f
+.Lsbrk_shrink:                  # Smaller (step 135):
+    bgeu    s1, s0, .Lsbrk_fail # (wrapped around)
+    ld      t0, P_HEAP(s3)      # not below the heap's start.
+    bltu    s1, t0, .Lsbrk_fail
+    li      t0, PAGE_SIZE - 1   # s2 = the first page wholly past the new
+    add     s2, s1, t0          # end: from there on, given back.
+    srli    s2, s2, 12
+    slli    s2, s2, 12
+    mv      a0, s2
+    ld      a1, P_MAPPED(s3)
+    call    heap_unmap          # (fault.hob)
+    sd      s2, P_MAPPED(s3)
     sd      s1, P_BRK(s3)
     mv      a0, s0
     j       3f

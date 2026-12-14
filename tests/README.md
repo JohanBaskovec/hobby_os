@@ -521,6 +521,15 @@ Step 134 ([docs/134-giving-back.md](../docs/134-giving-back.md)):
 line, types at its end and saves it; `grep` finds the line. text.hob's
 tests: a text of 280 KiB typed, a small one set in its place (most of the
 room given back), then dropped: `heap_used()` as it was.
+Step 135 ([docs/135-heap-shrinks.md](../docs/135-heap-shrinks.md)):
+`programs/heap_shrink.hob` gives back 1 MiB, then 40 blocks in a mixed
+order: `sbrk(0)` says the heap shrank to 64 KiB; taken again, the memory
+is all zeros; `sbrk` below the heap's start is refused.
+`programs/heap_gone.hob`: memory given back isn't the program's any more
+(`write` from there: "bad memory address"). `programs/heap_fork.hob`: a
+child gives back pages it shares with its parent, whose bytes stay.
+`screen.py` opens a big file in the Editor, then a small one in its
+place: `ps`, in a Terminal, says the Editor's memory went down.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

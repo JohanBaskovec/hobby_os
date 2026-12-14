@@ -1,0 +1,56 @@
+// The heap shrinks (step 135): a big block given back at the heap's end
+// goes back to the kernel, but for 64 KiB. sbrk(0) says where the heap
+// ends; sbrk with a negative size gives memory back, not below where the
+// heap starts.
+import "std";
+
+fn end() -> i64 {
+    return syscall(SYS_SBRK, 0, 0, 0, 0);
+}
+
+fn show(what: []const u8, ok: bool) {
+    print(what);
+    if ok {
+        print(": yes\n");
+    } else {
+        print(": NO\n");
+    }
+}
+
+fn main() -> i64 {
+    small: []u8 = alloc(100);           // (The heap's first region.)
+    start: i64 = end();
+    big: []u8 = alloc(1 << 20);
+    big[(1 << 20) - 1] = 1;
+    show("1 MiB: the heap grew by it", end() - start > 1 << 20);
+    free(big);
+    show("given back: the heap shrank, 64 KiB kept", end() - start <= 65536 + 4096);
+    show("heap_size too", heap_size() <= 65536 + 2 * 4096);
+
+    again: []u8 = alloc(1 << 20);       // It grows again: new pages, all 0.
+    show("1 MiB again, all 0", again[0] == 0 && again[(1 << 20) - 1] == 0);
+    fill: i64 = 0;
+    for i: i64 in 0..again.len {
+        fill += again[i] as i64;
+    }
+    show("...every byte", fill == 0);
+    free(again);
+    free(small);
+    show("all back", heap_used() == 0);
+
+    // Many blocks, given back in a mixed order: at the end, the heap is
+    // small again, whatever the order.
+    blocks: [40][]u8;
+    for i: i64 in 0..40 {
+        blocks[i] = alloc(20000 + i * 1000);
+    }
+    show("40 blocks: the heap grew", end() - start > 40 * 20000);
+    for i: i64 in 0..40 {
+        free(blocks[(i * 17) % 40]);
+    }
+    show("all given back: it shrank", end() - start <= 65536 + 4096);
+
+    show("sbrk below the heap's start: refused",
+         syscall(SYS_SBRK, -(1 << 30), 0, 0, 0) == -1);
+    return 0;
+}
