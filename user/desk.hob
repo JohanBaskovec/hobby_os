@@ -27,6 +27,7 @@ import "std";
 import "gfx";
 import "calc";
 import "text";
+import "window";
 
 // The colours: a grey desktop of the late 1990s, its edges lit from the
 // top left.
@@ -108,12 +109,12 @@ const ICON_WINDOW: i64 = 5;
 const ICON_COLOR: i64 = 6;
 const ICON_CALCULATOR: i64 = 7;
 const ICON_EDITOR: i64 = 8;
-const EVENT_PRESS: i64 = 1;             // what happens inside a window: the
-const EVENT_MOVE: i64 = 2;              // button pressed, the pointer moved
-const EVENT_RELEASE: i64 = 3;           // while it's held, released (x, y
-const EVENT_KEY: i64 = 4;               // inside), a key (its code, its
-                                        // character) (step 96)
 const FRAME_MS: i64 = 20;
+const DO_GREETER: i64 = 18;             // (step 100: a program of its own)
+const CLIENTS: i64 = 6;                 // programs in windows (step 100):
+                                        // 8 slots, less the shell and desk
+const KEYS: i64 = 0x6465736b0000;       // their memory's keys: "desk", then
+                                        // WINS for each program it starts
 
 struct Item {
     label: []const u8,                  // "": a separator, a line
@@ -142,7 +143,8 @@ struct Window {
                                         // it, DO_WELCOME... (step 97)
     paint: fn(*Window, i64, i64, i64, i64),     // its inside: x, y, w, h
     event: fn(*Window, i64, i64, i64),  // what happens there: EVENT_..., and
-                                        // x, y or a key (step 96)
+                                        // x, y or a key (step 96; the
+                                        // EVENT_s are window.hob's)
     min_w: i64,                         // it can't be smaller
     min_h: i64,
     id: i64,                            // the order windows opened in: the
@@ -150,6 +152,25 @@ struct Window {
     minimized: bool,                    // only its taskbar button shows
     maximized: bool,                    // it fills the screen...
     normal: GfxRect,                    // ...and this is where it was
+    client: i64,                        // a program's window (step 100): its
+                                        // place in clients; -1: desk's own
+    number: i64,                        // ... the program's number for it
+    pixels: []u32,                      // ... its inside, shared
+    pw: i64,                            // ... the pixels' size, as it last
+    ph: i64,                            // drew them (REQUEST_SHOW)
+    max_w: i64,                         // ... its inside, at most (its
+    max_h: i64,                         // memory's size)
+    told_w: i64,                        // ... the size it was last told
+    told_h: i64,                        // (EVENT_SIZE)
+    fixed: bool,                        // ... it can't change size
+}
+
+struct Client {                         // A program in windows (step 100).
+    pid: i64,                           // 0: a free place
+    events: i64,                        // the pipe desk writes events to
+    requests: i64,                      // the pipe desk reads requests from
+    key: i64,                           // its windows' keys: key + number
+    titles: [WINS][TEXT]u8,             // its windows' titles
 }
 
 welcome: [_][]const u8 = {
@@ -193,6 +214,9 @@ open: [LEVELS]i64;                      // the menus open: the start menu,
 depth: i64;                             // then submenus. 0: none
 minute: i64 = -1;                       // the clock's, on the screen
 second: i64;                            // the processes', on the screen
+clients: [CLIENTS]Client;               // (step 100)
+started: i64;                           // programs ever started: their keys
+no_pixels: [1]u32;                      // (desk's own windows' pixels)
 
 fn main() -> i64 {
     if !gfx_open() {
@@ -221,12 +245,12 @@ fn main() -> i64 {
     while true {
         frame();
         next += FRAME_MS;
-        wait: i64 = next - uptime();
-        if wait > 0 {
-            sleep(wait);
-        } else {
+        if next <= uptime() {           // Late: no catching up.
             next = uptime();
         }
+        while uptime() < next {         // Until the next frame: the
+            wait_requests(next - uptime());     // programs' requests
+        }                               // (step 100).
     }
     return 0;
 }
@@ -390,6 +414,8 @@ fn release() {
         bx: i64, by: i64 = title_button(w, b);
         if !inside(mouse_x, mouse_y, bx, by, BUTTON_W, BUTTON_H) {
             paint(bx, by, BUTTON_W, BUTTON_H);
+        } else if b == CLOSE && w.client >= 0 {     // A program's: it
+            tell(w, EVENT_CLOSE, 0, 0);             // decides (step 100).
         } else if b == CLOSE {
             close_front();
         } else if b == MAXIMIZE {
@@ -466,6 +492,7 @@ fn moved(old: *GfxRect, w: *Window) {
     if w.x != old.x || w.y != old.y || w.w != old.w || w.h != old.h {
         paint(old.x, old.y, old.w, old.h);
         paint(w.x, w.y, w.w, w.h);
+        tell_size(w);
     }
 }
 
@@ -477,7 +504,9 @@ fn open_window(program: i64, x: i64, y: i64, w: i64, h: i64, title: []const u8, 
     }
     windows[count] = Window { x: x, y: y, w: w, h: h, title: title, program: program, paint: paint_inside,
         event: event, min_w: MIN_W, min_h: MIN_H,
-        id: opened, minimized: false, maximized: false, normal: GfxRect { x: x, y: y, w: w, h: h } };
+        id: opened, minimized: false, maximized: false, normal: GfxRect { x: x, y: y, w: w, h: h },
+        client: -1, number: 0, pixels: no_pixels[0..0], pw: 0, ph: 0, max_w: 0, max_h: 0, told_w: 0, told_h: 0,
+        fixed: false };
     count += 1;
     opened += 1;
 }
@@ -565,6 +594,14 @@ fn close_front() {
 
 fn close_window(i: i64) {
     w: Window = windows[i];
+    if w.client >= 0 {                  // (step 100)
+        _ = unshare((w.pixels.ptr as *u8)[0..w.pixels.len * 4]);
+    }
+    if i == count - 1 {                 // The front one: what was being
+        captured = false;               // done to it stops.
+        dragging = false;
+        resizing = 0;
+    }
     for j: i64 in i..count - 1 {
         windows[j] = windows[j + 1];
     }
@@ -591,6 +628,9 @@ fn minimize(i: i64) {
 // goes back where it was.
 fn maximize(i: i64) {
     w: *Window = &windows[i];
+    if w.fixed {                        // (step 100)
+        return;
+    }
     old: GfxRect = GfxRect { x: w.x, y: w.y, w: w.w, h: w.h };
     if w.maximized {
         w.x = w.normal.x;
@@ -607,6 +647,7 @@ fn maximize(i: i64) {
     w.maximized = !w.maximized;
     paint(old.x, old.y, old.w, old.h);
     paint_window(i);
+    tell_size(w);
 }
 
 fn paint_window(i: i64) {
@@ -653,7 +694,7 @@ fn title_button(w: *Window, b: i64) -> (i64, i64) {
 // TOP... or two at a corner, whose part reaches CORNER pixels along each
 // edge. 0: none, or a maximized window, which can't be resized.
 fn edges_at(w: *Window, x: i64, y: i64) -> i64 {
-    if w.maximized || !inside(x, y, w.x, w.y, w.w, w.h) {
+    if w.maximized || w.fixed || !inside(x, y, w.x, w.y, w.w, w.h) {
         return 0;
     }
     near_left: bool = x < w.x + CORNER;
@@ -689,6 +730,255 @@ fn task_button(i: i64) -> (i64, i64, i64, i64) {
     room: i64 = screen_width - 80 - TASK_X;
     w: i64 = min(TASK_W, room / max(count, 1));
     return TASK_X + place * w, screen_height - TASKBAR_H + 4, w - 4, TASKBAR_H - 6;
+}
+
+// --- Programs in windows (step 100) --------------------------------------------
+// A program of its own draws its windows' insides in memory it shares
+// with desk; desk draws their frames, and copies the insides to the
+// screen. They talk through two pipes: events to the program (its input),
+// requests from it (its output), messages of window.hob.
+
+// start_program: a program of its own, in windows. The first event,
+// written before it starts, says hello: the biggest inside a window can
+// have (a maximized one's), and its keys.
+fn start_program(command: []const u8) {
+    c: i64 = 0;
+    while c < CLIENTS && clients[c].pid != 0 {
+        c += 1;
+    }
+    if c == CLIENTS {
+        return;
+    }
+    events: [2]i64;
+    requests: [2]i64;
+    if pipe(&events) != 0 {
+        return;
+    }
+    if pipe(&requests) != 0 {
+        _ = close(events[0]);
+        _ = close(events[1]);
+        return;
+    }
+    key: i64 = KEYS + started * WINS;
+    started += 1;
+    hello: Message = window_message(EVENT_HELLO, 0);
+    big_w: i64, big_h: i64 = biggest_inside();
+    hello.args[0] = big_w;
+    hello.args[1] = big_h;
+    hello.args[2] = key;
+    hello.args[3] = WINDOW_MAGIC;
+    _ = write_message(events[1], &hello);
+    pid: i64 = spawn(command, events[0], requests[1]);
+    _ = close(events[0]);               // Those ends are the program's.
+    _ = close(requests[1]);
+    if pid < 0 {
+        _ = close(events[1]);
+        _ = close(requests[0]);
+        return;
+    }
+    cl: *Client = &clients[c];
+    cl.pid = pid;
+    cl.events = events[1];
+    cl.requests = requests[0];
+    cl.key = key;
+}
+
+// biggest_inside: a maximized window's inside.
+fn biggest_inside() -> (i64, i64) {
+    return screen_width - 2 * EDGE, screen_height - TASKBAR_H - 2 * EDGE - TITLE_H - 1;
+}
+
+// wait_requests: wait ms milliseconds at most for the programs' requests,
+// and do the ones that came. With no program, just wait.
+fn wait_requests(ms: i64) {
+    fds: [CLIENTS]i64;
+    which: [CLIENTS]i64;
+    n: i64 = 0;
+    for c: i64 in 0..CLIENTS {
+        if clients[c].pid != 0 {
+            fds[n] = clients[c].requests;
+            which[n] = c;
+            n += 1;
+        }
+    }
+    if n == 0 {
+        sleep(ms);
+        return;
+    }
+    ready: i64 = poll(fds[0..n], ms);
+    if ready < 0 {
+        sleep(ms);
+        return;
+    }
+    for i: i64 in 0..n {
+        if ready & (1 << i) != 0 {
+            request(which[i]);
+        }
+    }
+}
+
+// request: a program's next request. Nothing more: it's gone.
+fn request(c: i64) {
+    cl: *Client = &clients[c];
+    m: Message;
+    if !read_message(cl.requests, &m) {
+        client_gone(c);
+        return;
+    }
+    if m.window < 0 || m.window >= WINS {
+        return;
+    }
+    i: i64 = client_window(c, m.window);
+    if m.kind == REQUEST_OPEN && i < 0 {
+        open_client_window(c, &m);
+    }
+    if i < 0 {
+        return;
+    }
+    w: *Window = &windows[i];
+    if m.kind == REQUEST_SHOW {         // Its pixels' size: what fits in
+        pw: i64 = m.args[4];            // its memory only.
+        ph: i64 = m.args[5];
+        if pw >= 0 && ph >= 0 && pw <= w.max_w && ph <= w.max_h {
+            w.pw = pw;
+            w.ph = ph;
+            if !w.minimized {
+                repaint(w, m.args[0], m.args[1], m.args[2], m.args[3]);
+            }
+        }
+    } else if m.kind == REQUEST_TITLE {
+        w.title = keep_title(c, &m);
+        paint(w.x, w.y, w.w, EDGE + TITLE_H);
+        paint_taskbar();
+    } else if m.kind == REQUEST_SMALLEST {
+        w.min_w = clamp(m.args[0], 1, w.max_w) + 2 * EDGE;
+        w.min_h = clamp(m.args[1], 1, w.max_h) + 2 * EDGE + TITLE_H + 1;
+    } else if m.kind == REQUEST_CLOSE {
+        close_window(i);
+    }
+}
+
+// client_window: program c's window number, in windows, or -1.
+fn client_window(c: i64, number: i64) -> i64 {
+    for i: i64 in 0..count {
+        if windows[i].client == c && windows[i].number == number {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// keep_title: the message's text, kept as program c's window's title.
+fn keep_title(c: i64, m: *Message) -> []const u8 {
+    title: []const u8 = message_text(m);
+    kept: []u8 = clients[c].titles[m.window][..];
+    for i: i64 in 0..title.len {
+        kept[i] = title[i];
+    }
+    return kept[0..title.len];
+}
+
+// open_client_window: a program's new window, in front. Its memory is
+// shared: as much as its biggest inside needs, which the program must
+// have made (or there's nothing to show). Then it's told its size, and
+// draws.
+fn open_client_window(c: i64, m: *Message) {
+    iw: i64 = m.args[2];
+    ih: i64 = m.args[3];
+    max_w: i64, max_h: i64 = biggest_inside();
+    resizable: bool = m.args[5] != 0;
+    if !resizable {
+        max_w = iw;
+        max_h = ih;
+    }
+    big_w: i64, big_h: i64 = biggest_inside();
+    if count == MAX_WINDOWS || iw <= 0 || ih <= 0 || iw > big_w || ih > big_h {
+        return;
+    }
+    memory: []u8, err: i64 = std.share(clients[c].key + m.window, max_w * max_h * 4);
+    if err != 0 {
+        return;
+    }
+    x: i64 = m.args[0];
+    y: i64 = m.args[1];
+    if x < 0 || y < 0 {                 // Where desk likes: a little
+        x = 120 + 30 * (opened % 8);    // further each time.
+        y = 60 + 30 * (opened % 8);
+    }
+    before: i64 = active();
+    open_window(-1, x, y, iw + 2 * EDGE, ih + 2 * EDGE + TITLE_H + 1, keep_title(c, m),
+        paint_client, client_event);
+    w: *Window = &windows[count - 1];
+    w.client = c;
+    w.number = m.window;
+    w.pixels = (memory.ptr as *u32)[0..max_w * max_h];
+    w.max_w = max_w;
+    w.max_h = max_h;
+    w.fixed = !resizable;
+    if before >= 0 {
+        paint_window(before);
+    }
+    paint_window(count - 1);
+    paint_taskbar();
+    tell_size(w);
+}
+
+// client_gone: the program ended (or closed its output): its windows go,
+// and its place. kill, in case it's still running, then wait: nobody
+// else will.
+fn client_gone(c: i64) {
+    i: i64 = count - 1;
+    while i >= 0 {                      // (Downward: closing one moves the
+        if windows[i].client == c {     // ones above it, seen already.)
+            close_window(i);
+        }
+        i -= 1;
+    }
+    cl: *Client = &clients[c];
+    _ = close(cl.events);
+    _ = close(cl.requests);
+    _ = kill(cl.pid);
+    _ = wait(cl.pid);
+    cl.pid = 0;
+}
+
+// paint_client: a program's window's inside: its pixels, as it last
+// drew them; grey where they don't reach (it hasn't drawn its new size
+// yet).
+fn paint_client(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    pw: i64 = min(w.pw, width);
+    ph: i64 = min(w.ph, height);
+    gfx_copy(x, y, pw, ph, w.pixels, w.pw);
+    gfx_rect(x + pw, y, width - pw, height, FACE);
+    gfx_rect(x, y + ph, pw, height - ph, FACE);
+}
+
+// client_event: what happens in a program's window, sent to it.
+fn client_event(w: *Window, kind: i64, a: i64, b: i64) {
+    tell(w, kind, a, b);
+}
+
+// tell_size: a program's window changed size: tell it, if its inside did
+// (as big as its memory allows: a bigger window is grey around).
+fn tell_size(w: *Window) {
+    if w.client < 0 {
+        return;
+    }
+    _: i64, _: i64, iw: i64, ih: i64 = inner(w);
+    iw = clamp(iw, 1, w.max_w);
+    ih = clamp(ih, 1, w.max_h);
+    if iw != w.told_w || ih != w.told_h {
+        w.told_w = iw;
+        w.told_h = ih;
+        tell(w, EVENT_SIZE, iw, ih);
+    }
+}
+
+fn tell(w: *Window, kind: i64, a: i64, b: i64) {
+    m: Message = window_message(kind, w.number);
+    m.args[0] = a;
+    m.args[1] = b;
+    _ = write_message(clients[w.client].events, &m);
 }
 
 // --- Drawing --------------------------------------------------------------------
@@ -894,6 +1184,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Processes", ICON_WINDOW, -1, DO_PROCESSES);
     add(PROGRAMS_MENU, "Calculator", ICON_CALCULATOR, -1, DO_CALCULATOR);
     add(PROGRAMS_MENU, "Editor", ICON_EDITOR, -1, DO_EDITOR);
+    add(PROGRAMS_MENU, "Greeter", ICON_WINDOW, -1, DO_GREETER);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -1090,6 +1381,8 @@ fn act(action: i64) {
         show_window(DO_CALCULATOR, 600, 300, 260, 250, "Calculator", paint_calculator, calculator_event);
         windows[count - 1].min_w = 220;     // (Its buttons need room.)
         windows[count - 1].min_h = 220;
+    } else if action == DO_GREETER {
+        start_program("greeter");
     } else if action == DO_ABOUT {
         show_window(DO_ABOUT, 300, 220, 400, 190, "About hobby_os", paint_about, no_event);
     } else if action >= DO_EDITOR && action <= DO_EXIT_EDITOR {

@@ -1,0 +1,133 @@
+// greeter.hob - a window of its own, from a process of its own (step 100)
+//
+// Start it from desk: Start, Programs, Greeter. It says hello, and what
+// happens in its window: its size, the clicks (each leaves a mark), the
+// last key typed. Its title counts the clicks. It draws everything with
+// gfx.hob, in memory it shares with desk, and desk shows it: see
+// disk/window.hob. (docs/100-window-server.md)
+
+import "std";
+import "gfx";
+import "window";
+
+const PAPER: u32 = 0xfffff0;
+const INK: u32 = 0x000000;
+const BLUE: u32 = 0x000080;
+const MARK: u32 = 0xe63946;
+const MARKS: i64 = 32;                  // the last clicks, marked
+
+win: *Win;
+sans: *Font;
+bold: *Font;
+marks_x: [MARKS]i64;
+marks_y: [MARKS]i64;
+clicks: i64;
+typed: [24]u8;
+typed_len: i64;
+
+fn main() -> i64 {
+    if !window_start() {
+        print("greeter: start it from desk (Start, Programs, Greeter)\n");
+        return 1;
+    }
+    s: ?*Font = gfx_font_load("/sans.font");
+    b: ?*Font = gfx_font_load("/sans_bold.font");
+    if s == null || b == null {
+        return 1;
+    }
+    sans = s;
+    bold = b;
+    w: ?*Win = window_open("Greeter", -1, -1, 320, 180, true);
+    if w == null {
+        return 1;
+    }
+    win = w;
+    window_smallest(win, 200, 120);
+    while true {
+        m: Message = window_next();
+        if m.kind == EVENT_SIZE {
+            draw();
+            window_show(win, 0, 0, win.w, win.h);
+        } else if m.kind == EVENT_PRESS {
+            marks_x[clicks % MARKS] = m.args[0];
+            marks_y[clicks % MARKS] = m.args[1];
+            clicks += 1;
+            draw();
+            window_show(win, 0, 0, win.w, win.h);
+            number: [24]u8;
+            n: i64 = format_int(number[..], clicks);
+            title: [48]u8;
+            window_title(win, said(title[..], "Greeter - ", number[0..n], plural(clicks)));
+        } else if m.kind == EVENT_KEY && m.args[1] >= 32 && m.args[1] < 127 {
+            if typed_len == typed.len {
+                typed_len = 0;
+            }
+            typed[typed_len] = m.args[1] as u8;
+            typed_len += 1;
+            draw();
+            window_show(win, 0, 0, win.w, win.h);
+        } else if m.kind == EVENT_CLOSE {
+            window_close(win);
+            return 0;
+        } else if m.kind == EVENT_END {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+fn plural(n: i64) -> []const u8 {
+    if n == 1 {
+        return " click";
+    }
+    return " clicks";
+}
+
+// said: a, b and c, one after the other, in to.
+fn said(to: []u8, a: []const u8, b: []const u8, c: []const u8) -> []const u8 {
+    n: i64 = 0;
+    for i: i64 in 0..a.len {
+        to[n] = a[i];
+        n += 1;
+    }
+    for i: i64 in 0..b.len {
+        to[n] = b[i];
+        n += 1;
+    }
+    for i: i64 in 0..c.len {
+        to[n] = c[i];
+        n += 1;
+    }
+    return to[0..n];
+}
+
+// draw: all of it, on the window's pixels.
+fn draw() {
+    window_draw_on(win);
+    gfx_clear(PAPER);
+    gfx_rect(0, 0, win.w, 28, BLUE);
+    _ = bold.draw(10, 8, "Hello from another process!", 0xffffff);
+    buffer: [24]u8;
+    y: i64 = 40;
+    e: i64 = sans.draw(10, y, "My window is ", INK);
+    e = sans.draw(e, y, buffer[0..format_int(buffer[..], win.w)], INK);
+    e = sans.draw(e, y, " x ", INK);
+    _ = sans.draw(e, y, buffer[0..format_int(buffer[..], win.h)], INK);
+    e = sans.draw(10, y + 18, "Clicks: ", INK);
+    _ = sans.draw(e, y + 18, buffer[0..format_int(buffer[..], clicks)], INK);
+    e = sans.draw(10, y + 36, "Typed: ", INK);
+    _ = sans.draw(e, y + 36, typed[0..typed_len], INK);
+    _ = sans.draw(10, win.h - 20, "desk draws the frame; I draw this.", SHADOW_INK);
+    for i: i64 in 0..min(clicks, MARKS) {
+        gfx_rect(marks_x[i] - 3, marks_y[i] - 3, 7, 7, MARK);
+    }
+}
+
+const SHADOW_INK: u32 = 0x808080;
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}

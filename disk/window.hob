@@ -1,0 +1,287 @@
+// window.hob - a window on desk's screen, for a program of its own
+// (step 100)
+//
+//     import "std";
+//     import "gfx";
+//     import "window";
+//
+//     fn main() -> i64 {
+//         if !window_start() {
+//             print("Start me from desk's menu.\n");
+//             return 1;
+//         }
+//         win: *Win = window_open("Hello", -1, -1, 300, 200, true);
+//         while true {
+//             m: Message = window_next();
+//             if m.kind == EVENT_SIZE {           // The inside's size: draw
+//                 window_draw_on(win);            // it all, on its pixels,
+//                 gfx_clear(0xffffff);            // with gfx.hob,
+//                 gfx_text(10, 10, "Hello", 0, 2);
+//                 window_show(win, 0, 0, win.w, win.h);   // and show it.
+//             } else if m.kind == EVENT_CLOSE || m.kind == EVENT_END {
+//                 return 0;
+//             }
+//         }
+//         return 0;
+//     }
+//
+// desk starts the program with two pipes. Its input (0) brings EVENTS
+// from desk: a click in its window, a key, a new size. Its output (1)
+// takes its REQUESTS to desk: open a window, show what changed, a new
+// title. Both are MESSAGES, all of the same size, 128 bytes: a kind, the
+// window it's about, 8 numbers, and a bit of text. (print would write in
+// the middle of them: a program in a window doesn't print. Its errors, 2,
+// still go to the console, behind desk.)
+//
+// The pixels don't go through the pipes: a window's inside is memory
+// that the program shares with desk (step 98). The program draws there,
+// with gfx.hob (window_draw_on makes it gfx's surface, step 99), then
+// says which part changed (window_show); desk copies that part to the
+// screen. Desk gives each program its keys, so that two don't share the
+// same memory by mistake.
+//
+// A resizable window's memory is as big as the biggest inside desk can
+// show (3 MiB), from the start: it never has to change. Its pixels are
+// row after row of its width now, win.w. (docs/100-window-server.md)
+
+const MESSAGE: i64 = 128;               // bytes, each message
+const TEXT: i64 = 48;                   // its text, at most
+const WINDOW_MAGIC: i64 = 0x6465736b;   // "desk": the first message says it
+const WINS: i64 = 4;                    // windows a program can have
+
+const EVENT_END: i64 = -1;              // Events, from desk. The end: desk
+const EVENT_NONE: i64 = 0;              // is gone. None: the time ran out
+const EVENT_PRESS: i64 = 1;             // (window_wait). The left button
+const EVENT_MOVE: i64 = 2;              // pressed in the window, the pointer
+const EVENT_RELEASE: i64 = 3;           // moved while held, let go: x, y
+const EVENT_KEY: i64 = 4;               // in its inside. A key: its code,
+                                        // the character (gfx_char_of)
+const EVENT_SIZE: i64 = 5;              // its inside's size now: w, h
+const EVENT_CLOSE: i64 = 6;             // its close button was clicked
+const EVENT_HELLO: i64 = 7;             // the first: the biggest inside,
+                                        // w and h, the first key, MAGIC
+
+const REQUEST_OPEN: i64 = 1;            // Requests, to desk. A window: x, y
+                                        // (-1: desk chooses), its inside's
+                                        // w, h, its memory's size, 1 if it
+                                        // can change size; the title
+const REQUEST_SHOW: i64 = 2;            // show x, y, w, h of it again; its
+                                        // pixels are w x h (args 4, 5)
+const REQUEST_TITLE: i64 = 3;           // a new title
+const REQUEST_CLOSE: i64 = 4;           // close it
+const REQUEST_SMALLEST: i64 = 5;        // its inside can't be smaller: w, h
+
+struct Message {
+    kind: i64,                          // EVENT_... or REQUEST_...
+    window: i64,                        // which window: the program's
+    args: [8]i64,                       // number for it, 0 for the first
+    text: [TEXT]u8,                     // a title: zeros after it
+}
+
+struct Win {
+    id: i64,                            // its number: 0, 1...
+    pixels: []u32,                      // all its memory, shared with desk
+    w: i64,                             // its inside's size now, what it
+    h: i64,                             // draws: w x h of the pixels
+    open: bool,
+}
+
+_wins: [WINS]Win;
+_win_max_w: i64;                        // the biggest inside (EVENT_HELLO)
+_win_max_h: i64;
+_win_key: i64;                          // our first key
+
+// window_start: are we desk's? -> false if we weren't started by desk
+// (from the shell, say): then there's no window to have.
+fn window_start() -> bool {
+    fds: [1]i64;
+    fds[0] = STDIN;
+    if poll(fds[0..1], 0) != 1 {        // desk wrote it before we started
+        return false;
+    }
+    m: Message;
+    if !read_message(STDIN, &m) || m.kind != EVENT_HELLO || m.args[3] != WINDOW_MAGIC {
+        return false;
+    }
+    _win_max_w = m.args[0];
+    _win_max_h = m.args[1];
+    _win_key = m.args[2];
+    return true;
+}
+
+// window_open: a window, its inside w x h, at (x, y) (-1, -1: where desk
+// likes). resizable: it can change size (and be maximized). -> null if
+// there's no memory for it. Nothing shows until desk sends EVENT_SIZE,
+// and the program draws.
+fn window_open(title: []const u8, x: i64, y: i64, w: i64, h: i64, resizable: bool) -> ?*Win {
+    id: i64 = 0;
+    while id < WINS && _wins[id].open {
+        id += 1;
+    }
+    if id == WINS {
+        return null;
+    }
+    size: i64 = w * h * 4;
+    if resizable {
+        size = _win_max_w * _win_max_h * 4;
+    }
+    memory: []u8, err: i64 = std.share(_win_key + id, size);
+    if err != 0 {
+        return null;
+    }
+    win: *Win = &_wins[id];
+    win.id = id;
+    win.pixels = (memory.ptr as *u32)[0..size / 4];
+    win.w = w;
+    win.h = h;
+    win.open = true;
+    m: Message = window_message(REQUEST_OPEN, id);
+    m.args[0] = x;
+    m.args[1] = y;
+    m.args[2] = w;
+    m.args[3] = h;
+    m.args[4] = size;
+    m.args[5] = resizable as i64;
+    set_text(&m, title);
+    send(&m);
+    return win;
+}
+
+// window_smallest: the window's inside can't be made smaller than w x h
+// (desk has a smallest of its own, for every window).
+fn window_smallest(win: *Win, w: i64, h: i64) {
+    m: Message = window_message(REQUEST_SMALLEST, win.id);
+    m.args[0] = w;
+    m.args[1] = h;
+    send(&m);
+}
+
+// window_next: wait for desk's next event. Its window's size is noted
+// (EVENT_SIZE) before the program sees it.
+fn window_next() -> Message {
+    m: Message;
+    if !read_message(STDIN, &m) {
+        m.kind = EVENT_END;
+        return m;
+    }
+    if m.kind == EVENT_SIZE && m.window >= 0 && m.window < WINS {
+        win: *Win = &_wins[m.window];
+        if m.args[0] > 0 && m.args[1] > 0 && m.args[0] * m.args[1] <= win.pixels.len {
+            win.w = m.args[0];
+            win.h = m.args[1];
+        }
+    }
+    return m;
+}
+
+// window_wait: the same, waiting ms milliseconds at most: EVENT_NONE if
+// nothing came.
+fn window_wait(ms: i64) -> Message {
+    fds: [1]i64;
+    fds[0] = STDIN;
+    if poll(fds[0..1], ms) == 0 {
+        m: Message;
+        m.kind = EVENT_NONE;
+        return m;
+    }
+    return window_next();
+}
+
+// window_of: the window an event is about.
+fn window_of(m: *Message) -> *Win {
+    if m.window < 0 || m.window >= WINS {
+        return &_wins[0];
+    }
+    return &_wins[m.window];
+}
+
+// window_draw_on: gfx.hob draws on the window's pixels from now on.
+fn window_draw_on(win: *Win) {
+    gfx_surface(win.pixels[0..win.w * win.h], win.w, win.h);
+}
+
+// window_show: x, y, w, h of the window's inside changed: desk shows it.
+fn window_show(win: *Win, x: i64, y: i64, w: i64, h: i64) {
+    m: Message = window_message(REQUEST_SHOW, win.id);
+    m.args[0] = x;
+    m.args[1] = y;
+    m.args[2] = w;
+    m.args[3] = h;
+    m.args[4] = win.w;
+    m.args[5] = win.h;
+    send(&m);
+}
+
+// window_title: a new title, on the window and on its taskbar button.
+fn window_title(win: *Win, title: []const u8) {
+    m: Message = window_message(REQUEST_TITLE, win.id);
+    set_text(&m, title);
+    send(&m);
+}
+
+// window_close: the window goes, and its memory.
+fn window_close(win: *Win) {
+    m: Message = window_message(REQUEST_CLOSE, win.id);
+    send(&m);
+    _ = unshare((win.pixels.ptr as *u8)[0..win.pixels.len * 4]);
+    win.open = false;
+}
+
+// --- Messages: desk uses these too -----------------------------------------------
+
+// window_message: a message of this kind, about this window, the rest 0.
+fn window_message(kind: i64, window: i64) -> Message {
+    m: Message;
+    m.kind = kind;
+    m.window = window;
+    for i: i64 in 0..8 {
+        m.args[i] = 0;
+    }
+    for i: i64 in 0..TEXT {
+        m.text[i] = 0;
+    }
+    return m;
+}
+
+// message_text: its text, up to the first zero.
+fn message_text(m: *Message) -> []const u8 {
+    n: i64 = 0;
+    while n < TEXT && m.text[n] != 0 {
+        n += 1;
+    }
+    return m.text[0..n];
+}
+
+fn set_text(m: *Message, text: []const u8) {
+    n: i64 = text.len;
+    if n > TEXT - 1 {
+        n = TEXT - 1;
+    }
+    for i: i64 in 0..n {
+        m.text[i] = text[i];
+    }
+}
+
+// read_message: a whole message from fd (a pipe gives what it has: maybe
+// a part) -> false at the end, or on an error.
+fn read_message(fd: i64, m: *Message) -> bool {
+    bytes: []u8 = (m as i64 as *u8)[0..MESSAGE];
+    got: i64 = 0;
+    while got < MESSAGE {
+        n: i64 = read(fd, bytes[got..MESSAGE]);
+        if n <= 0 {
+            return false;
+        }
+        got += n;
+    }
+    return true;
+}
+
+// write_message: a message to fd -> false if nobody reads it any more.
+fn write_message(fd: i64, m: *Message) -> bool {
+    return write(fd, (m as i64 as *u8)[0..MESSAGE]) == MESSAGE;
+}
+
+fn send(m: *Message) {
+    _ = write_message(STDOUT, m);
+}

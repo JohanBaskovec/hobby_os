@@ -9,5 +9,7 @@ another key, another region: 1
 unshare: 0
 unshare again: -6
 a key nobody has any more: zeros again: 0
+where the first was (step 100): 1
+more than the region has (step 100): -14
 key 0: -2
 too big: -14

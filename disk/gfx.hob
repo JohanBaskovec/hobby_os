@@ -49,6 +49,7 @@
 //
 // Surfaces (step 99): gfx_surface(pixels, w, h) draws into any memory
 // instead of the screen, a window's for example. (docs/99-surfaces.md)
+// gfx_copy puts a picture on the screen, or on a surface (step 100).
 
 const SYS_SCREEN: i64 = 9;
 const SYS_FLUSH: i64 = 10;
@@ -476,6 +477,28 @@ fn gfx_rect(x: i64, y: i64, w: i64, h: i64, color: u32) {
         line: []u32 = screen[row * screen_width + left..row * screen_width + right];
         for p: *u32 in line {
             *p = color;
+        }
+    }
+}
+
+// gfx_copy: a picture onto the surface (step 100), its top left corner
+// at (x, y): w x h pixels of from, whose rows are stride pixels apart.
+// Cut by the clip, as everything. desk copies its programs' windows to
+// the screen this way.
+fn gfx_copy(x: i64, y: i64, w: i64, h: i64, from: []const u32, stride: i64) {
+    left: i64 = gfx_max(x, gfx_clip_left);
+    right: i64 = gfx_min(x + w, gfx_clip_right);
+    top: i64 = gfx_max(y, gfx_clip_top);
+    bottom: i64 = gfx_min(y + h, gfx_clip_bottom);
+    if left >= right || top >= bottom {
+        return;
+    }
+    for row: i64 in top..bottom {
+        to: []u32 = screen[row * screen_width + left..row * screen_width + right];
+        start: i64 = (row - y) * stride + left - x;
+        line: []const u32 = from[start..start + to.len];
+        for i: i64 in 0..to.len {
+            to[i] = line[i];
         }
     }
 }

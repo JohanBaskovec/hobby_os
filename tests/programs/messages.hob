@@ -1,0 +1,61 @@
+// messages (step 100): window.hob's messages, through a pipe as between
+// desk and its programs: 128 bytes each, whole even when they come in
+// parts, their text cut to fit, and the end.
+import "std";
+import "gfx";
+import "window";
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print(": ");
+    print_int(n);
+    print("\n");
+}
+
+fn main() -> i64 {
+    m: Message = window_message(REQUEST_SHOW, 2);
+    show("a message's size", (&m.text[TEXT - 1] as i64) + 1 - (&m as i64));
+    show("its numbers, zeros", m.args[0] + m.args[7]);
+
+    ends: [2]i64;
+    _ = pipe(&ends);
+    for i: i64 in 0..3 {                // Three, one after the other.
+        out: Message = window_message(EVENT_PRESS, i);
+        out.args[0] = 100 + i;
+        out.args[7] = -i;
+        _ = write_message(ends[1], &out);
+    }
+    got: i64 = 0;
+    for i: i64 in 0..3 {
+        back: Message;
+        if read_message(ends[0], &back) && back.kind == EVENT_PRESS && back.window == i
+           && back.args[0] == 100 + i && back.args[7] == -i {
+            got += 1;
+        }
+    }
+    show("three written, three read back", got);
+
+    whole: Message = window_message(REQUEST_TITLE, 1);
+    set_text(&whole, "Two parts");
+    bytes: []u8 = (&whole as i64 as *u8)[0..MESSAGE];
+    _ = write(ends[1], bytes[0..100]);  // A message in two writes: read
+    _ = write(ends[1], bytes[100..MESSAGE]);    // whole all the same.
+    back: Message;
+    ok: bool = read_message(ends[0], &back);
+    print("in two parts: ");
+    print(message_text(&back));
+    print("\n");
+    show("read", ok as i64);
+
+    long: Message = window_message(REQUEST_TITLE, 0);
+    set_text(&long, "A title much too long for a message: it is cut at forty-seven");
+    print("cut: ");
+    print(message_text(&long));
+    print("\n");
+    show("its length", message_text(&long).len);
+
+    _ = close(ends[1]);                 // Nobody writes any more: the end.
+    show("after the end", read_message(ends[0], &back) as i64);
+    show("window_start, not started by desk", window_start() as i64);
+    return 0;
+}

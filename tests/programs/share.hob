@@ -36,6 +36,9 @@ fn main() -> i64 {
     show("unshare again", unshare(a));
     fresh: []u8, _: i64 = share(42, 10000);     // Nobody had it: made again.
     show("a key nobody has any more: zeros again", fresh[0] as i64 + fresh[1] as i64);
+    show("where the first was (step 100)", (fresh.ptr == a.ptr) as i64);
+    _, err = share(42, 20000);                  // More than it has.
+    show("more than the region has (step 100)", err);
     _, err = share(0, 100);
     show("key 0", err);
     _, err = share(44, 5 << 20);                // More than 4 MiB.

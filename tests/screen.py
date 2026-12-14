@@ -29,6 +29,9 @@ compares each cell with src/font.s's characters). It checks:
   an error, its buttons laid out again when maximized;
 - the Editor (step 97): typing, the cursor's keys, saving with a dialog,
   New, Open, a file that isn't there, scrolling four ways, Exit;
+- a program in a window of its own (step 100): greeter, a process that
+  draws its window's inside, clicks and keys sent to it, its title,
+  maximized and resized, closed; from the shell, no window;
 - its windows (step 94): minimized, back from the taskbar, maximized and
   back with a double click, resized by an edge and a corner, the pointer
   on an edge;
@@ -60,6 +63,7 @@ SKETCH = os.path.join(ROOT, "build", "user", "sketch")
 RALLY = os.path.join(ROOT, "build", "user", "rally")
 DESK = os.path.join(ROOT, "build", "user", "desk")     # step 93
 DATE = os.path.join(ROOT, "build", "user", "date")
+GREETER = os.path.join(ROOT, "build", "user", "greeter")    # step 100
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 SANS = os.path.join(ROOT, "disk", "sans.font")          # step 92
@@ -426,6 +430,53 @@ def test_editor(m):
           re.search(r"Hello, des\r?\nmy line two", out) is not None, out)
 
 
+def test_greeter(m):
+    """A program of its own, in a window (step 100): greeter draws its
+    window's inside in memory it shares with desk. Clicks and keys go to
+    it; it changes its title; it draws again at each size; the close
+    button ends it, and its window goes."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    m.click(30, 752)
+    slide(m, (170, 620), (330, 620), (330, 707))    # Programs, Greeter.
+    m.click(330, 707)
+    check("greeter: from Programs, a window, its inside drawn by another process",
+          text_shown(m, bold, 187, 126, "Greeter", D_WHITE)
+          and text_shown(m, bold, 194, 151, "Hello from another process!", D_WHITE)
+          and text_shown(m, sans, 194, 183, "My window is 320 x 180", D_BLACK))
+    check("greeter: a process of its own, in Processes",
+          text_shown(m, sans, 554, 203, "greeter", D_BLACK))
+    m.click(260, 260)
+    check("greeter: a click, sent to it: its mark, and its new title",
+          wait_pixel(m, 258, 258, (0xe6, 0x39, 0x46))      # (Not under the pointer.)
+          and text_shown(m, bold, 187, 126, "Greeter - 1 click", D_WHITE)
+          and text_shown(m, sans, 194, 201, "Clicks: 1", D_BLACK))
+    m.type_text("hi")
+    check("greeter: keys, sent to it", text_shown(m, sans, 194, 219, "Typed: hi", D_BLACK))
+    m.click(300, 131)                   # Its title, twice: maximized.
+    m.click(300, 131)
+    check("greeter: maximized, it draws its new size",
+          text_shown(m, sans, 14, 63, "My window is 1016 x 711", D_BLACK))
+    m.click(300, 10)                    # And back.
+    m.click(300, 10)
+    m.drag([(505, 322), (600, 400), (700, 450)])    # Its corner.
+    check("greeter: resized by its corner, it draws its new size",
+          text_shown(m, sans, 194, 183, "My window is 515 x 308", D_BLACK))
+    m.click(691, 133)                   # Its close button: it ends.
+    check("greeter: closed, its window goes", wait_pixel(m, 600, 440, D_DESKTOP))
+    time.sleep(1.2)                     # (Processes: once a second.)
+    check("greeter: closed, its process ended",
+          not text_shown(m, sans, 554, 203, "greeter", D_BLACK)
+          and text_shown(m, sans, 554, 187, "desk", D_BLACK))
+    m.press("ctrl", "c")
+    m.wait_prompt(start)
+    out = m.command("greeter") or ""
+    check("greeter: from the shell, no window", "start it from desk" in out, out)
+
+
 def editor_line(m, sans, row, text):
     """The Editor, where it opens, shows text on this row of its box."""
     return text_shown(m, sans, 130, 128 + row * 16, text, D_BLACK)
@@ -539,7 +590,7 @@ def main():
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
-                     DESK, DATE, escapes, numbers])
+                     DESK, DATE, GREETER, escapes, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -771,6 +822,7 @@ def main():
         test_desk(m)
         test_calculator(m)
         test_editor(m)
+        test_greeter(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 

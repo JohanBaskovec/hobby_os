@@ -18,7 +18,8 @@
 // freed when the last process that has it unshares it, or ends.
 //
 //     0x60000000  the screen's pixels, for the program that has it (33)
-//     0x64000000  SHARE_BASE: regions, one after the other
+//     0x64000000  SHARE_BASE: regions, the first room big enough for
+//                 each (step 100: room unshared is used again)
 //         ...
 //     0x7f000000  SHARE_END
 //     0x7f700000  the stack's guard, then the stack (step 73)
@@ -68,8 +69,7 @@ struct Region {
 struct Shares {
     lock: i64,                          // (harts: spin_lock)
     regions: [SHARES]Region,
-    next: [MAX_PROCS]i64,               // each slot's next address, past
-}                                       // its regions (0: SHARE_BASE)
+}
 
 // The kernel's functions.
 fn proc_number() -> i64;                // the running process's slot (proc.s)
@@ -101,21 +101,20 @@ fn share(s: *Shares, key: i64, size: i64) -> i64 {
         }
     }
     region: *Region = r;
+    if (size + PAGE - 1) / PAGE > region.pages {    // More than it has:
+        return -ERR_NO_MEMORY;          // the caller would read past its
+    }                                   // end (step 100).
     if region.at[slot] != 0 {           // (It has it already.)
         return region.at[slot];
     }
-    address: i64 = s.next[slot];
-    if address == 0 {
-        address = SHARE_BASE;
-    }
-    if address + region.pages * PAGE > SHARE_END || !region_map(region, address) {
+    address: i64 = region_place(s, slot, region.pages);
+    if address == 0 || !region_map(region, address) {
         if region_unused(region) {
             region_drop(region);
         }
         return -ERR_NO_MEMORY;
     }
     region.at[slot] = address;
-    s.next[slot] = address + region.pages * PAGE;
     return address;
 }
 
@@ -154,7 +153,6 @@ fn share_exit(s: *Shares) {
             }
         }
     }
-    s.next[slot] = 0;
 }
 
 // share_count: how many regions there are, and their pages, in all (for
@@ -169,6 +167,32 @@ fn share_count(s: *Shares) -> (i64, i64) {
         }
     }
     return regions, pages;
+}
+
+// region_place: where pages fit in the slot's room: the lowest address
+// that none of its regions covers, from there on (step 100: until then,
+// each region went after the last, and a region unshared left a hole
+// for good; desk shares and unshares at each window). -> 0 if there's
+// no room.
+fn region_place(s: *Shares, slot: i64, pages: i64) -> i64 {
+    address: i64 = SHARE_BASE;
+    size: i64 = pages * PAGE;
+    moved: bool = true;
+    while moved {                       // Past each region in the way,
+        moved = false;                  // until none is: address only
+        for i: i64 in 0..SHARES {       // grows, so it ends.
+            r: *Region = &s.regions[i];
+            at: i64 = r.at[slot];
+            if r.key != 0 && at != 0 && at < address + size && address < at + r.pages * PAGE {
+                address = at + r.pages * PAGE;
+                moved = true;
+            }
+        }
+    }
+    if address + size > SHARE_END {
+        return 0;
+    }
+    return address;
 }
 
 fn region_find(s: *Shares, key: i64) -> ?*Region {

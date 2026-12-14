@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 526 tests...
-526/526 passed
+Running 527 tests...
+527/527 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -316,6 +316,14 @@ then none left, and `poll` on 16 of them (17 is refused);
 with its parent (`gfx_surface`), and the parent count the pixels; then
 two surfaces, one after the other. `programs/files` and `programs/folders`
 now find 16 descriptors before they run out.
+`programs/messages` tests step 100's messages between desk and its
+programs ([docs/100-window-server.md](../docs/100-window-server.md)),
+through a pipe: their size, three in a row, one written in two parts
+read whole, a title cut to fit, the end; `programs/share` checks that a
+region's room is used again, and that nobody gets more of a region than
+it has. `tests/screen.py` starts `greeter` from desk's menu: its window,
+drawn by its own process, clicks and keys sent to it, its title,
+maximized and resized, closed.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
