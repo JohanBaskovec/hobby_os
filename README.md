@@ -377,6 +377,7 @@ that step's commit (`git checkout main` to come back):
 | 130 | `git checkout ef7aca8` |
 | 131 | `git checkout 40f6a0b` |
 | 132 | `git checkout 46575b1` |
+| 133 | `git checkout c088806` |
 
 ## Design decisions (and why)
 
