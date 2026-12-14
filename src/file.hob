@@ -85,6 +85,7 @@ const ERR_DISK_FULL: i64 = 4;           // then
 const ERR_TOO_MANY: i64 = 11;           // no free descriptor, or File
 const ERR_BAD_FD: i64 = 12;             // not open, or not open that way
 const ERR_BROKEN_PIPE: i64 = 13;        // a pipe nobody reads any more
+const STDIN: i64 = 0;                   // the standard input's descriptor
 const ERR_NO_MEMORY: i64 = 14;          // no pages for a pipe
 const ERR_RESET: i64 = 20;              // a connection that broke (net.hob)
 
@@ -635,6 +636,39 @@ fn file_pipe(t: *Files) -> (?*File, ?*File, i64) {
     w.other = r as i64;
     w.terminal = false;
     return r, w, 0;
+}
+
+// file_getc: system calls 2 and 8, getc and getc_timeout, when the
+// standard input isn't the console (step 112): in a Terminal window it's
+// a pipe, and what's typed comes through it, a key at a time once the
+// Terminal is told to send them so. ms: how long to wait for one, -1 for
+// ever. -> the byte; -1 at the input's end (or an error, or killed); -2 if
+// none came in time; -3 if the standard input is the console: then
+// syscall.s does as before.
+fn file_getc(t: *Files, fds: i64, ms: i64) -> i64 {
+    f: ?*File = file_get(fds, STDIN);
+    if f == null {
+        return -1;
+    }
+    if f.kind == KIND_CONSOLE {
+        return -3;
+    }
+    if ms >= 0 {
+        which: [1]i64;
+        which[0] = STDIN;
+        ready: i64 = file_poll(t, fds, &which as i64, 1, ms);
+        if ready == 0 {
+            return -2;
+        }
+        if ready < 0 {
+            return -1;
+        }
+    }
+    byte: [1]u8;
+    if file_read(t, fds, STDIN, &byte as i64, 1) != 1 {
+        return -1;
+    }
+    return byte[0] as i64;
 }
 
 // file_terminal: system call 40, terminal(fd, mark) (step 111). A

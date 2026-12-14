@@ -217,6 +217,7 @@ Each step has a lesson in `docs/`:
 | 109 | desk, more patient: it pings each program once a second (`EVENT_PING`, answered by `window_next`), and a program that hasn't answered for 5 seconds is Not Responding; its close button asks (End It, Wait); a program that ends with an error leaves a notice; a size a busy program missed is sent again | [docs/109-desk-polish.md](docs/109-desk-polish.md) |
 | 110 | `rename`, system call 39: a file or a folder gets another name, or moves to another folder; only its entry moves, through the journal; `mv`; in Files, Rename (F2) in the row, and Cut, Copy, Paste: a file's path on the clipboard, copied or moved where it's pasted | [docs/110-rename.md](docs/110-rename.md) |
 | 111 | the Terminal keeps 500 lines above its grid: the wheel and Shift-Page Up scroll back, typing comes down, a selection is by line number; colours (`ESC [ 31 m`...); system call 40 marks a Terminal's pipe, so that `ls` (folders in blue) and `grep` (matches in red) know they may use them | [docs/111-scrollback.md](docs/111-scrollback.md) |
+| 112 | full-screen programs in the Terminal: `getc` reads the standard input when it isn't the console; `ESC [ ? 60 h` asks the Terminal for each key at once, the special ones as escape sequences (std.hob's `keys_at_once`); sh puts it back to lines before each prompt; `edit` works in a window | [docs/112-full-screen.md](docs/112-full-screen.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -559,7 +560,7 @@ assembled.
 - [ ] 110-115. Developing on the desktop
   - [x] 110. Rename, and files moved and copied in Files
   - [x] 111. Terminal scrollback and colours
-  - [ ] 112. Full-screen programs in the Terminal
+  - [x] 112. Full-screen programs in the Terminal
   - [ ] 113. Undo and Find in the Editor
   - [ ] 114. Build from the Editor
   - [ ] 115. desk settings that are kept

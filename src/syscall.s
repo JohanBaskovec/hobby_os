@@ -30,6 +30,9 @@
 #   7   sleep       a0 = milliseconds            0
 #   8   getc_timeout a0 = milliseconds           a character, -1 (as getc),
 #                                                or -2 if none came in time
+#                                                (2 and 8, since step 112:
+#                                                from the standard input if
+#                                                it isn't the console)
 #   9   screen      a0 = info (3 numbers)        0, or < 0 (step 33: the
 #                                                screen, for this program)
 #   10  flush       a0, a1 = x, y,               0, or -1 (show what the
@@ -268,12 +271,35 @@ sys_write:
 sys_getc:
     addi    sp, sp, -16
     sd      ra, 8(sp)
-    call    proc_is_foreground
+    li      a0, -1              # A pipe (step 112): a byte from it, when
+    call    stdin_getc          # one comes.
+    li      t0, -3
+    bne     a0, t0, 2f
+    call    proc_is_foreground  # The console:
     beqz    a0, 1f
     call    console_getc        # Waits for a key; -1 if Ctrl-C was pressed.
     j       2f
 1:  li      a0, -1
 2:  ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# stdin_getc: getc from the standard input, if it isn't the console (step
+# 112: a Terminal window's pipe). file_getc(table, fds, ms).
+#   a0 = milliseconds (-1: for ever) -> a0 = the byte, -1 (the end), -2
+#   (none in time), or -3 (the standard input is the console)
+stdin_getc:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a0
+    call    proc_files
+    mv      a1, a0
+    la      a0, file_table
+    mv      a2, s0
+    call    file_getc
+    ld      ra, 8(sp)
+    ld      s0, 0(sp)
     addi    sp, sp, 16
     ret
 
@@ -423,13 +449,16 @@ sys_getc_timeout:
     addi    sp, sp, -16
     sd      ra, 8(sp)
     sd      s0, 0(sp)
-    mv      s0, a0
-    call    proc_is_foreground
+    li      t0, -1              # (-1 would mean "forever" for the kernel's
+    bne     a0, t0, 4f          # functions: a program wanting that calls
+    li      a0, 0               # getc. Treat it as 0.)
+4:  mv      s0, a0
+    call    stdin_getc          # A pipe (step 112)?
+    li      t0, -3
+    bne     a0, t0, 3f
+    call    proc_is_foreground  # The console.
     beqz    a0, 1f
     mv      a0, s0
-    li      t0, -1              # (-1 would mean "forever" for the kernel's
-    bne     a0, t0, 2f          # function: a program wanting that calls
-    li      a0, 0               # getc. Treat it as 0.)
 2:  call    console_getc_timeout
     j       3f
 1:  li      a0, -1

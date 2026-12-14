@@ -36,7 +36,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin")]
+                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -397,6 +397,9 @@ def main():
         run("sh", "", "sh starts: its prompt")
         tool("hello", "Hello from Hob!\n", "sh: a program")
         tool("cat hello.txt | grep disk | wc", "1 lines, 10 words, 67 bytes\n", "sh: a pipe of three")
+        tool("echo hi there | upper", "Type something and I'll shout it back. An empty line "
+             "quits.\nHI THERE\n[exited with code 1]\n",
+             "sh: getc reads a pipe (step 112), to its end")
         tool("count 5 | sort -r | head -2 > s.txt", "", "sh: a pipe into a file")
         tool("cat < s.txt", "5\n4\n", "sh: < a file")
         tool("hello >> s.txt", "", "sh: >>")

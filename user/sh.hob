@@ -24,6 +24,8 @@ const COMMANDS: i64 = 6;                // in a pipe: as many programs as can
                                         // run besides the shell
 const TEXT: i64 = 128;
 
+terminal: bool;                         // our output: a Terminal window's
+
 struct Command {
     words: [TEXT]u8,                    // "grep -v x": the name and the
     words_len: i64,                     // arguments, a space between them
@@ -42,6 +44,7 @@ struct Line {
 
 fn main(args: []u8) -> i64 {
     catch_ctrl_c(true);                 // Ctrl-C stops our programs, not us.
+    terminal = is_terminal(STDOUT);
     input: Input;
     _ = open_input(&input, "sh", "");   // (The standard input.)
     l: Line;
@@ -76,8 +79,13 @@ fn main(args: []u8) -> i64 {
     return 0;
 }
 
-// prompt: "sh> " in the root folder, else "sh:/work> ".
+// prompt: "sh> " in the root folder, else "sh:/work> ". In a Terminal
+// window, first: back to lines, and the cursor shown (step 112), even if
+// a full-screen program that changed them ended without saying so.
 fn prompt() {
+    if terminal {
+        print("\x1b[?60l\x1b[?25h");
+    }
     folder: [TEXT]u8;
     n: i64 = getcwd(folder[..]);
     print("sh");

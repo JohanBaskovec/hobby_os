@@ -632,6 +632,22 @@ fn is_terminal(fd: i64) -> bool {
     return syscall(SYS_TERMINAL, fd, 0, 0, 0) == 1;
 }
 
+// keys_at_once: a full-screen program, as edit, wants each key as it's
+// typed, not a line once Enter is pressed (step 112). At the console, getc
+// gives them so. In a Terminal window, the Terminal has to be told: ESC [ ?
+// 60 h, and l for lines again (sh writes it before each prompt). Elsewhere
+// this does nothing.
+fn keys_at_once(on: bool) {
+    if !is_terminal(STDOUT) {
+        return;
+    }
+    if on {
+        print("\x1b[?60h");
+    } else {
+        print("\x1b[?60l");
+    }
+}
+
 // mark_terminal: fd, a pipe's write end, is a Terminal window's: what
 // goes in it is shown, colours and all -> 0, or an error.
 fn mark_terminal(fd: i64) -> i64 {

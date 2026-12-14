@@ -1138,6 +1138,50 @@ def test_scrollback(m):
     leave_desk(m, start)
 
 
+def test_full_screen(m):
+    """The Terminal, since step 112: edit, a full-screen program, runs in
+    it. getc reads the Terminal's pipe; edit asks for each key as it's
+    typed (ESC [ ? 60 h), the arrows come as ESC [ D...; sh's prompt puts
+    the Terminal back to lines."""
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Terminal")
+    term_shows(m, ["sh>"])
+    m.type_text("edit t.txt")
+    m.press("ret")
+    check("terminal: edit, full screen, its size asked and answered",
+          soon(lambda: "t.txt" in term_text(m)[22] and "Ctrl-S: save" in term_text(m)[23]),
+          "\n".join(term_text(m)))
+    m.type_text("ab")
+    m.press("left")
+    m.type_text("X")
+    m.press("end")
+    m.press("ret")
+    m.type_text("second")
+    m.press("up")
+    m.press("end")
+    m.type_text("!")
+    check("terminal: keys at once, the arrows as escapes, nothing shown twice",
+          soon(lambda: term_text(m)[:3] == ["aXb!", "second", "~"]), "\n".join(term_text(m)))
+    m.press("ctrl", "s")
+    m.press("ctrl", "q")
+    check("terminal: Ctrl-S, Ctrl-Q, back at sh's prompt",
+          term_shows(m, ["sh>"]), "\n".join(term_text(m)))
+    m.type_text("cat t.txt")
+    m.press("ret")
+    check("terminal: what edit saved; lines again",
+          term_shows(m, ["sh> cat t.txt", "aXb!", "secondsh>"]),   # (No newline
+          "\n".join(term_text(m)))                                  # at its end.)
+    m.type_text("rm t.txt")
+    m.press("ret")
+    m.type_text("exit")
+    m.press("ret")
+    wait_pixel(m, 300, 300, D_DESKTOP)
+    leave_desk(m, start)
+
+
 def held(m, key, seconds):
     """A key held down this long, then let go."""
     m.key(key)
@@ -1191,13 +1235,17 @@ def test_games_in_windows(m):
     check("rally in a window: two players, the paddles in the middle",
           soon(lambda: paddle_top(m, left_x, R_LEFT) == middle
                and paddle_top(m, right_x, R_RIGHT) == middle))
-    held(m, "s", 0.3)                   # Down, then let go.
-    time.sleep(0.2)
-    moved = paddle_top(m, left_x, R_LEFT)
-    time.sleep(0.5)
+    held(m, "s", 0.3)                   # Down, then let go: it stops
+    moved, still = None, None           # (once rally has seen the key
+    for _ in range(10):                 # go up: a busy machine is late),
+        moved = paddle_top(m, left_x, R_LEFT)   # before the bottom.
+        time.sleep(0.5)
+        still = paddle_top(m, left_x, R_LEFT)
+        if still == moved:
+            break
     check("rally in a window: S held moves the paddle, let go it stops",
-          moved is not None and moved > middle and paddle_top(m, left_x, R_LEFT) == moved,
-          f"{middle} -> {moved}")
+          moved is not None and still == moved and middle < moved < 43 + 616 - 96,
+          f"{middle} -> {moved}, {still}")
     m.press("esc")
     check("rally in a window: Esc, its window goes",
           wait_pixel(m, 300, 500, D_DESKTOP))
@@ -1624,6 +1672,7 @@ def main():
         test_files(m)
         test_rename_and_paste(m)
         test_scrollback(m)
+        test_full_screen(m)
         test_games_in_windows(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()

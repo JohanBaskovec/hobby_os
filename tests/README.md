@@ -391,6 +391,10 @@ red), `ls | cat` (no colours: not a Terminal's pipe), then 100 lines:
 the wheel and Shift-Page Up scroll back to them, a selection there is
 copied, typing comes back down. `tests/programs/terminal_mark.hob` tries
 system call 40.
+Step 112 ([docs/112-full-screen.md](../docs/112-full-screen.md)) runs
+`edit` in a Terminal: it asks for the keys at once, types, moves with the
+arrows, saves and quits, and `cat` shows the file. `shell.py`'s `echo hi
+there | upper`: getc reads a pipe.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

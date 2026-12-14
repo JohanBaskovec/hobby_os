@@ -98,12 +98,14 @@ fn main(args: []u8) -> i64 {
         return 1;
     }
     filename = name;
+    keys_at_once(true);         // In a Terminal window: each key (step 112).
     // In the background, there's no keyboard (getc_timeout says -1 at
     // once), and drawing a screen over the shell's would be a mess. (A key
     // typed already: keep it, see get_window_size.)
     first: i64 = getc_timeout(0);
     if first == -1 {
         print("edit: can't run in the background\n");
+        keys_at_once(false);
         return 1;
     } else if first >= 0 && first != KEY_ESC {
         typed[0] = first;
@@ -120,6 +122,7 @@ fn main(args: []u8) -> i64 {
         }
     }
     print("\x1b[2J\x1b[H");     // leave a clean screen for the shell
+    keys_at_once(false);
     return 0;
 }
 

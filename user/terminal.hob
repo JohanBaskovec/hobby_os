@@ -18,6 +18,12 @@
 // 97 m, 1 m (bright), 0 m. Our pipe is marked as a Terminal's
 // (mark_terminal), so that ls and grep know they may use them.
 // (docs/111-scrollback.md)
+//
+// Since step 112: a program can ask for the keys as they're typed (ESC [ ?
+// 60 h, as std.hob's keys_at_once writes it), the special ones as the
+// console sends them (ESC [ A for Up...), not shown: edit works here.
+// ESC [ ? 60 l, back to lines; sh writes it before each prompt. ESC [ ?
+// 25 l hides the cursor, h shows it. (docs/112-full-screen.md)
 
 import "std";
 import "gfx";
@@ -53,6 +59,9 @@ x: i64;                                 // the cursor (x can be cols: the
 y: i64;                                 // next character starts a line)
 pen: u8;                                // the attribute of what's written
 escape: i64;                            // 0, 1 after ESC, 2 after ESC [
+private: bool;                          // ESC [ ? ... (step 112)
+at_once: bool;                          // the keys, sent as typed (112)
+hidden: bool;                           // the cursor isn't shown (112)
 params: [PARAMS]i64;
 nparams: i64;
 first_dirty: i64 = 0;                   // the rows to draw again
@@ -274,6 +283,10 @@ fn key(code: i64, c: u8, mods: i64) {
         unmark();                       // (Typing: the selection goes;
         view(0);                        // Ctrl or Shift alone: not. And
     }                                   // the view, down to the grid.)
+    if at_once && !(mods & MOD_CTRL != 0 && (code == KEY_C || code == KEY_V)) {
+        send_key(code, c, mods);        // (Ctrl-C and V: as always.)
+        return;
+    }
     if mods & MOD_CTRL != 0 {
         if code == KEY_C && mods & MOD_SHIFT != 0 {
             copy_marked();              // Ctrl-Shift-C (step 106)
@@ -284,7 +297,10 @@ fn key(code: i64, c: u8, mods: i64) {
             view(0);
             for p: u8 in window_paste() {   // as Enter (step 106).
                 if p == '\n' {
-                    typed('\r');
+                    p = '\r';
+                }
+                if at_once {
+                    send_key(0, p, 0);
                 } else {
                     typed(p);
                 }
@@ -293,6 +309,49 @@ fn key(code: i64, c: u8, mods: i64) {
         return;
     }
     typed(c);
+}
+
+// send_key: a key, at once, as the console sends it (step 112): the
+// special keys as escape sequences, Ctrl and a letter as its control
+// character (Ctrl-S: 19).
+fn send_key(code: i64, c: u8, mods: i64) {
+    escapes: []const u8 = "";
+    if code == KEY_UP {
+        escapes = "\x1b[A";
+    } else if code == KEY_DOWN {
+        escapes = "\x1b[B";
+    } else if code == KEY_RIGHT {
+        escapes = "\x1b[C";
+    } else if code == KEY_LEFT {
+        escapes = "\x1b[D";
+    } else if code == KEY_HOME {
+        escapes = "\x1b[H";
+    } else if code == KEY_END {
+        escapes = "\x1b[F";
+    } else if code == KEY_DELETE {
+        escapes = "\x1b[3~";
+    } else if code == KEY_PAGEUP {
+        escapes = "\x1b[5~";
+    } else if code == KEY_PAGEDOWN {
+        escapes = "\x1b[6~";
+    }
+    if escapes.len > 0 {
+        view(0);
+        _ = write(to_sh, escapes);
+        return;
+    }
+    if c == 0 {
+        return;
+    }
+    if mods & MOD_CTRL != 0 {
+        if c < 'a' || c > 'z' {
+            return;
+        }
+        c = c - 'a' + 1;
+    }
+    one: [1]u8;
+    one[0] = c;
+    _ = write(to_sh, one[..]);
 }
 
 // typed: a character for the line: shown, Backspace and Enter as said.
@@ -378,6 +437,7 @@ fn put(c: u8) {
         escape = 0;
         if c == '[' {
             escape = 2;
+            private = false;
             nparams = 0;
             for i: i64 in 0..PARAMS {
                 params[i] = 0;
@@ -400,7 +460,9 @@ fn put(c: u8) {
             if nparams < PARAMS {
                 nparams += 1;
             }
-        } else if c != '?' {            // The letter: what to do.
+        } else if c == '?' {
+            private = true;
+        } else {                        // The letter: what to do.
             escape = 0;
             sequence(c);
         }
@@ -428,6 +490,18 @@ fn put(c: u8) {
 // sequence: ESC [ params letter, the letter being c.
 fn sequence(c: u8) {
     p0: i64 = params[0];
+    if private {                        // ESC [ ? n h (on) or l (off),
+        if c == 'h' || c == 'l' {       // step 112.
+            if p0 == 60 && at_once != (c == 'h') {  // (A line typed
+                at_once = c == 'h';     // ahead of sh's prompt stays: sh
+                line_len = 0;           // says "lines" before each.)
+            } else if p0 == 25 {
+                hidden = c == 'l';
+                dirty(y, y);
+            }
+        }
+        return;
+    }
     n: i64 = gfx_max(p0, 1);            // A count: 1 if not given.
     col: i64 = gfx_min(x, cols - 1);
     if c == 'H' || c == 'f' {           // ESC [ row ; col H (from 1)
@@ -674,7 +748,7 @@ fn show() {
             a: u8 = attr_at(at, col);
             c: u8 = char_at(at, col);
             lit: bool = a & A_REVERSE != 0;
-            if at == pushed + cy && col == cx {
+            if at == pushed + cy && col == cx && !hidden {
                 lit = !lit;
             }
             if marked(at * MAX_COLS + col) {  // (Selected: reversed too.)
