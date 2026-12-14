@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -141,8 +142,10 @@ def make_and_restart(files, tmp):
         m.type_text("desk")
         m.press("ret")
         wait_pixel(m, 5, 5, D_DESKTOP)
-        open_program(m, "Editor")
-        m.press("ctrl", "o")
+        open_program(m, "Editor")       # Its window, then its Open window,
+        until(lambda: text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE), 10)
+        m.press("ctrl", "o")            # before typing (keys typed earlier
+        time.sleep(1)                   # were lost, once).
         m.type_text("kernel.s")
         m.press("ret")
         check("the Editor: kernel.s opened", until(lambda: editor_status(

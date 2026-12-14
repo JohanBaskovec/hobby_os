@@ -43,6 +43,12 @@
 // Those addresses are where we start. Since step 125, the dhcp program
 // asks the network for ours, and says what it was told with network():
 // net_configure. (docs/125-dhcp.md)
+//
+// Since step 126, TCP copes with a network that loses packets: segments
+// that arrive after a lost one are kept, three ACKs that ask for the same
+// byte bring it at once (fast retransmit), and a timer, 10 times a
+// second, sends again what no program waits for: SYN ACK, FIN.
+// (docs/126-tcp-loss.md)
 
 const ETH_HEADER: i64 = 14;
 const ETH_MAX: i64 = ETH_HEADER + 1500;     // (step 61)
@@ -90,11 +96,14 @@ enum Tcp {
 }
 const SYN_WAIT: i64 = 1000;             // ms for SYN's answer (then 2x)
 const SYN_TRIES: i64 = 3;
-const TCP_WAIT: i64 = 200;              // ms for data's ACK (then 2x)
-const TCP_TRIES: i64 = 6;
+const TCP_WAIT: i64 = 200;              // ms for an ACK, at first (then
+const TCP_LONGEST: i64 = 6400;          // 2x, up to this: then give up)
+const TCP_SHORTEST: i64 = 50;           // ms: the least RTT makes it (126)
+const TCP_TRIES: i64 = 6;               // (net_tick: 200 ms to 6400)
+const TCP_DUPLICATES: i64 = 3;          // the same ACK again: one is lost
 
 const SOCKETS: i64 = 8;
-const SOCKET_BUFFER: i64 = 4096;        // what arrived, not read yet
+const SOCKET_BUFFER: i64 = 16384;       // what arrived, not read yet (126)
 const SLOTS: i64 = 2;                   // UDP: datagrams a socket keeps,
 const SLOT_SIZE: i64 = 2048;            // in its buffer: [length][from: IP]
 const SLOT_DATA: i64 = 24;              // [port][data]
@@ -137,7 +146,21 @@ struct Socket {
     snd_una: i64,                       // TCP: the first byte we sent that
     snd_nxt: i64,                       // isn't acknowledged; the next one
     snd_wnd: i64,                       // how many they can take
+    snd_max: i64,                       // after the last byte ever sent
+    duplicates: i64,                    // ACKs for snd_una, again (126)
+    fast: bool,                         // send snd_una's segment now
     rcv_nxt: i64,                       // the next byte we expect
+    ahead_seq: i64,                     // bytes after a hole, kept in the
+    ahead_len: i64,                     // buffer (step 126); 0: none
+    rcv_right: i64,                     // the window's end, as last said
+    srtt: i64,                          // the round trip's time, smooth
+    rttvar: i64,                        // (us; 0: not measured), how
+    rto: i64,                           // much it varies; ms for an ACK
+    rtt_end: i64,                       // a segment's end, sent at
+    rtt_time: i64,                      // rtt_time (us; 0: none), timed
+    timer: i64,                         // ms: send SYN ACK or FIN again
+    wait: i64,                          // (net_tick); 0: none. Then wait
+    tries: i64,                         // 2x as long; tries, so far
     mss: i64,                           // the biggest segment they take
     parent: i64,                        // the listener's number + 1, until
                                         // accept takes it
@@ -173,6 +196,9 @@ struct Net {
     sent: i64,                          // frames, counted
     received: i64,
     ignored: i64,                       // not for us, or not understood
+    resent: i64,                        // TCP segments sent again (126),
+    fast: i64,                          // after duplicate ACKs; segments
+    kept: i64,                          // kept after a hole
     ip_id: i64,                         // the last IP packet's number
     packet: [ETH_MAX]u8,                // an IP packet being made
     pong_seq: i64,                      // the last echo reply to our ping:
@@ -832,8 +858,12 @@ fn tcp_new_connection(n: *Net, l: *Socket, mac: []const u8, h: *TcpHead, mss: i6
     s.rcv_nxt = seq_add(h.seq, 1);
     s.snd_una = tcp_first_seq(n);
     s.snd_nxt = seq_add(s.snd_una, 1);
+    s.snd_max = s.snd_nxt;
     s.snd_wnd = h.window;
     s.mss = mss;
+    tcp_timer(s);                       // (If it's lost: net_tick.)
+    s.rtt_end = s.snd_nxt;              // (Its round trip: timed.)
+    s.rtt_time = time_us();
     _ = tcp_output(n, s, TCP_SYN | TCP_ACK, s.snd_una, n.segment[0..0]);
 }
 
@@ -851,6 +881,8 @@ fn tcp_segment(n: *Net, s: *Socket, h: *TcpHead, mss: i64, data: []u8) {
         if h.flags & (TCP_SYN | TCP_ACK) == TCP_SYN | TCP_ACK && h.ack == s.snd_nxt {
             s.rcv_nxt = seq_add(h.seq, 1);
             s.snd_una = h.ack;
+            s.snd_max = h.ack;
+            tcp_timed(s, h.ack);
             s.snd_wnd = h.window;
             s.mss = mss;
             s.state = Tcp.established;
@@ -861,6 +893,7 @@ fn tcp_segment(n: *Net, s: *Socket, h: *TcpHead, mss: i64, data: []u8) {
     }
     if h.flags & TCP_SYN != 0 {         // Its SYN again: our answer was
         if s.state == Tcp.syn_received {        // lost. Once more.
+            s.rtt_time = 0;             // (Not timed: which one?)
             _ = tcp_output(n, s, TCP_SYN | TCP_ACK, s.snd_una, none);
         } else {
             _ = tcp_output(n, s, TCP_ACK, s.snd_nxt, none);
@@ -876,14 +909,12 @@ fn tcp_segment(n: *Net, s: *Socket, h: *TcpHead, mss: i64, data: []u8) {
             return;
         }
         s.state = Tcp.established;
+        s.timer = 0;
+        tcp_timed(s, h.ack);
         wakeup(&n.sockets[s.parent - 1] as i64);    // accept may be waiting.
     }
-    if seq_le(s.snd_una, h.ack) && seq_le(h.ack, s.snd_nxt) {
-        if h.ack != s.snd_una || h.window != s.snd_wnd {
-            wakeup(s as i64);           // write may be waiting for this.
-        }
-        s.snd_una = h.ack;              // All before it arrived.
-        s.snd_wnd = h.window;
+    if seq_le(s.snd_una, h.ack) && seq_le(h.ack, s.snd_max) {
+        tcp_acknowledged(s, h, data.len);
     }
     if s.snd_una == s.snd_nxt {         // All we sent arrived, our FIN too:
         if s.state == Tcp.fin_wait_1 {
@@ -897,11 +928,17 @@ fn tcp_segment(n: *Net, s: *Socket, h: *TcpHead, mss: i64, data: []u8) {
         return;                         // Just an acknowledgment.
     }
     done: bool = false;
-    if h.seq == s.rcv_nxt && (s.state == Tcp.established || s.state == Tcp.fin_wait_1
-        || s.state == Tcp.fin_wait_2) {
+    old: i64 = seq_add(s.rcv_nxt, -h.seq);  // Bytes we have already.
+    if tcp_receiving(s) && seq_lt(s.rcv_nxt, h.seq) {
+        if tcp_keep_ahead(s, h.seq, data) {     // After a hole (126).
+            n.kept += 1;
+        }
+    } else if tcp_receiving(s) && old <= data.len {
+        data = data[old..];             // (Sent again: the new bytes.)
         taken: i64 = tcp_store(s, data);        // What there's room for.
         s.rcv_nxt = seq_add(s.rcv_nxt, taken);
-        if h.flags & TCP_FIN != 0 && taken == data.len {
+        tcp_join_ahead(s);              // The hole filled?
+        if h.flags & TCP_FIN != 0 && taken == data.len && s.ahead_len == 0 {
             s.rcv_nxt = seq_add(s.rcv_nxt, 1);  // They're done.
             if s.state == Tcp.established {
                 s.state = Tcp.close_wait;
@@ -914,11 +951,138 @@ fn tcp_segment(n: *Net, s: *Socket, h: *TcpHead, mss: i64, data: []u8) {
         wakeup(s as i64);               // read may be waiting.
     }
     // Acknowledge what we have. Out of order (a segment before this one
-    // was lost), that's the same as last time: they'll send it again.
+    // was lost), that's the same as last time: three of those, and they
+    // send it again (tcp_acknowledged).
     _ = tcp_output(n, s, TCP_ACK, s.snd_nxt, none);
     if done {
         tcp_over(s);                    // (We skip TIME_WAIT: docs/42.)
     }
+}
+
+// tcp_acknowledged: an ACK, for bytes we sent (up to snd_max): all bytes
+// before h.ack arrived. The same ACK again, while some are missing, is a
+// DUPLICATE: the other end got a segment after a hole, and says again
+// what it waits for, with the same window. (With a new window, it's just
+// news of the window, as when its program read: tcp_read. With 0, it took
+// nothing.) Each lost segment would cost write a wait for its ACK; after
+// TCP_DUPLICATES duplicates (fewer if fewer segments are out, RFC 5827:
+// who would send them?), write sends it at once: FAST RETRANSMIT.
+fn tcp_acknowledged(s: *Socket, h: *TcpHead, length: i64) {
+    if h.ack == s.snd_una && h.window == s.snd_wnd && h.window != 0 && length == 0
+        && h.flags & TCP_FIN == 0 && s.snd_una != s.snd_max {
+        s.duplicates += 1;
+        out: i64 = (seq_add(s.snd_max, -s.snd_una) + s.mss - 1) / s.mss;
+        enough: i64 = net_min(TCP_DUPLICATES, out - 1);
+        if s.duplicates == net_max(enough, 1) {
+            s.fast = true;
+            wakeup(s as i64);           // write is waiting.
+        }
+        return;
+    }
+    if h.ack != s.snd_una || h.window != s.snd_wnd {
+        wakeup(s as i64);               // write may be waiting for this.
+    }
+    if h.ack != s.snd_una {
+        s.duplicates = 0;
+        s.fast = false;
+        tcp_timed(s, h.ack);
+    }
+    s.snd_una = h.ack;                  // All before it arrived.
+    s.snd_wnd = h.window;
+    if seq_lt(s.snd_nxt, s.snd_una) {   // (After a hole filled: what we
+        s.snd_nxt = s.snd_una;          // were sending again had arrived.)
+    }
+}
+
+// tcp_timed: an ACK, for the bytes before ack. If they include the segment
+// being timed, its round trip is a measure: RTT, Round Trip Time. The wait
+// for an ACK comes from it, since step 126 (RFC 6298, from Van Jacobson,
+// 1988): the RTT, smoothed (srtt: 7/8 of the old, 1/8 of the new), plus 4
+// times how much it varies (rttvar, smoothed too). A wait of 200 ms, for
+// a round trip of 1 ms, was 200 ms lost for each segment that was lost.
+// Before the first measure: TCP_WAIT. At least TCP_SHORTEST, at most
+// TCP_LONGEST.
+fn tcp_timed(s: *Socket, ack: i64) {
+    if s.rtt_time == 0 || seq_lt(ack, s.rtt_end) {
+        return;
+    }
+    rtt: i64 = time_us() - s.rtt_time;
+    s.rtt_time = 0;
+    if s.srtt == 0 {                    // The first: as it is.
+        s.srtt = net_max(rtt, 1);
+        s.rttvar = rtt / 2;
+    } else {
+        diff: i64 = s.srtt - rtt;
+        if diff < 0 {
+            diff = -diff;
+        }
+        s.rttvar = (3 * s.rttvar + diff) / 4;
+        s.srtt = net_max((7 * s.srtt + rtt) / 8, 1);
+    }
+    s.rto = net_min(net_max((s.srtt + 4 * s.rttvar) / 1000, TCP_SHORTEST), TCP_LONGEST);
+}
+
+fn net_min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn net_max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+// tcp_keep_ahead: a segment after a hole (one before it was lost): keep
+// its bytes where they'll be in the buffer once the hole is filled, if
+// there's room (step 126). Until step 125, they were dropped, and sent
+// again; now only the hole is. One stretch is kept, from ahead_seq: the
+// segments that come after it make it longer; others are dropped.
+fn tcp_keep_ahead(s: *Socket, seq: i64, data: []const u8) -> bool {
+    gap: i64 = seq_add(seq, -s.rcv_nxt);    // From the hole's start.
+    room: i64 = SOCKET_BUFFER - s.count - gap;
+    if s.orphan || data.len == 0 || room <= 0 {
+        return false;
+    }
+    count: i64 = net_min(data.len, room);
+    if s.ahead_len != 0 {
+        end: i64 = seq_add(s.ahead_seq, s.ahead_len);
+        if seq_lt(end, seq) || seq_lt(seq_add(seq, count), s.ahead_seq) {
+            return false;               // A second hole: not kept.
+        }
+        if seq_lt(seq, s.ahead_seq) {
+            s.ahead_len = seq_add(end, -seq);
+            s.ahead_seq = seq;
+        }
+        if seq_lt(seq_add(s.ahead_seq, s.ahead_len), seq_add(seq, count)) {
+            s.ahead_len = seq_add(seq_add(seq, count), -s.ahead_seq);
+        }
+    } else {
+        s.ahead_seq = seq;
+        s.ahead_len = count;
+    }
+    at: i64 = s.first + s.count + gap;
+    for i: i64 in 0..count {
+        s.buffer[(at + i) % SOCKET_BUFFER] = data[i];
+    }
+    return true;
+}
+
+// tcp_join_ahead: the bytes kept after a hole, once it's filled: they're
+// in the buffer already, where they belong. They count now.
+fn tcp_join_ahead(s: *Socket) {
+    if s.ahead_len == 0 || seq_lt(s.rcv_nxt, s.ahead_seq) {
+        return;
+    }
+    end: i64 = seq_add(s.ahead_seq, s.ahead_len);
+    if seq_lt(s.rcv_nxt, end) {
+        s.count += seq_add(end, -s.rcv_nxt);
+        s.rcv_nxt = end;
+    }
+    s.ahead_len = 0;
 }
 
 // tcp_over: both ends are done. If its program closed it, the socket is
@@ -1026,6 +1190,11 @@ fn tcp_output(n: *Net, s: *Socket, flags: i64, seq: i64, data: []const u8) -> bo
     h.seq = seq;
     h.ack = s.rcv_nxt;
     h.window = SOCKET_BUFFER - s.count;
+    if s.ahead_len != 0 && seq_le(s.rcv_nxt, s.rcv_right) {
+        h.window = seq_add(s.rcv_right, -s.rcv_nxt);    // After a hole: the
+    } else {                                            // same end, so that
+        s.rcv_right = seq_add(s.rcv_nxt, h.window);     // the same ACK is a
+    }                                                   // duplicate (126).
     return tcp_send(n, s.mac[..], &h, data);
 }
 
@@ -1147,9 +1316,15 @@ fn net_socket_open(n: *Net, protocol: i64, ip: i64, port: i64, local_port: i64) 
 fn tcp_connect(n: *Net, s: *Socket, id: i64) -> i64 {
     s.snd_una = tcp_first_seq(n);
     s.snd_nxt = seq_add(s.snd_una, 1);
+    s.snd_max = s.snd_nxt;
     s.state = Tcp.syn_sent;
     wait: i64 = SYN_WAIT;
     for attempt: i64 in 0..SYN_TRIES {
+        s.rtt_end = s.snd_nxt;          // Timed, the first: the RTT (126).
+        s.rtt_time = 0;
+        if attempt == 0 {
+            s.rtt_time = time_us();
+        }
         _ = tcp_output(n, s, TCP_SYN, s.snd_una, n.segment[0..0]);
         deadline: i64 = net_deadline(wait);
         while s.state == Tcp.syn_sent && time_us() * 10 < deadline {
@@ -1289,9 +1464,11 @@ fn tcp_read(n: *Net, s: *Socket, to: []u8) -> i64 {
     }
     s.first = (s.first + count) % SOCKET_BUFFER;
     s.count -= count;
-    if small && s.state == Tcp.established {    // The window was nearly
-        _ = tcp_output(n, s, TCP_ACK, s.snd_nxt, n.segment[0..0]);  // shut:
-    }                                           // tell them it's open.
+    // The window was nearly shut: tell them it's open. (After a hole, the
+    // ACK that fills it will: step 126.)
+    if small && s.state == Tcp.established && s.ahead_len == 0 {
+        _ = tcp_output(n, s, TCP_ACK, s.snd_nxt, n.segment[0..0]);
+    }
     return count;
 }
 
@@ -1327,8 +1504,9 @@ fn net_socket_write(n: *Net, id: i64, data: i64, length: i64) -> i64 {
 
 // tcp_write: send data, in segments of up to s.mss bytes, as many at a
 // time as the other end's window lets us. When some aren't acknowledged
-// in time, send them again, from the first one, waiting twice as long
-// each time. (Interrupts off.)
+// in time (s.rto: from the round trip, step 126), send the first one
+// again, alone, waiting twice as long each time; its ACK may say the
+// others arrived. After duplicate ACKs, send it at once. (Interrupts off.)
 fn tcp_write(n: *Net, s: *Socket, data: []const u8) -> i64 {
     if s.state == Tcp.fin_wait_1 || s.state == Tcp.fin_wait_2
         || s.state == Tcp.closing || s.state == Tcp.last_ack {
@@ -1339,9 +1517,11 @@ fn tcp_write(n: *Net, s: *Socket, data: []const u8) -> i64 {
     }
     start: i64 = s.snd_una;             // data[0]'s sequence number
     end: i64 = seq_add(start, data.len);
-    wait: i64 = TCP_WAIT;
-    tries: i64 = 0;
+    wait: i64 = s.rto;                  // (As the round trip says: 126.)
     deadline: i64 = 0;
+    one: bool = false;                  // send one segment, not a window
+    s.duplicates = 0;
+    s.fast = false;
     while seq_lt(s.snd_una, end) {
         if s.reset {
             return -ERR_RESET;
@@ -1352,6 +1532,9 @@ fn tcp_write(n: *Net, s: *Socket, data: []const u8) -> i64 {
         window: i64 = s.snd_wnd;
         if window == 0 {                // Shut: one byte at a time, to
             window = 1;                 // see when it opens.
+        }
+        if one {                        // After a wait: one segment, until
+            window = net_min(window, s.mss);    // an ACK comes.
         }
         limit: i64 = seq_add(s.snd_una, window);
         before: i64 = s.snd_una;
@@ -1366,31 +1549,52 @@ fn tcp_write(n: *Net, s: *Socket, data: []const u8) -> i64 {
             }
             seq: i64 = s.snd_nxt;       // Sent: before it goes, since
             s.snd_nxt = seq_add(seq, count);    // its ACK can come back
+            if seq_lt(s.snd_max, s.snd_nxt) {   // at once (to ourselves:
+                s.snd_max = s.snd_nxt;          // step 116).
+                if s.rtt_time == 0 {    // Time it, from now to its ACK.
+                    s.rtt_end = s.snd_nxt;
+                    s.rtt_time = time_us();
+                }
+            } else {
+                n.resent += 1;          // (Sent before: after a wait.)
+            }
             _ = tcp_output(n, s, TCP_ACK | TCP_PSH, seq, data[at..at + count]);
-        }                               // at once (to ourselves: step 116).
+        }
+        if s.fast {                     // Duplicate ACKs: the first one
+            s.fast = false;             // was lost. Again, at once.
+            at: i64 = seq_add(s.snd_una, -start);
+            count: i64 = net_min(s.mss, seq_add(end, -s.snd_una));
+            _ = tcp_output(n, s, TCP_ACK | TCP_PSH, s.snd_una, data[at..at + count]);
+            n.resent += 1;
+            n.fast += 1;
+            s.rtt_time = 0;             // (Karn: which one did its ACK
+            deadline = 0;               // answer? Not timed.) Its own wait.
+        }
         if deadline == 0 {
             deadline = net_deadline(wait);
         }
-        if s.snd_una == before {        // (Already ACKed: no wait.)
+        if s.snd_una == before && !s.fast { // (Already ACKed: no wait.)
             sleep_until(s as i64, deadline);    // An ACK, or the deadline.
         }
         if s.snd_una != before {
-            tries = 0;                  // Progress.
-            wait = TCP_WAIT;
+            one = false;                // Progress.
+            wait = s.rto;
             deadline = 0;
         } else if time_us() * 10 >= deadline {
-            if s.snd_wnd != 0 {
-                tries += 1;
-                wait = wait * 2;
-            }
-            if tries == TCP_TRIES {     // Nobody there any more.
+            if s.snd_wnd != 0 && wait >= TCP_LONGEST {
+                // Nobody there any more: 200 ms, 400... 6400 in vain.
                 _ = tcp_output(n, s, TCP_RST, s.snd_nxt, n.segment[0..0]);
                 s.reset = true;
                 s.state = Tcp.closed;
                 return -ERR_TIMEOUT;
             }
+            if s.snd_wnd != 0 {         // (A shut window isn't a loss.)
+                wait = wait * 2;
+            }
+            s.rtt_time = 0;             // (Karn, again.)
             s.snd_nxt = s.snd_una;      // Again, from the first one lost.
-            deadline = 0;
+            one = true;                 // (One: the rest may have arrived,
+            deadline = 0;               // and its ACK will say so.)
         }
     }
     return data.len;
@@ -1428,6 +1632,8 @@ fn net_socket_close(n: *Net, id: i64) {
 fn tcp_fin(n: *Net, s: *Socket) {
     seq: i64 = s.snd_nxt;               // (Before it goes: its ACK can
     s.snd_nxt = seq_add(seq, 1);        // come back at once, step 116.)
+    s.snd_max = s.snd_nxt;
+    tcp_timer(s);                       // (If it's lost: net_tick.)
     if s.state == Tcp.established {
         s.state = Tcp.fin_wait_1;
     } else {
@@ -1456,10 +1662,58 @@ fn net_socket_shutdown(n: *Net, id: i64) -> i64 {
     return 0;
 }
 
+// tcp_timer: start s's timer, for a segment no program waits for: SYN
+// ACK, FIN. If it isn't acknowledged in TCP_WAIT ms, net_tick sends it
+// again (step 126).
+fn tcp_timer(s: *Socket) {
+    s.wait = TCP_WAIT;
+    s.tries = 0;
+    s.timer = time_ms() + s.wait;
+}
+
+// net_tick: 10 times a second, from the timer's interrupt (timer.s, step
+// 126). Until then, only a program's own system call sent a segment
+// again, while it waited: write for its data, connect for its SYN. A SYN
+// ACK has no program waiting for its ACK (accept waits for any connection),
+// nor a FIN (close doesn't wait). If one was lost, the connection hung:
+// get, waiting for the end of a page, waited for ever. Now, each socket
+// whose timer is due sends its segment again, waiting twice as long each
+// time, and gives up after TCP_TRIES. (Interrupts off: an interrupt.)
+fn net_tick(n: *Net) {
+    now: i64 = time_ms();
+    for i: i64 in 0..SOCKETS {
+        s: *Socket = &n.sockets[i];
+        if s.protocol != IP_TCP || s.timer == 0 || now < s.timer {
+            continue;
+        }
+        fin: bool = (s.state == Tcp.fin_wait_1 || s.state == Tcp.closing
+            || s.state == Tcp.last_ack) && s.snd_una != s.snd_nxt;
+        if s.state != Tcp.syn_received && !fin {
+            s.timer = 0;                // Acknowledged: done.
+            continue;
+        }
+        s.tries += 1;
+        if s.tries == TCP_TRIES {       // Nobody there any more.
+            _ = tcp_output(n, s, TCP_RST, s.snd_nxt, n.segment[0..0]);
+            s.timer = 0;
+            tcp_reset(s);
+            continue;
+        }
+        s.wait = s.wait * 2;
+        s.timer = now + s.wait;
+        s.rtt_time = 0;
+        n.resent += 1;
+        if fin {
+            _ = tcp_output(n, s, TCP_FIN | TCP_ACK, seq_add(s.snd_nxt, -1), n.segment[0..0]);
+        } else {
+            _ = tcp_output(n, s, TCP_SYN | TCP_ACK, s.snd_una, n.segment[0..0]);
+        }
+    }
+}
+
 // socket_new: a free socket, cleared (interrupts off). If there's none,
 // one its program closed, whose connection isn't over: it's reset (its
-// FIN may have been lost, and we don't send it again). -> its number, or
-// -1.
+// FIN may not have arrived yet). -> its number, or -1.
 fn socket_new(n: *Net) -> i64 {
     for i: i64 in 0..SOCKETS {
         if n.sockets[i].protocol == 0 {
@@ -1490,7 +1744,20 @@ fn socket_clear(n: *Net, i: i64) -> i64 {
     s.snd_una = 0;
     s.snd_nxt = 0;
     s.snd_wnd = 0;
+    s.snd_max = 0;
+    s.duplicates = 0;
+    s.fast = false;
     s.rcv_nxt = 0;
+    s.ahead_seq = 0;
+    s.ahead_len = 0;
+    s.srtt = 0;
+    s.rttvar = 0;
+    s.rto = TCP_WAIT;
+    s.rtt_end = 0;
+    s.rtt_time = 0;
+    s.timer = 0;
+    s.wait = 0;
+    s.tries = 0;
     s.mss = TCP_DEFAULT_MSS;
     s.parent = 0;
     s.orphan = false;
@@ -1563,7 +1830,13 @@ fn net_command(n: *Net, args: i64) {
     print_dec(n.received);
     net_print(" received (");
     print_dec(n.ignored);
-    net_print(" ignored)\nARP cache\n");
+    net_print(" ignored)\nTCP      ");  // Segments (step 126).
+    print_dec(n.resent);
+    net_print(" sent again (");
+    print_dec(n.fast);
+    net_print(" after duplicate ACKs), ");
+    print_dec(n.kept);
+    net_print(" kept after a hole\nARP cache\n");
     for i: i64 in 0..ARP_ENTRIES {
         if n.arp[i].ip != 0 {
             net_print("  ");
@@ -1599,6 +1872,17 @@ fn net_command(n: *Net, args: i64) {
         }
         net_print(" ");
         net_print(socket_state(s));
+        if s.protocol == IP_TCP && s.srtt != 0 {    // (Step 126.)
+            net_print(" (RTT ");
+            print_dec(s.srtt / 1000);   // ms, with 3 decimals.
+            net_print(".");
+            print_dec(s.srtt / 100 % 10);
+            print_dec(s.srtt / 10 % 10);
+            print_dec(s.srtt % 10);
+            net_print(" ms, timeout ");
+            print_dec(s.rto);
+            net_print(" ms)");
+        }
         net_print("\n");
     }
 }

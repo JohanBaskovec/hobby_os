@@ -460,6 +460,13 @@ on a QEMU network of other addresses (192.168.76.x), and plays a DHCP
 server on its own: the DISCOVER and REQUEST checked field by field, an
 offer for someone else ignored, the ACK taken (ARP and DNS follow it), a
 NAK, and no server at all.
+Step 126 ([docs/126-tcp-loss.md](../docs/126-tcp-loss.md)): `net.py` puts
+two hobby_os on a relay that loses 1 TCP frame in 10 (and answers their
+`dhcp`), and 100,000 bytes from `serve` reach `get` whole; then it plays
+serve's client: a SYN ACK and a FIN not acknowledged come again from the
+timer, 3 duplicate ACKs bring the lost segment at once and alone, and
+after a timeout (3 measured round trips) one segment comes again, not
+the window.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

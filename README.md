@@ -231,6 +231,7 @@ Each step has a lesson in `docs/`:
 | 123 | hobby_os's Mkfile: one `mk`, inside hobby_os, makes the kernel (each Hob part by `hobc -k`, then `asm @kernel.args`), the compiler twice (hobc2, then hobc3, compared) and every program; `tools/mkfile.py` writes `disk/Mkfile` from the Makefile and the import lines; all of it comes out byte for byte as the Makefile made it outside | [docs/123-mkfile.md](docs/123-mkfile.md) |
 | 124 | Make and Restart from the desktop: the Editor's Make (F7) runs `mk -C` in the file's folder, its errors listed like hobc's and the file they're in opened; "A new kernel: Restart to start it"; Start, Shut Down, Restart, and the boot loader starts the kernel hobby_os just made | [docs/124-make-and-restart.md](docs/124-make-and-restart.md) |
 | 125 | An address from DHCP: `dhcp`, a program, asks the network (DISCOVER, OFFER, REQUEST, ACK) from 0.0.0.0 to everyone; the kernel sends to 255.255.255.255, takes what reaches its card while it has no address, checks UDP against the packet's own destination; system call 41, `network`, reads and sets the address, mask, gateway and DNS server, which `host`, `get` and `view` now ask | [docs/125-dhcp.md](docs/125-dhcp.md) |
+| 126 | TCP when packets are lost: segments after a hole are kept, 3 duplicate ACKs bring a lost one at once (fast retransmit), the wait for an ACK comes from the measured round trip (RFC 6298, Karn), a timer sends a lost SYN ACK or FIN again, a 16 KiB window; two hobby_os through a relay that loses 1 frame in 10: 100 KB in 2 s, not 8 | [docs/126-tcp-loss.md](docs/126-tcp-loss.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -605,7 +606,7 @@ assembled.
   - [x] 124. Make and restart into the new kernel, from the desktop
 - [ ] 125-128. The network, further
   - [x] 125. An address from DHCP
-  - [ ] 126. TCP when packets are lost
+  - [x] 126. TCP when packets are lost
   - [ ] 127. Pages from outside
   - [ ] 128. Pictures: BMP, an image viewer, images in pages
 - [ ] 129-132. A friendlier desktop

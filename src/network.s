@@ -19,6 +19,7 @@
 .global net_init
 .global net_irq
 .global net_card_interrupt
+.global net_timer
 .global net_config
 .global cmd_net
 .global cmd_arp
@@ -62,6 +63,16 @@ net_init:
 net_card_interrupt:
     la      a0, net_state
     j       net_interrupt
+
+# net_timer: called by the timer, 10 times a second (step 126): TCP's
+# segments that no program waits for, sent again if they were lost.
+net_timer:
+    la      t0, net_irq
+    ld      t0, 0(t0)
+    beqz    t0, 1f              # (No card.)
+    la      a0, net_state
+    j       net_tick
+1:  ret
 
 # The shell's commands: a0 = their arguments.
 cmd_net:

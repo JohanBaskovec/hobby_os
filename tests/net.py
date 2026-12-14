@@ -30,10 +30,12 @@ connections from here at once, and chat's own console.
 import functools
 import http.server
 import os
+import random
 import re
 import shutil
 import socket
 import struct
+import select
 import subprocess
 import sys
 import tempfile
@@ -54,6 +56,7 @@ PROGRAMS = [os.path.join(ROOT, "build", "user", p)
                       "cat", "wc", "nc", "chat", "dhcp")]
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16       # TCP's flags
 OUR_MAC = bytes.fromhex("525400123456")         # QEMU's card, by default
+OTHER_MAC = bytes.fromhex("525400123457")       # another one (step 126)
 BROADCAST = b"\xff" * 6
 
 failed = 0
@@ -307,6 +310,7 @@ def user_network(image, www):
               "Card     52:54:00:12:34:56\n"
               "Address  10.0.2.15, mask 255.255.255.0, gateway 10.0.2.2, DNS 10.0.2.3\n"
               "Frames   6 sent, 5 received (0 ignored)\n"
+              "TCP      0 sent again (0 after duplicate ACKs), 0 kept after a hole\n"
               "ARP cache\n"
               "  10.0.2.2  52:55:0a:00:02:02\n"
               "  10.0.2.3  52:55:0a:00:02:03\n", out)
@@ -837,10 +841,10 @@ def dhcp_in(f):
     return got[0], got[1], message, options
 
 
-def dhcp_answer(kind, xid, yiaddr, options, server="192.168.5.1"):
+def dhcp_answer(kind, xid, yiaddr, options, server="192.168.5.1", mac=OUR_MAC):
     """A server's DHCP message, in a frame to everyone."""
     m = struct.pack(">BBBBIHH4s4s4s4s", 2, 1, 6, 0, xid, 0, 0x8000, b"\0" * 4, ip(yiaddr),
-                    b"\0" * 4, b"\0" * 4) + OUR_MAC + b"\0" * 10 + b"\0" * 192
+                    b"\0" * 4, b"\0" * 4) + mac + b"\0" * 10 + b"\0" * 192
     m += struct.pack(">I", 0x63825363) + bytes([53, 1, kind]) + options + b"\xff"
     return frame(BROADCAST, bytes.fromhex("020000000001"), 0x0800,
                  ip_packet(server, "255.255.255.255", 17,
@@ -1019,6 +1023,7 @@ def our_network(image):
         our_udp(m, net, them)
         our_tcp_client(m, net)
         our_tcp_server(m, net, them)
+        our_tcp_losses(m, net, them)
         our_dhcp(m, net)
     finally:
         m.stop()
@@ -1132,8 +1137,8 @@ def our_tcp_client(m, net):
           and got.ack == 1001, got)
     send(1001, ours, ACK, one)
     got = from_us()
-    check("...the missing piece: acknowledged", got is not None
-          and got.ack == 1001 + len(one), got)
+    check("...the missing piece: all acknowledged (what came after it was kept: step 126)",
+          got is not None and got.ack == 1001 + len(one) + len(two), got)
     send(1001 + len(one), ours, ACK | FIN, two)
     got = from_us(lambda t: t.ack == 1001 + len(one) + len(two) + 1)
     check("...the rest, and FIN: acknowledged", got is not None, got)
@@ -1177,9 +1182,9 @@ def our_tcp_server(m, net, them):
     net.take()
     send(5000, 0, SYN, options=b"\x02\x04\x03\xe8")    # MSS 1000
     synack = from_us()
-    check("...for port 80: SYN ACK, MSS 1460, a 4096-byte window",
+    check("...for port 80: SYN ACK, MSS 1460, a 16384-byte window (step 126)",
           synack is not None and synack.flags == SYN | ACK and synack.ack == 5001
-          and synack.options == b"\x02\x04\x05\xb4" and synack.window == 4096
+          and synack.options == b"\x02\x04\x05\xb4" and synack.window == 16384
           and synack.ok, synack)
     if synack is None:
         m.send("\x03")
@@ -1192,7 +1197,8 @@ def our_tcp_server(m, net, them):
     ours = synack.seq + 1
     request = b"GET /hello.txt HTTP/1.0\r\n\r\n"
     send(5001, ours, ACK, request, damage=True)
-    check("...the request, damaged: nothing", from_us(seconds=0.5) is None)
+    check("...the request, damaged: nothing",       # (But SYN ACK: step 126's
+          from_us(lambda t: not t.flags & SYN, seconds=0.5) is None)   # timer.)
     send(5001, ours, ACK, request)
     got = from_us(lambda t: t.ack == 5001 + len(request))
     check("...the request: acknowledged", got is not None, got)
@@ -1221,6 +1227,212 @@ def our_tcp_server(m, net, them):
     m.wait_prompt(0)
 
 
+def our_tcp_losses(m, net, them):
+    """Step 126: serve, for a client played here that loses segments."""
+    client = "10.0.2.7"
+    port = 4100
+    def send(seq, ack, flags, data=b"", options=b""):
+        net.send(frame(OUR_MAC, them, 0x0800, ip_packet(client, "10.0.2.15", 6, tcp(
+            client, "10.0.2.15", port, 80, seq, ack, flags, 1000, data, options))))
+    def from_us(test=lambda t: True, seconds=2):
+        f = net.wait(lambda f: tcp_in(f) is not None and tcp_in(f).dport == port
+                     and test(tcp_in(f)), seconds)
+        return f and tcp_in(f)
+    def data(seconds=2):
+        return from_us(lambda t: len(t.data) > 0, seconds)
+    def stop():
+        m.send("\x03")
+        m.wait_prompt(0)
+    m.send("serve\r")
+    m.expect(rb"port 80\r\n")
+
+    # SYN ACK and FIN: no program waits for their ACK. The timer sends them
+    # again.
+    net.take()
+    send(7000, 0, SYN)
+    synack = from_us()
+    start = time.time()
+    again = from_us(lambda t: t.flags == SYN | ACK)
+    check("serve: SYN ACK, not acknowledged: sent again, by the timer",
+          synack is not None and again is not None and again.seq == synack.seq
+          and 0.1 < time.time() - start < 1.5, (synack, again))
+    if again is None:
+        return stop()
+    ours = synack.seq + 1
+    request = b"GET /hello.txt HTTP/1.0\r\n\r\n"
+    send(7001, ours, ACK, request)
+    answer = b""
+    while True:
+        seg = from_us(lambda t: len(t.data) > 0 or t.flags & FIN)
+        if seg is None or seg.flags & FIN:
+            break
+        if seg.seq == ours + len(answer):
+            answer += seg.data
+        send(7001 + len(request), ours + len(answer), ACK)
+    start = time.time()
+    again = seg and from_us(lambda t: t.flags & FIN)
+    check("...the page, then FIN, not acknowledged: sent again, by the timer",
+          answer.endswith(open(HELLO_TXT, "rb").read()) and again is not None
+          and again.seq == seg.seq and 0.1 < time.time() - start < 1.5, (answer, seg, again))
+    if again:
+        send(7001 + len(request), seg.seq + 1, ACK | FIN)
+        got = from_us(lambda t: t.ack == 7002 + len(request))
+        check("...acknowledged, and our FIN: acknowledged", got is not None, got)
+
+    # A bigger page, in segments of 100 bytes (our MSS), 10 at a time (our
+    # window). Its round trip is timed: the wait for an ACK comes from it.
+    port = 4101
+    net.take()
+    send(9000, 0, SYN, options=b"\x02\x04\x00\x64")
+    synack = from_us()
+    from_us(lambda t: t.flags == SYN | ACK)     # (Sent again: not timed.)
+    ours = synack.seq + 1
+    request = b"GET /big.txt HTTP/1.0\r\n\r\n"
+    asked = 9001 + len(request)
+    send(9001, ours, ACK, request)
+    head = data()
+    if head is None:
+        return stop()
+    time.sleep(0.12)                    # A round trip of 120 ms: it waits
+    send(asked, head.seq + len(head.data), ACK)     # 3 times that.
+    def window():
+        got = []
+        while len(got) < 10:
+            seg = data(0.3)
+            if seg is None:
+                break
+            got.append(seg)
+        return got
+    first = window()
+    check("...then 10 segments of 100 bytes", len(first) == 10
+          and all(len(t.data) == 100 for t in first), first[:2])
+    if len(first) < 10:
+        return stop()
+    end = first[-1].seq + 100
+    send(asked, first[0].seq, ACK)      # The first one "lost": the others
+    send(asked, first[0].seq, ACK)      # arrive, and each one's ACK asks
+    check("...the first one lost: 2 duplicate ACKs, nothing",   # for it.
+          data(0.12) is None)
+    send(asked, first[0].seq, ACK)
+    got = data(0.2)
+    check("...the third: it comes again, at once (fast retransmit)", got is not None
+          and got.seq == first[0].seq and got.data == first[0].data, got)
+    check("...alone", data(0.12) is None)
+    send(asked, end, ACK)               # We had kept the 9 others.
+    second = window()
+    check("...all acknowledged: the next 10, nothing sent again",
+          len(second) == 10 and second[0].seq == end, second[:2])
+    if len(second) < 10:
+        return stop()
+    start = time.time()
+    got = data(2)                       # None acknowledged: lost.
+    check("...none acknowledged: the first one again, after 3 round trips",
+          got is not None and got.seq == second[0].seq and 0.3 < time.time() - start < 2,
+          (got, time.time() - start))
+    check("...alone: the others may have arrived", data(0.2) is None)
+    send(asked, second[-1].seq + 100, ACK)  # They had.
+    got = data()
+    check("...they had: the next one, nothing sent again", got is not None
+          and got.seq == second[-1].seq + 100, got)
+    send(asked, 0, RST)
+    stop()
+    out = m.command("net")
+    counts = re.search(r"TCP      (\d+) sent again \((\d+) after duplicate ACKs\), "
+                       r"(\d+) kept after a hole\n", out or "")
+    check("net: segments sent again, after duplicate ACKs, kept after a hole",
+          counts is not None and int(counts[1]) >= 4 and int(counts[2]) >= 1
+          and int(counts[3]) >= 1, out)
+
+
+class LossyRelay:
+    """Step 126: a network between two hobby_os, here, that loses TCP
+    frames: each one, with probability `loss`. And a DHCP server: the card
+    ...:56 gets 10.0.2.15, ...:57 10.0.2.16."""
+
+    def __init__(self, loss, seed):
+        self.loss, self.random = loss, random.Random(seed)
+        self.socks, self.qemu = [], []
+        for _ in range(2):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.bind(("127.0.0.1", 0))
+            self.socks.append(s)
+            free = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            free.bind(("127.0.0.1", 0))
+            self.qemu.append(free.getsockname()[1])
+            free.close()
+        self.dropped = self.passed = 0
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def netdev(self, i):
+        return (f"dgram,id=net0,local.type=inet,local.host=127.0.0.1,"
+                f"local.port={self.qemu[i]},remote.type=inet,remote.host=127.0.0.1,"
+                f"remote.port={self.socks[i].getsockname()[1]}")
+
+    def run(self):
+        while True:
+            ready, _, _ = select.select(self.socks, [], [])
+            for s in ready:
+                i = self.socks.index(s)
+                f, _ = s.recvfrom(2048)
+                if dhcp_in(f):
+                    self.dhcp(i, f)
+                elif tcp_in(f) and self.random.random() < self.loss:
+                    self.dropped += 1
+                else:
+                    self.passed += 1
+                    self.socks[1 - i].sendto(f, ("127.0.0.1", self.qemu[1 - i]))
+
+    def dhcp(self, i, f):
+        message, options = dhcp_in(f)[2:]
+        kind = {b"\1": 2, b"\3": 5}.get(options.get(53))     # DISCOVER, REQUEST
+        if kind:
+            mac = message[28:34]
+            xid = struct.unpack(">I", message[4:8])[0]
+            yours = {OUR_MAC: "10.0.2.15", OTHER_MAC: "10.0.2.16"}[mac]
+            given = (bytes([54, 4]) + ip("10.0.2.2") + bytes([1, 4]) + ip("255.255.255.0")
+                     + bytes([3, 4]) + ip("10.0.2.2"))
+            self.socks[i].sendto(dhcp_answer(kind, xid, yours, given, "10.0.2.2", mac),
+                                 ("127.0.0.1", self.qemu[i]))
+
+
+def lossy_pair(tmp):
+    """Step 126: a file, from serve on one hobby_os to get on another,
+    through LossyRelay: 1 TCP frame in 10 lost. It arrives whole."""
+    data = os.path.join(tmp, "random.bin")
+    with open(data, "wb") as f:
+        f.write(bytes(random.Random(1).randrange(256) for _ in range(100000)))
+    images = []
+    for name in ("a.img", "b.img"):
+        images.append(os.path.join(tmp, name))
+        subprocess.check_call([sys.executable, MKFS, "--new", images[-1], data,
+                               os.path.join(ROOT, "build", "user", "cmp")] + PROGRAMS,
+                              stdout=subprocess.DEVNULL)
+    relay = LossyRelay(0.1, 7)
+    a = Machine(images[0], netdev=relay.netdev(0))
+    b = Machine(images[1], netdev=relay.netdev(1),
+                qemu_args=["-global", "virtio-net-device.mac=" + OTHER_MAC.hex(":")])
+    try:
+        a.command("dhcp")
+        out = b.command("dhcp")
+        check("lossy: dhcp gives the second machine 10.0.2.16",
+              (out or "").startswith("dhcp: 10.0.2.16,"), out)
+        b.command("serve &")
+        start = time.time()
+        out = a.command("get http://10.0.2.16/random.bin > random.got")
+        took = time.time() - start
+        out = (out or "") + a.command("cmp random.got random.bin")
+        check(f"...get: 100000 bytes through a network that lost {relay.dropped} TCP frames "
+              f"of {relay.dropped + relay.passed}, whole, in {took:.1f} s",
+              out == "the same (100000 bytes)\n" and relay.dropped > 0, out)
+        out = b.command("net")
+        counts = re.search(r"TCP      (\d+) sent again", out or "")
+        check("...serve's side sent segments again", counts is not None
+              and int(counts[1]) > 0, out)
+    finally:
+        a.stop()
+        b.stop()
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hobby_net_")
     try:
@@ -1240,6 +1452,7 @@ def main():
         user_network(image, www)
         user_dhcp(image)
         our_network(image)
+        lossy_pair(tmp)
     finally:
         shutil.rmtree(tmp)
     if failed:

@@ -15,6 +15,9 @@
 # Since step 48, each hart has its own timer, for the turns of its own
 # programs: each sets its own comparator, and keeps its own deadline (in its
 # record, hart.inc). Only the boot hart counts the ticks.
+#
+# Since step 126, every tenth tick, the network's timer too (net_timer):
+# TCP sends again a SYN ACK or a FIN that wasn't acknowledged.
 # =============================================================================
 
 .include "riscv.inc"
@@ -22,6 +25,7 @@
 
 .equ TIMER_HZ,      10000000    # The time counter ticks 10 million times a second.
 .equ INTERVAL,      TIMER_HZ / TICK_HZ
+.equ NET_TICKS,     10          # net_timer: every 10 ticks, 100 ms
 
 .section .text
 .global timer_init
@@ -73,6 +77,10 @@ timer_handle_interrupt:
     ld      t1, 0(t0)
     addi    t1, t1, 1
     sd      t1, 0(t0)
+    li      t2, NET_TICKS       # Every tenth: the network's (step 126).
+    remu    t2, t1, t2
+    bnez    t2, 1f
+    call    net_timer
 
 1:  ld      ra, 8(sp)
     addi    sp, sp, 16
