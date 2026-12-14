@@ -49,7 +49,10 @@
 // path, say, from Files. window_drag, while the button is held: desk
 // carries it with the pointer, and when the button is let go, gives it to
 // the window under the pointer (EVENT_DROP), or to a desktop icon's
-// program. (docs/130-drag-and-drop.md)
+// program. (docs/130-drag-and-drop.md) Since step 139 the text can be
+// long, several paths, a line each: it goes to desk in pieces, as the
+// clipboard's does, and desk keeps it in memory it shares (DRAG_KEY);
+// window_dropped reads it there.
 //
 // Since step 131, text can be bigger: a setting of desk's (Start,
 // Settings, Bigger text). window_text_font is the font a program shows
@@ -118,7 +121,11 @@ const REQUEST_PONG: i64 = 9;            // here: EVENT_PING's number back
                                         // (step 109)
 const REQUEST_DRAG: i64 = 10;           // carry this text with the pointer
                                         // while the button is held: a
-                                        // file's path (step 130)
+                                        // file's path (step 130); a piece
+                                        // of it, as REQUEST_COPY's (139)
+const DRAG_KEY: i64 = 0x64726167;       // "drag": the text carried, in
+const DRAG_SIZE: i64 = 4096;            // memory desk shares: its length
+const DRAG_MAX: i64 = 4088;             // (8 bytes), then the text
 const EVENT_DROP: i64 = 11;             // a text dropped on the window: x,
                                         // y in its inside (step 130)
 const EVENT_TEXT_SIZE: i64 = 12;        // the text's size changed: 1
@@ -144,6 +151,8 @@ struct Win {
 
 _wins: [WINS]Win;
 _clipboard: []u8;                       // (step 106) once mapped
+_dragged: []u8;                         // (step 139) once mapped
+_dropped: []u8;                         // and its text, copied
 _win_max_w: i64;                        // the biggest inside (EVENT_HELLO)
 _win_max_h: i64;
 _win_key: i64;                          // our first key
@@ -311,16 +320,64 @@ fn window_start_program(command: []const u8) -> bool {
 // window_drag: while the button is held in our window, desk carries
 // this text with the pointer (step 130), and drops it where the button is
 // let go: EVENT_DROP, to that window's program. Our window is told
-// EVENT_RELEASE now: the press is over for us. -> false if it's too long
-// for a message (TEXT - 1 bytes).
+// EVENT_RELEASE now: the press is over for us. Several paths: a line each
+// (step 139). -> false if it's too long (DRAG_MAX bytes).
 fn window_drag(text: []const u8) -> bool {
-    if text.len > TEXT - 1 {
+    if text.len > DRAG_MAX {
         return false;
     }
-    m: Message = window_message(REQUEST_DRAG, 0);
-    set_text(&m, text);
-    send(&m);
+    at: i64 = 0;
+    while true {                        // In pieces: desk starts carrying
+        piece: i64 = gfx_min(text.len - at, TEXT);  // with the last.
+        m: Message = window_message(REQUEST_DRAG, 0);
+        m.args[0] = at;
+        m.args[1] = text.len;
+        m.args[2] = piece;
+        for i: i64 in 0..piece {
+            m.text[i] = text[at + i];
+        }
+        send(&m);
+        at += piece;
+        if at >= text.len {
+            break;
+        }
+    }
     return true;
+}
+
+// window_dropped: the whole text an EVENT_DROP brings (step 139), read
+// in the memory desk shares, where it's kept until the next drag. A copy,
+// in our own memory: the kernel takes a path for a system call only from
+// there (check_user_range), not from memory shared.
+fn window_dropped(m: *Message) -> []const u8 {
+    if _dragged.len == 0 {
+        memory: []u8, err: i64 = std.share(DRAG_KEY, DRAG_SIZE);
+        if err != 0 {
+            return message_text(m);     // (Its first TEXT - 1 bytes.)
+        }
+        _dragged = memory;
+    }
+    n: i64 = (_dragged.ptr as *i64)[0..1][0];
+    if n < 0 || n > DRAG_MAX {
+        return "";
+    }
+    if _dropped.len == 0 {
+        _dropped = alloc(DRAG_MAX);
+    }
+    copy(_dropped, _dragged[8..8 + n]);
+    return _dropped[0..n];
+}
+
+// window_dropped_one: its first line: one path, for a program that opens
+// one file.
+fn window_dropped_one(m: *Message) -> []const u8 {
+    text: []const u8 = window_dropped(m);
+    for i: i64 in 0..text.len {
+        if text[i] == '\n' {
+            return text[0..i];
+        }
+    }
+    return text;
 }
 
 // window_paste: the clipboard's text (step 106), where desk wrote it:

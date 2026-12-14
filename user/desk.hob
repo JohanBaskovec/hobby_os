@@ -333,8 +333,8 @@ about_system: SystemInfo;               // memory and disk
 about_processes: i64;
 about_ip: i64;                          // 0: no network card
 carrying: bool;                         // a text carried with the pointer
-carried: [TEXT]u8;                      // (step 130): a file's path,
-carried_len: i64;                       // dragged from Files
+dragged: []u8;                          // (step 130): files' paths, from
+carried_len: i64;                       // Files: shared since step 139
 
 fn main(args: []u8) -> i64 {
     if !gfx_open() {
@@ -358,6 +358,10 @@ fn main(args: []u8) -> i64 {
     memory: []u8, err: i64 = std.share(CLIPBOARD_KEY, CLIPBOARD_SIZE);
     if err == 0 {                       // The clipboard (step 106): ours,
         clipboard = memory;             // for as long as desk runs.
+    }
+    memory, err = std.share(DRAG_KEY, DRAG_SIZE);
+    if err == 0 {                       // And what a drag carries (139).
+        dragged = memory;
     }
     load_settings();                    // (Step 115: the desktop's colour,
     for i: i64 in 0..start_count {      // window places, and which
@@ -1137,13 +1141,33 @@ fn request(c: i64) {
 // the one the button is held in: the front window's, captured. From now
 // on the pointer carries the text, and the program's press is over: as
 // if the button was let go, for it.
+//
+// Since step 139 it comes in pieces, as the clipboard's text does
+// (copy_piece): where this one goes, the whole length, its own. The last
+// one starts the carrying.
 fn start_carrying(c: i64, m: *Message) {
     if !captured || count == 0 || windows[count - 1].client != c {
         return;                         // (Let go already.)
     }
-    text: []const u8 = message_text(m);
-    copy(carried[..], text);
-    carried_len = text.len;
+    at: i64 = m.args[0];
+    total: i64 = m.args[1];
+    n: i64 = m.args[2];
+    if dragged.len == 0 || at < 0 || n < 0 || n > TEXT || total > DRAG_MAX
+       || at + n > total {
+        return;
+    }
+    length: []i64 = (dragged.ptr as *i64)[0..1];
+    if at == 0 {
+        length[0] = 0;                  // (A drop meanwhile: nothing.)
+    }
+    for i: i64 in 0..n {
+        dragged[8 + at + i] = m.text[i];
+    }
+    if at + n < total {
+        return;                         // More to come.
+    }
+    length[0] = total;
+    carried_len = total;
     carrying = true;
     captured = false;
     to_front(EVENT_RELEASE, mouse_x, mouse_y);
@@ -1157,7 +1181,11 @@ fn start_carrying(c: i64, m: *Message) {
 // opens files: it starts, with the text ("editor /notes.txt"). Anywhere
 // else: nothing happens.
 fn drop_carried() {
-    text: []const u8 = carried[0..carried_len];
+    text: []const u8 = dragged[8..8 + carried_len];
+    first: i64 = 0;                     // (Its first line: for an icon,
+    while first < text.len && text[first] != '\n' {    // one file.)
+        first += 1;
+    }
     i: i64 = window_at(mouse_x, mouse_y);
     if i < 0 {
         k: i64 = icon_at(mouse_x, mouse_y);
@@ -1170,7 +1198,7 @@ fn drop_carried() {
             command: Builder = builder(room[..]);
             command.add(desk_icons[k].name);
             command.add_char(' ');
-            command.add(text);
+            command.add(text[0..first]);
             start_program(command.text());
         }
         return;
@@ -1184,6 +1212,7 @@ fn drop_carried() {
     m: Message = window_message(EVENT_DROP, w.number);
     m.args[0] = mouse_x - ix;
     m.args[1] = mouse_y - iy;
+    m.args[2] = text.len;               // (All of it: window_dropped.)
     set_text(&m, text);
     _ = try_write(clients[w.client].events, (&m as i64 as *u8)[0..MESSAGE]);
 }
@@ -1342,7 +1371,8 @@ fn tell(w: *Window, kind: i64, a: i64, b: i64) {
     m: Message = window_message(kind, w.number);
     m.args[0] = a;
     m.args[1] = b;
-    if kind == EVENT_KEY {              // Ctrl, Shift (step 102)
+    if kind == EVENT_KEY || kind == EVENT_PRESS {   // Ctrl, Shift (step 102;
+                                                    // a click's: step 139)
         if held[KEY_LEFTSHIFT] || held[KEY_RIGHTSHIFT] {
             m.args[2] |= MOD_SHIFT;
         }

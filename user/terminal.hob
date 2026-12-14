@@ -189,10 +189,19 @@ fn event(m: *Message) {
     } else if m.kind == EVENT_KEY {
         key(m.args[0], m.args[1] as u8, m.args[2]);
     } else if m.kind == EVENT_DROP {    // A file (step 130): its path,
-        unmark();                       // typed, then a space.
-        view(0);
-        type_in(message_text(m));
-        type_in(" ");
+        unmark();                       // typed, then a space. Several
+        view(0);                        // (step 139): each, a space after.
+        paths: []const u8 = window_dropped(m);
+        from: i64 = 0;
+        for i: i64 in 0..paths.len + 1 {
+            if i == paths.len || paths[i] == '\n' {
+                if i > from {
+                    type_in(paths[from..i]);
+                    type_in(" ");
+                }
+                from = i + 1;
+            }
+        }
     } else if m.kind == EVENT_PRESS {   // The mouse: a selection (106).
         unmark();
         mark = cell_at(m.args[0], m.args[1]);

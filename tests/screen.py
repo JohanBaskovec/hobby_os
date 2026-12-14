@@ -1528,6 +1528,104 @@ def test_drag_and_drop(m):
     m.command("rm /drop")
 
 
+SEVERAL_DX, SEVERAL_DY = 380, 260       # Files, moved right and down
+
+
+def several_row(m, sans, k, text, color=D_BLACK):
+    """Files' row k, moved: this name."""
+    return text_shown(m, sans, FILES_ROW[0] + SEVERAL_DX, FILES_ROW[1] + SEVERAL_DY + 20 * k,
+                      text, color)
+
+
+def several_status(m, sans, text):
+    return text_shown(m, sans, FILES_STATUS[0] + SEVERAL_DX, FILES_STATUS[1] + SEVERAL_DY,
+                      text, D_BLACK)
+
+
+def several_click(m, k, key=None):
+    """A click on Files' row k, moved; with Ctrl or Shift held."""
+    if key:
+        m.key(key)
+        time.sleep(0.1)
+    m.click(FILES_ROW[0] + SEVERAL_DX + 40, FILES_ROW[1] + SEVERAL_DY + 7 + 20 * k)
+    if key:
+        time.sleep(0.1)
+        m.key(key, False)
+    time.sleep(0.2)
+
+
+def test_several_files(m):
+    """Several files chosen (step 139): Shift and a click, all those in
+    between; Ctrl and a click, one more or one less; Copy and Paste do all
+    of them, and Delete, after Ctrl-A; a drag carries their paths, a line
+    each: on a Terminal, each typed."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("mkdir /many")
+    m.command("mkdir /many/out")
+    m.command("write /many/a.txt one")
+    m.command("write /many/b.txt two")
+    m.command("write /many/c.txt three")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Files")
+    text_shown(m, bold, 187, 76, "Files - /", D_WHITE)
+    m.drag([(400, 76), (400, 300), (400 + SEVERAL_DX, 76 + SEVERAL_DY)])
+    m.type_text("m")                    # /many: the first row with an m
+    m.press("ret")                      # (folders come first).
+    check("several: Files, in /many",
+          soon(lambda: text_shown(m, bold, 187 + SEVERAL_DX, 76 + SEVERAL_DY,
+                                  "Files - /many", D_WHITE)
+               and several_row(m, sans, 0, "out") and several_row(m, sans, 3, "c.txt")))
+    several_click(m, 1)                 # a.txt, then Shift: to c.txt.
+    several_click(m, 3, "shift")
+    check("several: Shift and a click: the three, and their bytes",
+          soon(lambda: several_status(m, sans, "3 chosen, 14 bytes")
+               and all(several_row(m, sans, k, n, D_WHITE)
+                       for k, n in ((1, "a.txt"), (2, "b.txt"), (3, "c.txt")))))
+    several_click(m, 2, "ctrl")         # Ctrl: b.txt, not any more.
+    check("several: Ctrl and a click: one less",
+          soon(lambda: several_status(m, sans, "2 chosen, 10 bytes")
+               and several_row(m, sans, 2, "b.txt", D_BLACK)
+               and several_row(m, sans, 3, "c.txt", D_WHITE)))
+    m.press("ctrl", "c")
+    check("several: Copy, both", soon(lambda: several_status(m, sans, "Copied 2 items")))
+    several_click(m, 0)                 # Into out: a double click.
+    m.click(FILES_ROW[0] + SEVERAL_DX + 40, FILES_ROW[1] + SEVERAL_DY + 7)
+    soon(lambda: text_shown(m, bold, 187 + SEVERAL_DX, 76 + SEVERAL_DY,
+                            "Files - /many/out", D_WHITE))
+    m.press("ctrl", "v")
+    check("several: Paste, in another folder: both copied, both chosen",
+          soon(lambda: several_status(m, sans, "Pasted 2 items")
+               and several_row(m, sans, 0, "a.txt", D_WHITE)
+               and several_row(m, sans, 1, "c.txt", D_WHITE)))
+    m.press("ctrl", "a")
+    m.press("delete")
+    time.sleep(1)
+    m.press("ret")
+    check("several: Ctrl-A, Delete: both deleted",
+          soon(lambda: several_status(m, sans, "Deleted 2 items")))
+    m.press("backspace")                # Back to /many: out chosen.
+    soon(lambda: several_row(m, sans, 0, "out", D_WHITE))
+    several_click(m, 1)                 # a.txt and b.txt, dragged to a
+    several_click(m, 2, "shift")        # Terminal.
+    open_program(m, "Terminal")
+    term_shows(m, ["sh>"])
+    m.click(465, 752)                   # (Files in front again: its
+    time.sleep(0.3)                     # taskbar button, the third.)
+    x, y = FILES_ROW[0] + SEVERAL_DX + 40, FILES_ROW[1] + SEVERAL_DY + 7 + 20
+    carry(m, [(x, y), (x - 30, y), (300, 300), (300, 200)])
+    check("several: dragged to a Terminal: both paths typed",
+          soon(lambda: term_text(m)[:1] == ["sh> /many/a.txt /many/b.txt"]),
+          "\n".join(term_text(m)))
+    leave_desk(m, start)
+    out = m.command("ls /many/out") or ""
+    m.command("rm /many/a.txt /many/b.txt /many/c.txt /many/out")
+    m.command("rm /many")
+    check("several: and none left in out", "0 files, 0 folders" in out, out)
+
+
 def big_line(m, big, row, text):
     """The Editor, with Bigger text: row's text, its lines 19 pixels apart."""
     return text_shown(m, big, 130, 128 + row * 19, text, D_BLACK)
@@ -2219,12 +2317,12 @@ def test_many(m):
           out.count("greeter") == 8 and "calculator" in out
           and "editor" in out and "processes" in out, out)
     for _ in range(50):                 # (Each opens its window; and the
-        out = m.command("mem") or ""    # clipboard, step 106.)
-        if "Shared       12 regions" in out:
+        out = m.command("mem") or ""    # clipboard, step 106; and what a
+        if "Shared       13 regions" in out:    # drag carries, step 139.)
             break
         time.sleep(0.1)
-    check("their windows and the clipboard: 12 regions of memory shared",
-          "Shared       12 regions" in out, out)
+    check("their windows, the clipboard and a drag's: 13 regions of memory shared",
+          "Shared       13 regions" in out, out)
     m.command("kill " + (pid.group(1) if pid else "?"))
     for _ in range(50):                 # (Each ends when it reads its
         out = m.command("ps") or ""     # events' end.)
@@ -2638,6 +2736,7 @@ def main():
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)
+        test_several_files(m)
         test_bigger_text(m)
         test_about(m)
         test_big_file(m)

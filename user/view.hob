@@ -170,7 +170,7 @@ fn main(args: []u8) -> i64 {
         } else if m.kind == EVENT_PRESS || m.kind == EVENT_RELEASE {
             click(m.kind, m.args[0], m.args[1]);
         } else if m.kind == EVENT_DROP {    // A page, from Files (130).
-            go(message_text(&m), true);
+            go(window_dropped_one(&m), true);
         } else if m.kind == EVENT_TEXT_SIZE {   // Bigger text, or not
             set_page_fonts();                   // (step 131).
             show();

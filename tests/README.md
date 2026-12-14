@@ -552,6 +552,13 @@ computer's: within 3 minutes), in a column; `mv` keeps the time.
 `fs.py` reads the times on the disk with mkfs.py's `Disk`: the kernel's
 `write`, now; an upgraded disk keeps them. Files shows a Changed column
 (`screen.py`), and calendar.hob's tests check `format_minute`.
+Step 139 ([docs/139-several-files.md](../docs/139-several-files.md)):
+`screen.py`'s `test_several_files` chooses three rows with a click then
+Shift and a click ("3 chosen, 14 bytes"), one less with Ctrl, copies
+them, pastes them in a sub-folder ("Pasted 2 items", both chosen),
+deletes them after Ctrl-A, and drags two rows to a Terminal: both paths
+typed. `test_many` counts 13 regions of shared memory: desk's drag is
+one.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

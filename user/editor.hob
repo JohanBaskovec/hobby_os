@@ -520,7 +520,7 @@ fn editor_event(m: *Message) {
     } else if m.kind == EVENT_CLOSE {
         act(DO_EXIT);
     } else if m.kind == EVENT_DROP {    // A file, from Files (step 130).
-        dropped(message_text(m));
+        dropped(window_dropped_one(m));
     } else if m.kind == EVENT_TEXT_SIZE {   // Bigger text, or not (131).
         set_text_font();
         first_line = clamp(first_line, 0, last_top(ih));

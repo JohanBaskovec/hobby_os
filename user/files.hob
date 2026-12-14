@@ -23,6 +23,13 @@
 // Editor, a Terminal, another program's window, or a desktop icon. One
 // dropped here, from another folder, is copied here. (docs/130-drag-and-drop.md)
 // Since step 131, the list is bigger with desk's Bigger text.
+//
+// Since step 138, when each was changed, in a column. Since step 139,
+// several rows can be chosen: Ctrl and a click adds one (or takes it
+// away), Shift and a click, or the arrows, all those in between; Ctrl-A,
+// or Edit, Select All, every one. Delete, Cut, Copy and Paste then do all
+// of them, and a drag carries all their paths, a line each.
+// (docs/138-file-times.md, docs/139-several-files.md)
 
 import "std";
 import "gfx";
@@ -58,6 +65,8 @@ const DO_CLOSE: i64 = 7;
 const DO_CUT: i64 = 0;                  // the Edit menu's (step 110)
 const DO_COPY: i64 = 1;
 const DO_PASTE: i64 = 2;
+const DO_ALL: i64 = 4;                  // (3: a line across; step 139)
+const CUT_MAX: i64 = 4096;              // Cut: the paths, at most
 const NAME_MAX: i64 = FILE_NAME_MAX;    // the kernel's, for a name
 const LIST: i64 = 0;                    // our windows' numbers
 const DIALOG: i64 = 1;
@@ -68,6 +77,7 @@ struct Row {                            // a file, or a folder, shown
     size: i64,
     kind: i64,                          // KIND_...
     time: i64,                          // when it was changed (0: not known)
+    picked: bool,                       // chosen, with others (step 139)
 }
 
 win: *Win;
@@ -82,7 +92,14 @@ folder_len: i64;
 rows: [MAX_ROWS]Row;                    // its files, folders first
 count: i64;
 more: bool;                             // it has more than MAX_ROWS
-chosen: i64 = -1;                       // the row chosen, or -1
+chosen: i64 = -1;                       // the row chosen, or -1: the
+                                        // last clicked (others may be too:
+                                        // Row.picked, step 139)
+anchor: i64 = -1;                       // where Shift's choices start
+one_on_release: bool;                   // a click on one of several chosen:
+                                        // that one alone, unless dragged
+kept_names: [MAX_ROWS][48]u8;           // names, while rows change
+kept_lens: [MAX_ROWS]i64;
 top: i64;                               // the first row shown
 last_click: i64;                        // when, and on which row: two on
 last_row: i64 = -1;                     // the same, soon after, open it
@@ -96,8 +113,8 @@ old_name: [48]u8;                       // this one...
 old_len: i64;
 new_name: [48]u8;                       // ...being edited into this one
 new_len: i64;
-cut_path: [PATH_MAX + 48]u8;            // Cut: the path to move, when
-cut_len: i64;                           // the clipboard still holds it
+cut_path: [CUT_MAX]u8;                  // Cut: the paths to move, when
+cut_len: i64;                           // the clipboard still holds them
 list_font: *Font;                       // the list's: bigger with desk's
 row_h: i64 = ROW_H;                     // Bigger text (step 131); a row
 row_held: bool;                         // a row pressed, the button held:
@@ -130,7 +147,7 @@ fn main(args: []u8) -> i64 {
     win = w;
     window_smallest(win, 240, 160);
     window_menu(win, 0, "File\nOpen\nNew Folder\nRename\nDelete\n\nTerminal Here\n\nClose");
-    window_menu(win, 1, "Edit\nCut\nCopy\nPaste");
+    window_menu(win, 1, "Edit\nCut\nCopy\nPaste\n\nSelect All");
     retitle();
     _ = read_folder();
     next: i64 = uptime() + 1000;
@@ -207,14 +224,28 @@ fn read_folder() -> bool {
         copy(kept[..], row_name(&rows[chosen]));
         kept_len = rows[chosen].name_len;
     }
+    anchored: [48]u8;                   // Shift's start's.
+    anchored_len: i64 = 0;
+    if anchor >= 0 && anchor < count {
+        copy(anchored[..], row_name(&rows[anchor]));
+        anchored_len = rows[anchor].name_len;
+    }
+    for i: i64 in 0..n {                // The others chosen: by name too.
+        j: i64 = find(row_name(&fresh[i]));
+        fresh[i].picked = j >= 0 && rows[j].picked;
+    }
     was: i64 = chosen;
     for i: i64 in 0..n {
         rows[i] = fresh[i];
     }
     count = n;
     chosen = find(kept[0..kept_len]);
+    anchor = find(anchored[0..anchored_len]);
     if chosen < 0 && was >= 0 && count > 0 {    // (Gone: the one after it.)
         chosen = min(was, count - 1);
+        if picked_count() == 0 {
+            pick_only(chosen);
+        }
     }
     top = clamp(top, 0, last_top());
     return true;
@@ -331,7 +362,7 @@ fn moved(choose: []const u8) {
     top = 0;
     last_row = -1;
     _ = read_folder();
-    chosen = find(choose);
+    pick_only(find(choose));
     in_sight();
     message_len = 0;
     retitle();
@@ -446,7 +477,7 @@ fn new_folder() {
         err = mkdir(p[0..path_of(name[0..n], p[..])]);
         if err == 0 {
             _ = read_folder();
-            chosen = find(name[0..n]);
+            pick_only(find(name[0..n]));
             in_sight();
             say("Made ", name[0..n], "", "");
         } else {
@@ -550,7 +581,7 @@ fn draw() {
 fn draw_row(i: i64, x: i64, y: i64, w: i64) {
     r: *Row = &rows[i];
     ink: u32 = BLACK;
-    if i == chosen {
+    if r.picked {
         gfx_rect(x, y, w, row_h, CHOSEN_BG);
         ink = WHITE;
     }
@@ -648,9 +679,23 @@ fn draw_status() {
     gfx_push_clip(1, sy + 1, width - 2, STATUS_H - 4);
     text: [160]u8;
     n: i64 = 0;
+    several: i64 = picked_count();
     if message_len > 0 {
         copy(text[..], message[0..message_len]);
         n = message_len;
+    } else if several > 1 {             // "3 chosen, 4096 bytes"
+        b: Builder = builder(text[..]);
+        b.add_int(several);
+        b.add(" chosen, ");
+        bytes: i64 = 0;
+        for k: i64 in 0..count {
+            if rows[k].picked {
+                bytes += rows[k].size;
+            }
+        }
+        b.add_int(bytes);
+        b.add(" bytes");
+        n = b.len;
     } else if chosen >= 0 {
         r: *Row = &rows[chosen];
         copy(text[..], row_name(r));
@@ -730,7 +775,7 @@ fn list_event(m: *Message) {
     } else if m.kind == EVENT_KEY {
         key(a, b as u8, m.args[2]);
     } else if m.kind == EVENT_PRESS {
-        press(a, b);
+        press(a, b, m.args[2]);
     } else if m.kind == EVENT_MOVE && dragging_thumb {
         _: i64, sy: i64, _: i64, sh: i64 = scroll_bar();
         _: i64, th: i64 = thumb();
@@ -740,11 +785,12 @@ fn list_event(m: *Message) {
     } else if m.kind == EVENT_MOVE && row_held && chosen >= 0 {
         if abs(a - held_x) > DRAG_FROM || abs(b - held_y) > DRAG_FROM {
             row_held = false;           // Dragged out: desk carries its
-            last_row = -1;              // path (step 130).
-            p: [PATH_MAX + 48]u8;
-            n: i64 = path_of(row_name(&rows[chosen]), p[..]);
-            if !window_drag(p[0..n]) {
-                say("Too long a path to drag", "", "", "");
+            last_row = -1;              // path (step 130); the paths of all
+            one_on_release = false;     // those chosen (step 139).
+            paths: [CUT_MAX]u8;
+            n: i64 = picked_paths(paths[..]);
+            if n < 0 || !window_drag(paths[0..n]) {
+                say("Too much to drag", "", "", "");
                 draw_and_show();
             }
         }
@@ -755,6 +801,11 @@ fn list_event(m: *Message) {
         top = clamp(top, 0, last_top());
         draw_and_show();
     } else if m.kind == EVENT_RELEASE {
+        if row_held && one_on_release { // A click on one of several
+            pick_only(chosen);          // chosen, not dragged: that one.
+            draw_and_show();
+        }
+        one_on_release = false;
         row_held = false;
         dragging_thumb = false;
         if up_down {                    // Up: let go on it.
@@ -768,8 +819,10 @@ fn list_event(m: *Message) {
     }
 }
 
-// press: on the Up button, the scroll bar, a row (twice: opened).
-fn press(x: i64, y: i64) {
+// press: on the Up button, the scroll bar, a row (twice: opened). With
+// Ctrl, a row is chosen too, or not any more; with Shift, those between
+// the last one clicked and this one (step 139).
+fn press(x: i64, y: i64, mods: i64) {
     if renaming {                       // A click elsewhere: the name
         finish_rename(true);            // typed is kept.
     }
@@ -795,13 +848,28 @@ fn press(x: i64, y: i64) {
         i: i64 = top + (y - ry) / row_h;
         message_len = 0;
         if i >= count {
-            chosen = -1;
+            pick_only(-1);
+        } else if mods & MOD_CTRL != 0 {
+            rows[i].picked = !rows[i].picked;
+            chosen = i;
+            anchor = i;
+            last_row = -1;
+        } else if mods & MOD_SHIFT != 0 && anchor >= 0 && anchor < count {
+            pick_range(anchor, i);
+            chosen = i;
+            last_row = -1;
         } else if i == last_row && uptime() - last_click < DOUBLE_MS {
             last_row = -1;
             open_chosen();
             return;
         } else {
-            chosen = i;
+            if rows[i].picked && picked_count() > 1 {
+                chosen = i;             // (Several: maybe a drag of them
+                anchor = i;             // all. If not, this one, when the
+                one_on_release = true;  // button goes up.)
+            } else {
+                pick_only(i);
+            }
             last_row = i;
             last_click = uptime();
             row_held = true;            // (It may be dragged: step 130.)
@@ -826,6 +894,8 @@ fn key(code: i64, c: u8, mods: i64) {
             edit(DO_COPY);
         } else if code == KEY_V {
             edit(DO_PASTE);
+        } else if code == KEY_A {       // (Step 139.)
+            edit(DO_ALL);
         }
         return;
     }
@@ -853,7 +923,16 @@ fn key(code: i64, c: u8, mods: i64) {
         } else if from < 0 {
             from = count;
         }
-        chosen = clamp(from + step, 0, count - 1);
+        to: i64 = clamp(from + step, 0, count - 1);
+        if mods & MOD_SHIFT != 0 {      // Shift: from where it started
+            if anchor < 0 || anchor >= count {  // (step 139).
+                anchor = clamp(from, 0, count - 1);
+            }
+            pick_range(anchor, to);
+            chosen = to;
+        } else {
+            pick_only(to);
+        }
     } else if code == KEY_DELETE {
         ask_delete();
         return;
@@ -878,7 +957,7 @@ fn jump(c: u8) {
     for k: i64 in 1..count + 1 {
         i: i64 = (chosen + k) % count;
         if i >= 0 && rows[i].name_len > 0 && lower(rows[i].name[0]) == c {
-            chosen = i;
+            pick_only(i);
             return;
         }
     }
@@ -888,7 +967,7 @@ fn jump(c: u8) {
 
 // ask_delete: a dialog in front of the list: Delete, or Cancel.
 fn ask_delete() {
-    if chosen < 0 {
+    if picked_count() == 0 {
         say("Choose what to delete first", "", "", "");
         draw_and_show();
         return;
@@ -910,8 +989,23 @@ fn draw_dialog() {
     width: i64 = dialog.w;
     height: i64 = dialog.h;
     gfx_rect(0, 0, width, height, FACE);
-    if chosen >= 0 {
-        r: *Row = &rows[chosen];
+    several: i64 = picked_count();
+    folders: i64 = 0;
+    for k: i64 in 0..count {
+        if rows[k].picked && rows[k].kind == KIND_FOLDER {
+            folders += 1;
+        }
+    }
+    if several > 1 {                    // "Delete these 3?" (step 139)
+        number: [24]u8;
+        e: i64 = sans.draw(16, 16, "Delete these ", BLACK);
+        e = sans.draw(e, 16, number[0..format_int(number[..], several)], BLACK);
+        _ = sans.draw(e, 16, "?", BLACK);
+        if folders > 0 {
+            _ = sans.draw(16, 36, "(Folders only if they're empty.)", BLACK);
+        }
+    } else if chosen >= 0 && several == 1 {
+        r: *Row = &rows[first_picked()];
         e: i64 = sans.draw(16, 16, "Delete ", BLACK);
         e = sans.draw(e, 16, row_name(r), BLACK);
         _ = sans.draw(e, 16, "?", BLACK);
@@ -957,18 +1051,28 @@ fn dialog_event(m: *Message) {
 fn dialog_done(ok: bool) {
     window_close(dialog);
     dialog_open = false;
-    if ok && chosen >= 0 {
-        name: [48]u8;
-        n: i64 = rows[chosen].name_len;
-        copy(name[..], row_name(&rows[chosen]));
-        p: [PATH_MAX + 48]u8;
-        err: i64 = remove(p[0..path_of(name[0..n], p[..])]);
-        if err != 0 {
-            say("Can't delete ", name[0..n], ": ", error_text(err));
-        } else {
-            _ = read_folder();
-            in_sight();
-            say("Deleted ", name[0..n], "", "");
+    if ok {
+        k: i64 = keep_picked();         // (Their names: rows change.)
+        done: i64 = 0;
+        failed: bool = false;
+        for j: i64 in 0..k {
+            name: []const u8 = kept_names[j][0..kept_lens[j]];
+            p: [PATH_MAX + 48]u8;
+            err: i64 = remove(p[0..path_of(name, p[..])]);
+            if err != 0 {
+                say("Can't delete ", name, ": ", error_text(err));
+                failed = true;
+            } else {
+                done += 1;
+            }
+        }
+        _ = read_folder();
+        in_sight();
+        if !failed && k == 1 {
+            say("Deleted ", kept_names[0][0..kept_lens[0]], "", "");
+        } else if !failed && k > 1 {
+            number: [24]u8;
+            say("Deleted ", number[0..format_int(number[..], done)], " items", "");
         }
     }
     draw_and_show();
@@ -983,6 +1087,7 @@ fn start_rename() {
         draw_and_show();
         return;
     }
+    pick_only(chosen);                  // (One at a time.)
     r: *Row = &rows[chosen];
     copy(old_name[..], row_name(r));
     old_len = r.name_len;
@@ -1032,7 +1137,7 @@ fn finish_rename(ok: bool) {
             say("Can't rename ", old, ": ", error_text(err));
         } else {
             _ = read_folder();
-            chosen = find(new);
+            pick_only(find(new));
             in_sight();
             say("Renamed ", old, " to ", new);
         }
@@ -1050,22 +1155,50 @@ fn edit(action: i64) {
         draw_and_show();
         return;
     }
-    if chosen < 0 {
+    if action == DO_ALL {               // (Step 139.)
+        if count > 0 {
+            pick_range(0, count - 1);
+            anchor = 0;
+            chosen = max(chosen, 0);
+        }
+        message_len = 0;
+        draw_and_show();
+        return;
+    }
+    several: i64 = picked_count();
+    if several == 0 {
         say("Choose a file first", "", "", "");
         draw_and_show();
         return;
     }
-    name: []const u8 = row_name(&rows[chosen]);
-    p: [PATH_MAX + 48]u8;
-    n: i64 = path_of(name, p[..]);
-    window_copy(p[0..n]);
+    paths: [CUT_MAX]u8;                 // Their paths, a line each.
+    n: i64 = picked_paths(paths[..]);
+    if n < 0 {
+        say("Too many to copy at once", "", "", "");
+        draw_and_show();
+        return;
+    }
+    window_copy(paths[0..n]);
+    what: []const u8 = row_name(&rows[first_picked()]);
+    number: [24]u8;
+    if several > 1 {
+        what = number[0..format_int(number[..], several)];
+    }
     if action == DO_CUT {
-        copy(cut_path[..], p[0..n]);
+        copy(cut_path[..], paths[0..n]);
         cut_len = n;
-        say("Cut ", name, " (Paste moves it)", "");
+        if several > 1 {
+            say("Cut ", what, " items (Paste moves them)", "");
+        } else {
+            say("Cut ", what, " (Paste moves it)", "");
+        }
     } else {
         cut_len = 0;
-        say("Copied ", name, "", "");
+        if several > 1 {
+            say("Copied ", what, " items", "");
+        } else {
+            say("Copied ", what, "", "");
+        }
     }
     draw_and_show();
 }
@@ -1073,8 +1206,78 @@ fn edit(action: i64) {
 // paste: the clipboard holds a path ("/docs/a.txt"): that file, copied
 // into this folder; under another name if its own is taken here
 // ("a-2.txt"). After a Cut of that same path: moved here instead.
+//
+// Several paths, a line each (step 139): each of them, the same way.
 fn paste() {
-    bring(window_paste(), true);
+    text: []const u8 = window_paste();
+    moving: bool = cut_len > 0 && equal(text, cut_path[0..cut_len]);
+    bring_all(text, moving, true);
+    if moving && cut_len == 0 {         // (All moved: the Cut is done.)
+        return;
+    }
+}
+
+// bring_all: each path in text, a line each, brought here (bring); those
+// brought, chosen. "Pasted 3 items" (or the first problem).
+fn bring_all(text: []const u8, moving: bool, pasting: bool) {
+    k: i64 = 0;                         // Names brought, in kept_names.
+    lines: i64 = 0;
+    failed: bool = false;
+    start: i64 = 0;
+    for i: i64 in 0..text.len + 1 {
+        if i < text.len && text[i] != '\n' {
+            continue;
+        }
+        line: []const u8 = text[start..i];
+        start = i + 1;
+        if line.len == 0 {
+            continue;
+        }
+        lines += 1;
+        name: [48]u8;
+        n: i64 = bring(line, moving, pasting, name[..]);
+        if n == 0 {
+            failed = true;
+        } else if k < MAX_ROWS {
+            copy(kept_names[k][..], name[0..n]);
+            kept_lens[k] = n;
+            k += 1;
+        }
+    }
+    if lines == 0 {
+        say("Nothing to paste: Copy a file first", "", "", "");
+        return;
+    }
+    if moving && !failed {
+        cut_len = 0;                    // (Moved: done.)
+    }
+    _ = read_folder();
+    if k > 0 {
+        pick_only(-1);
+        for j: i64 in 0..k {
+            at: i64 = find(kept_names[j][0..kept_lens[j]]);
+            if at >= 0 {
+                rows[at].picked = true;
+                chosen = at;
+                anchor = at;
+            }
+        }
+        in_sight();
+    }
+    if failed || lines > 1 && k == 0 {
+        return;                         // (The problem is said.)
+    }
+    if lines > 1 {
+        number: [24]u8;
+        how: []const u8 = number[0..format_int(number[..], k)];
+        if moving {
+            say("Moved ", how, " items here", "");
+        } else if pasting {
+            say("Pasted ", how, " items", "");
+        } else {
+            say("Copied ", how, " items here", "");
+        }
+    }
 }
 
 // dropped: a path dropped on our window (step 130): that file, copied
@@ -1083,20 +1286,26 @@ fn dropped(text: []const u8) {
     if text.len == 0 || text[0] != '/' {
         return;
     }
-    here: [PATH_MAX + 48]u8;
-    if equal(here[0..path_of(last_name(text), here[..])], text) {
+    here: [PATH_MAX + 48]u8;            // (Several: the first one's
+    first: i64 = 0;                     // folder is theirs.)
+    while first < text.len && text[first] != '\n' {
+        first += 1;
+    }
+    one: []const u8 = text[0..first];
+    if equal(here[0..path_of(last_name(one), here[..])], one) {
         return;
     }
-    bring(text, false);
+    bring_all(text, false, false);
     draw_and_show();
 }
 
-// bring: the file at this path, copied here; moved, if may_move and it
-// was Cut (paste).
-fn bring(text: []const u8, may_move: bool) {
+// bring: the file at this path, copied here; moved, if moving (a Cut,
+// pasted). Its name here goes in brought -> its length, or 0 (and why,
+// said). The status bar says what was done.
+fn bring(text: []const u8, moving: bool, pasting: bool, brought: []u8) -> i64 {
     if text.len == 0 || text[0] != '/' || text.len >= PATH_MAX + 48 {
         say("Nothing to paste: Copy a file first", "", "", "");
-        return;
+        return 0;
     }
     from: [PATH_MAX + 48]u8;            // (A copy: the clipboard may
     copy(from[..], text);               // change meanwhile.)
@@ -1105,51 +1314,131 @@ fn bring(text: []const u8, may_move: bool) {
     name: []const u8 = last_name(source);
     if name.len == 0 || name.len > NAME_MAX {
         say("Nothing to paste: Copy a file first", "", "", "");
-        return;
+        return 0;
     }
     to: [PATH_MAX + 48]u8;
-    if may_move && cut_len > 0 && equal(source, cut_path[0..cut_len]) {
+    if moving {
         n: i64 = path_of(name, to[..]);
         if equal(to[0..n], source) {
             say("It's in this folder already", "", "", "");
-            return;
+            return 0;
         }
         err: i64 = rename(source, to[0..n]);
         if err != 0 {
             say("Can't move ", name, ": ", error_text(err));
-            return;
+            return 0;
         }
-        cut_len = 0;                    // (Moved: done.)
-        _ = read_folder();
-        chosen = find(name);
-        in_sight();
+        _ = read_folder();              // (Its name is taken now.)
         say("Moved ", name, " here", "");
-        return;
+        copy(brought, name);
+        return name.len;
     }
     one: [1]Entry;
     if list(source, one[..]) >= 0 {
         say("Folders aren't copied: Cut moves one", "", "", "");
-        return;
+        return 0;
     }
     fresh: [48]u8;
     k: i64 = free_name(name, fresh[..]);
     if k == 0 {
         say("Can't paste ", name, ": its name is taken here", "");
-        return;
+        return 0;
     }
     err: i64 = copy_file(source, to[0..path_of(fresh[0..k], to[..])]);
     if err != 0 {
         say("Can't copy ", name, ": ", error_text(err));
-        return;
+        return 0;
     }
-    _ = read_folder();
-    chosen = find(fresh[0..k]);
-    in_sight();
-    if may_move {
+    _ = read_folder();                  // (Its name is taken now.)
+    if pasting {
         say("Pasted ", fresh[0..k], "", "");
     } else {
         say("Copied ", fresh[0..k], " here", "");
     }
+    copy(brought, fresh[0..k]);
+    return k;
+}
+
+// --- Several chosen (step 139) -----------------------------------------------
+
+// pick_only: row i chosen, alone (-1: none).
+fn pick_only(i: i64) {
+    for k: i64 in 0..count {
+        rows[k].picked = k == i;
+    }
+    chosen = i;
+    anchor = i;
+}
+
+// pick_range: the rows from a to b, both included, chosen; no others.
+fn pick_range(a: i64, b: i64) {
+    low: i64 = min(a, b);
+    high: i64 = max(a, b);
+    for k: i64 in 0..count {
+        rows[k].picked = k >= low && k <= high;
+    }
+}
+
+fn picked_count() -> i64 {
+    n: i64 = 0;
+    for k: i64 in 0..count {
+        if rows[k].picked {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// first_picked: the chosen row, if it's picked; or the first that is.
+fn first_picked() -> i64 {
+    if chosen >= 0 && chosen < count && rows[chosen].picked {
+        return chosen;
+    }
+    for k: i64 in 0..count {
+        if rows[k].picked {
+            return k;
+        }
+    }
+    return -1;
+}
+
+// picked_paths: the paths of the rows chosen, a line each, into to ->
+// the length, or -1 if they don't fit.
+fn picked_paths(to: []u8) -> i64 {
+    n: i64 = 0;
+    for k: i64 in 0..count {
+        if !rows[k].picked {
+            continue;
+        }
+        p: [PATH_MAX + 48]u8;
+        m: i64 = path_of(row_name(&rows[k]), p[..]);
+        if n > 0 {
+            if n + 1 > to.len {
+                return -1;
+            }
+            to[n] = '\n';
+            n += 1;
+        }
+        if n + m > to.len {
+            return -1;
+        }
+        copy(to[n..], p[0..m]);
+        n += m;
+    }
+    return n;
+}
+
+// keep_picked: the names of the rows chosen, in kept_names -> how many.
+fn keep_picked() -> i64 {
+    k: i64 = 0;
+    for i: i64 in 0..count {
+        if rows[i].picked {
+            copy(kept_names[k][..], row_name(&rows[i]));
+            kept_lens[k] = rows[i].name_len;
+            k += 1;
+        }
+    }
+    return k;
 }
 
 // last_name: "/docs/a.txt" -> "a.txt"
