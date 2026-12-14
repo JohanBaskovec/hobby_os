@@ -15,7 +15,8 @@
 #                        type (8 bits): 0 = a file, 1 = a folder
 #                        (8 bits unused, 0)
 #                        size in bytes (32 bits; 0 for a folder)
-#                        (8 bytes unused, 0)
+#                        when it was changed (64 bits, step 138): seconds
+#                        since 1970 (UTC), 0 if it isn't known
 #   blocks 97-16383  file contents, and the other folders (since step 54:
 #                    the journal first, see below)
 #
@@ -94,6 +95,8 @@
 .equ E_FIRST,           48      # 16 bits
 .equ E_TYPE,            50      # 8 bits
 .equ E_SIZE,            52      # 32 bits
+.equ E_TIME,            56      # 64 bits: when it was changed (step 138)
+.equ RTC_BASE,          0x00101000  # The clock (syscall.s's clock, step 93)
 .equ LIST_COLUMN,       24      # fs_list: where the sizes start (a long
                                 # name pushes them, by one space)
 .equ T_FILE,            0
@@ -1099,11 +1102,15 @@ delete_entry:
     ret
 
 # fill_entry: write a new entry, in fs_dirbuf, and fs_dirbuf to the disk.
-#   a0 = the entry, a1 = its block, a2 = first block, a3 = type, a4 = size
-#   The name is fs_last.
+#   a0 = the entry, a1 = its block, a2 = first block, a3 = type, a4 = size,
+#   a5 = when it was changed, or 0 for now (step 138). The name is fs_last.
 fill_entry:
     addi    sp, sp, -16
     sd      ra, 8(sp)
+    bnez    a5, 2f
+    call    fs_now
+    mv      a5, t0
+2:
     sd      zero, 0(a0)         # Start from zeros...
     sd      zero, 8(a0)
     sd      zero, 16(a0)
@@ -1115,6 +1122,7 @@ fill_entry:
     sh      a2, E_FIRST(a0)
     sb      a3, E_TYPE(a0)
     sw      a4, E_SIZE(a0)
+    sd      a5, E_TIME(a0)
     la      t0, fs_last         # ...and copy the name (fs_normalize
     mv      t1, a0              # checked it fits).
 1:  lbu     t2, 0(t0)
@@ -1127,6 +1135,18 @@ fill_entry:
     call    fs_meta_write
     ld      ra, 8(sp)
     addi    sp, sp, 16
+    ret
+
+# fs_now: t0 = the time, in seconds since 1970 (UTC), from the clock, as
+# the clock system call reads it. Uses t0 to t2 only: the a registers stay.
+fs_now:
+    li      t0, RTC_BASE
+    lwu     t1, 0(t0)           # TIME_LOW first: TIME_HIGH is then of the
+    lwu     t2, 4(t0)           # same moment.
+    slli    t2, t2, 32
+    or      t1, t1, t2
+    li      t0, 1000000000
+    divu    t0, t1, t0
     ret
 
 # check_ready: a0 = FS_OK if there's a file system, else FS_NO_FS
@@ -1276,11 +1296,12 @@ print_entry:
 #           -error (-FS_NOT_FOLDER for a file: it's in its folder's list).
 #
 # A copied entry is LIST_SIZE bytes, std.hob's Entry: the name (48 bytes,
-# zeros after it), the size (64 bits), 1 if it's a folder (64 bits). Not
+# zeros after it), the size (64 bits), 1 if it's a folder (64 bits), when
+# it was changed (64 bits, seconds since 1970; 0: not known). Not
 # the disk's own format: Hob has no 16- or 32-bit numbers, and where a
 # file starts on the disk is none of a program's business.
 # -----------------------------------------------------------------------------
-.equ LIST_SIZE,         64
+.equ LIST_SIZE,         72
 
 locked_entries:
     addi    sp, sp, -64
@@ -1353,8 +1374,10 @@ entries_put:
     bltu    t0, t1, 1b
     lwu     t0, E_SIZE(a0)      # The size,
     sd      t0, 48(s0)          # (after the 48 bytes of the name)
-    lbu     t0, E_TYPE(a0)      # and folder or not.
+    lbu     t0, E_TYPE(a0)      # and folder or not,
     sd      t0, 56(s0)
+    ld      t0, E_TIME(a0)      # and when it was changed (step 138).
+    sd      t0, 64(s0)
     addi    s0, s0, LIST_SIZE
     addi    s1, s1, -1
 2:  ret
@@ -1523,6 +1546,9 @@ locked_update_entry:
     j       3f
 2:  sh      s3, E_FIRST(t0)
     sw      s4, E_SIZE(t0)
+    mv      t3, t0
+    call    fs_now              # Changed now (step 138). (t3 stays.)
+    sd      t0, E_TIME(t3)
     mv      a0, s0
     la      a1, fs_dirbuf
     call    fs_meta_write
@@ -1619,7 +1645,10 @@ locked_rename:
     lhu     s4, E_FIRST(a1)     # s4 = its first block
     lbu     s5, E_TYPE(a1)      # s5 = its type
     lwu     t0, E_SIZE(a1)
-    sd      t0, 0(sp)           # (and its size)
+    sd      t0, 0(sp)           # (and its size,
+    ld      t0, E_TIME(a1)      # and when it was changed: a move doesn't
+    la      t1, fs_moved_time   # change it)
+    sd      t0, 0(t1)
     la      t0, fs_path         # Keep its normalized path: fs_parent
     la      t1, fs_old          # makes another one.
 1:  lbu     t2, 0(t0)
@@ -1673,6 +1702,8 @@ locked_rename:
 6:  mv      a2, s4              # The new entry (a0, a1: where).
     mv      a3, s5
     ld      a4, 0(sp)
+    la      a5, fs_moved_time
+    ld      a5, 0(a5)           # (0, from an older disk: now.)
     call    fill_entry
     mv      a0, s2              # Then the old one, cleared: its block read
     la      a1, fs_dirbuf       # again (it may be the same block: the
@@ -1802,6 +1833,7 @@ locked_write:
     mv      a2, s5
     li      a3, T_FILE
     ld      a4, 8(sp)           # The size.
+    li      a5, 0               # Changed now.
     call    fill_entry
     call    fs_flush
     li      a0, FS_OK
@@ -1871,6 +1903,7 @@ locked_mkdir:
     mv      a2, s0
     li      a3, T_FOLDER
     li      a4, 0
+    li      a5, 0               # Made now.
     call    fill_entry
     call    fs_flush
     li      a0, FS_OK
@@ -1997,3 +2030,5 @@ fs_path:        .space PATH_MAX + 1             # A normalized path
 fs_name:        .space NAME_MAX + 1             # A name, while walking
 fs_last:        .space NAME_MAX + 1             # The name to create
 fs_old:         .space PATH_MAX + 1             # fs_rename's old path
+.balign 8
+fs_moved_time:  .dword 0                        # and its entry's time

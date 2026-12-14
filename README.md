@@ -243,6 +243,7 @@ Each step has a lesson in `docs/`:
 | 135 | The kernel takes memory back: `sbrk` with a negative size unmaps the heap's pages past its new end (not below its start, `P_HEAP`), freeing those no fork shares, with the kernel lock; std's `free` gives back a big free block at the heap's end, but 64 KiB; the Editor's old room given back first | [docs/135-heap-shrinks.md](docs/135-heap-shrinks.md) |
 | 136 | A long test, memory comes back to where it was: 4000 random allocs, frees and resizes, each block checked; three sessions of desk, as many pages free after each. Two bugs found: clean blocks joined kept their seams (a new block not all 0), and small blocks taken from the heap's top kept it from shrinking: the top is now taken last | [docs/136-memory-comes-back.md](docs/136-memory-comes-back.md) |
 | 137 | Longer names, a new disk format: entries of 64 bytes, names of 47 characters (23 before), the magic "HOBBYFS2". The kernel refuses an older disk, with a message; mkfs.py makes it again with its files. The seed kernel still gets disks of the old format | [docs/137-longer-names.md](docs/137-longer-names.md) |
+| 138 | When a file was changed: the time in each entry (seconds since 1970, from the clock), set when a file is written or a folder made, kept by a move; `ls -l` and a Changed column in Files show it; mkfs.py gives a file its file's time | [docs/138-file-times.md](docs/138-file-times.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -644,7 +645,7 @@ assembled.
   - [x] 136. A long test: memory comes back to where it was
 - [ ] 137-140. Files, grown up
   - [x] 137. Longer names: a new disk format
-  - [ ] 138. When a file was changed: in Files and `ls -l`
+  - [x] 138. When a file was changed: in Files and `ls -l`
   - [ ] 139. Several files chosen, dragged and copied together
   - [ ] 140. A Trash on the desktop
 - [ ] 141-144. Sound

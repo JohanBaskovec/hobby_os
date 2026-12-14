@@ -22,6 +22,7 @@ checks what they print and the files they write:
   holders of a key; freed when the last one ends, killed or not.
 """
 
+import datetime
 import os
 import re
 import shutil
@@ -353,6 +354,35 @@ def main():
         tool("/ls nope", "ls: nope: no such file or folder\n[exited with code 1]\n",
              "ls: what isn't there")
         tool("/ls | grep hello.txt", line("hello.txt", "67 bytes"), "ls | grep")
+
+        # Step 138: ls -l, when each was changed (UTC). hello.txt: when the
+        # file mkfs.py copied was; what's made now: now (QEMU's clock is
+        # this computer's).
+        def minute(t):
+            return datetime.datetime.fromtimestamp(
+                t, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+        def long_line(name, what, when):
+            return f"  {name:<24}{what:<16}  {when}\n"
+
+        def near_now(text):                     # (Within 3 minutes.)
+            t = datetime.datetime.strptime(text, "%Y-%m-%d %H:%M").replace(
+                tzinfo=datetime.timezone.utc).timestamp()
+            return abs(t - time.time()) < 180
+
+        copied = minute(os.path.getmtime(HELLO_TXT))
+        tool("/ls -l hello.txt", long_line("hello.txt", "67 bytes", copied),
+             "ls -l: a file mkfs.py copied: when the file it copied was changed")
+        out = m.command("/ls -l box") or ""
+        times = re.findall(r"^  \S+ +\S+(?: bytes)? +(\S+ \S+)$", out, re.M)
+        check("ls -l: files written now, a folder made now: now",
+              len(times) == 3 and all(near_now(t) for t in times), out)
+        check("...in a column", out.splitlines()[0] == long_line("a.txt", "2 bytes", times[0])[:-1]
+              if times else False, out)
+        tool("/mv hello.txt box/moved.txt", "", "mv hello.txt into box")
+        tool("/ls -l box/moved.txt", long_line("moved.txt", "67 bytes", copied),
+             "...its time stays: moved isn't changed")
+        tool("/mv box/moved.txt hello.txt", "", "...and back")
         tool("/pwd", "/\n", "pwd: the root")
         m.command("cd box/in")
         tool("/pwd", "/box/in\n", "pwd: where the shell is")

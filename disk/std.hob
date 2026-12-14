@@ -952,7 +952,8 @@ struct Entry {                          // What list gives, for each file
     name: [48]u8,                       // its name, then zeros
     size: i64,                          // in bytes (0 for a folder)
     folder: bool,
-}
+    time: i64,                          // when it was changed (step 138):
+}                                       // clock()'s seconds; 0: not known
 
 // entry_name: an Entry's name, without the zeros.
 fn entry_name(e: *Entry) -> []const u8 {

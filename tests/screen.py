@@ -936,6 +936,7 @@ def test_clipboard(m):
 
 
 FILES_ROW = (212, 170)                  # its first row's name (step 107)
+FILES_CHANGED = (376, 170)              # and when it was changed (step 138)
 FILES_STATUS = (190, 457)               # its status bar's text
 
 
@@ -971,6 +972,11 @@ def test_files(m):
     check("files: New Folder: made, first, chosen",
           files_status(m, sans, "Made new-folder")
           and files_row(m, sans, 0, "new-folder", D_WHITE))
+    check("files: a Changed column (step 138): the folder made now",  # (UTC:
+          text_shown(m, sans, FILES_CHANGED[0], 150, "Changed", D_BLACK)  # this
+          and any(text_shown(m, sans, *FILES_CHANGED, time.strftime(  # minute
+              "%Y-%m-%d %H:%M", time.gmtime(time.time() - back)), D_WHITE)  # or the
+              for back in (0, 60)))                                   # last.)
     m.press("ret")                      # Into it.
     check("files: Enter, into the folder",
           text_shown(m, bold, 187, 76, "Files - /new-folder", D_WHITE)

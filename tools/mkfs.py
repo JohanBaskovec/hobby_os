@@ -33,7 +33,9 @@ HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
                          first block (16 bits, 0 for an empty file)
                          type (8 bits): 0 = file, 1 = folder; then 8 bits, 0
                          size in bytes (32 bits; 0 for a folder)
-                         8 bytes, 0 (step 138: when it was changed)
+                         when it was changed (64 bits, step 138): seconds
+                         since 1970, UTC; 0 if it isn't known. A file added
+                         gets the time of the file it's copied from
                      an entry whose name starts with a 0 byte is free
     blocks 97-177    the journal (step 54): a header (how many blocks,
                      and where each goes: 32-bit numbers), then 80 blocks
@@ -64,6 +66,7 @@ step 26, and doesn't have room for a FAT of 32 blocks.
 
 import os
 import struct
+import time
 import sys
 
 BLOCK_SIZE = 512
@@ -160,12 +163,12 @@ class Disk:
         new = Disk()
 
         def copy(folder, path):
-            for _, _, name, first, kind, size in self.entries(folder):
+            for _, _, name, first, kind, size, when in self.entries(folder):
                 if kind == FOLDER:
-                    new.folder(path + name, create=True)
+                    new.folder(path + name, create=True, when=when)
                     copy(first, path + name + "/")
                 else:
-                    new.add(path + name, self.get(path + name))
+                    new.add(path + name, self.get(path + name), when)
         copy(self.root, "")
         return new
 
@@ -183,20 +186,22 @@ class Disk:
         return self.chain(folder)
 
     def entries(self, folder):
-        """(block, slot, name, first, type, size) for each used entry."""
+        """(block, slot, name, first, type, size, time) for each used entry.
+        The time: when it was changed, in seconds since 1970 (step 138); 0
+        if it isn't known (always, on the old format)."""
         for block in self.folder_blocks(folder):
             for slot in range(self.per_block):
-                name, first, kind, size = struct.unpack_from(
+                name, first, kind, size, *when = struct.unpack_from(
                     self.entry_format, self.image,
-                    block * BLOCK_SIZE + slot * self.entry_size)[:4]
+                    block * BLOCK_SIZE + slot * self.entry_size)
                 name = name.split(b"\0")[0]
                 if name:
-                    yield block, slot, name.decode(), first, kind, size
+                    yield block, slot, name.decode(), first, kind, size, (when or [0])[0]
 
-    def set_entry(self, block, slot, name, first, kind, size):
+    def set_entry(self, block, slot, name, first, kind, size, when=0):
         struct.pack_into(self.entry_format, self.image,
                          block * BLOCK_SIZE + slot * self.entry_size,
-                         name.encode(), first, kind, size, *([0] if self.wide else []))
+                         name.encode(), first, kind, size, *([when] if self.wide else []))
 
     def find(self, folder, name):
         for entry in self.entries(folder):
@@ -226,8 +231,9 @@ class Disk:
         self.image[new * BLOCK_SIZE:(new + 1) * BLOCK_SIZE] = bytes(BLOCK_SIZE)
         return new, 0
 
-    def folder(self, path, create=False):
-        """The folder a path names ("src/user", "" for the root)."""
+    def folder(self, path, create=False, when=None):
+        """The folder a path names ("src/user", "" for the root). With
+        create, the folders missing are made: changed now, or when."""
         folder = self.root
         for name in [n for n in path.split("/") if n]:
             entry = self.find(folder, name)
@@ -235,7 +241,8 @@ class Disk:
                 self.check_name(name)
                 block = self.alloc(1)[0]
                 self.image[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = bytes(BLOCK_SIZE)
-                self.set_entry(*self.free_slot(folder), name, block, FOLDER, 0)
+                self.set_entry(*self.free_slot(folder), name, block, FOLDER, 0,
+                               int(time.time()) if when is None else when)
                 entry = self.find(folder, name)
             if entry is None or entry[4] != FOLDER:
                 sys.exit(f"{path}: no such folder")
@@ -246,7 +253,8 @@ class Disk:
         folder_path, _, name = path.rstrip("/").rpartition("/")
         return self.find(self.folder(folder_path), name)
 
-    def add(self, path, data):
+    def add(self, path, data, when=None):
+        """A file, changed when (seconds since 1970), or now."""
         folder_path, _, name = path.rpartition("/")
         self.check_name(name)
         folder = self.folder(folder_path, create=True)
@@ -264,7 +272,7 @@ class Disk:
             self.image[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = \
                 chunk.ljust(BLOCK_SIZE, b"\0")
         self.set_entry(*self.free_slot(folder), name, blocks[0] if blocks else 0,
-                       FILE, len(data))
+                       FILE, len(data), int(time.time()) if when is None else when)
 
     def get(self, path):
         entry = self.lookup(path)
@@ -323,12 +331,12 @@ def main():
         print(f"{image_path}: an older layout: copying its files to a new one")
         disk = disk.upgraded()
     added = []
-    for path, local in map(where, files):
-        disk.add(path, open(local, "rb").read())
+    for path, local in map(where, files):       # (Changed when the file
+        disk.add(path, open(local, "rb").read(), int(os.path.getmtime(local)))  # here was.)
         added.append(path)
     for path, local in map(where, missing):
         if disk.lookup(path) is None:
-            disk.add(path, open(local, "rb").read())
+            disk.add(path, open(local, "rb").read(), int(os.path.getmtime(local)))
             added.append(path)
     disk.save(image_path)
 

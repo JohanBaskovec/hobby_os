@@ -65,7 +65,7 @@
 #                                                is copied)
 #   23  list        a0 = path, a1 = its length,  how many entries the folder
 #                   a2 = buffer, a3 = how many   holds, or < 0 (only what
-#                   entries fit there (64 bytes  fits is copied: fs_entries)
+#                   entries fit there (72 bytes  fits is copied: fs_entries)
 #                   each)
 #   24  mkdir       a0 = path, a1 = its length   0, or < 0
 #   25  remove      a0 = path, a1 = its length   0, or < 0 (a file, or an
@@ -153,7 +153,7 @@
 
 .equ SYS_COUNT,         43
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
-.equ LIST_SIZE,         64      # std.hob's Entry (fs_entries)
+.equ LIST_SIZE,         72      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
 .equ PS_SIZE,           64      # std.hob's Process (proc_entries)
 .equ PS_MAX,            1024    # More than the process table holds

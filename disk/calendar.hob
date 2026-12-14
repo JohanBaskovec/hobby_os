@@ -75,6 +75,18 @@ fn format_date(to: []u8, d: *Date) -> i64 {
     return n;
 }
 
+// format_minute: "2026-12-13 10:42": no weekday, no seconds; when a file
+// was changed, in Files and ls -l (step 138). Into to (16 bytes). -> its
+// length.
+fn format_minute(to: []u8, d: *Date) -> i64 {
+    n: i64 = format_int(to, d.year);
+    n = two(to, n, '-', d.month);
+    n = two(to, n, '-', d.day);
+    n = two(to, n, ' ', d.hour);
+    n = two(to, n, ':', d.minute);
+    return n;
+}
+
 // two: a separator, then a number in 2 digits. -> where the text ends.
 fn two(to: []u8, n: i64, separator: u8, value: i64) -> i64 {
     to[n] = separator;
@@ -93,6 +105,14 @@ test "a day in 2026" {
     d: Date = date_of(1797157327);      // date -u -d @1797157327
     text: [32]u8;
     expect(equal(text[0..format_date(text[..], &d)], "Sun 2026-12-13 10:22:07"));
+}
+
+test "to the minute" {
+    d: Date = date_of(1797157327);
+    text: [32]u8;
+    expect(equal(text[0..format_minute(text[..], &d)], "2026-12-13 10:22"));
+    d = date_of(951782400 + 9 * 3600 + 5 * 60);
+    expect(equal(text[0..format_minute(text[..], &d)], "2000-02-29 09:05"));
 }
 
 test "leap days" {

@@ -28,6 +28,7 @@ import "std";
 import "gfx";
 import "window";
 import "widgets";
+import "calendar";
 
 const MAX_ROWS: i64 = 256;              // a folder's files, shown at most
 const DRAG_FROM: i64 = 6;               // pixels a row moves to be dragged
@@ -36,6 +37,8 @@ const ROW_H: i64 = 20;                  // a file's row, at first
 const BAR_H: i64 = 32;                  // the Up button, and the path
 const HEAD_H: i64 = 20;                 // the list's titles: Name, Bytes
 const SIZE_W: i64 = 90;                 // the Bytes column
+const NAME_ROOM: i64 = 150;             // the Name column, at least, for a
+                                        // Changed column (step 138)
 const STATUS_H: i64 = 22;               // the status bar, at the bottom
 const SCROLL_W: i64 = 16;
 const TRACK: u32 = 0xe8e8e8;            // the scroll bar's
@@ -64,6 +67,7 @@ struct Row {                            // a file, or a folder, shown
     name_len: i64,
     size: i64,
     kind: i64,                          // KIND_...
+    time: i64,                          // when it was changed (0: not known)
 }
 
 win: *Win;
@@ -175,6 +179,7 @@ fn read_folder() -> bool {
         r.name_len = name.len;
         r.size = e.size;
         r.kind = kind_of(e, name);
+        r.time = e.time;
     }
     for i: i64 in 1..n {                // Sorted: an insertion sort.
         j: i64 = i;
@@ -188,7 +193,8 @@ fn read_folder() -> bool {
     same: bool = n == count;
     for i: i64 in 0..n {
         if same && (!equal(row_name(&fresh[i]), row_name(&rows[i]))
-                    || fresh[i].size != rows[i].size) {
+                    || fresh[i].size != rows[i].size
+                    || fresh[i].time != rows[i].time) {
             same = false;
         }
     }
@@ -520,7 +526,12 @@ fn draw() {
     raised(bx, by, bw, bh, SHADOW, WHITE, BLACK, LIGHT);
     x: i64, y: i64, w: i64, h: i64 = rows_area();
     gfx_rect(x, y - HEAD_H, w, h + HEAD_H, WHITE);
-    button(x, y - HEAD_H, w - SIZE_W, HEAD_H, false);    // The titles.
+    cw: i64 = changed_w(w);
+    button(x, y - HEAD_H, w - SIZE_W - cw, HEAD_H, false);   // The titles.
+    if cw > 0 {
+        button(x + w - SIZE_W - cw, y - HEAD_H, cw, HEAD_H, false);
+        _ = sans.draw(x + w - SIZE_W - cw + 6, y - HEAD_H + 3, "Changed", BLACK);
+    }
     button(x + w - SIZE_W, y - HEAD_H, SIZE_W, HEAD_H, false);
     _ = sans.draw(x + 6, y - HEAD_H + 3, "Name", BLACK);
     _ = sans.draw(x + w - 8 - sans.width("Bytes"), y - HEAD_H + 3, "Bytes", BLACK);
@@ -544,6 +555,8 @@ fn draw_row(i: i64, x: i64, y: i64, w: i64) {
         ink = WHITE;
     }
     draw_kind(r.kind, x + 4, y + (row_h - 16) / 2);
+    cw: i64 = changed_w(w);
+    gfx_push_clip(x, y, w - SIZE_W - cw - 4, row_h);   // (A long name: cut.)
     if renaming && i == chosen {        // Rename: a box to type in, and
         text: []const u8 = new_name[0..new_len];    // a caret at its end.
         tw: i64 = list_font.width(text);
@@ -555,11 +568,28 @@ fn draw_row(i: i64, x: i64, y: i64, w: i64) {
     } else {
         _ = list_font.draw(x + 26, y + 3, row_name(r), ink);
     }
+    gfx_pop_clip();
+    if cw > 0 && r.time != 0 {          // "2026-12-14 09:30" (UTC)
+        d: Date = date_of(r.time);
+        text: [32]u8;
+        _ = list_font.draw(x + w - SIZE_W - cw + 6, y + 3,
+                           text[0..format_minute(text[..], &d)], ink);
+    }
     if r.kind != KIND_FOLDER {
         number: [24]u8;
         n: i64 = format_int(number[..], r.size);
         _ = list_font.draw(x + w - 8 - list_font.width(number[0..n]), y + 3, number[0..n], ink);
     }
+}
+
+// changed_w: the Changed column's width, in a list w wide: 0, no column,
+// if the names would have less than NAME_ROOM.
+fn changed_w(w: i64) -> i64 {
+    cw: i64 = list_font.width("2026-12-14 09:30") + 14;
+    if w - SIZE_W - cw < NAME_ROOM {
+        return 0;
+    }
+    return cw;
 }
 
 // draw_kind: a row's picture, 16 x 16: a folder, a program (a small

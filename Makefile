@@ -200,12 +200,12 @@ $(BUILD)/user/editor: disk/gfx.hob disk/window.hob disk/widgets.hob disk/text.ho
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob
 $(BUILD)/user/terminal: disk/gfx.hob disk/window.hob
-$(BUILD)/user/files: disk/gfx.hob disk/window.hob disk/widgets.hob
+$(BUILD)/user/files: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calendar.hob
 $(BUILD)/user/talk: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/view: disk/gfx.hob disk/window.hob disk/widgets.hob disk/dns.hob disk/http.hob disk/bmp.hob
 $(BUILD)/user/pictures: disk/gfx.hob disk/window.hob disk/widgets.hob disk/bmp.hob
 $(BUILD)/user/calculator: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calc.hob disk/math.hob
-$(BUILD)/user/date: disk/calendar.hob
+$(BUILD)/user/date $(BUILD)/user/ls: disk/calendar.hob
 $(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc: disk/dns.hob
 $(BUILD)/user/get: disk/http.hob
 $(BUILD)/user/sort: disk/order.hob

@@ -157,7 +157,7 @@ chat: chat.hob std.hob
 time: time.hob std.hob
     hobc time.hob
 
-ls: ls.hob std.hob
+ls: ls.hob std.hob calendar.hob
     hobc ls.hob
 
 mkdir: mkdir.hob std.hob
@@ -214,7 +214,7 @@ terminal: terminal.hob std.hob gfx.hob window.hob
 clear: clear.hob std.hob
     hobc clear.hob
 
-files: files.hob std.hob gfx.hob window.hob widgets.hob
+files: files.hob std.hob gfx.hob window.hob widgets.hob calendar.hob
     hobc files.hob
 
 mv: mv.hob std.hob

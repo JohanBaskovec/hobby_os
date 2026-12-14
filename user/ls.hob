@@ -3,6 +3,7 @@
 //     ls                      the current folder
 //     ls src /disk            these folders
 //     ls notes.txt            a file: just its line
+//     ls -l                   and when each was changed (step 138)
 //
 //       notes.txt               1306 bytes
 //       work/                   folder
@@ -13,18 +14,26 @@
 // (step 44), and sorts the names. (docs/44-folders.md) In a Terminal
 // window, folders are in blue (step 111: is_terminal, ESC [ 1;34 m).
 import "std";
+import "calendar";
 
 colours: bool;                          // a Terminal window shows us
+long: bool;                             // -l: when each was changed
 
-fn main(args: []u8) -> i64 {
+fn main(arguments: []u8) -> i64 {
     colours = is_terminal(STDOUT);
+    code: i64 = 0;
+    args: []const u8 = arguments;
+    rest: []const u8 = args;
+    first: []const u8 = "";
+    first, rest = split_word(args);
+    if equal(first, "-l") {
+        long = true;
+        args = rest;
+    }
     if args.len == 0 {
         return ls(".");
     }
-    code: i64 = 0;
-    rest: []const u8 = args;
     several: bool = false;
-    first: []const u8 = "";
     first, rest = split_word(args);
     several = rest.len > 0;
     rest = args;
@@ -134,12 +143,31 @@ fn line(e: *Entry) {
         print(" ");
         width += 1;
     }
+    size: [32]u8;                       // "1306 bytes", or "folder"
+    b: Builder = builder(size[..]);
     if e.folder {
-        print("folder\n");
+        b.add("folder");
     } else {
-        print_int(e.size);
-        print(" bytes\n");
+        b.add_int(e.size);
+        b.add(" bytes");
     }
+    print(b.text());
+    if long {                           // "  2026-12-14 09:30", in a column
+        width = b.len;
+        while width < 16 {
+            print(" ");
+            width += 1;
+        }
+        print("  ");
+        if e.time == 0 {                // (Not known: from a disk older
+            print("-");                 // than step 138.)
+        } else {
+            d: Date = date_of(e.time);
+            text: [32]u8;
+            print(text[0..format_minute(text[..], &d)]);
+        }
+    }
+    print("\n");
 }
 
 fn complain(path: []const u8, err: i64) -> i64 {

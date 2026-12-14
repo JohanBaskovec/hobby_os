@@ -545,6 +545,13 @@ names made by mkfs.py, writes one, and gets it back with `mkfs.py
 --get`; a disk of the older format (names of 23 characters) is refused,
 with a message at boot, then made again by mkfs.py with its files.
 `crash.py` and `boot.py` find entries at their new offsets (64 bytes).
+Step 138 ([docs/138-file-times.md](../docs/138-file-times.md)):
+`shell.py` runs `ls -l`: a file from mkfs.py shows when its file here
+was changed, what the test writes shows now (QEMU's clock is this
+computer's: within 3 minutes), in a column; `mv` keeps the time.
+`fs.py` reads the times on the disk with mkfs.py's `Disk`: the kernel's
+`write`, now; an upgraded disk keeps them. Files shows a Changed column
+(`screen.py`), and calendar.hob's tests check `format_minute`.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -52,7 +52,6 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, MKFS, TIMEOUT      # tools/machine.py
-import mkfs as tool                                     # tools/mkfs.py: its Disk
 import mkfs as tool                     # tools/mkfs.py: its Disk, to read one
 
 FILES = [os.path.join(ROOT, "disk", f) for f in ("hello.txt", "hobbyfs.txt")]

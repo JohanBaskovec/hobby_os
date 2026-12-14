@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -295,6 +296,14 @@ def main():
         subprocess.check_call([sys.executable, MKFS, "--get", image,
                                f"{long[:-4]}/{long[:-5]}x", out])
         check("mkfs.py --get, a long name", open(out).read(), "a long name, written\n")
+        # Step 138: when each was changed. mkfs.py's: when the file it copied
+        # was; the kernel's write: now (QEMU's clock is this computer's).
+        disk = tool.Disk(image)
+        check("a file from mkfs.py: changed when its file here was",
+              disk.lookup(long)[6], int(os.path.getmtime(HELLO_TXT)))
+        written = disk.lookup(f"{long[:-4]}/{long[:-5]}x")[6]
+        check("a file the kernel wrote: changed now", abs(written - time.time()) < 180,
+              True)
 
         # A disk of today's layout but the old format (steps 122 to 136,
         # names of 23 characters): refused, and mkfs.py makes it again.
@@ -348,7 +357,7 @@ def main():
         step44 = tool.Disk(layout=(8192, 1, 32, 33, 16, 114, 49, 65))
         step44.add("hello.txt", open(HELLO_TXT, "rb").read())
         step44.add("cat", open(os.path.join(BUILD, "cat"), "rb").read())
-        step44.add("a/b/f.txt", b"deep\n")
+        step44.add("a/b/f.txt", b"deep\n", 1797157327)    # (Step 138: a time.)
         step44.save(image)
         m = Machine(image)
         check("a 4 MiB disk: ls", m.command("ls"), free_line(2, 1))
@@ -364,6 +373,8 @@ def main():
         check("upgraded: cat a/b/f.txt", m.command("cat a/b/f.txt"), "deep\n")
         check("upgraded: cat a/new.txt", m.command("cat a/new.txt"), "hi\n")
         m.stop()
+        check("upgraded: a/b/f.txt changed when it was (step 138)",
+              tool.Disk(image).lookup("a/b/f.txt")[6], 1797157327)
     finally:
         shutil.rmtree(tmp)
 
