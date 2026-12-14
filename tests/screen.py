@@ -29,7 +29,9 @@ compares each cell with src/font.s's characters). It checks:
   an error, its buttons laid out again when maximized; a program of its
   own since step 101, started once;
 - the Editor (step 97): typing, the cursor's keys, saving with a dialog,
-  New, Open, a file that isn't there, scrolling four ways, Exit;
+  New, Open, a file that isn't there, scrolling four ways, Exit; a
+  program of its own since step 102, its menu drawn by desk, its dialog
+  its second window; Processes too;
 - a program in a window of its own (step 100): greeter, a process that
   draws its window's inside, clicks and keys sent to it, its title,
   maximized and resized, closed; from the shell, no window;
@@ -66,6 +68,8 @@ DESK = os.path.join(ROOT, "build", "user", "desk")     # step 93
 DATE = os.path.join(ROOT, "build", "user", "date")
 GREETER = os.path.join(ROOT, "build", "user", "greeter")    # step 100
 CALCULATOR = os.path.join(ROOT, "build", "user", "calculator")    # step 101
+EDITOR = os.path.join(ROOT, "build", "user", "editor")      # step 102
+PROCESSES = os.path.join(ROOT, "build", "user", "processes")
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 SANS = os.path.join(ROOT, "disk", "sans.font")          # step 92
@@ -197,6 +201,8 @@ def test_desk(m):
           and text_shown(m, bold, 512, 149, "PID", D_BLACK))
     check("desk: the processes, desk among them",
           text_shown(m, sans, 554, 187, "desk", D_BLACK))
+    check("desk: Processes, a program of its own (step 102)",
+          text_shown(m, sans, 554, 203, "processes", D_BLACK))
     ok = False
     for t in (now, now + 60):           # (The minute may change.)
         ok = ok or clock_shown(m, sans, t)
@@ -272,8 +278,8 @@ def test_calculator(m):
     m.click(330, 663)
     time.sleep(1.2)                     # (Processes: once a second.)
     check("calculator: a program of its own (step 101), in Processes, started once",
-          text_shown(m, sans, 554, 203, "calculator", D_BLACK)
-          and not text_shown(m, sans, 554, 219, "calculator", D_BLACK))
+          text_shown(m, sans, 554, 219, "calculator", D_BLACK)    # (After processes,
+          and not text_shown(m, sans, 554, 235, "calculator", D_BLACK))  # step 102.)
     for label in ["7", "*", "6", "="]:
         m.click(*calc_button(label))
     check("calculator: its buttons, 7 * 6 =", calc_shows(m, sans, "42"))
@@ -434,11 +440,18 @@ def test_editor(m):
     m.click(140, 113)                   # File, Exit.
     m.click(180, 232)
     check("editor: File, Exit", wait_pixel(m, 400, 300, D_DESKTOP))
+    time.sleep(1.2)                     # (Processes: once a second.)
+    check("editor: File, Exit: a program of its own (step 102), it ended",
+          text_shown(m, sans, 554, 203, "processes", D_BLACK)
+          and not text_shown(m, sans, 554, 219, "editor", D_BLACK))
     m.press("ctrl", "c")
     m.wait_prompt(start)
     out = m.command("cat notes.txt") or ""
     check("editor: what it saved, in the shell",
           re.search(r"Hello, des\r?\nmy line two", out) is not None, out)
+    out = (m.command("editor") or "") + (m.command("processes") or "")
+    check("editor, processes: from the shell, no window",
+          "editor: start it from desk" in out and "processes: start it from desk" in out, out)
 
 
 def test_greeter(m):
@@ -459,7 +472,7 @@ def test_greeter(m):
           and text_shown(m, bold, 194, 151, "Hello from another process!", D_WHITE)
           and text_shown(m, sans, 194, 183, "My window is 320 x 180", D_BLACK))
     check("greeter: a process of its own, in Processes",
-          text_shown(m, sans, 554, 203, "greeter", D_BLACK))
+          text_shown(m, sans, 554, 219, "greeter", D_BLACK))   # (After processes.)
     m.click(260, 260)
     check("greeter: a click, sent to it: its mark, and its new title",
           wait_pixel(m, 258, 258, (0xe6, 0x39, 0x46))      # (Not under the pointer.)
@@ -480,7 +493,7 @@ def test_greeter(m):
     check("greeter: closed, its window goes", wait_pixel(m, 600, 440, D_DESKTOP))
     time.sleep(1.2)                     # (Processes: once a second.)
     check("greeter: closed, its process ended",
-          not text_shown(m, sans, 554, 203, "greeter", D_BLACK)
+          not text_shown(m, sans, 554, 219, "greeter", D_BLACK)
           and text_shown(m, sans, 554, 187, "desk", D_BLACK))
     m.press("ctrl", "c")
     m.wait_prompt(start)
@@ -601,7 +614,8 @@ def main():
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
-                     DESK, DATE, GREETER, CALCULATOR, escapes, numbers])
+                     DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, escapes,
+                     numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]

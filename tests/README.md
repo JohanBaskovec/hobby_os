@@ -330,6 +330,10 @@ moved off and back on, let go on it and off it, another window's release
 ignored; a raised box's pixels. `tests/screen.py` runs step 96's
 Calculator tests on the Calculator as a program of its own, and checks
 it's in Processes, started once.
+Step 102 ([docs/102-editor-and-processes.md](../docs/102-editor-and-processes.md))
+runs step 97's Editor tests on the Editor as a program, its menu bar
+desk's, its dialog a second window; File, Exit ends its process;
+Processes is in its own table.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

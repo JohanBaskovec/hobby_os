@@ -1,0 +1,585 @@
+// editor.hob - the Editor, a program of its own (step 102)
+//
+// Start it from desk: Start, Programs, Editor. A file's text: type, move
+// with the arrows, Home, End, Page Up and Down, the mouse, the wheel, the
+// scroll bar. Ctrl-S saves, Ctrl-O opens, Ctrl-N starts again; the File
+// menu does too. Until step 102 it was a part of desk (step 97). Now it's
+// a process with two windows: the Editor, and a dialog that asks for a
+// file's name. desk draws its menu bar and its menu, on its request
+// (window_menu), and says which item was chosen. text.hob keeps the text.
+// (docs/97-editor.md, docs/102-editor-and-processes.md)
+
+import "std";
+import "gfx";
+import "window";
+import "widgets";
+import "text";
+
+const STATUS_H: i64 = 22;               // its status bar, at the bottom
+const LINE_H: i64 = 16;                 // a line of text
+const SCROLL_W: i64 = 16;               // the scroll bar, and its arrows
+const WHEEL_LINES: i64 = 3;             // a click of the wheel scrolls
+const NAME_MAX: i64 = 64;               // a file's name, at most
+const TRACK: u32 = 0xe8e8e8;            // the scroll bar's
+const DO_NEW: i64 = 0;                  // the File menu's items, in order
+const DO_OPEN: i64 = 1;                 // (desk says which: EVENT_MENU)
+const DO_SAVE: i64 = 2;
+const DO_SAVE_AS: i64 = 3;
+const DO_EXIT: i64 = 5;                 // (4: a separator)
+const EDITOR: i64 = 0;                  // our windows' numbers
+const DIALOG: i64 = 1;
+
+editor: *Win;
+dialog: *Win;
+dialog_open: bool;
+running: bool = true;
+editor_ready: bool;                     // its window is open
+sans: *Font;
+doc: Text;                              // what's being edited: text.hob's
+file_name: [NAME_MAX]u8;                // its file, or none yet
+file_name_len: i64;
+title_text: [NAME_MAX + 16]u8;          // the window's title: "*notes.txt
+title_len: i64;                         // - Editor"
+first_line: i64;                        // the first line shown
+goal_x: i64 = -1;                       // where up and down go, across
+dragging_thumb: bool;                   // the scroll bar's thumb, held...
+thumb_grab: i64;                        // ...here, from its top
+message: [128]u8;                       // the status bar's
+message_len: i64;
+
+fn main() -> i64 {
+    if !window_start() {
+        print("editor: start it from desk (Start, Programs, Editor)\n");
+        return 1;
+    }
+    s: ?*Font = gfx_font_load("/sans.font");
+    if s == null {
+        return 1;
+    }
+    sans = s;
+    widget_font = sans;
+    retitle();
+    w: ?*Win = window_open(title_text[0..title_len], 120, 80, 552, 373, true);
+    if w == null {
+        return 1;
+    }
+    editor = w;
+    editor_ready = true;
+    window_smallest(editor, 252, 113);
+    window_menu(editor, 0, "File\nNew\nOpen...\nSave\nSave As...\n\nExit");
+    while running {
+        m: Message = window_next();
+        if m.kind == EVENT_END {
+            return 0;
+        } else if m.window == DIALOG && dialog_open {
+            dialog_event(&m);
+        } else if m.window == EDITOR {
+            editor_event(&m);
+        }
+    }
+    return 0;
+}
+
+fn act(action: i64) {
+    if action == DO_NEW {
+        _ = doc.set("");
+        file_name_len = 0;
+        first_line = 0;
+        say("A new text", "", "", "");
+        editor_changed();
+    } else if action == DO_OPEN || action == DO_SAVE_AS {
+        open_dialog(action);
+    } else if action == DO_SAVE && file_name_len == 0 {
+        open_dialog(DO_SAVE_AS);        // (It has no name yet.)
+    } else if action == DO_SAVE {
+        save();
+    } else if action == DO_EXIT {
+        if dialog_open {
+            window_close(dialog);
+        }
+        window_close(editor);
+        running = false;
+    }
+}
+
+fn save() {
+    name: []const u8 = file_name[0..file_name_len];
+    err: i64 = write_file(name, doc.content());
+    if err < 0 {
+        say("Can't save ", name, ": ", error_text(err));
+    } else {
+        doc.changed = false;
+        say("Saved ", name, "", "");
+    }
+    editor_changed();
+}
+
+// load: the file named, in place of the doc. If it can't be read, the
+// text stays as it was.
+fn load(name: []const u8) {
+    err: i64 = doc.load(name);
+    if err == TEXT_TOO_BIG {
+        say("Can't open ", name, ": ", "more than 64 KiB");
+    } else if err < 0 {
+        say("Can't open ", name, ": ", error_text(err));
+    } else {
+        copy(file_name[..], name);
+        file_name_len = name.len;
+        first_line = 0;
+        say("Opened ", name, "", "");
+    }
+    editor_changed();
+}
+
+// say: a message on the status bar, in up to four parts.
+fn say(a: []const u8, b: []const u8, c: []const u8, d: []const u8) {
+    message_len = 0;
+    say_more(a);
+    say_more(b);
+    say_more(c);
+    say_more(d);
+}
+
+fn say_more(part: []const u8) {
+    n: i64 = min(part.len, message.len - message_len);
+    copy(message[message_len..], part[0..n]);
+    message_len += n;
+}
+
+// retitle: the window's title says the file's name, with a * in front if
+// the text changed since it was saved. desk shows it.
+fn retitle() {
+    t: [NAME_MAX + 16]u8;
+    n: i64 = 0;
+    if doc.changed {
+        t[0] = '*';
+        n = 1;
+    }
+    name: []const u8 = file_name[0..file_name_len];
+    if file_name_len == 0 {
+        name = "Untitled";
+    }
+    copy(t[n..], name);
+    n += name.len;
+    copy(t[n..], " - Editor");
+    n += 9;
+    if equal(t[0..n], title_text[0..title_len]) {
+        return;
+    }
+    copy(title_text[..], t[0..n]);
+    title_len = n;
+    if editor_ready {                   // (Once it's open: main calls
+        window_title(editor, title_text[0..title_len]);     // retitle for
+    }                                   // its first title.)
+}
+
+// editor_changed: the text, the cursor or the status bar changed: drawn
+// again, and shown.
+fn editor_changed() {
+    retitle();
+    draw_editor();
+    window_show(editor, 0, 0, editor.w, editor.h);
+}
+
+// The Editor's parts, in its inside (iw x ih): the text's box, sunk in,
+// with the scroll bar on its right, and the status bar at the bottom.
+// (The menu bar is desk's, above the inside.)
+fn text_box(iw: i64, ih: i64) -> (i64, i64, i64, i64) {
+    return 0, 0, iw, ih - STATUS_H;
+}
+
+fn scroll_bar(iw: i64, ih: i64) -> (i64, i64, i64, i64) {
+    bx: i64, by: i64, bw: i64, bh: i64 = text_box(iw, ih);
+    return bx + bw - 2 - SCROLL_W, by + 2, SCROLL_W, bh - 4;
+}
+
+// rows: how many lines the box shows.
+fn rows(ih: i64) -> i64 {
+    _: i64, _: i64, _: i64, bh: i64 = text_box(0, ih);
+    return max(1, (bh - 8) / LINE_H);
+}
+
+// last_top: the furthest down the text can be scrolled: its last line at
+// the bottom of the box.
+fn last_top(ih: i64) -> i64 {
+    return max(0, doc.lines() - rows(ih));
+}
+
+// thumb: where the scroll bar's thumb is, and how long: as long, in the
+// track between the arrows, as the part of the text shown is in all of
+// it. 0 long: it's all shown.
+fn thumb(iw: i64, ih: i64) -> (i64, i64) {
+    _: i64, sy: i64, _: i64, sh: i64 = scroll_bar(iw, ih);
+    track_y: i64 = sy + SCROLL_W;
+    track_h: i64 = sh - 2 * SCROLL_W;
+    most: i64 = last_top(ih);
+    if most == 0 || track_h < 12 {
+        return track_y, 0;
+    }
+    h: i64 = clamp(track_h * rows(ih) / doc.lines(), 12, track_h);
+    return track_y + (track_h - h) * first_line / most, h;
+}
+
+// draw_editor: all of its inside, on its pixels.
+fn draw_editor() {
+    window_draw_on(editor);
+    width: i64 = editor.w;
+    height: i64 = editor.h;
+    gfx_rect(0, 0, width, height, FACE);
+    bx: i64, by: i64, bw: i64, bh: i64 = text_box(width, height);
+    raised(bx, by, bw, bh, SHADOW, WHITE, BLACK, LIGHT);
+    gfx_rect(bx + 2, by + 2, bw - 4 - SCROLL_W, bh - 4, WHITE);
+    draw_text(bx + 2, by + 2, bw - 4 - SCROLL_W, bh - 4, height);
+    draw_scroll_bar(width, height);
+    sy: i64 = height - STATUS_H + 2;    // The status bar: a message,
+    sunken(0, sy, width, STATUS_H - 2); // and where the cursor is.
+    gfx_push_clip(1, sy + 1, width - 2, STATUS_H - 4);
+    _ = sans.draw(6, sy + 4, message[0..message_len], BLACK);
+    line: i64, column: i64 = doc.where();
+    place: [40]u8;
+    copy(place[..], "Ln ");
+    n: i64 = 3 + format_int(place[3..], line + 1);
+    copy(place[n..], ", Col ");
+    n += 6;
+    n += format_int(place[n..], column + 1);
+    gfx_rect(width - sans.width(place[0..n]) - 16, sy + 1, sans.width(place[0..n]) + 15, STATUS_H - 4, FACE);
+    _ = sans.draw(width - sans.width(place[0..n]) - 8, sy + 4, place[0..n], BLACK);
+    gfx_pop_clip();
+}
+
+// draw_text: the lines from first_line, as many as fit, and the cursor:
+// a line before the byte it's at.
+fn draw_text(x: i64, y: i64, width: i64, height: i64, ih: i64) {
+    gfx_push_clip(x, y, width, height);
+    at: i64 = doc.line(first_line);
+    for row: i64 in 0..rows(ih) + 1 {
+        end: i64 = doc.line_end(at);
+        _ = sans.draw(x + 4, y + 2 + row * LINE_H + 1, doc.content()[at..end], BLACK);
+        if doc.cursor >= at && doc.cursor <= end {
+            cx: i64 = x + 4 + sans.width(doc.content()[at..doc.cursor]);
+            gfx_rect(cx, y + 2 + row * LINE_H, 1, LINE_H, BLACK);
+        }
+        if end == doc.length {
+            break;
+        }
+        at = end + 1;
+    }
+    gfx_pop_clip();
+}
+
+// draw_scroll_bar: an arrow at each end, the track between, the thumb.
+fn draw_scroll_bar(iw: i64, ih: i64) {
+    sx: i64, sy: i64, sw: i64, sh: i64 = scroll_bar(iw, ih);
+    gfx_rect(sx, sy, sw, sh, TRACK);
+    button(sx, sy, SCROLL_W, SCROLL_W, false);
+    button(sx, sy + sh - SCROLL_W, SCROLL_W, SCROLL_W, false);
+    for k: i64 in 0..4 {                // The arrows: up, down.
+        gfx_rect(sx + 7 - k, sy + 6 + k, 2 * k + 1, 1, BLACK);
+        gfx_rect(sx + 7 - k, sy + sh - 7 - k, 2 * k + 1, 1, BLACK);
+    }
+    ty: i64, th: i64 = thumb(iw, ih);
+    if th > 0 {
+        button(sx, ty, SCROLL_W, th, false);
+    }
+}
+
+fn editor_event(m: *Message) {
+    iw: i64 = editor.w;
+    ih: i64 = editor.h;
+    a: i64 = m.args[0];
+    b: i64 = m.args[1];
+    if m.kind == EVENT_SIZE {
+        first_line = clamp(first_line, 0, last_top(ih));
+        editor_changed();
+    } else if m.kind == EVENT_MENU {
+        act(b);                         // (a: the menu, File, the only one)
+    } else if m.kind == EVENT_CLOSE {
+        act(DO_EXIT);
+    } else if m.kind == EVENT_KEY {
+        editor_key(a, b as u8, m.args[2], ih);
+    } else if m.kind == EVENT_PRESS {
+        sx: i64, sy: i64, sw: i64, sh: i64 = scroll_bar(iw, ih);
+        bx: i64, by: i64, bw: i64, bh: i64 = text_box(iw, ih);
+        if inside(a, b, sx, sy, sw, sh) {
+            scroll_press(b, iw, ih);
+        } else if inside(a, b, bx, by, bw, bh) {    // In the text: the
+            line: i64 = first_line + max(b - by - 4, 0) / LINE_H;  // cursor there.
+            doc.move_to(line, column_at(doc.line_text(line), a - bx - 6));
+            goal_x = -1;
+            editor_changed();
+        }
+    } else if m.kind == EVENT_MOVE && dragging_thumb {
+        _: i64, sy: i64, _: i64, sh: i64 = scroll_bar(iw, ih);
+        _: i64, th: i64 = thumb(iw, ih);
+        room: i64 = sh - 2 * SCROLL_W - th;     // where the thumb can go
+        scroll_to((b - thumb_grab - sy - SCROLL_W) * last_top(ih) / max(room, 1), ih);
+    } else if m.kind == EVENT_RELEASE {
+        dragging_thumb = false;
+    }
+}
+
+// scroll_press: a press on the scroll bar at y: an arrow scrolls a line;
+// the track, above or below the thumb, a page; the thumb can be dragged.
+fn scroll_press(y: i64, iw: i64, ih: i64) {
+    _: i64, sy: i64, _: i64, sh: i64 = scroll_bar(iw, ih);
+    ty: i64, th: i64 = thumb(iw, ih);
+    if y < sy + SCROLL_W {
+        scroll_to(first_line - 1, ih);
+    } else if y >= sy + sh - SCROLL_W {
+        scroll_to(first_line + 1, ih);
+    } else if th == 0 {
+        return;
+    } else if y < ty {
+        scroll_to(first_line - rows(ih), ih);
+    } else if y >= ty + th {
+        scroll_to(first_line + rows(ih), ih);
+    } else {
+        dragging_thumb = true;
+        thumb_grab = y - ty;
+    }
+}
+
+// scroll_to: this line at the top, as near as it can be. The cursor stays
+// where it is, shown or not.
+fn scroll_to(line: i64, ih: i64) {
+    line = clamp(line, 0, last_top(ih));
+    if line != first_line {
+        first_line = line;
+        editor_changed();
+    }
+}
+
+// column_at: the column nearest to x pixels along the line: before the
+// character whose middle is after x.
+fn column_at(line: []const u8, x: i64) -> i64 {
+    at: i64 = 0;
+    for i: i64 in 0..line.len {
+        w: i64 = sans.width(line[i..i + 1]);
+        if x < at + w / 2 {
+            return i;
+        }
+        at += w;
+    }
+    return line.len;
+}
+
+// editor_key: a key typed in the Editor: a character goes in the text at
+// the cursor; the arrows, Home, End, Page Up and Down move it; Ctrl-S
+// saves, Ctrl-O opens, Ctrl-N starts again (desk says if Ctrl is held:
+// MOD_CTRL). Then the cursor is kept in sight.
+fn editor_key(code: i64, c: u8, mods: i64, ih: i64) {
+    if code == BTN_WHEEL_UP || code == BTN_WHEEL_DOWN {
+        n: i64 = WHEEL_LINES;
+        if code == BTN_WHEEL_UP {
+            n = -n;
+        }
+        scroll_to(first_line + n, ih);
+        return;
+    }
+    if mods & MOD_CTRL != 0 {
+        if code == KEY_S {
+            act(DO_SAVE);
+        } else if code == KEY_O {
+            act(DO_OPEN);
+        } else if code == KEY_N {
+            act(DO_NEW);
+        }
+        return;
+    }
+    line: i64, column: i64 = doc.where();
+    lines: i64 = 0;                     // up or down, how many
+    full: bool = false;
+    if code == KEY_LEFT {
+        doc.left();
+    } else if code == KEY_RIGHT {
+        doc.right();
+    } else if code == KEY_UP {
+        lines = -1;
+    } else if code == KEY_DOWN {
+        lines = 1;
+    } else if code == KEY_PAGEUP {
+        lines = -rows(ih);
+    } else if code == KEY_PAGEDOWN {
+        lines = rows(ih);
+    } else if code == KEY_HOME {
+        doc.move_to(line, 0);
+    } else if code == KEY_END {
+        doc.move_to(line, doc.length);
+    } else if code == KEY_DELETE {
+        doc.erase();
+    } else if c == 127 {
+        doc.backspace();
+    } else if c == '\r' {
+        full = !doc.insert('\n');
+    } else if c == '\t' {
+        for i: i64 in 0..4 {
+            full = !doc.insert(' ');
+        }
+    } else if c >= ' ' && c < 127 {
+        full = !doc.insert(c);
+    } else {
+        return;
+    }
+    if lines != 0 {                     // Up and down keep to the same x,
+        if goal_x < 0 {                 // as near as the line allows.
+            goal_x = sans.width(doc.line_text(line)[0..column]);
+        }
+        if line + lines >= 0 {
+            doc.move_to(line + lines, column_at(doc.line_text(line + lines), goal_x));
+        }
+        if code == KEY_PAGEUP || code == KEY_PAGEDOWN {
+            first_line = clamp(first_line + lines, 0, last_top(ih));
+        }
+    } else {
+        goal_x = -1;
+    }
+    if full {
+        say("The text is full: 64 KiB at most", "", "", "");
+    }
+    line, column = doc.where();        // The cursor in sight.
+    if line < first_line {
+        first_line = line;
+    } else if line >= first_line + rows(ih) {
+        first_line = line - rows(ih) + 1;
+    }
+    editor_changed();
+}
+
+// --- A dialog: a file's name: our second window ---------------------------------
+
+dialog_for: i64;                        // what it's for: DO_OPEN, DO_SAVE_AS
+field: [NAME_MAX]u8;                    // the name, as it's typed
+field_len: i64;
+dialog_buttons: [2]Button;              // OK, Cancel
+
+// open_dialog: a window of its own, in front of the Editor (desk puts it
+// there: window_dialog). If there's one already, it's for this now.
+fn open_dialog(purpose: i64) {
+    dialog_for = purpose;
+    copy(field[..], file_name[0..file_name_len]);
+    field_len = file_name_len;
+    title: []const u8 = "Open";
+    if purpose == DO_SAVE_AS {
+        title = "Save As";
+    }
+    if dialog_open {
+        window_title(dialog, title);
+        draw_dialog();
+        window_show(dialog, 0, 0, dialog.w, dialog.h);
+        return;
+    }
+    d: ?*Win = window_dialog(title, 332, 113, editor);
+    if d != null {
+        dialog = d;
+        dialog_open = true;
+    }
+}
+
+fn dialog_layout(iw: i64, ih: i64) {
+    dialog_buttons[0] = Button { x: iw - 180, y: ih - 36, w: 80, h: 26, label: "OK", key: 0, color: BLACK };
+    dialog_buttons[1] = Button { x: iw - 92, y: ih - 36, w: 80, h: 26, label: "Cancel", key: 0, color: BLACK };
+}
+
+fn draw_dialog() {
+    window_draw_on(dialog);
+    width: i64 = dialog.w;
+    height: i64 = dialog.h;
+    gfx_rect(0, 0, width, height, FACE);
+    _ = sans.draw(12, 12, "File name:", BLACK);
+    draw_field();
+    dialog_layout(width, height);
+    draw_buttons(DIALOG, dialog_buttons[..], 0, 0);
+}
+
+fn draw_field() {
+    width: i64 = dialog.w;
+    raised(12, 32, width - 24, 24, SHADOW, WHITE, BLACK, LIGHT);
+    gfx_rect(14, 34, width - 28, 20, WHITE);
+    gfx_push_clip(14, 34, width - 28, 20);
+    e: i64 = sans.draw(18, 38, field[0..field_len], BLACK);
+    gfx_rect(e, 36, 1, 16, BLACK);      // The cursor, at the end.
+    gfx_pop_clip();
+}
+
+// dialog_event: typing goes in the field; Enter is OK, Esc Cancel.
+fn dialog_event(m: *Message) {
+    a: i64 = m.args[0];
+    b: i64 = m.args[1];
+    if m.kind == EVENT_SIZE {
+        draw_dialog();
+        window_show(dialog, 0, 0, dialog.w, dialog.h);
+    } else if m.kind == EVENT_CLOSE {
+        dialog_done(false);
+    } else if m.kind == EVENT_KEY {
+        c: u8 = b as u8;
+        if c == '\r' {
+            dialog_done(true);
+            return;
+        } else if c == 27 {
+            dialog_done(false);
+            return;
+        } else if c == 127 && field_len > 0 {
+            field_len -= 1;
+        } else if c > ' ' && c < 127 && field_len < NAME_MAX {
+            field[field_len] = c;       // (No spaces: the shell's names
+            field_len += 1;             // have none.)
+        }
+        window_draw_on(dialog);
+        draw_field();
+        window_show(dialog, 12, 32, dialog.w - 24, 24);
+    } else if m.kind == EVENT_PRESS || m.kind == EVENT_MOVE || m.kind == EVENT_RELEASE {
+        acted: i64, again: i64 = button_event(DIALOG, dialog_buttons[..], m.kind, a, b);
+        if again >= 0 {
+            bt: *Button = &dialog_buttons[again];
+            window_draw_on(dialog);
+            draw_button(DIALOG, dialog_buttons[..], again, 0, 0);
+            window_show(dialog, bt.x, bt.y, bt.w, bt.h);
+        }
+        if acted >= 0 {
+            dialog_done(acted == 0);
+        }
+    }
+}
+
+// dialog_done: the dialog goes; OK, with a name, opens the file or saves
+// under that name.
+fn dialog_done(ok: bool) {
+    window_close(dialog);
+    dialog_open = false;
+    name: []const u8 = field[0..field_len];
+    if ok && field_len > 0 && dialog_for == DO_OPEN {
+        load(name);
+    } else if ok && field_len > 0 {
+        copy(file_name[..], name);
+        file_name_len = field_len;
+        save();
+    }
+}
+
+fn inside(px: i64, py: i64, x: i64, y: i64, w: i64, h: i64) -> bool {
+    return px >= x && px < x + w && py >= y && py < y + h;
+}
+
+fn clamp(n: i64, low: i64, high: i64) -> i64 {
+    if n < low {
+        return low;
+    }
+    if n > high {
+        return high;
+    }
+    return n;
+}
+
+fn max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}

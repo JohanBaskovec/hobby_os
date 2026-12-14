@@ -207,6 +207,7 @@ Each step has a lesson in `docs/`:
 | 99 | 16 file descriptors a process (in its record's end now), 64 open files, `poll` on up to 16; `gfx_surface(pixels, w, h)`: gfx.hob draws into any memory, a window's shared with desk for example | [docs/99-surfaces.md](docs/99-surfaces.md) |
 | 100 | Windows for other programs: desk starts a program with two pipes, events in and requests out, messages of `disk/window.hob`, 128 bytes each; the window's inside in memory shared with desk, drawn with gfx.hob, copied to the screen with `gfx_copy`; desk waits in `poll`; `greeter`, the first; the kernel reuses shared memory's room | [docs/100-window-server.md](docs/100-window-server.md) |
 | 101 | The Calculator, a program of its own: `user/calculator.hob`; its buttons and boxes in `disk/widgets.hob`, shared with desk (a widget says what changed, the caller draws it); desk brings a running program's window to the front instead of starting it again | [docs/101-calculator.md](docs/101-calculator.md) |
+| 102 | The Editor and Processes, programs of their own: desk draws a program's menu bar and menus and says which item was chosen; a dialog, a program's second window, in front of its first; Ctrl and Shift sent with the keys; Processes waits for events a second at most | [docs/102-editor-and-processes.md](docs/102-editor-and-processes.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -527,7 +528,7 @@ assembled.
   - [x] 99. 16 file descriptors; gfx.hob draws into any memory
   - [x] 100. Windows for other programs: desk as a window server
   - [x] 101. The Calculator, a program of its own
-  - [ ] 102. The Editor and Processes: menus and dialogs across processes
+  - [x] 102. The Editor and Processes: menus and dialogs across processes
   - [ ] 103. A program that crashes doesn't take the desktop down
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

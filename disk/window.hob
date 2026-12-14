@@ -40,6 +40,11 @@
 // screen. Desk gives each program its keys, so that two don't share the
 // same memory by mistake.
 //
+// A window can have a menu bar (step 102): window_menu gives desk a
+// menu's title and items; desk draws the bar above the inside, opens the
+// menu when it's clicked, and says which item was chosen (EVENT_MENU).
+// window_dialog opens a window in front of another.
+//
 // A resizable window's memory is as big as the biggest inside desk can
 // show (3 MiB), from the start: it never has to change. Its pixels are
 // row after row of its width now, win.w. (docs/100-window-server.md)
@@ -55,21 +60,31 @@ const EVENT_PRESS: i64 = 1;             // (window_wait). The left button
 const EVENT_MOVE: i64 = 2;              // pressed in the window, the pointer
 const EVENT_RELEASE: i64 = 3;           // moved while held, let go: x, y
 const EVENT_KEY: i64 = 4;               // in its inside. A key: its code,
-                                        // the character (gfx_char_of)
+                                        // the character (gfx_char_of),
+                                        // MOD_CTRL, MOD_SHIFT if held (102)
 const EVENT_SIZE: i64 = 5;              // its inside's size now: w, h
 const EVENT_CLOSE: i64 = 6;             // its close button was clicked
 const EVENT_HELLO: i64 = 7;             // the first: the biggest inside,
                                         // w and h, the first key, MAGIC
+const EVENT_MENU: i64 = 8;              // an item of its menu bar chosen:
+                                        // the menu, the item (step 102)
 
 const REQUEST_OPEN: i64 = 1;            // Requests, to desk. A window: x, y
                                         // (-1: desk chooses), its inside's
                                         // w, h, its memory's size, 1 if it
-                                        // can change size; the title
+                                        // can change size, the window it's
+                                        // in front of + 1 (102); the title
 const REQUEST_SHOW: i64 = 2;            // show x, y, w, h of it again; its
                                         // pixels are w x h (args 4, 5)
 const REQUEST_TITLE: i64 = 3;           // a new title
 const REQUEST_CLOSE: i64 = 4;           // close it
 const REQUEST_SMALLEST: i64 = 5;        // its inside can't be smaller: w, h
+const REQUEST_MENU: i64 = 6;            // a menu, in its menu bar: which;
+                                        // its title, then its items, a line
+                                        // each ("": a line across) (102)
+
+const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
+const MOD_CTRL: i64 = 2;
 
 struct Message {
     kind: i64,                          // EVENT_... or REQUEST_...
@@ -114,6 +129,16 @@ fn window_start() -> bool {
 // there's no memory for it. Nothing shows until desk sends EVENT_SIZE,
 // and the program draws.
 fn window_open(title: []const u8, x: i64, y: i64, w: i64, h: i64, resizable: bool) -> ?*Win {
+    return _window_open(title, x, y, w, h, resizable, 0);
+}
+
+// window_dialog: a window that asks something about another, over (step
+// 102): desk puts it in front of over. It can't change size.
+fn window_dialog(title: []const u8, w: i64, h: i64, over: *Win) -> ?*Win {
+    return _window_open(title, -1, -1, w, h, false, over.id + 1);
+}
+
+fn _window_open(title: []const u8, x: i64, y: i64, w: i64, h: i64, resizable: bool, over: i64) -> ?*Win {
     id: i64 = 0;
     while id < WINS && _wins[id].open {
         id += 1;
@@ -142,6 +167,8 @@ fn window_open(title: []const u8, x: i64, y: i64, w: i64, h: i64, resizable: boo
     m.args[3] = h;
     m.args[4] = size;
     m.args[5] = resizable as i64;
+    m.args[6] = over;                   // in front of window over - 1 (0:
+                                        // of none)
     set_text(&m, title);
     send(&m);
     return win;
@@ -153,6 +180,18 @@ fn window_smallest(win: *Win, w: i64, h: i64) {
     m: Message = window_message(REQUEST_SMALLEST, win.id);
     m.args[0] = w;
     m.args[1] = h;
+    send(&m);
+}
+
+// window_menu: a menu in the window's menu bar (step 102), the first if
+// menu is 0, the second if 1... text: its title, then its items, a line
+// each: "File\nNew\nOpen...\n\nExit" ("": a line across, between
+// items). desk draws the bar and the menu; EVENT_MENU says what was
+// chosen: the menu, and the item (from 0, the lines across counted).
+fn window_menu(win: *Win, menu: i64, text: []const u8) {
+    m: Message = window_message(REQUEST_MENU, win.id);
+    m.args[0] = menu;
+    set_text(&m, text);
     send(&m);
 }
 

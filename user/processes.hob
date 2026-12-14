@@ -1,0 +1,100 @@
+// processes.hob - the processes, in a window, again each second (step
+// 102)
+//
+// desk opens it when it starts; Start, Programs, Processes brings it
+// back. What ps prints, as a table: each process's PID, name, state and
+// memory. Until step 102 it was a part of desk (step 95). A program of
+// its own, it waits for desk's events a second at most (window_wait),
+// and draws again when the time is up: the programs desk started are in
+// the table too, itself among them. (docs/102-editor-and-processes.md)
+
+import "std";
+import "gfx";
+import "window";
+import "widgets";
+
+win: *Win;
+sans: *Font;
+bold: *Font;
+
+fn main() -> i64 {
+    if !window_start() {
+        print("processes: start it from desk (Start, Programs, Processes)\n");
+        return 1;
+    }
+    s: ?*Font = gfx_font_load("/sans.font");
+    b: ?*Font = gfx_font_load("/sans_bold.font");
+    if s == null || b == null {
+        return 1;
+    }
+    sans = s;
+    bold = b;
+    w: ?*Win = window_open("Processes", 500, 120, 352, 273, true);
+    if w == null {
+        return 1;
+    }
+    win = w;
+    shown: bool = false;                // (Not before its first size.)
+    next: i64 = uptime() + 1000;
+    while true {
+        m: Message = window_wait(max(next - uptime(), 0));
+        if m.kind == EVENT_END || m.kind == EVENT_CLOSE {
+            return 0;
+        }
+        if m.kind == EVENT_SIZE {
+            shown = true;
+        }
+        if m.kind == EVENT_SIZE || (m.kind == EVENT_NONE && shown) {
+            draw();
+            window_show(win, 0, 0, win.w, win.h);
+        }
+        if uptime() >= next {
+            next = uptime() + 1000;
+        }
+    }
+    return 0;
+}
+
+// draw: the table, from the kernel's (processes), as ps shows it.
+fn draw() {
+    window_draw_on(win);
+    width: i64 = win.w;
+    gfx_clear(WHITE);
+    _ = bold.draw(8, 6, "PID", BLACK);
+    _ = bold.draw(50, 6, "Name", BLACK);
+    _ = bold.draw(170, 6, "State", BLACK);
+    _ = bold.draw(260, 6, "Memory", BLACK);
+    gfx_rect(4, 22, width - 8, 1, SHADOW);
+    table: [16]Process;
+    n: i64 = processes(table[..]);
+    buffer: [24]u8;
+    for i: i64 in 0..min(n, table.len) {
+        p: *Process = &table[i];
+        row: i64 = 28 + i * 16;
+        _ = sans.draw(8, row, buffer[0..format_int(buffer[..], p.pid)], BLACK);
+        _ = sans.draw(50, row, process_name(p), BLACK);
+        state: []const u8 = "running";
+        if p.state == SLEEPING {
+            state = "sleeping";
+        } else if p.state == ZOMBIE {
+            state = "done";
+        }
+        _ = sans.draw(170, row, state, BLACK);
+        e: i64 = sans.draw(260, row, buffer[0..format_int(buffer[..], p.memory)], BLACK);
+        _ = sans.draw(e, row, " KiB", BLACK);
+    }
+}
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
