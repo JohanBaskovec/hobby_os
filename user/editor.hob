@@ -200,7 +200,7 @@ fn load(name: []const u8) {
     anchor = -1;
     err: i64 = doc.load(name);
     if err == TEXT_TOO_BIG {
-        say("Can't open ", name, ": ", "more than 64 KiB");
+        say("Can't open ", name, ": ", "not enough memory");
     } else if err < 0 {
         say("Can't open ", name, ": ", error_text(err));
     } else {

@@ -9,8 +9,8 @@
 //     t.insert('X');              "one\ntwXo"
 //
 // The text is one array of bytes, newlines included. Typing in the middle
-// moves everything after the cursor one place: for the 64 KiB a Text holds,
-// that's quick enough. (edit, the terminal's editor, keeps a gap at the
+// moves everything after the cursor one place: for a text of a few hundred
+// KiB, that's quick enough. (edit, the terminal's editor, keeps a gap at the
 // cursor so that nothing moves: docs/16-programs-in-hob.md.) A line is
 // what's between two newlines; lines and columns count from 0, a column
 // in bytes. (docs/97-editor.md)
@@ -19,11 +19,17 @@
 // away, and where. undo takes the last ones back. Changes come in groups
 // (new_group): one Undo undoes a group, a word typed, a paste, a cut.
 // find looks for a text. (docs/113-undo-and-find.md)
+//
+// Since step 134 the bytes are on the heap: as many as there's memory for
+// (they were 64 KiB, at most). They grow, doubling, as the text does; a
+// smaller text set or loaded gives most of a big room back (free). drop
+// gives it all back. (docs/134-giving-back.md)
 
 import "std";
 
-const TEXT_SIZE: i64 = 65536;           // bytes, at most
-const TEXT_TOO_BIG: i64 = 1;            // load's answer for a bigger file
+const TEXT_ROOM: i64 = 4096;            // the room the bytes start with
+const TEXT_SPARE: i64 = 65536;          // and may have spare when set
+const TEXT_TOO_BIG: i64 = 1;            // load's: no memory for the file
 const UNDOS: i64 = 256;                 // changes the log keeps, at most
 const UNDO_BYTES: i64 = 16384;          // and the bytes they put in or took
 
@@ -36,8 +42,8 @@ struct Change {                         // a change, to undo (step 113)
 }
 
 struct Text {
-    bytes: [TEXT_SIZE]u8,
-    length: i64,
+    bytes: []u8,                        // from the heap: the room
+    length: i64,                        // and the text's bytes in it
     cursor: i64,                        // where typing goes: 0 to length
     changed: bool,                      // since set: to save
     changes: [UNDOS]Change,             // the log, oldest first (113)
@@ -51,10 +57,52 @@ fn Text.content(t: *Text) -> []const u8 {
     return t.bytes[0..t.length];
 }
 
-// set: the whole text, the cursor at its start -> false if it's too big
-// (then nothing changed).
+// _room: room for n bytes more -> false if there's no memory for them.
+// The room doubles, at least: a byte typed after another doesn't move them
+// all each time.
+fn _room(t: *Text, n: i64) -> bool {
+    need: i64 = t.length + n;
+    if need <= t.bytes.len {
+        return true;
+    }
+    more: []u8 = resize(t.bytes, max(need, max(t.bytes.len * 2, TEXT_ROOM)));
+    if more.len == 0 {
+        return false;
+    }
+    t.bytes = more;
+    return true;
+}
+
+// _fit: room for a new text of n bytes, the old one forgotten -> false if
+// there's no memory (then the old one is still there). Much more room than
+// it needs: given back, and smaller room taken.
+fn _fit(t: *Text, n: i64) -> bool {
+    if n <= t.bytes.len && t.bytes.len <= 2 * n + TEXT_SPARE {
+        return true;
+    }
+    fresh: []u8 = try_alloc(max(n + n / 4, TEXT_ROOM));
+    if fresh.len == 0 {
+        return n <= t.bytes.len;
+    }
+    free(t.bytes);
+    t.bytes = fresh;
+    return true;
+}
+
+// drop: the text gone, and its room given back.
+fn Text.drop(t: *Text) {
+    free(t.bytes);
+    t.bytes = t.bytes[0..0];
+    t.length = 0;
+    t.cursor = 0;
+    t.changed = false;
+    t.forget();
+}
+
+// set: the whole text, the cursor at its start -> false if there's no
+// memory for it (then nothing changed).
 fn Text.set(t: *Text, text: []const u8) -> bool {
-    if text.len > TEXT_SIZE {
+    if !_fit(t, text.len) {
         return false;
     }
     copy(t.bytes[..], text);
@@ -72,7 +120,7 @@ fn Text.load(t: *Text, name: []const u8) -> i64 {
     if size < 0 {
         return size;
     }
-    if size > TEXT_SIZE {
+    if !_fit(t, size) {
         return TEXT_TOO_BIG;
     }
     into: []u8 = t.bytes[..];
@@ -87,9 +135,10 @@ fn Text.load(t: *Text, name: []const u8) -> i64 {
     return 0;
 }
 
-// insert: a byte at the cursor, the cursor after it -> false if full.
+// insert: a byte at the cursor, the cursor after it -> false if there's
+// no memory for it.
 fn Text.insert(t: *Text, c: u8) -> bool {
-    if t.length == TEXT_SIZE {
+    if !_room(t, 1) {
         return false;
     }
     one: [1]u8;
@@ -124,13 +173,15 @@ fn Text.take(t: *Text, from: i64, to: i64) {
 }
 
 // insert_text: bytes at the cursor, the cursor after them (step 106:
-// paste) -> false if they didn't all fit (then as many as fit went in).
+// paste) -> false if there's no memory for them (then none went in).
 fn Text.insert_text(t: *Text, text: []const u8) -> bool {
-    for c: u8 in text {
-        if !t.insert(c) {
-            return false;
-        }
+    if !_room(t, text.len) {
+        return false;
     }
+    t.note(true, t.cursor, text);       // (All at once since step 134:
+    t.put(t.cursor, text);              // what follows moves once.)
+    t.cursor += text.len;
+    t.changed = true;
     return true;
 }
 
@@ -458,13 +509,23 @@ test "a file that isn't there" {
     expect(t.load("/no such file") < 0 && equal(t.content(), "kept"));
 }
 
-test "full" {
+test "bigger than 64 KiB, and given back" {
+    start: i64 = heap_used();
     t: Text;
     _ = t.set("");
-    t.length = TEXT_SIZE - 1;
-    t.cursor = t.length;
-    expect(t.insert('a'));
-    expect(!t.insert('b') && t.length == TEXT_SIZE);
+    line: []const u8 = "a line of text, one of many\n";
+    for i: i64 in 0..10000 {
+        expect(t.insert_text(line));
+    }
+    expect(t.length == 10000 * line.len && t.lines() == 10001);
+    expect(equal(t.line_text(9999), "a line of text, one of many"));
+    big: i64 = heap_used() - start;
+    expect(big >= t.length);
+    _ = t.set("small");                 // Most of the room given back.
+    expect(heap_used() - start < 2 * TEXT_SPARE && equal(t.content(), "small"));
+    expect(t.undo() == false);
+    t.drop();
+    expect(heap_used() == start && t.length == 0);
 }
 
 test "undo: typing, a group at a time" {

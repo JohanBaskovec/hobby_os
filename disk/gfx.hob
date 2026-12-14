@@ -630,10 +630,26 @@ fn gfx_font_load(name: []const u8) -> ?*Font {
     }
     f: *Font = alloc(size_of(Font)).ptr as *Font;
     f.data = data;
+    if !_gfx_font_read(f) {
+        gfx_font_free(f);
+        return null;
+    }
+    return f;
+}
+
+// gfx_font_free: a font no longer used, given back (step 134).
+fn gfx_font_free(f: *Font) {
+    free(f.data);
+    free((f as i64 as *u8)[0..size_of(Font)]);
+}
+
+// _gfx_font_read: the font in f.data -> false if it isn't one.
+fn _gfx_font_read(f: *Font) -> bool {
+    data: []u8 = f.data;
     pos: i64 = 0;
     while true {                        // The comments, up to "font".
         if pos >= data.len {
-            return null;
+            return false;
         }
         line: []const u8, next: i64 = gfx_line(data, pos);
         pos = next;
@@ -641,7 +657,7 @@ fn gfx_font_load(name: []const u8) -> ?*Font {
         if equal(word, "font") {
             n: [2]i64;
             if !gfx_numbers(rest, n[..]) || n[0] <= 0 {
-                return null;
+                return false;
             }
             f.height = n[0];
             f.baseline = n[1];
@@ -661,7 +677,7 @@ fn gfx_font_load(name: []const u8) -> ?*Font {
         n: [3]i64;                      // code, advance, left
         if !equal(word, "char") || !gfx_numbers(rest, n[..])
             || n[0] < FONT_FIRST || n[0] >= FONT_FIRST + FONT_CHARS {
-            return null;
+            return false;
         }
         g: *Glyph = &f.glyphs[n[0] - FONT_FIRST];
         g.advance = n[1];
@@ -672,12 +688,12 @@ fn gfx_font_load(name: []const u8) -> ?*Font {
         for row: i64 in 0..f.height {   // Each row as wide as the first.
             r: []const u8, after: i64 = gfx_line(data, pos);
             if pos >= data.len || r.len != g.width || after != pos + g.width + 1 {
-                return null;
+                return false;
             }
             pos = after;
         }
     }
-    return f;
+    return true;
 }
 
 // Font.draw: write text, its top left at (x, y). -> where the next

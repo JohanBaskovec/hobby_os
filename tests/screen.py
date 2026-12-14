@@ -1628,6 +1628,41 @@ def test_about(m):
           soon(lambda: about_value(m, sans, 3, "4 processes")))
     leave_desk(m, start)
 
+BIG_LINE = "the quick brown fox jumps over the lazy dog, again"
+BIG_LINES = 3000                        # (About 180 KiB: more than 64.)
+
+
+def test_big_file(m):
+    """A file bigger than 64 KiB in the Editor (step 134): text.hob's bytes
+    are on the heap since then, as many as there's memory for. Opened,
+    its last line found, a word typed at its end, saved."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Editor")
+    m.press("ctrl", "o")
+    m.type_text("/big.txt")
+    m.press("ret")
+    check("big file: opened (it's more than 64 KiB)",
+          until(lambda: editor_status(m, sans, "Opened /big.txt", "Ln 1, Col 1"), 10)
+          and editor_line(m, sans, 0, "line 1: " + BIG_LINE[:20]))
+    m.press("ctrl", "f")
+    m.type_text(f"line {BIG_LINES}:")
+    m.press("ret")
+    check("big file: its last line, found",
+          until(lambda: editor_status(m, sans, None, f"Ln {BIG_LINES}, Col {len(str(BIG_LINES)) + 7}"), 10))
+    m.press("end")
+    m.type_text(" end")
+    m.press("ctrl", "s")
+    check("big file: saved", until(lambda: editor_status(m, sans, "Saved /big.txt", None), 10))
+    leave_desk(m, start)
+    out = m.command(f"grep {BIG_LINES}: /big.txt") or ""
+    check("big file: its last line, with what was typed",
+          out.strip() == f"line {BIG_LINES}: {BIG_LINE} end", out)
+
+
 def chat_line(m, sans, row, text, color=D_BLACK):
     """The Chat window (talk), where it opens, shows text on this row."""
     return text_shown(m, sans, 570, 428 + 16 * row, text, color)
@@ -2212,11 +2247,13 @@ def main():
         open(accents, "w", encoding="utf-8").write(ACCENTS_HTML)
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
+        big = os.path.join(tmp, "big.txt")             # (Step 134.)
+        open(big, "w").write("".join(f"line {i}: {BIG_LINE}\n" for i in range(1, BIG_LINES + 1)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
                      SANS_BIG, SANS_BOLD_BIG,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
-                     TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers,
+                     TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers, big,
                      PICTURES, pics] + test_pictures_files(tmp))
 
         m = Machine(image, screen=True)
@@ -2464,6 +2501,7 @@ def main():
         test_drag_and_drop(m)
         test_bigger_text(m)
         test_about(m)
+        test_big_file(m)
         test_chat_window(m)
         test_page_viewer(m)
         test_games_in_windows(m)

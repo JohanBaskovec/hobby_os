@@ -194,6 +194,7 @@ fn load_file() {
     gap_start = 0;
     gap_end = buf.len - text.len;
     copy(buf[gap_end..], text);
+    free(text);
 }
 
 // --- The gap buffer ----------------------------------------------------------
@@ -264,8 +265,7 @@ fn insert_char(c: u8) {
 
 // grow: move the text to a buffer twice as big, with a bigger gap.
 //   H e l l o w o r l d  ->  H e l l o _ _ _ _ _ _ _ _ _ _ w o r l d
-// The old buffer isn't given back (alloc never does): the buffers add up to
-// twice the last one, at most.
+// The old buffer is given back (free, since step 134).
 fn grow() -> bool {
     bigger: []u8 = try_alloc(buf.len * 2 + GROW);
     if bigger.len == 0 {
@@ -276,6 +276,7 @@ fn grow() -> bool {
     copy(bigger, buf[..gap_start]);
     copy(bigger[bigger.len - after..], buf[gap_end..]);
     gap_end = bigger.len - after;
+    free(buf);
     buf = bigger;
     return true;
 }

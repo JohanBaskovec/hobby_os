@@ -25,8 +25,7 @@ const STEP: i64 = 48;                   // an arrow moves the picture this far
 
 win: *Win;
 sans: *Font;
-room: []u32;                            // the picture's pixels, and its
-file: []u8;                             // file: as big as the biggest yet
+room: []u32;                            // the picture's pixels (alloc's)
 picture: Picture;
 why: []const u8;                        // "": the picture is there
 folder: [PATH]u8;                       // where it is: "/photos/"
@@ -192,9 +191,8 @@ fn load(path: []const u8) {
         picture.w = 0;
         return;
     }
-    if size > file.len {                // Memory, as much as it needs. (The
-        file = try_alloc(size);         // heap never shrinks: what was
-    }                                   // taken before is lost, but rarely.)
+    file: []u8 = try_alloc(size);       // Its file, only while it's read:
+    defer free(file);                   // given back after (step 134).
     if file.len < size {
         why = "not enough memory";
         picture.w = 0;
@@ -216,13 +214,24 @@ fn load(path: []const u8) {
     }
     _ = close(fd);
     why = bmp_read(&picture, file[0..n], room);
-    if equal(why, "too big") && picture.w * picture.h <= MOST {
-        bytes: []u8 = try_alloc(picture.w * picture.h * 4);     // Room for
-        if bytes.len > 0 {                                      // it: again.
+    pixels: i64 = picture.w * picture.h;
+    if (equal(why, "too big") && pixels <= MOST) || (why.len == 0 && room.len > 2 * pixels + 65536) {
+        free(room_bytes());             // Too small, or much too big: the
+        room = room[0..0];              // room given back, and as much as
+        bytes: []u8 = try_alloc(pixels * 4);    // it needs taken.
+        if bytes.len > 0 {
             room = (bytes.ptr as i64 as *u32)[0..bytes.len / 4];
             why = bmp_read(&picture, file[0..n], room);
+        } else {
+            why = "not enough memory";
+            picture.w = 0;
         }
     }
+}
+
+// room_bytes: room, as the bytes alloc gave (for free).
+fn room_bytes() -> []u8 {
+    return (room.ptr as i64 as *u8)[0..room.len * 4];
 }
 
 // --- Drawing ---------------------------------------------------------------------------

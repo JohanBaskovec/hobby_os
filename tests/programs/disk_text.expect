@@ -4,7 +4,7 @@ ok   moving by lines
 ok   a newline typed splits a line
 ok   a part removed, a text inserted
 ok   a file that isn't there
-ok   full
+ok   bigger than 64 KiB, and given back
 ok   undo: typing, a group at a time
 ok   undo: Backspace and Delete, a run of them at once
 ok   undo: a part removed, a paste

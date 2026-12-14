@@ -515,6 +515,12 @@ where it started after each part. `programs/heap_twice.hob` gives a block
 back twice: `free` sees it and stops the program, with code 98. (`sort`
 and `burn -m` counted on blocks one after the other: they no longer
 do.)
+Step 134 ([docs/134-giving-back.md](../docs/134-giving-back.md)):
+`screen.py` opens a file of 3000 lines, about 180 KiB, in the Editor
+(text.hob's bytes are on the heap: more than 64 KiB), finds its last
+line, types at its end and saves it; `grep` finds the line. text.hob's
+tests: a text of 280 KiB typed, a small one set in its place (most of the
+room given back), then dropped: `heap_used()` as it was.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

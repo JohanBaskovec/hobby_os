@@ -129,7 +129,6 @@ images: [IMAGES]Image;
 image_count: i64;
 pool: []u32;                            // the pictures' pixels
 pool_used: i64;
-image_file: []u8;                       // a picture's file, fetched
 
 fn main(args: []u8) -> i64 {
     said = builder(status[..]);
@@ -231,11 +230,20 @@ fn go(to: []const u8, remember: bool) {
         parse_text(page[0..page_len]);
     }
     retitle();
+    if image_count == 0 {               // No pictures: their room given
+        free(pool_bytes());             // back (step 134).
+        pool = pool[0..0];
+    }
     if image_count > 0 {
         show();                         // The text first, then the
         load_images();                  // pictures.
     }
     show();
+}
+
+// pool_bytes: pool, as the bytes alloc gave (for free).
+fn pool_bytes() -> []u8 {
+    return (pool.ptr as i64 as *u8)[0..pool.len * 4];
 }
 
 // load_images: the page's pictures, fetched, read into pool. What's not
@@ -245,8 +253,9 @@ fn load_images() {
     if pool.len == 0 {                  // (The globals, [POOL]u32, would be
         bytes: []u8 = try_alloc(POOL * 4);      // taken when view starts,
         pool = (bytes.ptr as i64 as *u32)[0..bytes.len / 4];  // pictures or
-        image_file = try_alloc(IMAGE_FILE);     // not.)
-    }
+    }                                           // not.)
+    image_file: []u8 = try_alloc(IMAGE_FILE);   // Only while they're
+    defer free(image_file);                     // fetched (step 134).
     shown: i64 = 0;
     first_why: []const u8 = "";
     kept: [120]u8;                      // (The status, as fetch left it.)
@@ -351,6 +360,7 @@ fn fetch(to: []const u8) -> bool {
         }
         page_len = min(data.len, PAGE_MAX);
         copy(page[..], data[0..page_len]);
+        free(data);                     // (Copied: given back, step 134.)
         done(page_len);
         return ends_with(to, ".html") || ends_with(to, ".htm");
     }

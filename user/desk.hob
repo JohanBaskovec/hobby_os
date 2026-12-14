@@ -2481,6 +2481,7 @@ fn load_settings() {
         setting(rest[0..n]);
         rest = rest[min(n + 1, rest.len)..];
     }
+    free(data);                         // (Its settings are copied: 134.)
     keep_label();
 }
 
