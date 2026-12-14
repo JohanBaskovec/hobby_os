@@ -1,0 +1,32 @@
+// Errors that stop hobc, in several functions (step 120): each one is
+// reported. A copy of hobc stops at the first; the next copy skips that
+// function and goes on. What follows an error in its own function isn't
+// looked at (main's u8 = 1000): it can't be trusted.
+import "std";
+
+fn main() -> i64 {
+    print(greeting);
+    n: u8 = 1000;
+    return two();
+}
+
+fn two() -> i64 {
+    x: i64 = 3
+    return x;
+}
+
+fn biggest[T](a: T, b: T) -> T {       // An instance's error: its generic
+    if a > b {                          // is skipped.
+        return a;
+    }
+    return bb;
+}
+
+fn fine() -> i64 {                      // No error here: none reported.
+    return biggest(4, 2);               // (Its instance, biggest[i64], has.)
+}
+
+fn three() -> u8 {
+    x: u8 = 300;                        // An error that doesn't stop (step
+    return nothing;                     // 67), then one that does.
+}

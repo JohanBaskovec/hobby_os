@@ -114,6 +114,7 @@ fn main(args: []u8) -> i64 {
         put_word(rt_bss_size_offset + 4, bss_size >> 32);   // the bss's size.
     }
 
+    compile_in_copies();                    // (In a copy of hobc: step 120.)
     compile_program();                      // Pass 2: the code.
     errors_stop();                          // (Errors noted: no program.)
     resolve_calls();                        // Every function's position is

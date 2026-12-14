@@ -1230,7 +1230,8 @@ def until(test, seconds):
 def test_build(m):
     """Build from the Editor (step 114): Ctrl-B runs hobc on the file,
     its output read through a pipe while the Editor goes on; the errors
-    listed under the text, the first gone to; F8 and a click go to one.
+    listed under the text (one in each function: step 120), the first gone
+    to; F8 and a click go to one.
     Ctrl-R builds, then runs the program in a Terminal."""
     sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
     start = len(m.out)
@@ -1250,26 +1251,24 @@ def test_build(m):
     m.type_text("hi.hob")
     m.press("ret")
     m.press("ctrl", "b")
-    check("build: hobc's error, gone to",
-          until(lambda: editor_status(m, sans, "Error 1 of 1: error: unknown name", "Ln 3, Col 11"), 40))
-    check("build: the error listed under the text",
-          text_shown(m, sans, 130, LIST_Y, "hi.hob:3:11: error: unknown name", D_BLACK))
-    m.press("up")
-    m.click(300, LIST_Y + 4)            # The error, clicked.
-    check("build: a click on the error goes there", editor_status(m, sans, None, "Ln 3, Col 11"))
-    m.press("shift", "end")             # "greeting);", replaced.
-    m.type_text('"built here\\n");')
-    m.press("ctrl", "b")                # Saved, built again: the next.
-    check("build: saved, built again, the next error",
-          until(lambda: editor_status(m, sans, "Error 1 of 1", "Ln 7, Col 12"), 40)
+    check("build: hobc's errors, the first gone to",
+          until(lambda: editor_status(m, sans, "Error 1 of 2: error: unknown name", "Ln 3, Col 11"), 40))
+    check("build: both listed under the text: one in main, one in two (step 120)",
+          text_shown(m, sans, 130, LIST_Y - 16, "hi.hob:3:11: error: unknown name", D_BLACK)
           and text_shown(m, sans, 130, LIST_Y, "hi.hob:7:12: error: unknown name", D_BLACK))
-    m.press("up")
     m.press("f8")
-    check("build: F8 goes to it", editor_status(m, sans, None, "Ln 7, Col 12"))
-    m.press("end")
+    check("build: F8 goes to the next",
+          soon(lambda: editor_status(m, sans, "Error 2 of 2", "Ln 7, Col 12")))
+    m.press("end")                      # "nothing;", replaced.
     for _ in range(len("nothing;")):
         m.press("backspace")
     m.type_text("0;")
+    m.click(300, LIST_Y - 12)           # The first error, clicked (the
+                                        # list grows up, a row an error).
+    check("build: a click on an error goes there",
+          soon(lambda: editor_status(m, sans, None, "Ln 3, Col 11")))
+    m.press("shift", "end")             # "greeting);", replaced.
+    m.type_text('"built here\\n");')
     m.press("ctrl", "r")                # Built again, then run.
     check("build: no errors, run in a Terminal",
           until(lambda: term_text(m)[:3] == ["sh> ./hi", "built here", "sh>"], 40),

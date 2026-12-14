@@ -1,4 +1,7 @@
 result_too_big.hob:2:22: error: this function's results have other types: expected i64, found u8
     _: i64, _: i64 = f();
                      ^
+result_too_big.hob:6:15: error: this number doesn't fit in u8
+    return 1, 300;
+              ^
 [exited with code 1]

@@ -1,0 +1,62 @@
+stops_too_many.hob:9:12: error: unknown name
+    return nowhere1;
+           ^
+stops_too_many.hob:13:12: error: unknown name
+    return nowhere2;
+           ^
+stops_too_many.hob:17:12: error: unknown name
+    return nowhere3;
+           ^
+stops_too_many.hob:21:12: error: unknown name
+    return nowhere4;
+           ^
+stops_too_many.hob:25:12: error: unknown name
+    return nowhere5;
+           ^
+stops_too_many.hob:29:12: error: unknown name
+    return nowhere6;
+           ^
+stops_too_many.hob:33:12: error: unknown name
+    return nowhere7;
+           ^
+stops_too_many.hob:37:12: error: unknown name
+    return nowhere8;
+           ^
+stops_too_many.hob:41:12: error: unknown name
+    return nowhere9;
+           ^
+stops_too_many.hob:45:12: error: unknown name
+    return nowhere10;
+           ^
+stops_too_many.hob:49:12: error: unknown name
+    return nowhere11;
+           ^
+stops_too_many.hob:53:12: error: unknown name
+    return nowhere12;
+           ^
+stops_too_many.hob:57:12: error: unknown name
+    return nowhere13;
+           ^
+stops_too_many.hob:61:12: error: unknown name
+    return nowhere14;
+           ^
+stops_too_many.hob:65:12: error: unknown name
+    return nowhere15;
+           ^
+stops_too_many.hob:69:12: error: unknown name
+    return nowhere16;
+           ^
+stops_too_many.hob:73:12: error: unknown name
+    return nowhere17;
+           ^
+stops_too_many.hob:77:12: error: unknown name
+    return nowhere18;
+           ^
+stops_too_many.hob:81:12: error: unknown name
+    return nowhere19;
+           ^
+stops_too_many.hob:85:12: error: unknown name
+    return nowhere20;
+           ^
+hobc: too many errors: stopping here
+[exited with code 1]

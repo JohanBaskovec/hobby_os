@@ -1,0 +1,17 @@
+stops_in_functions.hob:8:11: error: unknown name
+    print(greeting);
+          ^
+stops_in_functions.hob:14:15: error: expected ;
+    x: i64 = 3
+              ^
+stops_in_functions.hob:30:13: error: this number doesn't fit in u8
+    x: u8 = 300;                        // An error that doesn't stop (step
+            ^
+stops_in_functions.hob:31:12: error: unknown name
+    return nothing;                     // 67), then one that does.
+           ^
+stops_in_functions.hob:22:12: error: unknown name
+    return bb;
+           ^
+    (in biggest[i64], used at stops_in_functions.hob:26)
+[exited with code 1]

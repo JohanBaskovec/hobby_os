@@ -429,6 +429,12 @@ Step 119 ([docs/119-builder.md](../docs/119-builder.md)):
 `programs/builder` puts texts together with std.hob's `Builder`: numbers
 (the smallest `i64` too), padded numbers, a text too long for its room
 (cut, never past it), and `clear`.
+Step 120 ([docs/120-errors-in-copies.md](../docs/120-errors-in-copies.md)):
+`errors/stops_in_functions` has errors that stop hobc in several
+functions and in a generic's instance: each is reported, by a copy of
+hobc that skips the functions the copies before stopped in;
+`errors/stops_too_many` stops after 20. `screen.py`'s `test_build` lists
+two errors from one Ctrl-B.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -1005,10 +1005,29 @@ fn tok_error(message: []const u8) -> ! {
     report_error(message, tok.line, tok.col);
 }
 
-// report_error: print the error (show_error), and exit with code 1.
+// report_error: print the error (show_error), and exit with code 1. In a
+// function's body, in a copy of hobc (step 120), first tell the hobc that
+// made the copy which function: the next copy skips it, and goes on.
 fn report_error(message: []const u8, line: i64, col: i64) -> ! {
     if !line_has_error(line) {              // (Else it's likely caused by
         show_error(message, line, col);     // that one: step 67.)
+        if errors_count < MAX_ERRORS {
+            error_files[errors_count] = lex_file;
+            error_lines[errors_count] = line;
+            errors_count += 1;
+        }
+    }
+    if report_fd >= 0 && body_file >= 0 {
+        r: Report;
+        r.file = body_file;
+        r.line = body_line;
+        r.col = body_col;
+        r.count = errors_count;
+        for i: i64 in 0..errors_count {
+            r.files[i] = error_files[i];
+            r.lines[i] = error_lines[i];
+        }
+        _ = write(report_fd, (&r as i64 as *u8)[0..size_of(Report)]);
     }
     exit(1);
 }
@@ -1057,6 +1076,110 @@ fn errors_stop() {
     if errors_count > 0 {
         exit(1);
     }
+}
+
+// --- Going on after an error that stops (step 120) -----------------------------
+//
+// An error that stops hobc (report_error: a syntax error, a name it doesn't
+// know...) leaves it in the middle of a function, in the middle of an
+// expression maybe, 20 calls deep. What follows in that function can't be
+// trusted. But the next function starts afresh: hobc could go on there,
+// if it could get out of those 20 calls.
+//
+// It can't (Hob has no exceptions, no longjmp). So it doesn't try: it
+// compiles the functions in a COPY of itself (fork, step 87). The copy
+// stops at the error, as before, but first tells us where: in which
+// function (its fn's place), with the errors it printed. Then we make
+// another copy, which skips that function, and doesn't print those errors
+// again. Each copy starts from where we are, after the first pass: the
+// declarations are all known, only the bodies are compiled again.
+//
+//   hobc                         after pass 1: waits, and makes copies
+//    `- copy 1: compiles, stops in two(): "it was in two(), line 9"
+//    `- copy 2: skips two(), stops in main(): "it was in main(), line 3"
+//    `- copy 3: skips both, gets to the end: errors, exit code 1
+//
+// A program with errors in 3 functions is compiled 3 times; one without
+// errors, once, as before (by a copy). And without fork (the seed's kernel
+// is from before step 87) hobc compiles here, and stops at the first, as
+// before.
+
+struct Report {                             // what a copy that stopped says
+    file: i64,                              // the function it stopped in:
+    line: i64,                              // its fn's file, line, column
+    col: i64,
+    count: i64,                             // the errors so far (that one
+    files: [MAX_ERRORS]i64,                 // too): their lines, not to
+    lines: [MAX_ERRORS]i64,                 // print again
+}
+
+skipped: [MAX_ERRORS]Report;                // the functions to skip (only
+skipped_count: i64;                         // their file, line, column)
+body_file: i64 = -1;                        // the function being compiled:
+body_line: i64;                             // its fn (-1: none, between
+body_col: i64;                              // functions)
+report_fd: i64 = -1;                        // in a copy: where to say it
+
+// compile_in_copies: returns in a copy, which compiles; here, waits for
+// each copy, and exits with the last one's code. (No pipe, no copy: it
+// returns, and we compile here.)
+fn compile_in_copies() {
+    while true {
+        ends: [2]i64;
+        if pipe(&ends) < 0 {
+            return;
+        }
+        pid: i64 = fork();
+        if pid == 0 {                       // The copy: compiles, and says
+            _ = close(ends[0]);             // where it stopped, if it does.
+            report_fd = ends[1];
+            return;
+        }
+        _ = close(ends[1]);
+        if pid < 0 {                        // No copy: here, as before.
+            _ = close(ends[0]);
+            return;
+        }
+        code: i64 = wait(pid);
+        r: Report;
+        got: i64 = read(ends[0], (&r as i64 as *u8)[0..size_of(Report)]);
+        _ = close(ends[0]);
+        if got != size_of(Report) {
+            exit(code);                     // It got to the end (or gave up).
+        }
+        if r.count >= MAX_ERRORS {
+            print("hobc: too many errors: stopping here\n");
+            exit(1);
+        }
+        skipped[skipped_count].file = r.file;   // It stopped in a function:
+        skipped[skipped_count].line = r.line;   // the next copy skips it.
+        skipped[skipped_count].col = r.col;
+        skipped_count += 1;
+        errors_count = r.count;
+        for i: i64 in 0..r.count {
+            error_files[i] = r.files[i];
+            error_lines[i] = r.lines[i];
+        }
+    }
+}
+
+// body_start: the function whose fn is the token now, in file, is next.
+// -> false if it's to be skipped: a copy before stopped in it.
+fn body_start(file: i64) -> bool {
+    for i: i64 in 0..skipped_count {
+        s: *Report = &skipped[i];
+        if s.file == file && s.line == tok.line && s.col == tok.col {
+            return false;
+        }
+    }
+    body_file = file;
+    body_line = tok.line;
+    body_col = tok.col;
+    return true;
+}
+
+fn body_end() {
+    body_file = -1;
 }
 
 // show_error: print an error, and the line of the source it's in, with a ^

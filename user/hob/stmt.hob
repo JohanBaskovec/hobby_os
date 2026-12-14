@@ -84,10 +84,10 @@ fn compile_program() {
         lex_next();
         while tok.kind != T_EOF {
             switch tok.kind {
-                case T_FN { compile_function_twice(); }
+                case T_FN { compile_body(file); }
                 case T_TEST {                       // (step 71: hobc -t)
                     if file == 0 && test_mode {
-                        compile_function_twice();
+                        compile_body(file);
                     } else {
                         skip_function();
                     }
@@ -110,6 +110,18 @@ fn compile_program() {
     compile_instances();
 }
 
+// compile_body: a function's, or a test's, unless a copy of hobc stopped
+// in it before (step 120: compile_in_copies, in lexer.hob). The token is
+// its fn.
+fn compile_body(file: i64) {
+    if !body_start(file) {
+        skip_function();
+        return;
+    }
+    compile_function_twice();
+    body_end();
+}
+
 compiling: ?*Global;                // compile_function: an instance's entry
 
 // compile_instances: the generic functions' instances (step 78), each with
@@ -124,7 +136,10 @@ fn compile_instances() {
         lex_restore(&gen.at);
         compiling = inst.global;            // Its errors: which instance,
         error_note = instance_note(inst.global.name, inst.use_file, inst.use_line);
-        compile_function_twice();
+        if body_start(gen.file) {           // (Skipped: its generic's body
+            compile_function_twice();       // stopped a copy before.)
+            body_end();
+        }
         error_note = "";
         compiling = null;
         bound.count = 0;
