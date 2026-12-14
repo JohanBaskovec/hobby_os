@@ -109,8 +109,10 @@ struct File {
     other: i64,                         // a pipe: its other end, 0 once
                                         // that's closed
     pages: [PIPE_PAGES]i64,             // a pipe's read end: the buffer.
-}                                       // size: all that was written in
+                                        // size: all that was written in
                                         // it, pos: all that was read
+    terminal: bool,                     // a pipe's write end: a Terminal
+}                                       // window shows it (step 111)
 
 struct Files {
     files: [FILE_COUNT]File,            // files[0]: the console
@@ -631,7 +633,28 @@ fn file_pipe(t: *Files) -> (?*File, ?*File, i64) {
     w.kind = KIND_PIPE_WRITE;
     w.refs = 1;
     w.other = r as i64;
+    w.terminal = false;
     return r, w, 0;
+}
+
+// file_terminal: system call 40, terminal(fd, mark) (step 111). A
+// Terminal window marks the pipe it reads as one whose writes it shows,
+// with colours (mark: 1, on the write end); a program asks if its output
+// is one (mark: 0), before it writes ESC [ 34 m. The mark is on the File:
+// every descriptor that shares it (sh's, its programs') sees it; a pipe
+// sh makes for "ls | wc", or a file, doesn't. -> 1 (it is), 0, or -error.
+fn file_terminal(t: *Files, fds: i64, fd: i64, mark: i64) -> i64 {
+    f: ?*File = file_get(fds, fd);
+    if f == null {
+        return -ERR_BAD_FD;
+    }
+    if mark != 0 {
+        if f.kind != KIND_PIPE_WRITE {
+            return -ERR_BAD_FD;
+        }
+        f.terminal = true;
+    }
+    return (f.kind == KIND_PIPE_WRITE && f.terminal) as i64;
 }
 
 // file_pipe_fds: system call 20, pipe(ends) (step 44): a pipe for the

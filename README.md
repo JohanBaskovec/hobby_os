@@ -216,6 +216,7 @@ Each step has a lesson in `docs/`:
 | 108 | sketch and rally in windows: window.hob's frames (`frame_open`, `frame_key`, `frame_show`...) run a program drawn in frames on the screen or in a window, the same code; desk tells a window a key went up (`EVENT_KEY_UP`), to the one it went down in; rally's title placed from the middle; Sketch and Rally in Programs | [docs/108-games-in-windows.md](docs/108-games-in-windows.md) |
 | 109 | desk, more patient: it pings each program once a second (`EVENT_PING`, answered by `window_next`), and a program that hasn't answered for 5 seconds is Not Responding; its close button asks (End It, Wait); a program that ends with an error leaves a notice; a size a busy program missed is sent again | [docs/109-desk-polish.md](docs/109-desk-polish.md) |
 | 110 | `rename`, system call 39: a file or a folder gets another name, or moves to another folder; only its entry moves, through the journal; `mv`; in Files, Rename (F2) in the row, and Cut, Copy, Paste: a file's path on the clipboard, copied or moved where it's pasted | [docs/110-rename.md](docs/110-rename.md) |
+| 111 | the Terminal keeps 500 lines above its grid: the wheel and Shift-Page Up scroll back, typing comes down, a selection is by line number; colours (`ESC [ 31 m`...); system call 40 marks a Terminal's pipe, so that `ls` (folders in blue) and `grep` (matches in red) know they may use them | [docs/111-scrollback.md](docs/111-scrollback.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -556,7 +557,7 @@ assembled.
   - [x] 109. desk, more patient with programs that hang
 - [ ] 110-115. Developing on the desktop
   - [x] 110. Rename, and files moved and copied in Files
-  - [ ] 111. Terminal scrollback and colours
+  - [x] 111. Terminal scrollback and colours
   - [ ] 112. Full-screen programs in the Terminal
   - [ ] 113. Undo and Find in the Editor
   - [ ] 114. Build from the Editor

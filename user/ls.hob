@@ -10,10 +10,14 @@
 //
 // The kernel's shell has an ls of its own, which reads the disk itself.
 // This one is a program: it asks the kernel with the system call list
-// (step 44), and sorts the names. (docs/44-folders.md)
+// (step 44), and sorts the names. (docs/44-folders.md) In a Terminal
+// window, folders are in blue (step 111: is_terminal, ESC [ 1;34 m).
 import "std";
 
+colours: bool;                          // a Terminal window shows us
+
 fn main(args: []u8) -> i64 {
+    colours = is_terminal(STDOUT);
     if args.len == 0 {
         return ls(".");
     }
@@ -112,11 +116,17 @@ fn ls_file(path: []const u8) -> i64 {
 fn line(e: *Entry) {
     name: []const u8 = entry_name(e);
     print("  ");
+    if e.folder && colours {            // (The escapes take no room.)
+        print("\x1b[1;34m");
+    }
     print(name);
     width: i64 = name.len;
     if e.folder {
         print("/");
         width += 1;
+    }
+    if e.folder && colours {
+        print("\x1b[0m");
     }
     while width < 24 {
         print(" ");

@@ -1,0 +1,11 @@
+the console: no
+a new pipe: no
+marking its read end: -12
+marking its write end: 0
+now: yes
+its read end: no
+another pipe: no
+marking a file: -12
+a file: no
+a descriptor that isn't open: no
+in a child: yes

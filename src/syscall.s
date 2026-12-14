@@ -107,6 +107,9 @@
 #   39  rename      a0 = path, a1 = its length,  0, or < 0 (a file or a
 #                   a2 = new path, a3 = its      folder; to another folder
 #                   length                       too: step 110)
+#   40  terminal    a0 = fd, a1 = 1: mark it     1 if a Terminal window
+#                   (a pipe's write end), 0:     shows it, 0 if not, or < 0
+#                   just ask                     (file.hob, step 111)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -135,7 +138,7 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         40
+.equ SYS_COUNT,         41
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -469,6 +472,26 @@ sys_close:
     ld      ra, 8(sp)
     ld      s0, 0(sp)
     addi    sp, sp, 16
+    ret
+
+# --- 40: terminal(fd, mark) (step 111) ------------------------------------------
+sys_terminal:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    call    proc_files          # file_terminal(table, fds, fd, mark)
+    mv      a1, a0
+    la      a0, file_table
+    mv      a2, s0
+    mv      a3, s1
+    call    file_terminal
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
     ret
 
 # --- 14: read(fd, buffer, size) and 15: write_fd(fd, data, length) -----------
@@ -909,6 +932,7 @@ syscall_table:
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
     .dword proc_fork, display_mouse, sys_clock, sys_power
     .dword sys_share, sys_unshare, sys_try_write, sys_rename
+    .dword sys_terminal
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

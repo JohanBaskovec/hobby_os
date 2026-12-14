@@ -7,6 +7,9 @@
 // The exit code says if there were any: 0 yes, 1 no, 2 for an error. The
 // name comes from the editor ed's command g/re/p: "globally, for a regular
 // expression, print". Our text is just text, not a pattern.
+//
+// In a Terminal window (step 111: is_terminal), what was found is shown
+// in red: ESC [ 1;31 m before it, ESC [ 0 m after.
 import "std";
 
 fn main(args: []u8) -> i64 {
@@ -26,6 +29,7 @@ fn main(args: []u8) -> i64 {
         return 2;
     }
     found: i64 = 0;
+    colours: bool = !without && is_terminal(STDOUT);
     line: [1024]u8;
     while true {
         n: i64 = read_line(&input, line[..]);
@@ -33,7 +37,11 @@ fn main(args: []u8) -> i64 {
             break;
         }
         if contains(line[0..n], text) != without {
-            print(line[0..n]);
+            if colours {
+                print_marked(line[0..n], text);
+            } else {
+                print(line[0..n]);
+            }
             found += 1;
         }
     }
@@ -51,4 +59,23 @@ fn contains(line: []const u8, text: []const u8) -> bool {
         }
     }
     return false;
+}
+
+// print_marked: line, with each text in it in red.
+fn print_marked(line: []const u8, text: []const u8) {
+    from: i64 = 0;                      // Printed up to here.
+    at: i64 = 0;
+    while at + text.len <= line.len {
+        if equal(line[at..at + text.len], text) {
+            print(line[from..at]);
+            print("\x1b[1;31m");
+            print(text);
+            print("\x1b[0m");
+            at += text.len;
+            from = at;
+        } else {
+            at += 1;
+        }
+    }
+    print(line[from..line.len]);
 }

@@ -622,6 +622,26 @@ fn try_write(fd: i64, data: []const u8) -> i64 {
     return syscall(SYS_TRY_WRITE, fd, data.ptr as i64, data.len, 0);
 }
 
+const SYS_TERMINAL: i64 = 40;
+
+// is_terminal: does a Terminal window show what's written on fd (step
+// 111)? Then ESC [ 31 m and the like colour the text. (Not the console:
+// its text also goes to the serial line, where whoever reads may not
+// want them.) A pipe ("ls | wc") or a file isn't one.
+fn is_terminal(fd: i64) -> bool {
+    return syscall(SYS_TERMINAL, fd, 0, 0, 0) == 1;
+}
+
+// mark_terminal: fd, a pipe's write end, is a Terminal window's: what
+// goes in it is shown, colours and all -> 0, or an error.
+fn mark_terminal(fd: i64) -> i64 {
+    r: i64 = syscall(SYS_TERMINAL, fd, 1, 0, 0);
+    if r < 0 {
+        return r;
+    }
+    return 0;
+}
+
 // clock: the time of day: seconds since 1970-01-01 00:00 UTC (step 93).
 // calendar.hob turns it into a date.
 fn clock() -> i64 {

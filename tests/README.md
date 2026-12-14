@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 530 tests...
-530/530 passed
+Running 531 tests...
+531/531 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -385,6 +385,12 @@ refused); Ctrl-C and Ctrl-V make `numbers-2.txt`; Ctrl-X, then Ctrl-V in
 another folder, moves it; the path, pasted in a Terminal. `shell.py`
 tries `mv` (`rename`, system call 39), and `crash.py` cuts the power
 after each of its writes.
+Step 111 ([docs/111-scrollback.md](../docs/111-scrollback.md)) runs
+`ls box` in a Terminal (its folder in blue), `grep` (what it found in
+red), `ls | cat` (no colours: not a Terminal's pipe), then 100 lines:
+the wheel and Shift-Page Up scroll back to them, a selection there is
+copied, typing comes back down. `tests/programs/terminal_mark.hob` tries
+system call 40.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -91,6 +91,8 @@ EDITOR = os.path.join(ROOT, "build", "user", "editor")      # step 102
 PROCESSES = os.path.join(ROOT, "build", "user", "processes")
 TERMINAL = os.path.join(ROOT, "build", "user", "terminal")  # step 105, with
 FILES = os.path.join(ROOT, "build", "user", "files")        # step 107
+LS, GREP, MKDIR, RM = (os.path.join(ROOT, "build", "user", p)    # step 111
+                       for p in ("ls", "grep", "mkdir", "rm"))
 SH, ECHO, PS, CLEAR = (os.path.join(ROOT, "build", "user", p) for p in ("sh", "echo", "ps", "clear"))
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
@@ -1058,6 +1060,84 @@ def test_rename_and_paste(m):
           out == m.command("cat zz.txt") and "copied by Files" in (out or ""), out)
 
 
+def term_colours(m, row, rgb, area=TERM_GRID):
+    """The columns of the Terminal's row k (from the top) that have a pixel
+    of this colour (step 111)."""
+    width, _, data = m.screenshot()
+    left, top, cols, _ = area
+    found = []
+    for col in range(cols):
+        x0, y0 = left + col * 12, top + row * 18
+        if any(tuple(data[((y0 + y) * width + x0 + x) * 3:((y0 + y) * width + x0 + x) * 3 + 3])
+               == rgb for y in range(18) for x in range(12)):
+            found.append(col)
+    return found
+
+
+def test_scrollback(m):
+    """The Terminal, since step 111: colours (ESC [ 34 m...), which ls and
+    grep use when their output is a Terminal's (is_terminal); and 500
+    lines kept above the grid: the wheel, Shift-Page Up, a selection up
+    there."""
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Terminal")
+    term_shows(m, ["sh>"])
+    m.type_text("mkdir box box/blue")
+    m.press("ret")
+    term_shows(m, ["sh> mkdir box box/blue", "sh>"])
+    m.type_text("ls box")
+    m.press("ret")
+    check("terminal: ls, a folder in blue",
+          term_shows(m, ["sh> mkdir box box/blue", "sh> ls box",
+                         "                          folder", "0 files, 1 folder", "sh>"])
+          and term_colours(m, 2, (0x88, 0xac, 0xff)) == [2, 3, 4, 5, 6],
+          "\n".join(term_text(m)))
+    m.type_text("echo hello there | grep ell")
+    m.press("ret")
+    check("terminal: grep, what it found in red",
+          term_shows(m, ["sh> mkdir box box/blue", "sh> ls box",
+                         "                          folder", "0 files, 1 folder",
+                         "sh> echo hello there | grep ell", "h   o there", "sh>"])
+          and term_colours(m, 5, (0xff, 0x74, 0x68)) == [1, 2, 3],
+          "\n".join(term_text(m)))
+    m.type_text("ls box | cat")
+    m.press("ret")
+    check("terminal: ls into a pipe: no colours",
+          soon(lambda: term_text(m)[7] == "  " + "blue/".ljust(24) + "folder"),
+          "\n".join(term_text(m)))
+    m.type_text("cat numbers.txt")
+    m.press("ret")
+    check("terminal: 100 lines, the last ones shown",
+          term_shows(m, ["line 78"]) and term_text(m)[22:24] == ["line 100", "sh>"],
+          "\n".join(term_text(m)))
+    m.click(300, 300, "wheel-up")
+    check("terminal: the wheel, 3 lines back",
+          soon(lambda: term_text(m)[0] == "line 75" and term_text(m)[23] == "line 98"),
+          "\n".join(term_text(m)))
+    m.press("shift", "pgup")
+    check("terminal: Shift-Page Up, a page back",
+          soon(lambda: term_text(m)[0] == "line 52" and term_text(m)[23] == "line 75"),
+          "\n".join(term_text(m)))
+    m.drag([(26, 87), (60, 87), (100, 87)])     # "line 52", selected.
+    m.press("ctrl", "shift", "c")
+    m.type_text("echo ")                # Typing: down, at the prompt.
+    check("terminal: typing, back down to the grid",
+          soon(lambda: term_text(m)[23] == "sh> echo"), "\n".join(term_text(m)))
+    m.press("ctrl", "v")
+    m.press("ret")
+    check("terminal: a selection in the history, copied",
+          soon(lambda: term_text(m)[22:24] == ["line 52", "sh>"]), "\n".join(term_text(m)))
+    m.type_text("rm box/blue box")
+    m.press("ret")
+    m.type_text("exit")
+    m.press("ret")
+    wait_pixel(m, 300, 300, D_DESKTOP)
+    leave_desk(m, start)
+
+
 def held(m, key, seconds):
     """A key held down this long, then let go."""
     m.key(key)
@@ -1303,7 +1383,7 @@ def main():
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
-                     TERMINAL, SH, ECHO, PS, CLEAR, FILES,
+                     TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
                      crash, hang, slow, numbers])
 
         m = Machine(image, screen=True)
@@ -1543,6 +1623,7 @@ def main():
         test_clipboard(m)
         test_files(m)
         test_rename_and_paste(m)
+        test_scrollback(m)
         test_games_in_windows(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()

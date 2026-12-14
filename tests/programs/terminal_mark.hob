@@ -1,0 +1,46 @@
+// terminal (step 111): a Terminal window marks the pipe it reads, and
+// what writes into it asks: may I use colours? The mark is on the pipe
+// (the File), seen through every descriptor that shares it: a child's
+// too. The console isn't one; nor is a file, or another pipe.
+import "std";
+
+fn show(what: []const u8, yes: bool) {
+    print(what);
+    if yes {
+        print(": yes\n");
+    } else {
+        print(": no\n");
+    }
+}
+
+fn main() -> i64 {
+    show("the console", is_terminal(STDOUT));
+    ends: [2]i64;
+    _ = pipe(&ends);
+    show("a new pipe", is_terminal(ends[1]));
+    print("marking its read end: ");
+    print_int(mark_terminal(ends[0]));
+    print("\n");
+    print("marking its write end: ");
+    print_int(mark_terminal(ends[1]));
+    print("\n");
+    show("now", is_terminal(ends[1]));
+    show("its read end", is_terminal(ends[0]));
+    other: [2]i64;
+    _ = pipe(&other);
+    show("another pipe", is_terminal(other[1]));
+    file: i64 = open("mark.txt", OPEN_WRITE);
+    print("marking a file: ");
+    print_int(mark_terminal(file));
+    print("\n");
+    show("a file", is_terminal(file));
+    _ = close(file);
+    show("a descriptor that isn't open", is_terminal(20));
+    pid: i64 = fork();                  // The child's copy of the
+    if pid == 0 {                       // descriptor: the same pipe.
+        show("in a child", is_terminal(ends[1]));
+        exit(0);
+    }
+    _ = wait(pid);
+    return 0;
+}

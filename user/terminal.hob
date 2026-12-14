@@ -11,6 +11,13 @@
 // it waits for, and theirs. Since step 106: Ctrl-V pastes, as if typed;
 // the mouse selects, and Ctrl-Shift-C copies (Ctrl-C is taken).
 // (docs/105-terminal.md, docs/106-clipboard.md)
+//
+// Since step 111: the lines that go up off the grid are kept, 500 of
+// them: the mouse's wheel, or Shift-Page Up and Down, scroll back to
+// them; typing comes back down. And colours: ESC [ 31 m to 37 m, 90 m to
+// 97 m, 1 m (bright), 0 m. Our pipe is marked as a Terminal's
+// (mark_terminal), so that ls and grep know they may use them.
+// (docs/111-scrollback.md)
 
 import "std";
 import "gfx";
@@ -28,6 +35,11 @@ const BACKGROUND: u32 = 0x101820;       // screen.hob)
 const LINE_MAX: i64 = 250;              // a line typed, at most
 const PARAMS: i64 = 4;                  // numbers in an escape sequence
 const PROCS: i64 = 32;                  // the process table (step 104)
+const HISTORY: i64 = 500;               // lines kept above the grid (111)
+const WHEEL_LINES: i64 = 3;             // a click of the wheel scrolls
+const A_COLOUR: u8 = 15;                // a cell's attribute: its colour
+const A_BRIGHT: u8 = 16;                // (0: the usual, 1 to 8: ESC [ 30
+const A_REVERSE: u8 = 128;              // to 37 m), brighter, reversed
 
 win: *Win;
 sh: i64;                                // sh's PID
@@ -36,10 +48,10 @@ from_sh: i64;                           // its output, and its programs'
 cols: i64 = COLS;                       // the grid's size now
 rows: i64 = ROWS;
 text: [MAX_COLS * MAX_ROWS]u8;          // the characters, row after row
-attr: [MAX_COLS * MAX_ROWS]u8;          // 1: in reverse video
+attr: [MAX_COLS * MAX_ROWS]u8;          // A_COLOUR, A_BRIGHT, A_REVERSE
 x: i64;                                 // the cursor (x can be cols: the
 y: i64;                                 // next character starts a line)
-reverse: bool;                          // ESC [ 7 m
+pen: u8;                                // the attribute of what's written
 escape: i64;                            // 0, 1 after ESC, 2 after ESC [
 params: [PARAMS]i64;
 nparams: i64;
@@ -49,9 +61,14 @@ drawn_x: i64 = -1;                      // where the cursor was drawn
 drawn_y: i64 = -1;
 line: [LINE_MAX]u8;                     // the line being typed
 line_len: i64;
-mark: i64 = -1;                         // the selection, cells in the grid
-mark_end: i64 = -1;                     // (row * MAX_COLS + col), both in
-selecting: bool;                        // (-1: none) (step 106)
+mark: i64 = -1;                         // the selection: cells, both in
+mark_end: i64 = -1;                     // (line * MAX_COLS + col, a line
+selecting: bool;                        // counted as below) (-1: none) (106)
+hist_text: [HISTORY * MAX_COLS]u8;      // the lines gone up off the grid
+hist_attr: [HISTORY * MAX_COLS]u8;      // (111): line L in slot L % HISTORY
+pushed: i64;                            // how many went, ever: the grid's
+                                        // row r is line pushed + r
+back: i64;                              // the view: this many lines up
 
 fn main(args: []u8) -> i64 {
     if !window_start() {
@@ -63,6 +80,7 @@ fn main(args: []u8) -> i64 {
     if pipe(&input) != 0 || pipe(&output) != 0 {
         return 1;
     }
+    _ = mark_terminal(output[1]);       // What sh writes, we show (111).
     // sh, in a group of its own: Ctrl-C at the console is desk's. Its
     // input is our pipe's read end, its output and errors the other's
     // write end.
@@ -156,7 +174,8 @@ fn event(m: *Message) {
             y = rows - 1;
         }
         x = gfx_min(x, cols);
-        dirty(0, MAX_ROWS - 1);
+        back = gfx_min(back, kept());
+        dirty_all();
     } else if m.kind == EVENT_KEY {
         key(m.args[0], m.args[1] as u8, m.args[2]);
     } else if m.kind == EVENT_PRESS {   // The mouse: a selection (106).
@@ -165,7 +184,7 @@ fn event(m: *Message) {
         selecting = true;
     } else if m.kind == EVENT_MOVE && selecting {
         mark_end = cell_at(m.args[0], m.args[1]);
-        dirty(0, rows - 1);
+        dirty_all();
     } else if m.kind == EVENT_RELEASE {
         selecting = false;
         if mark_end < 0 {               // A click: no selection.
@@ -174,11 +193,12 @@ fn event(m: *Message) {
     }
 }
 
-// cell_at: the cell under (px, py), in the grid's shown part.
+// cell_at: the cell under (px, py): its line (the history's, or the
+// grid's, as the view shows them), and column.
 fn cell_at(px: i64, py: i64) -> i64 {
     col: i64 = clamp((px - MARGIN) / CELL_W, 0, cols - 1);
     row: i64 = clamp((py - MARGIN) / CELL_H, 0, rows - 1);
-    return row * MAX_COLS + col;
+    return (pushed - back + row) * MAX_COLS + col;
 }
 
 // marked: is this cell in the selection? From one end to the other, row
@@ -192,7 +212,7 @@ fn marked(i: i64) -> bool {
 
 fn unmark() {
     if mark_end >= 0 {
-        dirty(0, rows - 1);
+        dirty_all();
     }
     mark = -1;
     mark_end = -1;
@@ -206,9 +226,12 @@ fn copy_marked() {
     }
     from: i64 = gfx_min(mark, mark_end);
     to: i64 = gfx_max(mark, mark_end);
-    out: [MAX_COLS * MAX_ROWS + MAX_ROWS]u8;
+    out: [CLIPBOARD_MAX]u8;
     n: i64 = 0;
     for row: i64 in from / MAX_COLS..to / MAX_COLS + 1 {
+        if n + MAX_COLS + 1 > out.len {  // (The clipboard is full.)
+            break;
+        }
         first: i64 = 0;
         last: i64 = cols - 1;
         if row == from / MAX_COLS {
@@ -217,7 +240,7 @@ fn copy_marked() {
         if row == to / MAX_COLS {
             last = gfx_min(to % MAX_COLS, cols - 1);
         }
-        while last >= first && text[row * MAX_COLS + last] == ' ' {
+        while last >= first && char_at(row, last) == ' ' {
             last -= 1;
         }
         if row > from / MAX_COLS {
@@ -225,7 +248,7 @@ fn copy_marked() {
             n += 1;
         }
         for col: i64 in first..last + 1 {
-            out[n] = text[row * MAX_COLS + col];
+            out[n] = char_at(row, col);
             n += 1;
         }
     }
@@ -235,9 +258,22 @@ fn copy_marked() {
 // key: a key typed. The line is ours until Enter: shown, and changed by
 // Backspace, then sent to sh, with its "\n".
 fn key(code: i64, c: u8, mods: i64) {
+    pages: bool = mods & MOD_SHIFT != 0 && (code == KEY_PAGEUP || code == KEY_PAGEDOWN);
+    if code == BTN_WHEEL_UP || code == BTN_WHEEL_DOWN || pages {
+        step: i64 = WHEEL_LINES;        // Back in the history (111).
+        if pages {
+            step = gfx_max(rows - 1, 1);
+        }
+        if code == BTN_WHEEL_DOWN || code == KEY_PAGEDOWN {
+            step = -step;
+        }
+        view(back + step);
+        return;
+    }
     if c != 0 && mods & MOD_CTRL == 0 {
         unmark();                       // (Typing: the selection goes;
-    }                                   // Ctrl or Shift alone: not.)
+        view(0);                        // Ctrl or Shift alone: not. And
+    }                                   // the view, down to the grid.)
     if mods & MOD_CTRL != 0 {
         if code == KEY_C && mods & MOD_SHIFT != 0 {
             copy_marked();              // Ctrl-Shift-C (step 106)
@@ -245,6 +281,7 @@ fn key(code: i64, c: u8, mods: i64) {
             interrupt();
         } else if code == KEY_V {       // Ctrl-V: as if typed, a newline
             unmark();
+            view(0);
             for p: u8 in window_paste() {   // as Enter (step 106).
                 if p == '\n' {
                     typed('\r');
@@ -428,15 +465,28 @@ fn sequence(c: u8) {
         } else {
             clear_line(y, 0, cols);
         }
-    } else if c == 'm' {                // 7: reverse video, 0: none.
-        if nparams == 0 {
-            reverse = false;
+    } else if c == 'm' {                // The pen: 7 reverse video; 30 to
+        if nparams == 0 {               // 37 a colour, 90 to 97 brighter
+            pen = 0;                    // (111); 1 bright; 0 as at first.
         }
         for i: i64 in 0..nparams {
-            if params[i] == 0 || params[i] == 27 {
-                reverse = false;
-            } else if params[i] == 7 {
-                reverse = true;
+            q: i64 = params[i];
+            if q == 0 {
+                pen = 0;
+            } else if q == 1 {
+                pen = pen | A_BRIGHT;
+            } else if q == 22 {
+                pen = pen & ~A_BRIGHT;
+            } else if q == 7 {
+                pen = pen | A_REVERSE;
+            } else if q == 27 {
+                pen = pen & ~A_REVERSE;
+            } else if q >= 30 && q <= 37 {
+                pen = (pen & ~A_COLOUR) | (q - 29) as u8;
+            } else if q >= 90 && q <= 97 {
+                pen = (pen & ~A_COLOUR) | (q - 89) as u8 | A_BRIGHT;
+            } else if q == 39 {
+                pen = pen & ~A_COLOUR;
             }
         }
     } else if c == 'n' && p0 == 6 {     // "Where is the cursor?" The
@@ -461,7 +511,7 @@ fn clamp(n: i64, low: i64, high: i64) -> i64 {
 fn set(col: i64, row: i64, c: u8) {
     i: i64 = row * MAX_COLS + col;
     text[i] = c;
-    attr[i] = reverse as u8;
+    attr[i] = pen;
     dirty(row, row);
 }
 
@@ -483,8 +533,27 @@ fn newline() {
     }
 }
 
-// scroll: the lines up by n, blank lines at the bottom.
+// scroll: the lines up by n, blank lines at the bottom. The ones that go
+// off the top go into the history (step 111). Someone reading it stays on
+// the same lines.
 fn scroll(n: i64) {
+    for k: i64 in 0..n {
+        slot: i64 = pushed % HISTORY * MAX_COLS;
+        for col: i64 in 0..MAX_COLS {
+            if k < rows {
+                hist_text[slot + col] = text[k * MAX_COLS + col];
+                hist_attr[slot + col] = attr[k * MAX_COLS + col];
+            } else {
+                hist_text[slot + col] = ' ';
+                hist_attr[slot + col] = 0;
+            }
+        }
+        pushed += 1;
+    }
+    if back > 0 {
+        back = gfx_min(back + n, kept());
+        dirty_all();
+    }
     for row: i64 in 0..rows {
         for col: i64 in 0..MAX_COLS {
             i: i64 = row * MAX_COLS + col;
@@ -505,6 +574,74 @@ fn dirty(from: i64, to: i64) {
     last_dirty = gfx_max(last_dirty, to);
 }
 
+// dirty_all: the whole view, whatever it shows (the grid's rows above
+// row 0 are the history's lines, when scrolled back).
+fn dirty_all() {
+    dirty(-HISTORY, MAX_ROWS - 1);
+}
+
+// --- The history (step 111) ---------------------------------------------------
+
+// kept: how many lines the history holds.
+fn kept() -> i64 {
+    return gfx_min(pushed, HISTORY);
+}
+
+// view: so many lines back (0: the grid, as before).
+fn view(lines: i64) {
+    lines = clamp(lines, 0, kept());
+    if lines != back {
+        back = lines;
+        dirty_all();
+    }
+}
+
+// char_at, attr_at: a cell of line number (the grid's rows are lines pushed
+// and after; before, the history's: blank if not kept any more).
+fn char_at(number: i64, col: i64) -> u8 {
+    if number >= pushed {
+        return text[(number - pushed) * MAX_COLS + col];
+    }
+    if number < pushed - kept() {
+        return ' ';
+    }
+    return hist_text[number % HISTORY * MAX_COLS + col];
+}
+
+fn attr_at(number: i64, col: i64) -> u8 {
+    if number >= pushed {
+        return attr[(number - pushed) * MAX_COLS + col];
+    }
+    if number < pushed - kept() {
+        return 0;
+    }
+    return hist_attr[number % HISTORY * MAX_COLS + col];
+}
+
+// ink: the colour an attribute says. Ours: a palette of 8, and 8
+// brighter.
+fn ink(a: u8) -> u32 {
+    bright: bool = a & A_BRIGHT != 0;
+    switch (a & A_COLOUR) as i64 {
+        case 1 { return pick(bright, 0x505860, 0x8890a0); }     // black
+        case 2 { return pick(bright, 0xd05048, 0xff7468); }     // red
+        case 3 { return pick(bright, 0x58b858, 0x88e888); }     // green
+        case 4 { return pick(bright, 0xc8a840, 0xf8dc70); }     // yellow
+        case 5 { return pick(bright, 0x5078d8, 0x88acff); }     // blue
+        case 6 { return pick(bright, 0xb860c0, 0xe898f0); }     // magenta
+        case 7 { return pick(bright, 0x48b0b8, 0x80e4ec); }     // cyan
+        case 8 { return pick(bright, 0xc8c8c0, 0xffffff); }     // white
+    }
+    return pick(bright, FOREGROUND, 0xffffff);
+}
+
+fn pick(bright: bool, normal: u32, light: u32) -> u32 {
+    if bright {
+        return light;
+    }
+    return normal;
+}
+
 // show: draw the rows that changed, and the cursor, and tell desk.
 fn show() {
     cy: i64 = y;                        // The cursor, where it's drawn: a
@@ -518,34 +655,47 @@ fn show() {
     if last_dirty < first_dirty {
         return;
     }
-    first: i64 = gfx_max(first_dirty, 0);
-    last: i64 = gfx_min(last_dirty, rows - 1);
+    first: i64 = gfx_max(first_dirty + back, 0);    // The grid's rows, as
+    last: i64 = gfx_min(last_dirty + back, rows - 1);   // the view shows
+    if last < first {                               // them.
+        first_dirty = MAX_ROWS;
+        last_dirty = -1;
+        return;
+    }
     window_draw_on(win);
     if first == 0 && last == rows - 1 {     // Everything: the margins too.
         gfx_rect(0, 0, win.w, win.h, BACKGROUND);
     }
-    for row: i64 in first..last + 1 {
+    for row: i64 in first..last + 1 {   // (row: the view's)
         top: i64 = MARGIN + row * CELL_H;
         gfx_rect(MARGIN, top, cols * CELL_W, CELL_H, BACKGROUND);
+        at: i64 = pushed - back + row;  // its line
         for col: i64 in 0..cols {
-            i: i64 = row * MAX_COLS + col;
-            lit: bool = attr[i] != 0;
-            if row == cy && col == cx {
+            a: u8 = attr_at(at, col);
+            c: u8 = char_at(at, col);
+            lit: bool = a & A_REVERSE != 0;
+            if at == pushed + cy && col == cx {
                 lit = !lit;
             }
-            if marked(i) {              // (Selected: reversed too.)
+            if marked(at * MAX_COLS + col) {  // (Selected: reversed too.)
                 lit = !lit;
             }
             left: i64 = MARGIN + col * CELL_W;
-            ink: u32 = FOREGROUND;
+            colour: u32 = ink(a);
             if lit {
-                gfx_rect(left, top, CELL_W, CELL_H, FOREGROUND);
-                ink = BACKGROUND;
+                gfx_rect(left, top, CELL_W, CELL_H, colour);
+                colour = BACKGROUND;
             }
-            if text[i] != ' ' {
-                gfx_char(left, top + 1, text[i], ink, 2);
+            if c != ' ' {
+                gfx_char(left, top + 1, c, colour, 2);
             }
         }
+    }
+    if back > 0 && first == 0 && last == rows - 1 {     // Scrolled back: a
+        h: i64 = rows * CELL_H;                         // thumb, in the
+        th: i64 = gfx_max(h * rows / (kept() + rows), 8);   // right margin.
+        ty: i64 = MARGIN + (h - th) * (kept() - back) / kept();
+        gfx_rect(win.w - 3, ty, 2, th, FOREGROUND);
     }
     drawn_x = cx;
     drawn_y = cy;
