@@ -416,6 +416,11 @@ Step 116 ([docs/116-chat-window.md](../docs/116-chat-window.md)):
 `test_chat_window` runs `chat` in a Terminal and joins it from the Chat
 window: the welcome, lines both ways, `/nick`, the server's console, and
 the server stopped.
+Step 117 ([docs/117-page-viewer.md](../docs/117-page-viewer.md)):
+`screen.py`'s `test_page_viewer` runs `serve &` in a Terminal and opens
+`http://127.0.0.1/` in the Page Viewer: the heading, the title, a
+paragraph, the links; a link followed, Back, a 404, and the page from the
+disk.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

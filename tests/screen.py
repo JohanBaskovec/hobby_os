@@ -96,6 +96,8 @@ LS, GREP, MKDIR, RM = (os.path.join(ROOT, "build", "user", p)    # step 111
 SH, ECHO, PS, CLEAR = (os.path.join(ROOT, "build", "user", p) for p in ("sh", "echo", "ps", "clear"))
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 TALK, CHAT = (os.path.join(ROOT, "build", "user", p) for p in ("talk", "chat"))     # step 116
+VIEW, SERVE = (os.path.join(ROOT, "build", "user", p) for p in ("view", "serve"))  # step 117
+INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
 SANS = os.path.join(ROOT, "disk", "sans.font")          # step 92
@@ -848,7 +850,7 @@ def test_terminal(m):
 # The Programs menu's items, in order (step 107): it sits on the taskbar,
 # so each one more moves the others up.
 PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files",
-            "Sketch", "Rally", "Chat"]
+            "Sketch", "Rally", "Chat", "Page Viewer"]
 
 
 def program_y(name):
@@ -1404,6 +1406,82 @@ def test_chat_window(m):
     leave_desk(m, start)
 
 
+D_HEADING, D_LINK = (0x90, 0x20, 0x20), (0, 0, 0xc0)      # view's colours
+VIEW_PAGE = (146, 115, 632, 376)        # its page, on the screen, where it opens
+
+
+def view_line(m, font, row_y, text, color=D_BLACK):
+    """The Page Viewer shows text at the start of its page's line, row_y
+    pixels from its top."""
+    return text_shown(m, font, 158, 128 + row_y, text, color)
+
+
+def view_status(m, sans, text):
+    return text_shown(m, sans, 150, 527, text, D_BLACK)
+
+
+def first_link(m):
+    """Where the page's first link is: the first pixel of its colour."""
+    x0, y0, w, h = VIEW_PAGE
+    width, _, rgb = m.screenshot()
+    for y in range(y0, y0 + h):
+        for x in range(x0, x0 + w):
+            i = (y * width + x) * 3
+            if tuple(rgb[i:i + 3]) == D_LINK:
+                return x, y
+    return None
+
+
+def test_page_viewer(m):
+    """A page viewer (step 117): view fetches a page with HTTP from serve,
+    on this computer, lays out its HTML, follows a link; Back; a file from
+    the disk; a page that isn't there."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Terminal")
+    term_shows(m, ["sh>"])
+    m.type_text("serve &")
+    m.press("ret")
+    check("page viewer: serve, in the background",
+          soon(lambda: any("Serving the files here on port 80" in l for l in term_text(m))),
+          "\n".join(term_text(m)))
+    open_program(m, "Page Viewer")
+    check("page viewer: index.html, from serve, its heading, its title",
+          soon(lambda: view_line(m, bold, 0, "Hello from hobby_os!", D_HEADING)
+               and text_shown(m, bold, 147, 66, "hobby_os - Page Viewer", D_WHITE)
+               and view_status(m, sans, "Done: ")))
+    check("page viewer: its paragraph, after a gap",
+          view_line(m, sans, 27, "This page comes from"))
+    place = first_link(m)
+    check("page viewer: links, in blue", place is not None)
+    m.click(place[0] + 4, place[1] + 3)     # (In its first letter.)
+    check("page viewer: a link followed: hello.txt, as it is",
+          soon(lambda: view_line(m, sans, 0, "Hello! This file was copied")
+               and text_shown(m, bold, 147, 66, "http://127.0.0.1/hello.txt - Page Viewer", D_WHITE)))
+    m.click(174, 98)                    # Back.
+    check("page viewer: Back", soon(lambda: view_line(m, bold, 0, "Hello from hobby_os!", D_HEADING)))
+    m.type_text("nothing.html")         # After http://127.0.0.1/.
+    m.press("ret")
+    check("page viewer: a page that isn't there: the server says so",
+          soon(lambda: view_status(m, sans, "127.0.0.1 says: 404")))
+    for _ in range(len("http://127.0.0.1/nothing.html")):
+        m.press("backspace")
+    m.type_text("/index.html")
+    m.press("ret")
+    check("page viewer: a file, from the disk",
+          soon(lambda: view_line(m, bold, 0, "Hello from hobby_os!", D_HEADING)
+               and view_status(m, sans, "Done: ")))
+    leave_desk(m, start)
+    pid = re.search(r"^\s*(\d+)\s.*\bserve\b", m.command("ps") or "", re.M)
+    if pid:                             # serve, still in the background:
+        m.command("kill " + pid.group(1))   # stopped.
+    out = m.command("ps") or ""
+    check("page viewer: serve stopped", "serve" not in out, out)
+
+
 def held(m, key, seconds):
     """A key held down this long, then let go."""
     m.key(key)
@@ -1655,7 +1733,7 @@ def main():
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
-                     TALK, CHAT, crash, hang, slow, numbers])
+                     TALK, CHAT, VIEW, SERVE, INDEX_HTML, crash, hang, slow, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -1899,6 +1977,7 @@ def main():
         test_build(m)
         test_settings(m)
         test_chat_window(m)
+        test_page_viewer(m)
         test_games_in_windows(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()

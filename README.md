@@ -222,6 +222,7 @@ Each step has a lesson in `docs/`:
 | 114 | Build from the Editor: Ctrl-B saves and runs hobc with its output to a pipe, polled with desk's messages; its errors listed under the text, a click or F8 goes to one; Ctrl-R runs the program in a Terminal | [docs/114-build.md](docs/114-build.md) |
 | 115 | desk's settings, kept: `/desk.txt`, a text a line a setting, read when desk starts and written when one changes: the desktop's colour, window places (Keep window places), the programs it starts with (Start these programs); Edit settings opens it in the Editor | [docs/115-settings.md](docs/115-settings.md) |
 | 116 | A chat window: the kernel delivers packets to our own address itself (loopback: 127.0.0.1 too), in a ring, so that TCP to ourselves works (it found TCP counting a segment as sent after sending it); `talk`, Start, Programs, Chat, joins `chat` running in a Terminal | [docs/116-chat-window.md](docs/116-chat-window.md) |
+| 117 | A page viewer: `view` (Page Viewer) fetches a page with HTTP (from `serve` on this computer, through the loopback, or a file), turns its HTML into words, breaks and links, lays them out at the window's width, and follows a clicked link; Back, an address bar, scrolling | [docs/117-page-viewer.md](docs/117-page-viewer.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -573,9 +574,9 @@ assembled.
   - [x] 113. Undo and Find in the Editor
   - [x] 114. Build from the Editor
   - [x] 115. desk settings that are kept
-- [ ] 116-117. The network on the desktop
+- [x] 116-117. The network on the desktop
   - [x] 116. A chat window
-  - [ ] 117. A page viewer
+  - [x] 117. A page viewer
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

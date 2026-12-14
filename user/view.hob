@@ -1,0 +1,880 @@
+// view.hob - a page viewer (step 117)
+//
+// Start it from desk: Start, Programs, Page Viewer. It shows web pages:
+// it fetches them with HTTP, as get does (step 42), from serve on this
+// computer (step 116's loopback) or anywhere else, or reads them from
+// the disk; it lays out their HTML, a little of it, in its window, and
+// follows their links.
+//
+//     view                         http://127.0.0.1/: serve, here
+//     view /index.html             a file
+//     view http://10.0.2.2:8000/   another computer
+//
+// The address bar: type an address, Enter. Back: the page before. The
+// wheel, Page Up and Down, the arrows: scroll. A click on a link: its page.
+//
+// What it understands of HTML: headings (h1 to h3), paragraphs, line
+// breaks, lists, links, bold, pre, the title; it skips the head, style
+// and script; &amp; and the other usual entities. Everything else: its
+// text. A page that isn't HTML: its text, as it is. (docs/117-page-viewer.md)
+
+import "std";
+import "gfx";
+import "window";
+import "widgets";
+import "dns";
+
+const PAGE_MAX: i64 = 65536;            // a page, at most
+const ADDRESS_MAX: i64 = 200;           // an address, at most
+const TOKENS: i64 = 8192;               // words and breaks, at most
+const LINKS: i64 = 128;                 // links on a page, at most
+const BOXES: i64 = 512;                 // links' places, as laid out
+const HISTORY: i64 = 16;                // addresses Back goes to
+const BAR_H: i64 = 30;                  // the address bar
+const STATUS_H: i64 = 22;               // the status bar
+const MARGIN: i64 = 12;
+const LINE_H: i64 = 18;
+const SCROLL_STEP: i64 = 3 * LINE_H;    // the wheel, an arrow
+const PAPER: u32 = 0xfffffa;
+const LINK: u32 = 0x0000c0;
+const HEADING: u32 = 0x902020;
+
+const WORD: i64 = 0;                    // tokens' kinds: a word,
+const BREAK: i64 = 1;                   // a new line,
+const GAP: i64 = 2;                     // a new paragraph (a blank line
+const BULLET: i64 = 3;                  // between), a list's item
+const PLAIN: i64 = 0;                   // words' styles
+const BOLD: i64 = 1;
+const HEAD: i64 = 2;
+
+struct Token {
+    kind: i64,
+    start: i64,                         // a word: its text, in words
+    len: i64,
+    style: i64,
+    link: i64,                          // the link it's in, or -1
+    space: bool,                        // a space before it
+}
+
+struct Box {                            // a link's word, where it's drawn
+    x: i64,                             // (in the page: from its top)
+    y: i64,
+    w: i64,
+    link: i64,
+}
+
+win: *Win;
+sans: *Font;
+bold: *Font;
+page: [PAGE_MAX]u8;                     // what was fetched
+page_len: i64;
+words: [PAGE_MAX]u8;                    // the words' text, one after the
+words_len: i64;                         // other (entities turned into
+tokens: [TOKENS]Token;                  // what they stand for)
+token_count: i64;
+links: [LINKS][ADDRESS_MAX]u8;          // where links go, as written
+link_lens: [LINKS]i64;
+link_count: i64;
+boxes: [BOXES]Box;
+box_count: i64;
+title: [80]u8;
+title_len: i64;
+address: [ADDRESS_MAX]u8;               // the page's
+address_len: i64;
+field: [ADDRESS_MAX]u8;                 // the address bar's: what's typed
+field_len: i64;
+history: [HISTORY][ADDRESS_MAX]u8;      // the pages before
+history_lens: [HISTORY]i64;
+history_count: i64;
+status: [120]u8;
+status_len: i64;
+top: i64;                               // scrolled: the page's y at the top
+page_h: i64;                            // the page's height, laid out
+back_button: [1]Button;
+
+fn main(args: []u8) -> i64 {
+    if !window_start() {
+        print("view: start it from desk (Start, Programs, Page Viewer)\n");
+        return 1;
+    }
+    s: ?*Font = gfx_font_load("/sans.font");
+    b: ?*Font = gfx_font_load("/sans_bold.font");
+    if s == null || b == null {
+        return 1;
+    }
+    sans = s;
+    bold = b;
+    widget_font = sans;
+    w: ?*Win = window_open("Page Viewer", 140, 60, 640, 460, true);
+    if w == null {
+        return 1;
+    }
+    win = w;
+    window_smallest(win, 260, 160);
+    first: []const u8 = "http://127.0.0.1/";
+    if args.len > 0 && args.len <= ADDRESS_MAX {
+        first = args;
+    }
+    go(first, true);
+    while true {
+        m: Message = window_next();
+        if m.kind == EVENT_END {
+            return 0;
+        } else if m.kind == EVENT_CLOSE {
+            window_close(win);
+            return 0;
+        } else if m.kind == EVENT_SIZE {
+            show();
+        } else if m.kind == EVENT_KEY {
+            key(m.args[0], m.args[1] as u8);
+        } else if m.kind == EVENT_PRESS || m.kind == EVENT_RELEASE {
+            click(m.kind, m.args[0], m.args[1]);
+        }
+    }
+    return 0;
+}
+
+// --- Going to a page --------------------------------------------------------------
+
+// go: to this address: fetched, laid out, shown. remember: the page we
+// were at goes into the history, for Back.
+fn go(to: []const u8, remember: bool) {
+    there: [ADDRESS_MAX]u8;             // (A copy: `to` may be in field,
+    n: i64 = min(to.len, ADDRESS_MAX);  // or in history.)
+    copy(there[..], to[0..n]);
+    if remember && address_len > 0 {
+        if history_count == HISTORY {   // Full: the oldest goes.
+            for i: i64 in 0..HISTORY - 1 {
+                copy(history[i][..], history[i + 1][0..history_lens[i + 1]]);
+                history_lens[i] = history_lens[i + 1];
+            }
+            history_count -= 1;
+        }
+        copy(history[history_count][..], address[0..address_len]);
+        history_lens[history_count] = address_len;
+        history_count += 1;
+    }
+    copy(address[..], there[0..n]);
+    address_len = n;
+    copy(field[..], there[0..n]);
+    field_len = n;
+    say("Loading ", there[0..n], "...", "");
+    page_len = 0;
+    token_count = 0;
+    title_len = 0;
+    top = 0;
+    show();
+    html: bool = fetch(there[0..n]);
+    if html {
+        parse_html(page[0..page_len]);
+    } else {
+        parse_text(page[0..page_len]);
+    }
+    retitle();
+    show();
+}
+
+fn back() {
+    if history_count == 0 {
+        say("Nothing to go back to", "", "", "");
+        show();
+        return;
+    }
+    history_count -= 1;
+    go(history[history_count][0..history_lens[history_count]], false);
+}
+
+// fetch: the page at this address, into page -> true if it's HTML. What
+// happened, on the status bar ("" when all went well).
+fn fetch(to: []const u8) -> bool {
+    if !starts(to, "http://") {         // A file, from the disk.
+        data: []u8, err: i64 = read_file(to);
+        if err != 0 {
+            say("Can't read ", to, ": ", error_text(err));
+            return false;
+        }
+        page_len = min(data.len, PAGE_MAX);
+        copy(page[..], data[0..page_len]);
+        done(page_len);
+        return ends_with(to, ".html") || ends_with(to, ".htm");
+    }
+    host: []const u8, port: i64, path: []const u8, ok: bool = split_url(to);
+    if !ok {
+        say("Not an address: ", to, "", "");
+        return false;
+    }
+    name: []const u8 = host;
+    if equal(host, "localhost") {
+        name = "127.0.0.1";
+    }
+    ip: i64, why: []const u8 = dns_resolve(name);
+    if why.len > 0 {
+        say("Can't find ", host, ": ", why);
+        return false;
+    }
+    fd: i64 = tcp_connect(ip, port);
+    if fd < 0 {
+        say("Can't connect to ", host, ": ", error_text(fd));
+        return false;
+    }
+    defer _ = close(fd);
+    request: [ADDRESS_MAX + 100]u8;
+    n: i64 = put(request[..], 0, "GET ");
+    n = put(request[..], n, path);
+    n = put(request[..], n, " HTTP/1.0\r\nHost: ");
+    n = put(request[..], n, host);
+    n = put(request[..], n, "\r\nUser-Agent: hobby_os view\r\n\r\n");
+    if write(fd, request[0..n]) < 0 {
+        say("Can't send the request to ", host, "", "");
+        return false;
+    }
+    while page_len < PAGE_MAX {         // The answer, until the server
+        got: i64 = read(fd, page[page_len..]);  // closes the connection.
+        if got <= 0 {
+            break;
+        }
+        page_len += got;
+    }
+    // The headers, up to the empty line; then the page.
+    end: i64 = find(page[0..page_len], "\r\n\r\n");
+    if end < 0 {
+        say("Not an HTTP answer, from ", host, "", "");
+        page_len = 0;
+        return false;
+    }
+    head: []const u8 = page[0..end];
+    html: bool = find(head, "text/html") >= 0;
+    line_end: i64 = find(head, "\r\n");
+    if line_end < 0 {
+        line_end = head.len;
+    }
+    _: []const u8, said: []const u8 = split_word(head[0..line_end]);
+    code: [40]u8;                       // (A copy: the page goes where
+    n = min(said.len, code.len);        // the headers were.)
+    copy(code[..], said[0..n]);
+    body: i64 = end + 4;                // The page, moved to the start.
+    for i: i64 in body..page_len {
+        page[i - body] = page[i];
+    }
+    page_len -= body;
+    if n == 0 || code[0] != '2' {
+        say(host, " says: ", code[0..n], "");   // ("404 Not Found": its
+        return html;                            // page says it too.)
+    }
+    done(page_len);
+    return html;
+}
+
+fn done(size: i64) {
+    number: [24]u8;
+    say("Done: ", number[0..format_int(number[..], size)], " bytes", "");
+}
+
+// split_url: "http://host:port/path" -> host, port (80), path ("/").
+fn split_url(to: []const u8) -> ([]const u8, i64, []const u8, bool) {
+    rest: []const u8 = to[7..];
+    end: i64 = 0;
+    while end < rest.len && rest[end] != ':' && rest[end] != '/' {
+        end += 1;
+    }
+    host: []const u8 = rest[0..end];
+    port: i64 = 80;
+    path: []const u8 = "/";
+    if end < rest.len && rest[end] == ':' {
+        start: i64 = end + 1;
+        end = start;
+        while end < rest.len && rest[end] != '/' {
+            end += 1;
+        }
+        p: i64, ok: bool = parse_int(rest[start..end]);
+        if !ok || p == 0 || p > 0xffff {
+            return host, 0, path, false;
+        }
+        port = p;
+    }
+    if end < rest.len {
+        path = rest[end..];
+    }
+    return host, port, path, host.len > 0;
+}
+
+// follow: a link: where it goes, from the page's address. "http://...":
+// as it is. "/a.html": on the same computer, from its root. "a.html":
+// next to the page.
+fn follow(href: []const u8) {
+    to: [ADDRESS_MAX]u8;
+    n: i64 = 0;
+    base: []const u8 = address[0..address_len];
+    if starts(href, "http://") {
+        n = put(to[..], 0, href[0..min(href.len, ADDRESS_MAX)]);
+    } else if starts(href, "/") {
+        keep: i64 = 0;                  // The scheme and host, if any.
+        if starts(base, "http://") {
+            keep = 7;
+            while keep < base.len && base[keep] != '/' {
+                keep += 1;
+            }
+        }
+        n = put(to[..], 0, base[0..keep]);
+        n = put(to[..], n, href[0..min(href.len, ADDRESS_MAX - n)]);
+    } else {
+        keep: i64 = base.len;           // Up to the last /.
+        while keep > 0 && base[keep - 1] != '/' {
+            keep -= 1;
+        }
+        if keep <= 7 && starts(base, "http://") {   // "http://host":
+            n = put(to[..], 0, base);               // its root.
+            n = put(to[..], n, "/");
+        } else {
+            n = put(to[..], 0, base[0..keep]);
+        }
+        n = put(to[..], n, href[0..min(href.len, ADDRESS_MAX - n)]);
+    }
+    go(to[0..n], true);
+}
+
+// --- HTML ---------------------------------------------------------------------------
+
+// Parsing's state: the style and link the words get, whether a space
+// comes before the next one.
+style_now: i64;
+bold_depth: i64;
+heading: bool;
+link_now: i64 = -1;
+spaced: bool;
+in_pre: bool;
+
+fn parse_html(text: []const u8) {
+    reset_parse();
+    i: i64 = 0;
+    skip_to: []const u8 = "";           // in <style>, <script>, <title>:
+    in_title: bool = false;             // their text isn't the page's
+                                        // (<head>'s others have none)
+    while i < text.len {
+        if text[i] == '<' {
+            end: i64 = i + 1;
+            while end < text.len && text[end] != '>' {
+                end += 1;
+            }
+            inside: []const u8 = text[i + 1..end];
+            i = end + 1;
+            name: [16]u8;
+            closing: bool, n: i64 = tag_name(inside, name[..]);
+            tag: []const u8 = name[0..n];
+            if skip_to.len > 0 {        // Only its end counts.
+                if closing && equal(tag, skip_to) {
+                    skip_to = "";
+                    in_title = false;
+                }
+                continue;
+            }
+            if !closing && (equal(tag, "style") || equal(tag, "script")) {
+                if equal(tag, "style") {
+                    skip_to = "style";
+                } else {
+                    skip_to = "script";
+                }
+                continue;
+            }
+            if !closing && equal(tag, "title") {
+                skip_to = "title";
+                in_title = true;
+                continue;
+            }
+            element(tag, closing, inside);
+            continue;
+        }
+        end: i64 = i;                   // Text, up to the next tag.
+        while end < text.len && text[end] != '<' {
+            end += 1;
+        }
+        if in_title {
+            words_of_title(text[i..end]);
+        } else if skip_to.len == 0 {
+            text_of(text[i..end]);
+        }
+        i = end;
+    }
+}
+
+// words_of_title: the <title>'s text: the window's title.
+fn words_of_title(text: []const u8) {
+    for c: u8 in text {
+        if title_len < title.len {
+            title[title_len] = c;
+            if c == '\n' || c == '\t' {
+                title[title_len] = ' ';
+            }
+            title_len += 1;
+        }
+    }
+}
+
+fn reset_parse() {
+    token_count = 0;
+    words_len = 0;
+    link_count = 0;
+    style_now = PLAIN;
+    bold_depth = 0;
+    heading = false;
+    link_now = -1;
+    spaced = false;
+    in_pre = false;
+}
+
+// tag_name: "a href=..." -> its name, lowercase, into name; "/p" closes.
+fn tag_name(inside: []const u8, name: []u8) -> (bool, i64) {
+    k: i64 = 0;
+    closing: bool = false;
+    if k < inside.len && inside[k] == '/' {
+        closing = true;
+        k += 1;
+    }
+    n: i64 = 0;
+    while k < inside.len && n < name.len && inside[k] != ' ' && inside[k] != '/'
+          && inside[k] != '\n' && inside[k] != '\t' {
+        c: u8 = inside[k];
+        if c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        name[n] = c;
+        n += 1;
+        k += 1;
+    }
+    return closing, n;
+}
+
+// element: what a tag does to the layout.
+fn element(tag: []const u8, closing: bool, inside: []const u8) {
+    if equal(tag, "h1") || equal(tag, "h2") || equal(tag, "h3") {
+        token(GAP);
+        heading = !closing;
+    } else if equal(tag, "p") || equal(tag, "ul") || equal(tag, "ol")
+              || equal(tag, "div") || equal(tag, "table") || equal(tag, "blockquote") {
+        token(GAP);
+    } else if equal(tag, "pre") {
+        token(GAP);
+        in_pre = !closing;
+    } else if equal(tag, "br") || equal(tag, "tr") || equal(tag, "hr") {
+        token(BREAK);
+    } else if equal(tag, "li") && !closing {
+        token(BULLET);
+    } else if equal(tag, "b") || equal(tag, "strong") || equal(tag, "th") {
+        if closing {
+            bold_depth = max(bold_depth - 1, 0);
+        } else {
+            bold_depth += 1;
+        }
+    } else if equal(tag, "a") {
+        link_now = -1;
+        if !closing {
+            href: []const u8 = attribute(inside, "href");
+            if href.len > 0 && href.len <= ADDRESS_MAX && link_count < LINKS {
+                copy(links[link_count][..], href);
+                link_lens[link_count] = href.len;
+                link_now = link_count;
+                link_count += 1;
+            }
+        }
+    }
+    style_now = PLAIN;
+    if heading {
+        style_now = HEAD;
+    } else if bold_depth > 0 {
+        style_now = BOLD;
+    }
+}
+
+// attribute: name="value" in a tag -> value ("" if it's not there).
+fn attribute(inside: []const u8, name: []const u8) -> []const u8 {
+    for i: i64 in 0..inside.len {
+        if i + name.len + 1 < inside.len && equal(inside[i..i + name.len], name)
+           && inside[i + name.len] == '=' && (i == 0 || inside[i - 1] == ' ') {
+            at: i64 = i + name.len + 1;
+            quote: u8 = ' ';
+            if inside[at] == '"' || inside[at] == '\'' {
+                quote = inside[at];
+                at += 1;
+            }
+            end: i64 = at;
+            while end < inside.len && inside[end] != quote && (quote != ' ' || inside[end] != '>') {
+                end += 1;
+            }
+            return inside[at..end];
+        }
+    }
+    return "";
+}
+
+// text_of: text between tags: words, the spaces between them noted
+// (several, or a new line: one space). In <pre>, new lines are kept.
+fn text_of(text: []const u8) {
+    i: i64 = 0;
+    while i < text.len {
+        c: u8 = text[i];
+        if c == '\n' && in_pre {
+            token(BREAK);
+            i += 1;
+        } else if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+            spaced = true;
+            i += 1;
+        } else {
+            end: i64 = i;
+            while end < text.len && text[end] != ' ' && text[end] != '\n'
+                  && text[end] != '\t' && text[end] != '\r' {
+                end += 1;
+            }
+            word(text[i..end]);
+            i = end;
+        }
+    }
+}
+
+// word: a word's text, its entities turned into characters.
+fn word(text: []const u8) {
+    if token_count == TOKENS {
+        return;
+    }
+    start: i64 = words_len;
+    i: i64 = 0;
+    while i < text.len && words_len < PAGE_MAX {
+        c: u8 = text[i];
+        i += 1;
+        if c == '&' {
+            semi: i64 = i;
+            while semi < text.len && semi < i + 8 && text[semi] != ';' {
+                semi += 1;
+            }
+            if semi < text.len && text[semi] == ';' {
+                e: u8 = entity(text[i..semi]);
+                if e != 0 {
+                    c = e;
+                    i = semi + 1;
+                }
+            }
+        }
+        words[words_len] = c;
+        words_len += 1;
+    }
+    t: *Token = &tokens[token_count];
+    t.kind = WORD;
+    t.start = start;
+    t.len = words_len - start;
+    t.style = style_now;
+    t.link = link_now;
+    t.space = spaced;
+    token_count += 1;
+    spaced = false;
+}
+
+fn entity(name: []const u8) -> u8 {
+    if equal(name, "amp") {
+        return '&';
+    } else if equal(name, "lt") {
+        return '<';
+    } else if equal(name, "gt") {
+        return '>';
+    } else if equal(name, "quot") {
+        return '"';
+    } else if equal(name, "#39") || equal(name, "apos") {
+        return '\'';
+    } else if equal(name, "nbsp") {
+        return ' ';
+    }
+    return 0;
+}
+
+fn token(kind: i64) {
+    if token_count == TOKENS {
+        return;
+    }
+    tokens[token_count] = Token { kind: kind, start: 0, len: 0, style: PLAIN, link: -1, space: false };
+    token_count += 1;
+    spaced = false;
+}
+
+// parse_text: a page that isn't HTML: its lines as they are.
+fn parse_text(text: []const u8) {
+    reset_parse();
+    in_pre = true;
+    text_of(text);
+}
+
+// --- Layout, drawing ----------------------------------------------------------------
+
+// lay_out: the tokens placed in a page as wide as the window, from its
+// top; drawn if `draw`, the visible part, scrolled by top (and, at
+// (ox, oy) in the window, clipped to its page area). The links' words'
+// places noted, for clicks. -> the page's height.
+fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
+    box_count = 0;
+    left: i64 = MARGIN;
+    right: i64 = width - MARGIN;
+    x: i64 = left;
+    y: i64 = MARGIN;
+    indent: i64 = left;
+    line_used: bool = false;            // something on this line
+    gapped: bool = false;               // a gap just made
+    for k: i64 in 0..token_count {
+        t: *Token = &tokens[k];
+        if t.kind == BREAK || t.kind == GAP || t.kind == BULLET {
+            if line_used || t.kind == BREAK {
+                y += LINE_H;
+            }
+            if t.kind == GAP && y > MARGIN && !gapped {     // (One gap,
+                y += LINE_H / 2;                            // for </h1><p>.)
+                gapped = true;
+            }
+            x = left;
+            line_used = false;
+            if t.kind == BULLET {
+                indent = left + 22;
+                if draw {
+                    dot(ox + left + 8, oy + y - top + 7, oy, height);
+                }
+                x = indent;
+            } else if t.kind == GAP {
+                indent = left;
+            }
+            continue;
+        }
+        f: *Font = sans;
+        color: u32 = BLACK;
+        if t.style == BOLD {
+            f = bold;
+        } else if t.style == HEAD {
+            f = bold;
+            color = HEADING;
+        }
+        if t.link >= 0 {
+            color = LINK;
+        }
+        text: []const u8 = words[t.start..t.start + t.len];
+        w: i64 = f.width(text);
+        space: i64 = 0;
+        if t.space && line_used {
+            space = sans.width(" ");
+        }
+        if line_used && x + space + w > right {     // Too long: the next
+            y += LINE_H;                            // line.
+            x = indent;
+            space = 0;
+        }
+        x += space;
+        if draw && y - top + LINE_H > 0 && y - top < height {
+            _ = f.draw(ox + x, oy + y - top + 1, text, color);
+            if t.link >= 0 {            // Underlined: a link.
+                start_x: i64 = ox + x;
+                if space > 0 && k > 0 && tokens[k - 1].link == t.link {
+                    start_x -= space;   // (The space too, inside one.)
+                }
+                gfx_rect(start_x, oy + y - top + 15, ox + x + w - start_x, 1, LINK);
+            }
+        }
+        if t.link >= 0 && box_count < BOXES {
+            boxes[box_count] = Box { x: x, y: y, w: w, link: t.link };
+            box_count += 1;
+        }
+        x += w;
+        line_used = true;
+        gapped = false;
+    }
+    if line_used {
+        y += LINE_H;
+    }
+    return y + MARGIN;
+}
+
+fn dot(x: i64, y: i64, clip_y: i64, height: i64) {
+    if y >= clip_y && y < clip_y + height {
+        gfx_rect(x, y, 5, 5, BLACK);
+    }
+}
+
+// The window's parts: the address bar, the page, the status bar.
+fn page_area() -> (i64, i64, i64, i64) {
+    return 2, BAR_H + 2, win.w - 4, win.h - BAR_H - STATUS_H - 4;
+}
+
+fn show() {
+    window_draw_on(win);
+    width: i64 = win.w;
+    height: i64 = win.h;
+    gfx_rect(0, 0, width, height, FACE);
+    back_button[0] = Button { x: 4, y: 3, w: 56, h: 24, label: "Back", key: 0, color: BLACK };
+    if history_count == 0 {
+        back_button[0].color = SHADOW;
+    }
+    draw_buttons(0, back_button[..], 0, 0);
+    fx: i64 = 66;                       // The address.
+    raised(fx, 3, width - fx - 4, 24, SHADOW, WHITE, BLACK, LIGHT);
+    gfx_rect(fx + 2, 5, width - fx - 8, 20, WHITE);
+    gfx_push_clip(fx + 2, 5, width - fx - 8, 20);
+    e: i64 = sans.draw(fx + 6, 9, field[0..field_len], BLACK);
+    gfx_rect(e, 7, 1, 16, BLACK);
+    gfx_pop_clip();
+    px: i64, py: i64, pw: i64, ph: i64 = page_area();
+    raised(px - 2, py - 2, pw + 4, ph + 4, SHADOW, WHITE, BLACK, LIGHT);
+    gfx_rect(px, py, pw, ph, PAPER);
+    gfx_push_clip(px, py, pw, ph);
+    page_h = lay_out(pw, true, px, py, ph);
+    gfx_pop_clip();
+    top = clamp(top, 0, max(page_h - ph, 0));
+    sy: i64 = height - STATUS_H + 2;
+    sunken(0, sy, width, STATUS_H - 2);
+    gfx_push_clip(1, sy + 1, width - 2, STATUS_H - 4);
+    _ = sans.draw(6, sy + 4, status[0..status_len], BLACK);
+    gfx_pop_clip();
+    window_show(win, 0, 0, width, height);
+}
+
+// scroll: by dy pixels, as far as the page goes.
+fn scroll(dy: i64) {
+    _: i64, _: i64, _: i64, ph: i64 = page_area();
+    to: i64 = clamp(top + dy, 0, max(page_h - ph, 0));
+    if to != top {
+        top = to;
+        show();
+    }
+}
+
+// --- Input ---------------------------------------------------------------------------
+
+fn key(code: i64, c: u8) {
+    _: i64, _: i64, _: i64, ph: i64 = page_area();
+    if code == BTN_WHEEL_UP || code == KEY_UP {
+        scroll(-SCROLL_STEP);
+    } else if code == BTN_WHEEL_DOWN || code == KEY_DOWN {
+        scroll(SCROLL_STEP);
+    } else if code == KEY_PAGEUP {
+        scroll(-(ph - LINE_H));
+    } else if code == KEY_PAGEDOWN {
+        scroll(ph - LINE_H);
+    } else if c == '\r' || c == '\n' {  // The address typed: go there.
+        if field_len > 0 {
+            go(field[0..field_len], true);
+        }
+    } else if c == 127 || c == 8 {
+        if field_len > 0 {
+            field_len -= 1;
+            show();
+        }
+    } else if c >= ' ' && c < 127 && field_len < ADDRESS_MAX {
+        field[field_len] = c;
+        field_len += 1;
+        show();
+    }
+}
+
+fn click(kind: i64, x: i64, y: i64) {
+    acted: i64, changed: i64 = button_event(0, back_button[..], kind, x, y);
+    if acted == 0 {
+        back();
+        return;
+    }
+    if changed >= 0 {                   // The button, in or out.
+        show();
+        return;
+    }
+    if kind != EVENT_PRESS {
+        return;
+    }
+    px: i64, py: i64, pw: i64, ph: i64 = page_area();
+    if x < px || x >= px + pw || y < py || y >= py + ph {
+        return;
+    }
+    in_x: i64 = x - px;                 // In the page.
+    in_y: i64 = y - py + top;
+    for i: i64 in 0..box_count {
+        b: *Box = &boxes[i];
+        if in_x >= b.x && in_x < b.x + b.w && in_y >= b.y && in_y < b.y + LINE_H {
+            l: i64 = b.link;
+            follow(links[l][0..link_lens[l]]);
+            return;
+        }
+    }
+}
+
+// --- Small things ---------------------------------------------------------------------
+
+fn retitle() {
+    t: [120]u8;
+    n: i64 = 0;
+    if title_len > 0 {
+        n = put(t[..], 0, trimmed(title[0..title_len]));
+    } else {
+        n = put(t[..], 0, address[0..min(address_len, 80)]);
+    }
+    n = put(t[..], n, " - Page Viewer");
+    window_title(win, t[0..n]);
+}
+
+fn trimmed(text: []const u8) -> []const u8 {
+    a: i64 = 0;
+    b: i64 = text.len;
+    while a < b && text[a] == ' ' {
+        a += 1;
+    }
+    while b > a && text[b - 1] == ' ' {
+        b -= 1;
+    }
+    return text[a..b];
+}
+
+fn say(a: []const u8, b: []const u8, c: []const u8, d: []const u8) {
+    status_len = 0;
+    status_len = put(status[..], status_len, a[0..min(a.len, status.len - status_len)]);
+    status_len = put(status[..], status_len, b[0..min(b.len, status.len - status_len)]);
+    status_len = put(status[..], status_len, c[0..min(c.len, status.len - status_len)]);
+    status_len = put(status[..], status_len, d[0..min(d.len, status.len - status_len)]);
+}
+
+fn put(to: []u8, at: i64, text: []const u8) -> i64 {
+    copy(to[at..], text);
+    return at + text.len;
+}
+
+fn starts(text: []const u8, start: []const u8) -> bool {
+    return text.len >= start.len && equal(text[0..start.len], start);
+}
+
+fn ends_with(text: []const u8, end: []const u8) -> bool {
+    return text.len >= end.len && equal(text[text.len - end.len..], end);
+}
+
+// find: where `what` is in text, or -1.
+fn find(text: []const u8, what: []const u8) -> i64 {
+    if what.len > text.len {
+        return -1;
+    }
+    for i: i64 in 0..text.len - what.len + 1 {
+        if equal(text[i..i + what.len], what) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn clamp(n: i64, low: i64, high: i64) -> i64 {
+    if n < low {
+        return low;
+    }
+    if n > high {
+        return high;
+    }
+    return n;
+}
+
+fn max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
