@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""rebuild.py - hobby_os makes itself, with mk and disk/Mkfile (step 123).
+"""rebuild.py - hobby_os makes itself, with mk and disk/Mkfile (step 123),
+and from the desktop (step 124).
 
     python3 tests/rebuild.py FILE...
 
@@ -9,6 +10,11 @@ kernel from its sources, hobc from its own (twice: hobc2, then hobc3),
 every program. Each must come out the same bytes as the one made outside,
 by the Makefile. Then "mk" has nothing to do, and a change to one of the
 kernel's files makes only what it must.
+
+Then from the desktop (step 124): the Editor changes the kernel's
+banner; Make (F7) runs mk, which stops on an error put in another file,
+opened at its line; fixed, Make again, a new kernel; Start, Shut Down,
+Restart: the boot loader starts it, and it says the new banner.
 """
 
 import os
@@ -20,8 +26,13 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import machine                          # tools/machine.py
-from machine import Machine, MKFS, KERNEL
+from machine import Machine, MKFS, KERNEL, read_hob_font
 import mkfile                           # tools/mkfile.py
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from screen import (open_program, editor_status, text_shown, wait_pixel, slide,  # tests/
+                    until, SANS, SANS_BOLD, D_DESKTOP, D_WHITE)                   # screen.py
+
+LOADER = os.path.join(ROOT, "build", "boot")
 
 BUILD = os.path.join(ROOT, "build", "user")
 failed = 0
@@ -107,9 +118,65 @@ def main():
                      if get(image, p, tmp) != open(os.path.join(BUILD, p), "rb").read()]
         check(f"the {len(programs)} programs made inside are build/user's", different, [])
 
+        make_and_restart(files, tmp)
+
     if failed:
         sys.exit(f"{failed} failed")
     print("all passed")
+
+
+def make_and_restart(files, tmp):
+    """From the desktop (step 124): Make in the Editor, then Restart."""
+    print("-- make and restart, from the desktop")
+    image = os.path.join(tmp, "desk.img")
+    subprocess.check_call([sys.executable, MKFS, "--new", image] + files,
+                          stdout=subprocess.DEVNULL)
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m = Machine(image, screen=True, boot=LOADER)
+    try:
+        out = m.command("mk") or ""     # Everything made once: from now on,
+        check("mk: everything, first", "mk: " in out, False)    # what changed.
+        m.command("echo oops >> traps.hob")     # A mistake in another file.
+        start = len(m.out)
+        m.type_text("desk")
+        m.press("ret")
+        wait_pixel(m, 5, 5, D_DESKTOP)
+        open_program(m, "Editor")
+        m.press("ctrl", "o")
+        m.type_text("kernel.s")
+        m.press("ret")
+        check("the Editor: kernel.s opened", until(lambda: editor_status(
+            m, sans, "Opened kernel.s", None), 10), True)
+        m.press("ctrl", "f")            # The banner: "hobby_os 0.11 - booted..."
+        m.type_text("0.11 -")
+        m.press("ret")
+        m.type_text("0.11, made by itself -")   # (In place of what's found.)
+        m.press("f7")                   # Make: saved, then mk.
+        lines = open(os.path.join(ROOT, "src", "traps.hob")).read().count("\n") + 1
+        check("Make: mk stops on hobc's error in traps.hob, opened there",
+              until(lambda: editor_status(m, sans, "Error 1 of 1: error:", f"Ln {lines}, Col 1")
+                    and text_shown(m, bold, 127, 86, "traps.hob - Editor", D_WHITE), 120), True)
+        m.press("shift", "end")         # "oops", gone.
+        m.press("backspace")
+        m.press("ctrl", "s")
+        m.press("f7")
+        check("Make again: a new kernel, and what to do with it",
+              until(lambda: editor_status(
+                  m, sans, "A new kernel: Restart to start it (Start, Shut Down)", None), 120), True)
+        m.click(30, 752)                # Start, Shut Down, Restart.
+        slide(m, (100, 720), (250, 720), (250, 702))
+        m.click(250, 702)
+        out = (m.wait_prompt(start) or b"").decode(errors="replace")
+        size = len(get(image, "kernel", tmp) or b"")
+        check("Restart: the boot loader loads the new kernel",
+              f"Loading kernel ({size} bytes)" in out and size > 0, True)
+        check("...and it says so", "hobby_os 0.11, made by itself - booted on hart" in out, True)
+        if failed:
+            print(out[-800:])
+        out = m.command("check") or ""
+        check("...and the disk is whole", out.splitlines()[-1:], ["check: no problems"])
+    finally:
+        m.stop()
 
 
 if __name__ == "__main__":

@@ -450,6 +450,11 @@ checks that `disk/Mkfile` is what `tools/mkfile.py` writes, then runs
 `mk` on a disk like `make newdisk`'s: the kernel, hobc (twice, compared)
 and every program, each the same bytes as the Makefile's; then nothing to
 do, and a comment in a part of the kernel makes only that part again.
+Step 124 ([docs/124-make-and-restart.md](../docs/124-make-and-restart.md)):
+then, on the screen and through the boot loader, the Editor changes
+`kernel.s`'s banner; Make (F7) stops on an error put in `traps.hob`,
+opened at its line; fixed, Make writes a new kernel; Start, Shut Down,
+Restart boots it, and it prints the new banner.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

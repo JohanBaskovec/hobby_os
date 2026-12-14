@@ -3,6 +3,7 @@
 //     mk                  the Mkfile's first target
 //     mk hobc kernel      these
 //     mk -n               say what it would run, and run nothing
+//     mk -C src kernel    in the folder src (the Editor's Make: step 124)
 //
 // The Mkfile, in the current folder, says how each file is made, from
 // which files:
@@ -59,11 +60,31 @@ dry: bool;                              // -n
 ran_any: bool;
 
 fn main(args: []u8) -> i64 {
-    first: []const u8, rest: []const u8 = split_word(args);
-    if equal(first, "-n") {
-        dry = true;
-    } else {
-        rest = args;
+    rest: []const u8 = args;
+    while true {                        // The options.
+        first: []const u8, after: []const u8 = split_word(rest);
+        if equal(first, "-n") {
+            dry = true;
+            rest = after;
+        } else if equal(first, "-C") {  // (Step 124.)
+            folder: []const u8, more: []const u8 = split_word(after);
+            if folder.len == 0 {
+                print_error("mk: -C wants a folder: mk -C src\n");
+                return 2;
+            }
+            err: i64 = chdir(folder);
+            if err < 0 {
+                print_error("mk: can't go to the folder ");
+                print_error(folder);
+                print_error(": ");
+                print_error(error_text(err));
+                print_error("\n");
+                return 2;
+            }
+            rest = more;
+        } else {
+            break;
+        }
     }
     text: []u8, err: i64 = read_file("Mkfile");
     if err < 0 {

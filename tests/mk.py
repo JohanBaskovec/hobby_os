@@ -157,6 +157,15 @@ def main():
         run("rm Mkfile", "", "(no Mkfile)")
         run("mk", "mk: no Mkfile here: no such file or folder\n[exited with code 2]\n",
             "no Mkfile")
+        # -C: in another folder first (step 124: the Editor's Make).
+        run("mkdir sub", "", "(a folder)")
+        m.command("echo all: > sub/Mkfile")
+        m.command("echo '    echo made in sub' >> sub/Mkfile")
+        run("mk -C sub", "echo made in sub\nmade in sub\n", "mk -C: the folder's Mkfile")
+        run("mk -C nowhere", "mk: can't go to the folder nowhere: no such file or folder\n"
+            "[exited with code 2]\n", "mk -C: no such folder")
+        run("mk -C", "mk: -C wants a folder: mk -C src\n[exited with code 2]\n",
+            "mk -C: no folder")
         m.stop()
     finally:
         shutil.rmtree(tmp)
