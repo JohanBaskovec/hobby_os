@@ -1353,6 +1353,67 @@ def test_settings(m):
 D_MINE = (0, 0, 0x80)                   # talk's: your own lines
 
 
+
+ICONS_X = 1024 - 76 - 8                 # the desktop's icons: a column on its
+D_ICON_FOLDER = (0xf0, 0xd0, 0x50)      # right (step 129), 76 x 64 each
+
+
+def icon_place(k):
+    return ICONS_X, 8 + 64 * k
+
+
+def icon_label(m, sans, x, y, label, color=D_WHITE):
+    """An icon's name, under its picture, in its place at (x, y)."""
+    _, w = font_pixels(sans, 0, 0, label)
+    return text_shown(m, sans, x + (76 - w) // 2, y + 40, label, color)
+
+
+def test_desktop_icons(m):
+    """Icons on the desktop (step 129): programs' pictures and names; a
+    click chooses one, a double click starts its program; one dragged
+    elsewhere stays there, in /desk.txt."""
+    sans = read_hob_font(SANS)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    x, y0 = icon_place(0)
+    check("desktop icons: Files, Terminal... Calculator, on the right, twice the menus' size",
+          soon(lambda: icon_label(m, sans, x, y0, "Files")
+               and icon_label(m, sans, *icon_place(1), "Terminal")
+               and icon_label(m, sans, *icon_place(6), "Calculator")
+               and pixel(m, x + 22 + 10, y0 + 4 + 16) == D_ICON_FOLDER
+               and pixel(m, x + 22 + 4, y0 + 4 + 10) == D_ICON_FOLDER
+               and pixel(m, x + 22 + 3, y0 + 4 + 10) != D_ICON_FOLDER))
+    _, y1 = icon_place(1)
+    _, w = font_pixels(sans, 0, 0, "Terminal")
+    m.click(x + 38, y1 + 16)
+    check("desktop icons: a click: chosen, its name lit",
+          soon(lambda: icon_label(m, sans, x, y1, "Terminal")
+               and pixel(m, x + (76 - w) // 2 - 1, y1 + 40) == D_ACTIVE))
+    m.click(x + 38, y1 + 16)
+    m.click(x + 38, y1 + 16)
+    check("desktop icons: a double click: its program, the Terminal",
+          term_shows(m, ["sh>"]))
+    m.type_text("exit")
+    m.press("ret")
+    wait_pixel(m, 300, 400, D_DESKTOP)
+    _, y4 = icon_place(4)
+    m.drag([(x + 38, y4 + 16), (800, 400), (600, 450), (500, 496)])
+    check("desktop icons: Pictures, dragged elsewhere",
+          soon(lambda: icon_label(m, sans, 462, 480, "Pictures")
+               and pixel(m, x + 38, y4 + 16) == D_DESKTOP))
+    leave_desk(m, start)
+    out = m.command("cat /desk.txt") or ""
+    check("desktop icons: its place, in /desk.txt", "icon pictures 462 480\n" in out, out)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    check("desktop icons: desk again: Pictures where it was put",
+          until(lambda: icon_label(m, sans, 462, 480, "Pictures"), 10))
+    leave_desk(m, start)
+    m.command("rm /desk.txt")
+
 def chat_line(m, sans, row, text, color=D_BLACK):
     """The Chat window (talk), where it opens, shows text on this row."""
     return text_shown(m, sans, 570, 428 + 16 * row, text, color)
@@ -2184,6 +2245,7 @@ def main():
         test_full_screen(m)
         test_build(m)
         test_settings(m)
+        test_desktop_icons(m)
         test_chat_window(m)
         test_page_viewer(m)
         test_games_in_windows(m)

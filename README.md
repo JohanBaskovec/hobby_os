@@ -234,6 +234,7 @@ Each step has a lesson in `docs/`:
 | 126 | TCP when packets are lost: segments after a hole are kept, 3 duplicate ACKs bring a lost one at once (fast retransmit), the wait for an ACK comes from the measured round trip (RFC 6298, Karn), a timer sends a lost SYN ACK or FIN again, a 16 KiB window; two hobby_os through a relay that loses 1 frame in 10: 100 KB in 2 s, not 8 | [docs/126-tcp-loss.md](docs/126-tcp-loss.md) |
 | 127 | Pages from outside: `disk/http.hob`, shared by `get` and `view`: HTTP/1.1 with `Host` and `Connection: close`, redirections (301 to 308, 5 at most), Content-Length and chunked pages, headers in any case, relative addresses (`url_join`), https said impossible; `/hosts` names addresses without DNS; the Page Viewer reads UTF-8 and entities, accents taken off | [docs/127-pages-from-outside.md](docs/127-pages-from-outside.md) |
 | 128 | Pictures: `disk/bmp.hob` reads BMP (1, 4, 8 bits with a palette; 16 and 32 with bitfields; 24; top down or bottom up), draws it made to fit (nearest pixel), saves it; Pictures, a viewer (its real size, the folder's next one); Sketch saves its page (S); the Page Viewer shows `<img>`, from the disk or a server, a box with its alt text for what it can't; `tools/picture.py` draws the disk's `hills.bmp` | [docs/128-pictures.md](docs/128-pictures.md) |
+| 129 | Icons on the desktop: the programs' pictures, twice as big (`icon_rect`, a scale), with their names, in a column on the right, under the windows; a click chooses one, a double click starts its program, a drag moves it, and `/desk.txt` keeps where | [docs/129-desktop-icons.md](docs/129-desktop-icons.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -615,7 +616,7 @@ assembled.
   - [x] 127. Pages from outside
   - [x] 128. Pictures: BMP, an image viewer, images in pages
 - [ ] 129-132. A friendlier desktop
-  - [ ] 129. Icons on the desktop
+  - [x] 129. Icons on the desktop
   - [ ] 130. Files dragged into the Editor and the Terminal
   - [ ] 131. A bigger font, as a setting
   - [ ] 132. An About window

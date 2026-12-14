@@ -28,6 +28,10 @@
 // (docs/93-desktop.md, docs/94-windows.md, docs/95-start-menu.md,
 // docs/96-calculator.md, docs/97-editor.md, docs/100-window-server.md,
 // docs/101-calculator.md)
+//
+// Since step 129, icons on the desktop, on its right: a program's picture
+// and name. A click chooses one, a double click starts its program; drag
+// one elsewhere, and desk keeps where (/desk.txt). (docs/129-desktop-icons.md)
 
 import "std";
 import "gfx";
@@ -129,6 +133,11 @@ const DO_RALLY: i64 = 22;
 const ICON_SKETCH: i64 = 10;
 const ICON_RALLY: i64 = 11;
 const ICON_PICTURE: i64 = 12;           // (step 128)
+const ICON_PAGE: i64 = 13;              // (step 129: the Page Viewer's)
+const DESK_ICONS: i64 = 8;              // icons on the desktop (step 129)
+const CELL_W: i64 = 76;                 // an icon's place: its picture, its
+const CELL_H: i64 = 64;                 // name under it
+const ICON_SCALE: i64 = 2;              // the menus' 16 x 16 pictures, twice
 const CLIENTS: i64 = 12;                // programs in windows (step 100):
                                         // 6 until step 104. Two pipes each:
                                         // 24 descriptors, of desk's 32
@@ -186,6 +195,15 @@ struct Window {
     fixed: bool,                        // ... it can't change size
     bar: i64,                           // ... the menus in its menu bar
                                         // (step 102): 0, no bar
+}
+
+struct DeskIcon {                       // An icon on the desktop (step 129)
+    label: []const u8,                  // its name, under it
+    name: []const u8,                   // in /desk.txt: "icon files 940 12"
+    picture: i64,                       // ICON_...
+    action: i64,                        // what a double click does: DO_...
+    x: i64,                             // its place's top left corner
+    y: i64,
 }
 
 struct Place {                          // Where a program's window was
@@ -279,6 +297,15 @@ starts: [CLIENTS][TEXT]u8;              // the programs desk starts with
 start_lens: [CLIENTS]i64;
 start_count: i64;
 saved: [SETTINGS_SIZE]u8;               // the settings file, as written
+desk_icons: [DESK_ICONS]DeskIcon;       // (step 129)
+icon_count: i64;
+chosen_icon: i64 = -1;                  // the one chosen: its name lit
+icon_dragged: i64 = -1;                 // the one the button holds
+icon_dx: i64;                           // where it was taken, from its corner
+icon_dy: i64;
+icon_moved: bool;                       // it was dragged, not only clicked
+icon_click: i64 = -10000;               // when an icon was last clicked
+icon_scale: i64 = 1;                    // draw_icon's: 1 in menus
 
 fn main(args: []u8) -> i64 {
     if !gfx_open() {
@@ -297,6 +324,7 @@ fn main(args: []u8) -> i64 {
     bold = b;
     widget_font = sans;
     make_menus();
+    make_icons();
     open_window(DO_WELCOME, 40, 40, 420, 230, "Welcome", paint_welcome, no_event);
     memory: []u8, err: i64 = std.share(CLIPBOARD_KEY, CLIPBOARD_SIZE);
     if err == 0 {                       // The clipboard (step 106): ours,
@@ -343,6 +371,8 @@ fn frame() {
         mouse_y = my;
         if dragging {
             drag_to(mx, my);
+        } else if icon_dragged >= 0 {
+            drag_icon(mx, my);
         } else if resizing != 0 {
             resize_to(mx, my);
         } else if captured {
@@ -430,6 +460,7 @@ fn press() {
     }
     i: i64 = window_at(mouse_x, mouse_y);
     if i < 0 {
+        press_desktop();                // (Step 129: its icons.)
         return;
     }
     raise(i);
@@ -480,6 +511,12 @@ fn to_front(kind: i64, x: i64, y: i64) {
 // release: the left button went up. A title button acts if the pointer is
 // still on it: a click that changed its mind can slide off.
 fn release() {
+    if icon_dragged >= 0 {              // An icon, put down (step 129).
+        if icon_moved {
+            save_settings();
+        }
+        icon_dragged = -1;
+    }
     moved_it: bool = dragging || resizing != 0;
     dragging = false;
     resizing = 0;
@@ -1355,6 +1392,12 @@ fn paint(x: i64, y: i64, w: i64, h: i64) {
     gfx_pointer_hide();
     gfx_clip(x, y, w, h);
     gfx_rect(x, y, w, h, desktop);
+    for k: i64 in 0..icon_count {       // (Step 129: under the windows.)
+        d: *DeskIcon = &desk_icons[k];
+        if overlaps(d.x, d.y, CELL_W, CELL_H, x, y, w, h) {
+            draw_desk_icon(k);
+        }
+    }
     for i: i64 in 0..count {
         win: *Window = &windows[i];
         if !win.minimized && overlaps(win.x, win.y, win.w, win.h, x, y, w, h) {
@@ -1615,7 +1658,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Sketch", ICON_SKETCH, -1, DO_SKETCH);
     add(PROGRAMS_MENU, "Rally", ICON_RALLY, -1, DO_RALLY);
     add(PROGRAMS_MENU, "Chat", ICON_WINDOW, -1, DO_CHAT);
-    add(PROGRAMS_MENU, "Page Viewer", ICON_WINDOW, -1, DO_VIEW);
+    add(PROGRAMS_MENU, "Page Viewer", ICON_PAGE, -1, DO_VIEW);
     add(PROGRAMS_MENU, "Pictures", ICON_PICTURE, -1, DO_PICTURES);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
@@ -1927,72 +1970,188 @@ fn draw_menu(menu: i64) {
 // draw_icon: a 16 x 16 picture, from rectangles.
 fn draw_icon(kind: i64, x: i64, y: i64, action: i64) {
     if kind == ICON_FOLDER {
-        gfx_rect(x + 1, y + 2, 6, 3, 0x806000);         // its tab
-        gfx_rect(x + 1, y + 4, 14, 10, 0x806000);
-        gfx_rect(x + 2, y + 5, 12, 8, 0xf0d050);
+        icon_rect(x, y, 1, 2, 6, 3, 0x806000);         // its tab
+        icon_rect(x, y, 1, 4, 14, 10, 0x806000);
+        icon_rect(x, y, 2, 5, 12, 8, 0xf0d050);
     } else if kind == ICON_SETTINGS {
-        gfx_rect(x + 1, y + 1, 14, 14, BLACK);          // three sliders
-        gfx_rect(x + 2, y + 2, 12, 12, WHITE);
+        icon_rect(x, y, 1, 1, 14, 14, BLACK);          // three sliders
+        icon_rect(x, y, 2, 2, 12, 12, WHITE);
         for k: i64 in 0..3 {
-            gfx_rect(x + 3, y + 4 + k * 4, 10, 1, SHADOW);
-            gfx_rect(x + 4 + k * 3, y + 3 + k * 4, 3, 3, 0x0000c0);
+            icon_rect(x, y, 3, 4 + k * 4, 10, 1, SHADOW);
+            icon_rect(x, y, 4 + k * 3, 3 + k * 4, 3, 3, 0x0000c0);
         }
     } else if kind == ICON_HELP {
-        gfx_rect(x + 3, y + 1, 10, 14, 0x0000c0);       // a blue round:
-        gfx_rect(x + 1, y + 3, 14, 10, 0x0000c0);       // an octagon
-        gfx_rect(x + 2, y + 2, 12, 12, 0x0000c0);
-        _ = bold.draw(x + 5, y + 2, "?", WHITE);
+        icon_rect(x, y, 3, 1, 10, 14, 0x0000c0);       // a blue round:
+        icon_rect(x, y, 1, 3, 14, 10, 0x0000c0);       // an octagon
+        icon_rect(x, y, 2, 2, 12, 12, 0x0000c0);
+        _ = bold.draw(x + 5 * icon_scale, y + 2 * icon_scale, "?", WHITE);
     } else if kind == ICON_COMPUTER {
-        gfx_rect(x + 1, y + 1, 14, 11, BLACK);          // a screen
-        gfx_rect(x + 2, y + 2, 12, 9, FACE);
-        gfx_rect(x + 3, y + 3, 10, 7, TEAL);
-        gfx_rect(x + 5, y + 12, 6, 1, BLACK);           // its stand
-        gfx_rect(x + 3, y + 13, 10, 2, SHADOW);
+        icon_rect(x, y, 1, 1, 14, 11, BLACK);          // a screen
+        icon_rect(x, y, 2, 2, 12, 9, FACE);
+        icon_rect(x, y, 3, 3, 10, 7, TEAL);
+        icon_rect(x, y, 5, 12, 6, 1, BLACK);           // its stand
+        icon_rect(x, y, 3, 13, 10, 2, SHADOW);
     } else if kind == ICON_WINDOW {
-        gfx_rect(x, y + 1, 16, 14, BLACK);              // a small window
-        gfx_rect(x + 1, y + 2, 14, 12, WHITE);
-        gfx_rect(x + 1, y + 2, 14, 3, ACTIVE_LEFT);
+        icon_rect(x, y, 0, 1, 16, 14, BLACK);              // a small window
+        icon_rect(x, y, 1, 2, 14, 12, WHITE);
+        icon_rect(x, y, 1, 2, 14, 3, ACTIVE_LEFT);
     } else if kind == ICON_COLOR {
-        gfx_rect(x + 1, y + 1, 14, 14, BLACK);          // a swatch
-        gfx_rect(x + 2, y + 2, 12, 12, action_color(action));
+        icon_rect(x, y, 1, 1, 14, 14, BLACK);          // a swatch
+        icon_rect(x, y, 2, 2, 12, 12, action_color(action));
     } else if kind == ICON_EDITOR {
-        gfx_rect(x + 2, y, 12, 16, BLACK);              // a page, written
-        gfx_rect(x + 3, y + 1, 10, 14, WHITE);
+        icon_rect(x, y, 2, 0, 12, 16, BLACK);              // a page, written
+        icon_rect(x, y, 3, 1, 10, 14, WHITE);
         for k: i64 in 0..4 {
-            gfx_rect(x + 4, y + 3 + k * 3, 8 - k % 2 * 3, 1, SHADOW);
+            icon_rect(x, y, 4, 3 + k * 3, 8 - k % 2 * 3, 1, SHADOW);
         }
     } else if kind == ICON_TERMINAL {
-        gfx_rect(x, y + 1, 16, 14, BLACK);              // a small screen,
-        gfx_rect(x + 1, y + 2, 14, 12, 0x101820);       // a prompt on it
-        gfx_text(x + 3, y + 4, ">", 0xd8d8d0, 1);
-        gfx_rect(x + 9, y + 10, 4, 1, 0xd8d8d0);
+        icon_rect(x, y, 0, 1, 16, 14, BLACK);              // a small screen,
+        icon_rect(x, y, 1, 2, 14, 12, 0x101820);       // a prompt on it
+        gfx_text(x + 3 * icon_scale, y + 4 * icon_scale, ">", 0xd8d8d0, icon_scale);
+        icon_rect(x, y, 9, 10, 4, 1, 0xd8d8d0);
     } else if kind == ICON_SKETCH {
-        gfx_rect(x + 1, y + 1, 14, 14, BLACK);          // a page, a line
-        gfx_rect(x + 2, y + 2, 12, 12, 0xf4f0e6);       // across it
+        icon_rect(x, y, 1, 1, 14, 14, BLACK);          // a page, a line
+        icon_rect(x, y, 2, 2, 12, 12, 0xf4f0e6);       // across it
         for k: i64 in 0..8 {
-            gfx_rect(x + 3 + k, y + 11 - k, 2, 2, 0xe63946);
+            icon_rect(x, y, 3 + k, 11 - k, 2, 2, 0xe63946);
         }
     } else if kind == ICON_PICTURE {
-        gfx_rect(x, y + 1, 16, 14, BLACK);              // a framed picture:
-        gfx_rect(x + 1, y + 2, 14, 12, 0x78a8d8);       // sky, a sun, a hill
-        gfx_rect(x + 10, y + 4, 3, 3, 0xfff0b0);
+        icon_rect(x, y, 0, 1, 16, 14, BLACK);              // a framed picture:
+        icon_rect(x, y, 1, 2, 14, 12, 0x78a8d8);       // sky, a sun, a hill
+        icon_rect(x, y, 10, 4, 3, 3, 0xfff0b0);
         for k: i64 in 0..7 {
-            gfx_rect(x + 1 + k, y + 13 - k / 2 - k % 2, 14 - 2 * k, 1, 0x3c7848);
+            icon_rect(x, y, 1 + k, 13 - k / 2 - k % 2, 14 - 2 * k, 1, 0x3c7848);
         }
-        gfx_rect(x + 1, y + 11, 14, 3, 0x3c7848);
+        icon_rect(x, y, 1, 11, 14, 3, 0x3c7848);
+    } else if kind == ICON_PAGE {
+        icon_rect(x, y, 2, 0, 12, 16, BLACK);          // a page, a globe
+        icon_rect(x, y, 3, 1, 10, 14, WHITE);          // on it, links
+        icon_rect(x, y, 5, 3, 6, 6, 0x2060c0);
+        icon_rect(x, y, 6, 2, 4, 8, 0x2060c0);
+        icon_rect(x, y, 4, 4, 8, 4, 0x2060c0);
+        icon_rect(x, y, 7, 3, 2, 6, 0x60b060);
+        icon_rect(x, y, 4, 11, 8, 1, 0x0000c0);
+        icon_rect(x, y, 4, 13, 6, 1, 0x0000c0);
     } else if kind == ICON_RALLY {
-        gfx_rect(x, y + 1, 16, 14, 0x13293d);           // a court: two
-        gfx_rect(x + 1, y + 4, 2, 6, 0xff6b6b);         // paddles, a ball
-        gfx_rect(x + 13, y + 6, 2, 6, 0x4ecdc4);
-        gfx_rect(x + 7, y + 7, 3, 3, 0xffe66d);
+        icon_rect(x, y, 0, 1, 16, 14, 0x13293d);           // a court: two
+        icon_rect(x, y, 1, 4, 2, 6, 0xff6b6b);         // paddles, a ball
+        icon_rect(x, y, 13, 6, 2, 6, 0x4ecdc4);
+        icon_rect(x, y, 7, 7, 3, 3, 0xffe66d);
     } else if kind == ICON_CALCULATOR {
-        gfx_rect(x + 2, y, 12, 16, BLACK);              // a pocket
-        gfx_rect(x + 3, y + 1, 10, 14, SHADOW);         // calculator:
-        gfx_rect(x + 4, y + 2, 8, 3, 0x90c090);         // its display,
+        icon_rect(x, y, 2, 0, 12, 16, BLACK);              // a pocket
+        icon_rect(x, y, 3, 1, 10, 14, SHADOW);         // calculator:
+        icon_rect(x, y, 4, 2, 8, 3, 0x90c090);         // its display,
         for k: i64 in 0..9 {                            // its keys
-            gfx_rect(x + 4 + k % 3 * 3, y + 6 + k / 3 * 3, 2, 2, WHITE);
+            icon_rect(x, y, 4 + k % 3 * 3, 6 + k / 3 * 3, 2, 2, WHITE);
         }
     }
+}
+
+// icon_rect: a rectangle of an icon's picture, (dx, dy) from its corner,
+// in its pixels: twice as big on the desktop (icon_scale).
+fn icon_rect(x: i64, y: i64, dx: i64, dy: i64, w: i64, h: i64, color: u32) {
+    gfx_rect(x + dx * icon_scale, y + dy * icon_scale, w * icon_scale, h * icon_scale, color);
+}
+
+// --- Icons on the desktop (step 129) ---------------------------------------------------
+
+// make_icons: the desktop's icons, in a column on its right, at the top;
+// load_settings may put them elsewhere.
+fn make_icons() {
+    desk_icon("Files", "files", ICON_FOLDER, DO_FILES);
+    desk_icon("Terminal", "terminal", ICON_TERMINAL, DO_TERMINAL);
+    desk_icon("Editor", "editor", ICON_EDITOR, DO_EDITOR);
+    desk_icon("Page Viewer", "view", ICON_PAGE, DO_VIEW);
+    desk_icon("Pictures", "pictures", ICON_PICTURE, DO_PICTURES);
+    desk_icon("Sketch", "sketch", ICON_SKETCH, DO_SKETCH);
+    desk_icon("Calculator", "calculator", ICON_CALCULATOR, DO_CALCULATOR);
+}
+
+fn desk_icon(label: []const u8, name: []const u8, picture: i64, action: i64) {
+    d: *DeskIcon = &desk_icons[icon_count];
+    d.label = label;
+    d.name = name;
+    d.picture = picture;
+    d.action = action;
+    d.x = screen_width - CELL_W - 8;
+    d.y = 8 + icon_count * CELL_H;
+    icon_count += 1;
+}
+
+// draw_desk_icon: its picture, 32 x 32, and its name under it: white,
+// with a shadow, on any desktop; on dark blue when it's chosen.
+fn draw_desk_icon(k: i64) {
+    d: *DeskIcon = &desk_icons[k];
+    icon_scale = ICON_SCALE;
+    draw_icon(d.picture, d.x + (CELL_W - 32) / 2, d.y + 4, d.action);
+    icon_scale = 1;
+    w: i64 = sans.width(d.label);
+    tx: i64 = d.x + (CELL_W - w) / 2;
+    ty: i64 = d.y + 40;
+    if k == chosen_icon {
+        gfx_rect(tx - 2, ty - 1, w + 4, 16, ACTIVE_LEFT);
+    } else {
+        _ = sans.draw(tx + 1, ty + 1, d.label, BLACK);
+    }
+    _ = sans.draw(tx, ty, d.label, WHITE);
+}
+
+fn icon_at(x: i64, y: i64) -> i64 {
+    for k: i64 in 0..icon_count {       // (The last drawn is on top.)
+        d: *DeskIcon = &desk_icons[icon_count - 1 - k];
+        if inside(x, y, d.x, d.y, CELL_W, CELL_H) {
+            return icon_count - 1 - k;
+        }
+    }
+    return -1;
+}
+
+// press_desktop: a press on the desktop: on an icon, it's chosen (twice
+// quickly: its program starts), and may be dragged; elsewhere, none is.
+fn press_desktop() {
+    k: i64 = icon_at(mouse_x, mouse_y);
+    was: i64 = chosen_icon;
+    chosen_icon = k;
+    if was >= 0 && was != k {
+        paint_icon(was);
+    }
+    if k < 0 {
+        return;
+    }
+    paint_icon(k);
+    now: i64 = uptime();
+    if was == k && now - icon_click < DOUBLE_CLICK_MS {
+        icon_click = -10000;
+        act(desk_icons[k].action);
+        return;
+    }
+    icon_click = now;
+    icon_dragged = k;                   // Held: it follows the pointer.
+    icon_dx = mouse_x - desk_icons[k].x;
+    icon_dy = mouse_y - desk_icons[k].y;
+    icon_moved = false;
+}
+
+// drag_icon: the icon held follows the pointer, on the desktop (not
+// under the taskbar).
+fn drag_icon(mx: i64, my: i64) {
+    d: *DeskIcon = &desk_icons[icon_dragged];
+    x: i64 = clamp(mx - icon_dx, 0, screen_width - CELL_W);
+    y: i64 = clamp(my - icon_dy, 0, screen_height - TASKBAR_H - CELL_H);
+    if x == d.x && y == d.y {
+        return;
+    }
+    old_x: i64 = d.x;
+    old_y: i64 = d.y;
+    d.x = x;
+    d.y = y;
+    icon_moved = true;
+    paint(old_x, old_y, CELL_W, CELL_H);
+    paint(x, y, CELL_W, CELL_H);
+}
+
+fn paint_icon(k: i64) {
+    paint(desk_icons[k].x, desk_icons[k].y, CELL_W, CELL_H);
 }
 
 // draw_up: text written upward, a quarter turn to the left: its first
@@ -2080,6 +2239,7 @@ fn overlaps(ax: i64, ay: i64, aw: i64, ah: i64, bx: i64, by: i64, bw: i64, bh: i
 //   places on                      window places kept
 //   place calculator 300 200 250 300    where its window was, its size
 //   start processes                a program desk starts with
+//   icon files 600 300             an icon on the desktop, moved (129)
 //
 // desk reads it when it starts, and writes it when a setting changes.
 
@@ -2119,6 +2279,18 @@ fn setting(text: []const u8) {
         }
     } else if equal(word, "places") {
         keep_places = equal(after, "on");
+    } else if equal(word, "icon") {     // "icon files 940 12" (step 129)
+        name: []const u8, numbers: []const u8 = split_word(after);
+        xs: []const u8, ys: []const u8 = split_word(numbers);
+        x: i64, x_ok: bool = parse_int(xs);
+        y: i64, y_ok: bool = parse_int(ys);
+        for k: i64 in 0..icon_count {
+            d: *DeskIcon = &desk_icons[k];
+            if equal(d.name, name) && x_ok && y_ok {
+                d.x = clamp(x, 0, screen_width - CELL_W);
+                d.y = clamp(y, 0, screen_height - TASKBAR_H - CELL_H);
+            }
+        }
     } else if equal(word, "start") && after.len > 0 {
         add_start(after);
     } else if equal(word, "place") && place_count < PLACES {
@@ -2191,6 +2363,18 @@ fn save_settings() {
         t.add_char(' ');
         t.add_int(p.h);
         t.add_char('\n');
+    }
+    for k: i64 in 0..icon_count {       // (Step 129: only the moved ones.)
+        d: *DeskIcon = &desk_icons[k];
+        if d.x != screen_width - CELL_W - 8 || d.y != 8 + k * CELL_H {
+            t.add("icon ");             // "icon files 940 12"
+            t.add(d.name);
+            t.add_char(' ');
+            t.add_int(d.x);
+            t.add_char(' ');
+            t.add_int(d.y);
+            t.add_char('\n');
+        }
     }
     for i: i64 in 0..start_count {
         t.add("start ");

@@ -485,6 +485,11 @@ its real size, moved by an arrow; and Sketch's page, saved with S. The
 Page Viewer shows a page's pictures, from the disk and from `serve`, one
 in a link (followed), and a box with the alt text of one that isn't
 there.
+Step 129 ([docs/129-desktop-icons.md](../docs/129-desktop-icons.md)):
+`screen.py` finds the desktop's icons in their column on the right, their
+pictures twice the menus' size; a click lights an icon's name, a double
+click starts the Terminal; Pictures, dragged elsewhere, stays there, in
+`/desk.txt` and when desk starts again.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
