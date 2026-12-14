@@ -37,6 +37,11 @@
 // (REQUEST_DRAG): a file's path, dragged out of Files. Let go on a
 // program's window, the program gets it (EVENT_DROP); on a desktop icon,
 // its program starts with it. (docs/130-drag-and-drop.md)
+//
+// Since step 131, Settings has Bigger text: programs show their text (a
+// file's, a page's, Files' list) 15 pixels high, not 12. desk tells each
+// program when it starts (EVENT_HELLO), and the ones running when it
+// changes (EVENT_TEXT_SIZE). (docs/131-bigger-text.md)
 
 import "std";
 import "gfx";
@@ -133,6 +138,8 @@ const DO_EDIT_SETTINGS: i64 = 27;       // and the file, in the Editor
 const PLACES: i64 = 12;                 // window places kept, at most
 const SETTINGS_SIZE: i64 = 4096;        // the file, at most
 const KEEP_ITEM: i64 = 4;               // Settings' item that says it
+const DO_BIG_TEXT: i64 = 31;            // Settings: Bigger text (step 131),
+const TEXT_ITEM: i64 = 8;               // its item
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
 const ICON_SKETCH: i64 = 10;
@@ -311,6 +318,7 @@ icon_dy: i64;
 icon_moved: bool;                       // it was dragged, not only clicked
 icon_click: i64 = -10000;               // when an icon was last clicked
 icon_scale: i64 = 1;                    // draw_icon's: 1 in menus
+big_text: bool;                         // programs' text, bigger (131)
 carrying: bool;                         // a text carried with the pointer
 carried: [TEXT]u8;                      // (step 130): a file's path,
 carried_len: i64;                       // dragged from Files
@@ -909,6 +917,9 @@ fn start_program(command: []const u8) {
     hello.args[1] = big_h;
     hello.args[2] = key;
     hello.args[3] = WINDOW_MAGIC;
+    if big_text {                       // (Step 131.)
+        hello.args[4] = 1;
+    }
     _ = write_message(events[1], &hello);
     // In a group of its own (step 105): Ctrl-C at the console is desk's,
     // and desk catches it.
@@ -1740,6 +1751,8 @@ fn make_menus() {
     add(SETTINGS_MENU, "Keep window places", ICON_WINDOW, -1, DO_KEEP_PLACES);
     add(SETTINGS_MENU, "Start these programs", ICON_WINDOW, -1, DO_START_THESE);
     add(SETTINGS_MENU, "Edit settings", ICON_EDITOR, -1, DO_EDIT_SETTINGS);
+    add(SETTINGS_MENU, "", ICON_NONE, -1, DO_NOTHING);  // (Step 131.)
+    add(SETTINGS_MENU, "Bigger text", ICON_EDITOR, -1, DO_BIG_TEXT);
     add(SHUT_DOWN_MENU, "Back to the shell", ICON_NONE, -1, DO_QUIT);
     add(SHUT_DOWN_MENU, "Restart", ICON_NONE, -1, DO_RESTART);
     add(SHUT_DOWN_MENU, "Power off", ICON_NONE, -1, DO_POWER_OFF);
@@ -1964,6 +1977,11 @@ fn act(action: i64) {
         desktop = action_color(action);
         paint(0, 0, screen_width, screen_height);
         save_settings();                // (Kept since step 115.)
+    } else if action == DO_BIG_TEXT {   // (Step 131.)
+        big_text = !big_text;
+        keep_label();
+        tell_text_size();
+        save_settings();
     } else if action == DO_KEEP_PLACES {
         keep_places = !keep_places;
         place_count = 0;                // (From now on: none yet.)
@@ -2313,6 +2331,7 @@ fn overlaps(ax: i64, ay: i64, aw: i64, ah: i64, bx: i64, by: i64, bw: i64, bh: i
 //   place calculator 300 200 250 300    where its window was, its size
 //   start processes                a program desk starts with
 //   icon files 600 300             an icon on the desktop, moved (129)
+//   text big                       programs' text, bigger (131)
 //
 // desk reads it when it starts, and writes it when a setting changes.
 
@@ -2352,6 +2371,8 @@ fn setting(text: []const u8) {
         }
     } else if equal(word, "places") {
         keep_places = equal(after, "on");
+    } else if equal(word, "text") {     // (Step 131.)
+        big_text = equal(after, "big");
     } else if equal(word, "icon") {     // "icon files 940 12" (step 129)
         name: []const u8, numbers: []const u8 = split_word(after);
         xs: []const u8, ys: []const u8 = split_word(numbers);
@@ -2397,13 +2418,36 @@ fn add_start(command: []const u8) {
     }
 }
 
-// keep_label: Settings' item says what it will do.
+// keep_label: Settings' items say what they will do (Keep window
+// places, Bigger text).
 fn keep_label() {
     label: []const u8 = "Keep window places";
     if keep_places {
         label = "Forget window places";
     }
     menus[SETTINGS_MENU].items[KEEP_ITEM].label = label;
+    label = "Bigger text";              // (Step 131.)
+    if big_text {
+        label = "Normal text";
+    }
+    menus[SETTINGS_MENU].items[TEXT_ITEM].label = label;
+}
+
+// tell_text_size: Bigger text, changed (step 131): each program running
+// is told, and shows its text again, in the font window_text_font gives
+// it now.
+fn tell_text_size() {
+    for c: i64 in 0..CLIENTS {
+        cl: *Client = &clients[c];
+        if cl.pid == 0 {
+            continue;
+        }
+        m: Message = window_message(EVENT_TEXT_SIZE, 0);
+        if big_text {
+            m.args[0] = 1;
+        }
+        _ = try_write(cl.events, (&m as i64 as *u8)[0..MESSAGE]);
+    }
 }
 
 // save_settings: all of them, into /desk.txt.
@@ -2422,6 +2466,9 @@ fn save_settings() {
         t.add("places on\n");
     } else {
         t.add("places off\n");
+    }
+    if big_text {                       // (Step 131.)
+        t.add("text big\n");
     }
     for i: i64 in 0..place_count {
         p: *Place = &places[i];

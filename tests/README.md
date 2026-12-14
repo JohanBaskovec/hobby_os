@@ -496,6 +496,11 @@ dropped on the Editor, the file opens, and on a changed text a second
 Editor opens it; on the Editor's desktop icon, an Editor starts with it;
 on a Terminal, its path is typed and runs; on Files in another folder,
 it's copied there.
+Step 131 ([docs/131-bigger-text.md](../docs/131-bigger-text.md)):
+`screen.py` chooses Bigger text: the Editor's lines in the 15-pixel
+font, 19 pixels apart, its status bar as before; Normal text, and the
+open Editor changes at once; `/desk.txt` keeps it, and a new Editor is
+bigger from the start.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

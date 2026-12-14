@@ -104,6 +104,8 @@ GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
 SANS = os.path.join(ROOT, "disk", "sans.font")          # step 92
 SANS_BOLD = os.path.join(ROOT, "disk", "sans_bold.font")
+SANS_BIG = os.path.join(ROOT, "disk", "sans_big.font")     # step 131
+SANS_BOLD_BIG = os.path.join(ROOT, "disk", "sans_bold_big.font")
 
 # sketch's colours, and where things are (user/sketch.hob).
 BAR, PAPER, BLUE, RED = (0x1d, 0x35, 0x57), (0xf4, 0xf0, 0xe6), (0x1d, 0x35, 0x57), (0xe6, 0x39, 0x46)
@@ -1298,7 +1300,8 @@ def settings_item(m, y):
     m.click(250, y)
 
 
-NIGHT_Y, KEEP_Y, START_THESE_Y, EDIT_SETTINGS_Y = 628, 680, 702, 724    # (Settings' items)
+NIGHT_Y, KEEP_Y, START_THESE_Y, EDIT_SETTINGS_Y = 598, 650, 672, 694    # (Settings' items)
+BIG_TEXT_Y = 724                                                        # (step 131)
 D_NIGHT = (0x20, 0x28, 0x48)
 
 
@@ -1517,6 +1520,50 @@ def test_drag_and_drop(m):
     check("drag: the copy, the same text", "dropped text" in out, out)
     m.command("rm /a.txt /drop/a.txt /drop/b.txt")
     m.command("rm /drop")
+
+
+def big_line(m, big, row, text):
+    """The Editor, with Bigger text: row's text, its lines 19 pixels apart."""
+    return text_shown(m, big, 130, 128 + row * 19, text, D_BLACK)
+
+
+def test_bigger_text(m):
+    """Bigger text (step 131): a setting of desk's; programs show their
+    text in a 15-pixel font. One that's running changes at once
+    (EVENT_TEXT_SIZE); one started later is told when it starts
+    (EVENT_HELLO); /desk.txt keeps it."""
+    sans, bold, big = read_hob_font(SANS), read_hob_font(SANS_BOLD), read_hob_font(SANS_BIG)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    settings_item(m, BIG_TEXT_Y)        # Bigger text.
+    open_program(m, "Editor")
+    until(lambda: text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE), 10)
+    m.type_text("Big words")
+    m.press("ret")
+    m.type_text("line two")
+    check("bigger text: the Editor's text, 15 pixels, its lines further apart",
+          soon(lambda: big_line(m, big, 0, "Big words") and big_line(m, big, 1, "line two")
+               and editor_status(m, sans, None, "Ln 2, Col 9")))
+    settings_item(m, BIG_TEXT_Y)        # Normal text: at once.
+    check("bigger text: back to normal, in the Editor that's open",
+          soon(lambda: editor_line(m, sans, 0, "Big words") and editor_line(m, sans, 1, "line two")))
+    settings_item(m, BIG_TEXT_Y)        # Bigger again, and kept.
+    leave_desk(m, start)
+    out = m.command("cat /desk.txt") or ""
+    check("bigger text: in /desk.txt", "text big\n" in out, out)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Editor")
+    until(lambda: text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE), 10)
+    m.type_text("Again")
+    check("bigger text: desk again, a new Editor: bigger from the start",
+          soon(lambda: big_line(m, big, 0, "Again")))
+    leave_desk(m, start)
+    m.command("rm /desk.txt")
 
 def chat_line(m, sans, row, text, color=D_BLACK):
     """The Chat window (talk), where it opens, shows text on this row."""
@@ -2103,6 +2150,7 @@ def main():
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
+                     SANS_BIG, SANS_BOLD_BIG,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
                      TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers,
@@ -2351,6 +2399,7 @@ def main():
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)
+        test_bigger_text(m)
         test_chat_window(m)
         test_page_viewer(m)
         test_games_in_windows(m)

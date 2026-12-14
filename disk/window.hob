@@ -51,6 +51,13 @@
 // the window under the pointer (EVENT_DROP), or to a desktop icon's
 // program. (docs/130-drag-and-drop.md)
 //
+// Since step 131, text can be bigger: a setting of desk's (Start,
+// Settings, Bigger text). window_text_font is the font a program shows
+// its text in (a file's, a page's, a list's): 15 pixels, not 12, when
+// the setting is on. desk says so in EVENT_HELLO, and EVENT_TEXT_SIZE
+// when it changes: the program then asks again, and draws again.
+// (docs/131-bigger-text.md)
+//
 // The clipboard (step 106) is desk's: window_copy sends it a text, in
 // pieces, and desk writes it in memory it shares with every program that
 // asks; window_paste reads it there. window_start_program asks desk to
@@ -114,6 +121,8 @@ const REQUEST_DRAG: i64 = 10;           // carry this text with the pointer
                                         // file's path (step 130)
 const EVENT_DROP: i64 = 11;             // a text dropped on the window: x,
                                         // y in its inside (step 130)
+const EVENT_TEXT_SIZE: i64 = 12;        // the text's size changed: 1
+                                        // bigger, 0 not (step 131)
 
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
@@ -138,6 +147,11 @@ _clipboard: []u8;                       // (step 106) once mapped
 _win_max_w: i64;                        // the biggest inside (EVENT_HELLO)
 _win_max_h: i64;
 _win_key: i64;                          // our first key
+_win_big_text: bool;                    // desk's setting (step 131)
+_win_fonts: [4]i64;                     // loaded once each: sans, bold,
+                                        // and both bigger (*Font, as i64)
+_win_font_names: [_][]const u8 = { "/sans.font", "/sans_bold.font",
+                                   "/sans_big.font", "/sans_bold_big.font" };
 
 // window_start: are we desk's? -> false if we weren't started by desk
 // (from the shell, say): then there's no window to have.
@@ -154,7 +168,34 @@ fn window_start() -> bool {
     _win_max_w = m.args[0];
     _win_max_h = m.args[1];
     _win_key = m.args[2];
+    _win_big_text = m.args[4] == 1;     // (Step 131.)
     return true;
+}
+
+// window_text_font: the font to show text in (step 131): sans, or its
+// bold, 12 pixels or, with desk's Bigger text, 15. Each is loaded once,
+// the first time it's asked for. null if there's none (no font file);
+// a bigger one that can't be loaded: the usual one.
+fn window_text_font(bold: bool) -> ?*Font {
+    k: i64 = 0;
+    if bold {
+        k = 1;
+    }
+    if _win_big_text {
+        k += 2;
+    }
+    if _win_fonts[k] == 0 {
+        f: ?*Font = gfx_font_load(_win_font_names[k]);
+        if f != null {
+            _win_fonts[k] = f as i64;
+        } else if k >= 2 {              // (No bigger one: the usual.)
+            _win_big_text = false;
+            return window_text_font(bold);
+        } else {
+            return null;
+        }
+    }
+    return _win_fonts[k] as *Font;
 }
 
 // window_open: a window, its inside w x h, at (x, y) (-1, -1: where desk
@@ -476,6 +517,9 @@ fn window_next() -> Message {
             win.w = m.args[0];
             win.h = m.args[1];
         }
+    }
+    if m.kind == EVENT_TEXT_SIZE {      // (Step 131: the program asks
+        _win_big_text = m.args[0] == 1; // window_text_font again.)
     }
     if m.kind == EVENT_PING {           // desk asks if we're there (109):
         pong: Message = window_message(REQUEST_PONG, 0);    // we are, as

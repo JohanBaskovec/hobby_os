@@ -236,6 +236,7 @@ Each step has a lesson in `docs/`:
 | 128 | Pictures: `disk/bmp.hob` reads BMP (1, 4, 8 bits with a palette; 16 and 32 with bitfields; 24; top down or bottom up), draws it made to fit (nearest pixel), saves it; Pictures, a viewer (its real size, the folder's next one); Sketch saves its page (S); the Page Viewer shows `<img>`, from the disk or a server, a box with its alt text for what it can't; `tools/picture.py` draws the disk's `hills.bmp` | [docs/128-pictures.md](docs/128-pictures.md) |
 | 129 | Icons on the desktop: the programs' pictures, twice as big (`icon_rect`, a scale), with their names, in a column on the right, under the windows; a click chooses one, a double click starts its program, a drag moves it, and `/desk.txt` keeps where | [docs/129-desktop-icons.md](docs/129-desktop-icons.md) |
 | 130 | Drag and drop: a file dragged out of Files (6 pixels from the press), its path carried by desk (`REQUEST_DRAG`, a pointer with a page), dropped on a program's window (`EVENT_DROP`): the Editor opens it (a new Editor if the text has changes), a Terminal types it, the Page Viewer and Pictures show it, Files copies it; on a desktop icon, its program starts with it | [docs/130-drag-and-drop.md](docs/130-drag-and-drop.md) |
+| 131 | Bigger text, a setting: the font drawn again at 15 pixels (`sans_big.font`, `sans_bold_big.font`); desk says so in `EVENT_HELLO` and, when it changes, `EVENT_TEXT_SIZE`; `window_text_font` gives the font; the Editor, Files and the Page Viewer work out their lines' height from it, and change at once | [docs/131-bigger-text.md](docs/131-bigger-text.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -621,7 +622,7 @@ assembled.
 - [ ] 129-132. A friendlier desktop
   - [x] 129. Icons on the desktop
   - [x] 130. Files dragged into the Editor and the Terminal
-  - [ ] 131. A bigger font, as a setting
+  - [x] 131. A bigger font, as a setting
   - [ ] 132. An About window
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

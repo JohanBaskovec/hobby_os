@@ -26,6 +26,8 @@
 // Since step 128, pictures: <img src="hills.bmp" alt="...">, from the disk
 // or a server, in BMP (bmp.hob). Another kind (PNG, JPEG...), or one
 // that can't be fetched: a box with its alt text. (docs/128-pictures.md)
+// Since step 130, a page dropped on it opens; since step 131, the page's
+// text is bigger with desk's Bigger text. (docs/131-bigger-text.md)
 
 import "std";
 import "gfx";
@@ -95,6 +97,9 @@ struct Image {                          // a picture on the page
 win: *Win;
 sans: *Font;
 bold: *Font;
+page_sans: *Font;                       // the page's: bigger with desk's
+page_bold: *Font;                       // Bigger text (step 131), and its
+page_line: i64 = LINE_H;                // lines' height
 page: [PAGE_MAX]u8;                     // what was fetched
 page_len: i64;
 words: [PAGE_MAX]u8;                    // the words' text, one after the
@@ -140,6 +145,7 @@ fn main(args: []u8) -> i64 {
     sans = s;
     bold = b;
     widget_font = sans;
+    set_page_fonts();
     w: ?*Win = window_open("Page Viewer", 140, 60, 640, 460, true);
     if w == null {
         return 1;
@@ -166,9 +172,26 @@ fn main(args: []u8) -> i64 {
             click(m.kind, m.args[0], m.args[1]);
         } else if m.kind == EVENT_DROP {    // A page, from Files (130).
             go(message_text(&m), true);
+        } else if m.kind == EVENT_TEXT_SIZE {   // Bigger text, or not
+            set_page_fonts();                   // (step 131).
+            show();
         }
     }
     return 0;
+}
+
+// set_page_fonts: the page's fonts, as desk's setting says (step 131),
+// and its lines' height: 5 pixels more than the letters'.
+fn set_page_fonts() {
+    page_sans = sans;
+    page_bold = bold;
+    s: ?*Font = window_text_font(false);
+    b: ?*Font = window_text_font(true);
+    if s != null && b != null {
+        page_sans = s;
+        page_bold = b;
+    }
+    page_line = page_sans.height + 5;
 }
 
 // --- Going to a page --------------------------------------------------------------
@@ -598,8 +621,8 @@ fn image_size(m: *Image, most: i64) -> (i64, i64) {
         if alt.len == 0 {
             alt = "picture";
         }
-        w = sans.width(alt) + 12;
-        h = LINE_H + 4;
+        w = page_sans.width(alt) + 12;
+        h = page_line + 4;
         if m.want_w > 0 && m.want_h > 0 {
             w = max(w, m.want_w);
             h = max(h, m.want_h);
@@ -866,17 +889,17 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
     y: i64 = MARGIN;
     indent: i64 = left;
     line_used: bool = false;            // something on this line
-    line_h: i64 = LINE_H;               // its height (a picture: more)
+    line_h: i64 = page_line;               // its height (a picture: more)
     gapped: bool = false;               // a gap just made
     for k: i64 in 0..token_count {
         t: *Token = &tokens[k];
         if t.kind == BREAK || t.kind == GAP || t.kind == BULLET {
             if line_used || t.kind == BREAK {
                 y += line_h;
-                line_h = LINE_H;
+                line_h = page_line;
             }
             if t.kind == GAP && y > MARGIN && !gapped {     // (One gap,
-                y += LINE_H / 2;                            // for </h1><p>.)
+                y += page_line / 2;                            // for </h1><p>.)
                 gapped = true;
             }
             x = left;
@@ -884,7 +907,7 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
             if t.kind == BULLET {
                 indent = left + 22;
                 if draw {
-                    dot(ox + left + 8, oy + y - top + 7, oy, height);
+                    dot(ox + left + 8, oy + y - top + page_line / 2 - 2, oy, height);
                 }
                 x = indent;
             } else if t.kind == GAP {
@@ -897,11 +920,11 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
             w: i64, h: i64 = image_size(m, right - left);
             space: i64 = 0;
             if t.space && line_used {
-                space = sans.width(" ");
+                space = page_sans.width(" ");
             }
             if line_used && x + space + w > right {
                 y += line_h;
-                line_h = LINE_H;
+                line_h = page_line;
                 x = indent;
                 space = 0;
             }
@@ -919,12 +942,12 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
             gapped = false;
             continue;
         }
-        f: *Font = sans;
+        f: *Font = page_sans;
         color: u32 = BLACK;
         if t.style == BOLD {
-            f = bold;
+            f = page_bold;
         } else if t.style == HEAD {
-            f = bold;
+            f = page_bold;
             color = HEADING;
         }
         if t.link >= 0 {
@@ -934,27 +957,27 @@ fn lay_out(width: i64, draw: bool, ox: i64, oy: i64, height: i64) -> i64 {
         w: i64 = f.width(text);
         space: i64 = 0;
         if t.space && line_used {
-            space = sans.width(" ");
+            space = page_sans.width(" ");
         }
         if line_used && x + space + w > right {     // Too long: the next
             y += line_h;                            // line.
-            line_h = LINE_H;
+            line_h = page_line;
             x = indent;
             space = 0;
         }
         x += space;
-        if draw && y - top + LINE_H > 0 && y - top < height {
+        if draw && y - top + page_line > 0 && y - top < height {
             _ = f.draw(ox + x, oy + y - top + 1, text, color);
             if t.link >= 0 {            // Underlined: a link.
                 start_x: i64 = ox + x;
                 if space > 0 && k > 0 && tokens[k - 1].link == t.link {
                     start_x -= space;   // (The space too, inside one.)
                 }
-                gfx_rect(start_x, oy + y - top + 15, ox + x + w - start_x, 1, LINK);
+                gfx_rect(start_x, oy + y - top + page_line - 3, ox + x + w - start_x, 1, LINK);
             }
         }
         if t.link >= 0 && box_count < BOXES {
-            boxes[box_count] = Box { x: x, y: y, w: w, h: LINE_H, link: t.link };
+            boxes[box_count] = Box { x: x, y: y, w: w, h: page_line, link: t.link };
             box_count += 1;
         }
         x += w;
@@ -979,7 +1002,7 @@ fn draw_image(m: *Image, x: i64, y: i64, w: i64, h: i64, linked: bool) {
             alt = "picture";
         }
         gfx_push_clip(x + 1, y + 1, w - 2, h - 2);
-        _ = sans.draw(x + 6, y + 3, alt, SHADOW);
+        _ = page_sans.draw(x + 6, y + 3, alt, SHADOW);
         gfx_pop_clip();
     }
     if linked {
@@ -1056,9 +1079,9 @@ fn key(code: i64, c: u8) {
     } else if code == BTN_WHEEL_DOWN || code == KEY_DOWN {
         scroll(SCROLL_STEP);
     } else if code == KEY_PAGEUP {
-        scroll(-(ph - LINE_H));
+        scroll(-(ph - page_line));
     } else if code == KEY_PAGEDOWN {
-        scroll(ph - LINE_H);
+        scroll(ph - page_line);
     } else if c == '\r' || c == '\n' {  // The address typed: go there.
         if field_len > 0 {
             go(field[0..field_len], true);
