@@ -19,6 +19,7 @@
 .global net_init
 .global net_irq
 .global net_card_interrupt
+.global net_config
 .global cmd_net
 .global cmd_arp
 .global cmd_ping
@@ -101,6 +102,19 @@ cmd_ping:
 #   socket_ready(id) -> 1 if read (or accept) wouldn't wait  (step 85)
 #   socket_shutdown(id) -> 0, or -error: FIN, but still reading  (step 86)
 # -----------------------------------------------------------------------------
+# net_config(info, set): net.hob's net_configure (step 125), or
+# -ERR_NO_NETWORK.
+net_config:
+    la      t0, net_irq
+    ld      t0, 0(t0)
+    beqz    t0, 1f
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, net_state
+    j       net_configure
+1:  li      a0, -ERR_NO_NETWORK
+    ret
+
 socket_open:
     la      t0, net_irq
     ld      t0, 0(t0)

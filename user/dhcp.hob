@@ -1,0 +1,271 @@
+// dhcp - ask the network for an address, and take it (step 125).
+//
+//     dhcp            ask (DHCP); the kernel then has our address, our
+//                     network's mask, its router, a DNS server ("net"
+//                     shows them)
+//
+// Until now, hobby_os was 10.0.2.15 because net.hob said so: QEMU's
+// network gives that address to the first computer that asks. A network
+// with two hobby_os on it would have had two 10.0.2.15s. DHCP (RFC 2131)
+// is how a computer that has no address asks for one, in four messages:
+//
+//     us  --- DISCOVER: who gives addresses? (to everyone) ------->
+//     us  <-- OFFER: 10.0.2.15, router 10.0.2.2, DNS 10.0.2.3 ----  a server
+//     us  --- REQUEST: I take 10.0.2.15, from you (to everyone) -->
+//     us  <-- ACK: it's yours, for a day -------------------------  the server
+//
+// We have no address while we ask, so we send from 0.0.0.0, to
+// 255.255.255.255: every computer on our network (the router doesn't pass
+// it on), port 67, where servers listen; and they answer to port 68. The
+// REQUEST goes to everyone too: if several servers offered, the others
+// hear that their offer wasn't taken.
+//
+// A message is BOOTP's, DHCP's older cousin: 236 bytes of fixed fields
+// (who asks: our card's MAC; the address offered...), a "magic cookie",
+// then OPTIONS: a code, a length, the value. Option 53 says which message
+// it is; 1 the mask, 3 the router, 6 the DNS server, 51 for how long, 54
+// which server.
+//
+// A real client keeps its address only for the lease's time, and asks
+// again before it ends. We take it, and forget the lease. (docs/125-dhcp.md)
+import "std";
+
+const SERVER_PORT: i64 = 67;
+const CLIENT_PORT: i64 = 68;
+const EVERYONE: i64 = 0xffffffff;       // 255.255.255.255
+const DISCOVER: i64 = 1;                // option 53's values
+const OFFER: i64 = 2;
+const REQUEST: i64 = 3;
+const ACK: i64 = 5;
+const NAK: i64 = 6;
+const TRIES: i64 = 3;                   // each waits 2 seconds (UDP's read)
+const SIZE: i64 = 300;                  // a message, as BOOTP's
+const COOKIE: i64 = 236;                // where the magic cookie is
+const OPTIONS: i64 = 240;               // and the options, after it
+const TIMEOUT: i64 = -15;               // read's: nothing in time
+
+// What a server said.
+struct Answer {
+    kind: i64,                          // OFFER, ACK, NAK (0: none)
+    server: i64,                        // option 54: who
+    ip: i64,                            // the address for us
+    netmask: i64,
+    gateway: i64,
+    dns: i64,
+    lease: i64,                         // seconds
+}
+
+xid: i64;                               // our messages' number: answers
+                                        // carry it back
+
+fn main(args: []u8) -> i64 {
+    if args.len > 0 {
+        print_error("Usage: dhcp (no arguments)\n");
+        return 2;
+    }
+    old: NetInfo;
+    if network_info(&old) < 0 {
+        print_error("dhcp: no network card\n");
+        return 1;
+    }
+    none: NetInfo = NetInfo { ip: 0, netmask: 0, gateway: 0, dns: old.dns, mac: 0 };
+    _ = network_set(&none);             // While we ask, we have none.
+    fd: i64 = udp_open(EVERYONE, SERVER_PORT, CLIENT_PORT);
+    if fd < 0 {
+        _ = network_set(&old);
+        print_error("dhcp: can't open port 68: ");
+        print_error(error_text(fd));
+        print_error("\n");
+        return 1;
+    }
+    xid = (uptime() * 2654435761 + old.mac) & 0xffffffff;
+    offer: Answer = no_answer();
+    ask(fd, old.mac, DISCOVER, 0, 0, &offer);
+    if offer.kind != OFFER {
+        return give_up(fd, &old, "no offer");
+    }
+    got: Answer = no_answer();
+    ask(fd, old.mac, REQUEST, offer.ip, offer.server, &got);
+    if got.kind == NAK {
+        return give_up(fd, &old, "the server said no");
+    }
+    if got.kind != ACK {
+        return give_up(fd, &old, "no answer to our request");
+    }
+    _ = close(fd);
+    new: NetInfo = NetInfo { ip: got.ip, netmask: got.netmask, gateway: got.gateway,
+                             dns: got.dns, mac: 0 };
+    if new.netmask == 0 {               // (Not said: the usual one.)
+        new.netmask = 0xffffff00;
+    }
+    if new.dns == 0 {
+        new.dns = old.dns;
+    }
+    _ = network_set(&new);
+    print("dhcp: ");                    // "dhcp: 10.0.2.15, mask ..."
+    print_ip(new.ip);
+    print(", mask ");
+    print_ip(new.netmask);
+    print(", gateway ");
+    print_ip(new.gateway);
+    print(", DNS ");
+    print_ip(new.dns);
+    print(" (from ");
+    print_ip(got.server);
+    if got.lease > 0 {
+        print(", for ");
+        print_int(got.lease);
+        print(" seconds");
+    }
+    print(")\n");
+    return 0;
+}
+
+fn no_answer() -> Answer {
+    return Answer { kind: 0, server: 0, ip: 0, netmask: 0, gateway: 0, dns: 0, lease: 0 };
+}
+
+// give_up: our old addresses back, and why.
+fn give_up(fd: i64, old: *NetInfo, why: []const u8) -> i64 {
+    _ = close(fd);
+    _ = network_set(old);
+    print_error("dhcp: ");
+    print_error(why);
+    print_error(": keeping ");
+    buf: [15]u8;
+    print_error(buf[..format_ip(buf[..], old.ip)]);
+    print_error("\n");
+    return 1;
+}
+
+// ask: send a message of this kind, and wait for the answer to it: TRIES
+// times, sending again when none comes. Into a: what came, if anything.
+fn ask(fd: i64, mac: i64, kind: i64, ip: i64, server: i64, a: *Answer) {
+    m: [SIZE]u8;
+    got: [1500]u8;
+    for t: i64 in 0..TRIES {
+        size: i64 = message(m[..], kind, mac, ip, server);
+        if write(fd, m[0..size]) < 0 {
+            return;
+        }
+        while true {                    // Answers, until none in time.
+            n: i64 = read(fd, got[..]);
+            if n < 0 {
+                break;                  // (TIMEOUT: send it again.)
+            }
+            if read_answer(got[0..n], a) {
+                if (kind == DISCOVER && a.kind == OFFER)
+                    || (kind == REQUEST && (a.kind == ACK || a.kind == NAK)) {
+                    return;
+                }
+            }
+            a.kind = 0;                 // Not one for us: wait for more.
+        }
+    }
+}
+
+// message: a DHCP message of this kind, in m -> its size.
+fn message(m: []u8, kind: i64, mac: i64, ip: i64, server: i64) -> i64 {
+    for i: i64 in 0..SIZE {
+        m[i] = 0;
+    }
+    m[0] = 1;                           // A request (2: an answer).
+    m[1] = 1;                           // Our hardware: Ethernet,
+    m[2] = 6;                           // its addresses 6 bytes long.
+    put32(m, 4, xid);
+    put16(m, 10, 0x8000);               // "Answer to everyone": we have no
+    for i: i64 in 0..6 {                // address to answer to yet.
+        m[28 + i] = (mac >> (40 - 8 * i) & 255) as u8;  // Who asks.
+    }
+    put32(m, COOKIE, 0x63825363);       // The magic cookie: options follow.
+    at: i64 = OPTIONS;
+    at = option(m, at, 53, 1, kind);    // Which message.
+    if ip != 0 {
+        at = option(m, at, 50, 4, ip);  // The address we take,
+    }
+    if server != 0 {
+        at = option(m, at, 54, 4, server);  // from which server.
+    }
+    m[at] = 55;                         // What we'd like to know: the mask,
+    m[at + 1] = 3;                      // the router, the DNS server.
+    m[at + 2] = 1;
+    m[at + 3] = 3;
+    m[at + 4] = 6;
+    m[at + 5] = 255;                    // The end.
+    return SIZE;
+}
+
+// option: code, its length (1 or 4), its value, at m[at] -> where the next
+// one goes.
+fn option(m: []u8, at: i64, code: i64, length: i64, value: i64) -> i64 {
+    m[at] = code as u8;
+    m[at + 1] = length as u8;
+    if length == 1 {
+        m[at + 2] = value as u8;
+    } else {
+        put32(m, at + 2, value);
+    }
+    return at + 2 + length;
+}
+
+// read_answer: m, if it's an answer to our messages, into a -> false if
+// it isn't.
+fn read_answer(m: []const u8, a: *Answer) -> bool {
+    if m.len < OPTIONS || m[0] != 2 || get32(m, 4) != xid || get32(m, COOKIE) != 0x63825363 {
+        return false;
+    }
+    a.kind = 0;
+    a.ip = get32(m, 16);                // "yiaddr": your address.
+    at: i64 = OPTIONS;
+    while at < m.len && m[at] != 255 {
+        code: i64 = m[at] as i64;
+        if code == 0 {                  // Padding.
+            at += 1;
+            continue;
+        }
+        if at + 2 > m.len {
+            break;
+        }
+        length: i64 = m[at + 1] as i64;
+        if at + 2 + length > m.len {
+            break;
+        }
+        if code == 53 && length >= 1 {
+            a.kind = m[at + 2] as i64;
+        } else if length >= 4 {
+            value: i64 = get32(m, at + 2);  // (The first, if several.)
+            if code == 1 {
+                a.netmask = value;
+            } else if code == 3 {
+                a.gateway = value;
+            } else if code == 6 {
+                a.dns = value;
+            } else if code == 51 {
+                a.lease = value;
+            } else if code == 54 {
+                a.server = value;
+            }
+        }
+        at += 2 + length;
+    }
+    return a.kind != 0;
+}
+
+// Numbers on the network: big-endian, the most significant byte first.
+fn put16(m: []u8, at: i64, value: i64) {
+    m[at] = (value >> 8 & 255) as u8;
+    m[at + 1] = (value & 255) as u8;
+}
+
+fn put32(m: []u8, at: i64, value: i64) {
+    put16(m, at, value >> 16);
+    put16(m, at + 2, value);
+}
+
+fn get32(m: []const u8, at: i64) -> i64 {
+    value: i64 = 0;
+    for i: i64 in 0..4 {
+        value = value << 8 | m[at + i] as i64;
+    }
+    return value;
+}

@@ -39,6 +39,10 @@
 // answers ARP requests and pings at once. The kernel's other code sends with
 // interrupts off (net_send_frame), so the two never use the card at once.
 // (docs/39-network-card.md, docs/40-ping.md, docs/41-udp.md, docs/42-tcp.md)
+//
+// Those addresses are where we start. Since step 125, the dhcp program
+// asks the network for ours, and says what it was told with network():
+// net_configure. (docs/125-dhcp.md)
 
 const ETH_HEADER: i64 = 14;
 const ETH_MAX: i64 = ETH_HEADER + 1500;     // (step 61)
@@ -109,6 +113,7 @@ const ERR_SHUT: i64 = 24;               // we said we were done (step 86)
 const OUR_IP: i64 = 0x0a00020f;         // 10.0.2.15
 const GATEWAY: i64 = 0x0a000202;        // 10.0.2.2
 const NETMASK: i64 = 0xffffff00;        // 255.255.255.0: 10.0.2.x is here
+const DNS: i64 = 0x0a000203;            // 10.0.2.3 (step 125: dhcp may say)
 
 struct ArpEntry {
     ip: i64,                            // 0: a free entry
@@ -158,9 +163,10 @@ const LOOPS: i64 = 8;                   // packets to ourselves, waiting
 struct Net {
     card: i64,                          // the NetCard (virtio.hob)
     mac: [6]u8,                         // ours
-    ip: i64,
+    ip: i64,                            // 0: none (dhcp is asking: 125)
     gateway: i64,
     netmask: i64,
+    dns: i64,                           // a DNS server (step 125)
     arp: [ARP_ENTRIES]ArpEntry,
     arp_next: i64,                      // the entry to replace next
     frame: [ETH_MAX]u8,                 // a frame being sent
@@ -236,6 +242,7 @@ fn net_setup(n: *Net, card: i64) {
     n.ip = OUR_IP;
     n.gateway = GATEWAY;
     n.netmask = NETMASK;
+    n.dns = DNS;
     n.next_port = FIRST_PORT;
 }
 
@@ -459,16 +466,16 @@ fn ip_receive(n: *Net, from: []const u8, p: []u8) {
         return;                         // put them back together.
     }
     to: i64 = net_get32(p, 16);
-    if to != n.ip && to != BROADCAST_IP {
-        n.ignored += 1;
-        return;
-    }
+    if to != n.ip && to != BROADCAST_IP && n.ip != 0 {
+        n.ignored += 1;                 // (Without an address, while dhcp
+        return;                         // asks for one: anything to our
+    }                                   // card is for us. Step 125.)
     sender: i64 = net_get32(p, 12);
     data: []u8 = p[header..total];      // (A frame may be padded.)
     if p[9] as i64 == IP_ICMP {
         icmp_receive(n, from, sender, p[8] as i64, data);
     } else if p[9] as i64 == IP_UDP {
-        udp_receive(n, sender, data);
+        udp_receive(n, sender, to, data);
     } else if p[9] as i64 == IP_TCP && to == n.ip {
         tcp_receive(n, from, sender, data);
     } else {
@@ -494,6 +501,12 @@ fn ip_send(n: *Net, to: i64, protocol: i64, data: []const u8) -> bool {
 // mac: to's own, or the router's. May sleep, for ARP. -> false if
 // there's no answer.
 fn net_route(n: *Net, to: i64, mac: []u8) -> bool {
+    if to == BROADCAST_IP {             // Everyone on our network (step
+        for i: i64 in 0..6 {            // 125: dhcp's questions).
+            mac[i] = 0xff;
+        }
+        return true;
+    }
     if to == n.ip {                     // Ourselves (step 116): our card.
         for i: i64 in 0..6 {
             mac[i] = n.mac[i];
@@ -638,13 +651,13 @@ fn icmp_receive(n: *Net, from: []const u8, sender: i64, ttl: i64, m: []u8) {
 //     6  checksum: of a "pseudo-header" (the IPs, 17, the length), the
 //        header and the data. 0: none.
 
-fn udp_receive(n: *Net, sender: i64, d: []u8) {
+fn udp_receive(n: *Net, sender: i64, to: i64, d: []u8) {
     if d.len < UDP_HEADER || net_get16(d, 4) < UDP_HEADER || net_get16(d, 4) > d.len {
         n.ignored += 1;
         return;
     }
     d = d[0..net_get16(d, 4)];
-    if net_get16(d, 6) != 0 && net_checksum(d, net_pseudo(sender, n.ip, IP_UDP, d.len)) != 0 {
+    if net_get16(d, 6) != 0 && net_checksum(d, net_pseudo(sender, to, IP_UDP, d.len)) != 0 {
         n.ignored += 1;                 // Damaged.
         return;
     }
@@ -653,7 +666,8 @@ fn udp_receive(n: *Net, sender: i64, d: []u8) {
     for i: i64 in 0..SOCKETS {          // Whose is it?
         s: *Socket = &n.sockets[i];
         if s.protocol == IP_UDP && s.local_port == port && (s.remote_ip == 0
-            || s.remote_ip == sender && s.remote_port == from_port) {
+            || s.remote_ip == BROADCAST_IP      // (Answers to a broadcast
+            || s.remote_ip == sender && s.remote_port == from_port) {   // come from anyone: 125.)
             if s.count == SLOTS {       // Full: lost. That's UDP.
                 n.ignored += 1;
                 return;
@@ -1080,7 +1094,7 @@ fn seq_lt(a: i64, b: i64) -> bool {
 fn net_socket_open(n: *Net, protocol: i64, ip: i64, port: i64, local_port: i64) -> i64 {
     if (protocol != IP_UDP && protocol != IP_TCP) || port < 0 || port > 0xffff
         || local_port < 0 || local_port > 0xffff || (ip == 0 && local_port == 0)
-        || (ip != 0 && port == 0) {
+        || (ip != 0 && port == 0) || (protocol == IP_TCP && ip != 0 && local_port != 0) {
         return -ERR_BAD_FD;
     }
     if ip >> 24 == 127 {                // 127.0.0.1, "this computer"
@@ -1092,8 +1106,8 @@ fn net_socket_open(n: *Net, protocol: i64, ip: i64, port: i64, local_port: i64) 
     }
     old: i64 = interrupts_off();        // (The interrupt makes sockets too.)
     defer interrupts_restore(old);      // (On every way out: step 58.)
-    if ip == 0 {
-        for i: i64 in 0..SOCKETS {
+    if local_port != 0 {                // (UDP to somewhere, from a port
+        for i: i64 in 0..SOCKETS {      // we choose: dhcp's 68, step 125.)
             s: *Socket = &n.sockets[i];
             if s.protocol == protocol && s.local_port == local_port
                 && (protocol == IP_UDP || s.state == Tcp.listen) {
@@ -1110,7 +1124,7 @@ fn net_socket_open(n: *Net, protocol: i64, ip: i64, port: i64, local_port: i64) 
     s.remote_ip = ip;
     s.remote_port = port;
     s.local_port = local_port;
-    if ip != 0 {                        // A port of ours, for the answers.
+    if ip != 0 && local_port == 0 {     // A port of ours, for the answers.
         s.local_port = n.next_port;
         n.next_port += 1;
         if n.next_port > 0xffff {
@@ -1500,6 +1514,38 @@ fn net_deadline(ms: i64) -> i64 {
 // --- The shell's commands ----------------------------------------------------------
 
 // net_command: "net": what we know.
+// net_configure: network(info, set), system call 41 (step 125). info: 5
+// numbers of 8 bytes: our address, the mask, the gateway, the DNS server,
+// our card's MAC. set: the first four become ours (dhcp learned them);
+// or else ours are written there. (syscall.s checked the memory.)
+fn net_configure(n: *Net, info: i64, set: i64) -> i64 {
+    old: i64 = interrupts_off();
+    defer interrupts_restore(old);
+    v: *i64 = info as *i64;
+    if set != 0 {
+        if n.ip != *v {                 // Another address: what we knew
+            for i: i64 in 0..ARP_ENTRIES {      // of the others may be
+                n.arp[i].ip = 0;                // wrong too.
+            }
+        }
+        n.ip = *v & 0xffffffff;
+        n.netmask = *((info + 8) as *i64) & 0xffffffff;
+        n.gateway = *((info + 16) as *i64) & 0xffffffff;
+        n.dns = *((info + 24) as *i64) & 0xffffffff;
+        return 0;
+    }
+    *v = n.ip;
+    *((info + 8) as *i64) = n.netmask;
+    *((info + 16) as *i64) = n.gateway;
+    *((info + 24) as *i64) = n.dns;
+    mac: i64 = 0;
+    for i: i64 in 0..6 {
+        mac = mac << 8 | n.mac[i] as i64;
+    }
+    *((info + 32) as *i64) = mac;
+    return 0;
+}
+
 fn net_command(n: *Net, args: i64) {
     net_print("Card     ");
     net_print_mac(n.mac[..]);
@@ -1509,6 +1555,8 @@ fn net_command(n: *Net, args: i64) {
     net_print_ip(n.netmask);
     net_print(", gateway ");
     net_print_ip(n.gateway);
+    net_print(", DNS ");
+    net_print_ip(n.dns);
     net_print("\nFrames   ");
     print_dec(n.sent);
     net_print(" sent, ");

@@ -1,6 +1,7 @@
 // host: ask a DNS server for a name's IP address.
 //
-//     host example.com                     ask QEMU's DNS server, 10.0.2.3
+//     host example.com                     ask the DNS server (10.0.2.3, or
+//                                          what dhcp said: step 125)
 //     host example.com 10.0.2.2 5353       ask another one (port 53 if none)
 //
 // The asking is in dns.hob (how DNS works is explained there); here, the
@@ -13,7 +14,7 @@ fn main(args: []u8) -> i64 {
     rest: []const u8 = "";
     word: []const u8 = "";
     name, rest = split_word(args);
-    server: i64 = DNS_SERVER;
+    server: i64 = dns_server();
     port: i64 = DNS_PORT;
     ok: bool = true;
     word, rest = split_word(rest);

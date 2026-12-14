@@ -51,7 +51,7 @@ HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("host", "udp", "get", "serve", "remote", "login", "sh", "ps", "spin",
-                      "cat", "wc", "nc", "chat")]
+                      "cat", "wc", "nc", "chat", "dhcp")]
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16       # TCP's flags
 OUR_MAC = bytes.fromhex("525400123456")         # QEMU's card, by default
 BROADCAST = b"\xff" * 6
@@ -305,7 +305,7 @@ def user_network(image, www):
         out = m.command("net")
         check("net: the card, the addresses, the ARP cache", out ==
               "Card     52:54:00:12:34:56\n"
-              "Address  10.0.2.15, mask 255.255.255.0, gateway 10.0.2.2\n"
+              "Address  10.0.2.15, mask 255.255.255.0, gateway 10.0.2.2, DNS 10.0.2.3\n"
               "Frames   6 sent, 5 received (0 ignored)\n"
               "ARP cache\n"
               "  10.0.2.2  52:55:0a:00:02:02\n"
@@ -797,6 +797,130 @@ def user_remote(m, port):
         out)
 
 
+def user_dhcp(image):
+    """Step 125: dhcp, on a QEMU network of other addresses than its usual
+    ones: 192.168.76.x, the router .2, the DNS server .3, us .9."""
+    m = Machine(image, netdev="user,id=net0,net=192.168.76.0/24,dhcpstart=192.168.76.9")
+    try:
+        out = m.command("ping 192.168.76.2 1")
+        check("dhcp: before, 10.0.2.15 can't reach 192.168.76.2",
+              out == "seq 1: can't send it (no answer to ARP)\n1 sent, 0 received\n", out)
+        out = m.command("dhcp")
+        check("dhcp: QEMU's DHCP server gives us 192.168.76.9", out ==
+              "dhcp: 192.168.76.9, mask 255.255.255.0, gateway 192.168.76.2, DNS 192.168.76.3 "
+              "(from 192.168.76.2, for 86400 seconds)\n", out)
+        out = m.command("ping 192.168.76.2 1")
+        check("...and then 192.168.76.2 answers", re.fullmatch(
+            r"reply from 192\.168\.76\.2: seq 1, ttl 255, \d+\.\d{3} ms\n1 sent, 1 received\n",
+            out or ""), out)
+        out = m.command("net")
+        check("...and net shows the addresses", "Address  192.168.76.9, mask 255.255.255.0, "
+              "gateway 192.168.76.2, DNS 192.168.76.3\n" in (out or ""), out)
+    finally:
+        m.stop()
+
+
+def dhcp_in(f):
+    """A frame's DHCP message to a server, if it holds one: (from IP, to
+    IP, the message, its options as {code: bytes})."""
+    got = udp_in(f)
+    if not got or struct.unpack(">H", got[2][2:4])[0] != 67:
+        return None
+    message = got[2][8:]
+    options, at = {}, 240
+    while at < len(message) and message[at] != 255:
+        if message[at] == 0:
+            at += 1
+            continue
+        options[message[at]] = message[at + 2:at + 2 + message[at + 1]]
+        at += 2 + message[at + 1]
+    return got[0], got[1], message, options
+
+
+def dhcp_answer(kind, xid, yiaddr, options, server="192.168.5.1"):
+    """A server's DHCP message, in a frame to everyone."""
+    m = struct.pack(">BBBBIHH4s4s4s4s", 2, 1, 6, 0, xid, 0, 0x8000, b"\0" * 4, ip(yiaddr),
+                    b"\0" * 4, b"\0" * 4) + OUR_MAC + b"\0" * 10 + b"\0" * 192
+    m += struct.pack(">I", 0x63825363) + bytes([53, 1, kind]) + options + b"\xff"
+    return frame(BROADCAST, bytes.fromhex("020000000001"), 0x0800,
+                 ip_packet(server, "255.255.255.255", 17,
+                           udp(server, "255.255.255.255", 67, 68, m)))
+
+
+def our_dhcp(m, net):
+    """Step 125: dhcp, with this script as the DHCP server."""
+    def option(code, value):
+        return bytes([code, len(value)]) + value
+    offer = (option(54, ip("192.168.5.1")) + option(1, ip("255.255.255.0"))
+             + option(3, ip("192.168.5.1")) + option(6, ip("192.168.5.53"))
+             + option(51, struct.pack(">I", 3600)))
+    net.take()
+    m.send("dhcp\r")
+    f = net.wait(lambda f: (dhcp_in(f) or (0, 0, 0, {}))[3].get(53) == b"\1", 5)
+    got = dhcp_in(f) if f else None
+    check("dhcp: DISCOVER, from 0.0.0.0 port 68 to everyone, port 67", got is not None
+          and f[:6] == BROADCAST and got[:2] == ("0.0.0.0", "255.255.255.255")
+          and udp_in(f)[2][:2] == b"\0\x44", f and f.hex())
+    if not got:
+        return
+    message, options = got[2], got[3]
+    xid = struct.unpack(">I", message[4:8])[0]
+    check("...a request, from our card's MAC, answers to everyone (flag 0x8000)",
+          message[0] == 1 and message[28:34] == OUR_MAC and message[10:12] == b"\x80\0"
+          and message[236:240] == b"\x63\x82\x53\x63", message.hex())
+    check("...asking for the mask, the router, the DNS server", options.get(55) == b"\1\3\6",
+          options)
+    net.send(dhcp_answer(2, xid ^ 1, "192.168.5.99", offer))    # Not for us: another xid.
+    net.send(dhcp_answer(2, xid, "192.168.5.20", offer))
+    f = net.wait(lambda f: (dhcp_in(f) or (0, 0, 0, {}))[3].get(53) == b"\3", 5)
+    got = dhcp_in(f) if f else None
+    check("dhcp: REQUEST, of the offer with our xid: 192.168.5.20, from 192.168.5.1",
+          got is not None and got[3].get(50) == ip("192.168.5.20")
+          and got[3].get(54) == ip("192.168.5.1") and got[2][4:8] == struct.pack(">I", xid)
+          and got[:2] == ("0.0.0.0", "255.255.255.255"), got and got[3])
+    net.send(dhcp_answer(5, xid, "192.168.5.20", offer))
+    out = (m.wait_prompt(0) or b"").decode().replace("\r\n", "\n")
+    check("dhcp: ACK: it says what it took", out.endswith("\ndhcp: 192.168.5.20, mask "
+          "255.255.255.0, gateway 192.168.5.1, DNS 192.168.5.53 (from 192.168.5.1, for 3600 "
+          "seconds)\n"), out)
+    them = bytes.fromhex("020000000007")
+    net.take()
+    net.send(frame(BROADCAST, them, 0x0806, arp(1, them, "192.168.5.7", b"\0" * 6,
+                                                  "192.168.5.20")))
+    answer = net.wait(lambda f: f[12:14] == b"\x08\x06")
+    check("dhcp: then we're 192.168.5.20: we answer \"who has 192.168.5.20?\"",
+          answer is not None and answer[28:32] == ip("192.168.5.20"), answer and answer.hex())
+
+    net.answers["192.168.5.53"] = bytes.fromhex("020000000053")    # DNS: dhcp's.
+    net.take()
+    m.send("host example.test\r")
+    f = net.wait(lambda f: (udp_in(f) or (0, 0))[1] == "192.168.5.53", 5)
+    check("host asks the DNS server dhcp gave: 192.168.5.53",
+          f is not None and udp_in(f)[2][2:4] == b"\0\x35", f and f.hex())
+    m.wait_prompt(0)                # (No answer: it gives up.)
+
+    net.take()                          # A server that says no.
+    m.send("dhcp\r")
+    f = net.wait(lambda f: (dhcp_in(f) or (0, 0, 0, {}))[3].get(53) == b"\1", 5)
+    xid = struct.unpack(">I", dhcp_in(f)[2][4:8])[0] if f else 0
+    net.send(dhcp_answer(2, xid, "192.168.5.20", offer))
+    net.wait(lambda f: (dhcp_in(f) or (0, 0, 0, {}))[3].get(53) == b"\3", 5)
+    net.send(dhcp_answer(6, xid, "0.0.0.0", option(54, ip("192.168.5.1"))))
+    out = (m.wait_prompt(0) or b"").decode().replace("\r\n", "\n")
+    check("dhcp: NAK: it keeps what it had", out.endswith("dhcp: the server said no: keeping "
+          "192.168.5.20\n[exited with code 1]\n"), out)
+
+    net.take()                          # Nobody answers: 3 times, then
+    out = m.command("dhcp")             # it gives up.
+    asked = [f for f in net.take() if (dhcp_in(f) or (0, 0, 0, {}))[3].get(53) == b"\1"]
+    check("dhcp: no answer: 3 DISCOVERs, then it keeps what it had",
+          out == "dhcp: no offer: keeping 192.168.5.20\n[exited with code 1]\n"
+          and len(asked) == 3, (out, len(asked)))
+    out = m.command("net")
+    check("...the same addresses as before", "Address  192.168.5.20, mask 255.255.255.0, "
+          "gateway 192.168.5.1, DNS 192.168.5.53\n" in (out or ""), out)
+
+
 def our_network(image):
     net = FakeNetwork()
     m = Machine(image, netdev=net.netdev())
@@ -895,6 +1019,7 @@ def our_network(image):
         our_udp(m, net, them)
         our_tcp_client(m, net)
         our_tcp_server(m, net, them)
+        our_dhcp(m, net)
     finally:
         m.stop()
 
@@ -1113,6 +1238,7 @@ def main():
                                os.path.join(www, "big.txt")] + PROGRAMS,
                               stdout=subprocess.DEVNULL)
         user_network(image, www)
+        user_dhcp(image)
         our_network(image)
     finally:
         shutil.rmtree(tmp)

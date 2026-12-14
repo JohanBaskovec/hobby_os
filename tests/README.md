@@ -455,6 +455,11 @@ then, on the screen and through the boot loader, the Editor changes
 `kernel.s`'s banner; Make (F7) stops on an error put in `traps.hob`,
 opened at its line; fixed, Make writes a new kernel; Start, Shut Down,
 Restart boots it, and it prints the new banner.
+Step 125 ([docs/125-dhcp.md](../docs/125-dhcp.md)): `net.py` runs `dhcp`
+on a QEMU network of other addresses (192.168.76.x), and plays a DHCP
+server on its own: the DISCOVER and REQUEST checked field by field, an
+offer for someone else ignored, the ACK taken (ARP and DNS follow it), a
+NAK, and no server at all.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

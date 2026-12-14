@@ -891,3 +891,38 @@ fn print_ip(ip: i64) {
     buf: [15]u8;
     print(buf[..format_ip(buf[..], ip)]);
 }
+
+// --- The network's addresses (step 125) ---
+//
+// The kernel starts with QEMU's: 10.0.2.15, a mask of 255.255.255.0, the
+// router 10.0.2.2, the DNS server 10.0.2.3. dhcp asks the network for
+// them, and sets them.
+
+const SYS_NETWORK: i64 = 41;
+
+struct NetInfo {
+    ip: i64,                            // ours (0: none)
+    netmask: i64,                       // which addresses are on our network
+    gateway: i64,                       // the router, the way to the others
+    dns: i64,                           // who answers DNS questions
+    mac: i64,                           // our card's, 6 bytes (network_info)
+}
+
+// network_info: the kernel's addresses, into info -> 0, or an error (no
+// network card).
+fn network_info(info: *NetInfo) -> i64 {
+    return syscall(SYS_NETWORK, info as i64, 0, 0, 0);
+}
+
+// network_set: they become the kernel's (all but mac) -> 0, or an error.
+fn network_set(info: *NetInfo) -> i64 {
+    return syscall(SYS_NETWORK, info as i64, 1, 0, 0);
+}
+
+// udp_open: a socket for datagrams to (ip, port), from our port local_port
+// (udp_connect chooses one) -> its descriptor, or an error. To
+// 255.255.255.255: to everyone on our network, and what comes back to
+// local_port, from anyone, is read. (dhcp: from 68, to 67.)
+fn udp_open(ip: i64, port: i64, local_port: i64) -> i64 {
+    return syscall(SYS_SOCKET, UDP, ip, port, local_port);
+}

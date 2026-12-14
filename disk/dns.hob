@@ -29,13 +29,23 @@
 // (docs/41-udp.md)
 
 const DNS_PORT: i64 = 53;
-const DNS_SERVER: i64 = 0x0a000203;    // QEMU's: 10.0.2.3
+const DNS_SERVER: i64 = 0x0a000203;    // QEMU's: 10.0.2.3 (dns_server)
 const DNS_TYPE_A: i64 = 1;             // an IPv4 address
 const DNS_TYPE_CNAME: i64 = 5;         // another name for it
 const DNS_ID: i64 = 0x4842;
 const DNS_TRIES: i64 = 3;              // a datagram can be lost
 
-// dns_resolve: name's IP address, from QEMU's DNS server (or name itself,
+// dns_server: the DNS server the kernel knows (dhcp may have said which,
+// step 125), or QEMU's.
+fn dns_server() -> i64 {
+    info: NetInfo;
+    if network_info(&info) < 0 || info.dns == 0 {
+        return DNS_SERVER;
+    }
+    return info.dns;
+}
+
+// dns_resolve: name's IP address, from the DNS server (or name itself,
 // if it's an address already, like "10.0.2.2") -> it, and ""; or 0 and
 // why not.
 fn dns_resolve(name: []const u8) -> (i64, []const u8) {
@@ -44,7 +54,7 @@ fn dns_resolve(name: []const u8) -> (i64, []const u8) {
         return ip, "";
     }
     answer: [512]u8;
-    size: i64 = try dns_ask(name, DNS_SERVER, DNS_PORT, answer[..]);   // (step 59)
+    size: i64 = try dns_ask(name, dns_server(), DNS_PORT, answer[..]);  // (step 59)
     a: []const u8 = answer[0..size];
     at: i64 = dns_answers(a);
     for i: i64 in 0..dns_get16(a, 6) {

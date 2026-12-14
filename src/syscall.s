@@ -113,6 +113,12 @@
 #   40  terminal    a0 = fd, a1 = 1: mark it     1 if a Terminal window
 #                   (a pipe's write end), 0:     shows it, 0 if not, or < 0
 #                   just ask                     (file.hob, step 111)
+#   41  network     a0 = 5 numbers of 8 bytes:   0, or < 0 (net.hob's
+#                   address, mask, gateway, DNS  net_configure, step 125)
+#                   server, MAC; a1 = 0: the
+#                   kernel's, written there, 1:
+#                   the first 4 become the
+#                   kernel's (dhcp)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -141,7 +147,7 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         41
+.equ SYS_COUNT,         42
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -518,6 +524,30 @@ sys_terminal:
     mv      a3, s1
     call    file_terminal
     ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# --- 41: network(info, set) (step 125) -----------------------------------------
+# The network's addresses: read, or set by dhcp. 40 bytes, the program's:
+# checked as if the kernel wrote them (set reads them; get writes them).
+sys_network:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    mv      s1, a1
+    li      a1, 40
+    call    check_user_write
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 1f
+    mv      a0, s0
+    mv      a1, s1
+    call    net_config          # (network.s: none without a card)
+1:  ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     addi    sp, sp, 32
@@ -961,7 +991,7 @@ syscall_table:
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
     .dword proc_fork, display_mouse, sys_clock, sys_power
     .dword sys_share, sys_unshare, sys_try_write, sys_rename
-    .dword sys_terminal
+    .dword sys_terminal, sys_network
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

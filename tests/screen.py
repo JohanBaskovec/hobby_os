@@ -735,7 +735,7 @@ def test_crashes(m):
     m.press("ctrl", "c")                # (Step 105: a key for greeter.)
     check("Ctrl-C on desk: a key, nothing ends",
           not m.wait_prompt_for(start, 1)
-          and text_shown(m, bold, 187, 126, "Greeter", D_WHITE))
+          and soon(lambda: text_shown(m, bold, 187, 126, "Greeter", D_WHITE)))
     leave_desk(m, start)
     for _ in range(20):
         out = m.command("ps") or ""
@@ -1007,7 +1007,7 @@ def test_files(m):
     m.type_text("d")                    # date: not for windows, so in a
     m.press("ret")                      # Terminal.
     check("files: a program, run in a Terminal",
-          term_shows(m, ["sh> /date"]) and soon(lambda: re.match(
+          soon(lambda: term_shows(m, ["sh> /date"])) and soon(lambda: re.match(
               r"\w{3} \d{4}-\d\d-\d\d ", (term_text(m) + ["", ""])[1]) is not None),
           "\n".join(term_text(m)))
     m.click(460, 752)                   # (Its taskbar button: the
@@ -1483,6 +1483,8 @@ def test_page_viewer(m):
         out = m.command("ps") or ""
         if "serve" not in out:
             break
+        time.sleep(0.3)                 # (ps after ps, without a pause,
+                                        # keeps the harts busy: step 125.)
     check("page viewer: serve stopped", "serve" not in out, out)
 
 

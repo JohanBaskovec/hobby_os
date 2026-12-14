@@ -230,6 +230,7 @@ Each step has a lesson in `docs/`:
 | 122 | An 8 MiB disk, so hobby_os can rebuild itself: 16384 blocks, a FAT of 64 blocks (the most `fs_fat_dirty`'s 64 bits can mark), the root at 65, a journal of 80 blocks a change (deleting a file as big as the disk touches all 64 FAT blocks); `check` within its page; 4 MiB disks still read, and upgraded by `make run` | [docs/122-bigger-disk.md](docs/122-bigger-disk.md) |
 | 123 | hobby_os's Mkfile: one `mk`, inside hobby_os, makes the kernel (each Hob part by `hobc -k`, then `asm @kernel.args`), the compiler twice (hobc2, then hobc3, compared) and every program; `tools/mkfile.py` writes `disk/Mkfile` from the Makefile and the import lines; all of it comes out byte for byte as the Makefile made it outside | [docs/123-mkfile.md](docs/123-mkfile.md) |
 | 124 | Make and Restart from the desktop: the Editor's Make (F7) runs `mk -C` in the file's folder, its errors listed like hobc's and the file they're in opened; "A new kernel: Restart to start it"; Start, Shut Down, Restart, and the boot loader starts the kernel hobby_os just made | [docs/124-make-and-restart.md](docs/124-make-and-restart.md) |
+| 125 | An address from DHCP: `dhcp`, a program, asks the network (DISCOVER, OFFER, REQUEST, ACK) from 0.0.0.0 to everyone; the kernel sends to 255.255.255.255, takes what reaches its card while it has no address, checks UDP against the packet's own destination; system call 41, `network`, reads and sets the address, mask, gateway and DNS server, which `host`, `get` and `view` now ask | [docs/125-dhcp.md](docs/125-dhcp.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -602,8 +603,8 @@ assembled.
   - [x] 123. hobby_os's Mkfile: the kernel and hobc rebuilt inside, and checked
   - [x] 124. Make and restart into the new kernel, from the desktop
 - [ ] 125-128. The network, further
-  - [ ] 125. TCP when packets are lost
-  - [ ] 126. An address from DHCP
+  - [x] 125. An address from DHCP
+  - [ ] 126. TCP when packets are lost
   - [ ] 127. Pages from outside
   - [ ] 128. Pictures: BMP, an image viewer, images in pages
 - [ ] 129-132. A friendlier desktop
