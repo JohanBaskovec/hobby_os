@@ -9,6 +9,12 @@
 // (once a dialog has asked), and opens a Terminal in the folder. The list
 // is read again each second: what changes elsewhere shows.
 // (docs/107-files.md)
+//
+// Since step 110: Rename (F2), the name edited in its row; and the Edit
+// menu's Cut, Copy and Paste (Ctrl-X, C, V). Copy puts the file's PATH on
+// desk's clipboard ("/docs/a.txt": a Terminal or the Editor pastes it as
+// text); Paste, in another folder, copies the file there; after a Cut it
+// moves it, file or folder, with the system call rename. (docs/110-rename.md)
 
 import "std";
 import "gfx";
@@ -33,9 +39,14 @@ const KIND_PROGRAM: i64 = 1;
 const KIND_TEXT: i64 = 2;
 const DO_OPEN: i64 = 0;                 // the File menu's items
 const DO_NEW_FOLDER: i64 = 1;
-const DO_DELETE: i64 = 2;
-const DO_TERMINAL: i64 = 4;             // (3 and 5: lines across)
-const DO_CLOSE: i64 = 6;
+const DO_RENAME: i64 = 2;
+const DO_DELETE: i64 = 3;
+const DO_TERMINAL: i64 = 5;             // (4 and 6: lines across)
+const DO_CLOSE: i64 = 7;
+const DO_CUT: i64 = 0;                  // the Edit menu's (step 110)
+const DO_COPY: i64 = 1;
+const DO_PASTE: i64 = 2;
+const NAME_MAX: i64 = 23;               // the kernel's, for a name
 const LIST: i64 = 0;                    // our windows' numbers
 const DIALOG: i64 = 1;
 
@@ -67,6 +78,13 @@ dragging_thumb: bool;                   // the scroll bar's thumb, held...
 thumb_grab: i64;                        // ...here, from its top
 message: [128]u8;                       // the status bar's, until the
 message_len: i64;                       // next move
+renaming: bool;                         // Rename: the chosen row's name,
+old_name: [24]u8;                       // this one...
+old_len: i64;
+new_name: [24]u8;                       // ...being edited into this one
+new_len: i64;
+cut_path: [PATH_MAX + 32]u8;            // Cut: the path to move, when
+cut_len: i64;                           // the clipboard still holds it
 
 fn main(args: []u8) -> i64 {
     if !window_start() {
@@ -91,7 +109,8 @@ fn main(args: []u8) -> i64 {
     }
     win = w;
     window_smallest(win, 240, 160);
-    window_menu(win, 0, "File\nOpen\nNew Folder\nDelete\n\nTerminal Here\n\nClose");
+    window_menu(win, 0, "File\nOpen\nNew Folder\nRename\nDelete\n\nTerminal Here\n\nClose");
+    window_menu(win, 1, "Edit\nCut\nCopy\nPaste");
     retitle();
     _ = read_folder();
     next: i64 = uptime() + 1000;
@@ -108,6 +127,10 @@ fn main(args: []u8) -> i64 {
         if uptime() >= next {           // Each second: the folder again.
             next = uptime() + 1000;     // Drawn again if it changed.
             if read_folder() && shown {
+                if renaming && (chosen < 0 || !equal(row_name(&rows[chosen]),
+                                                     old_name[0..old_len])) {
+                    renaming = false;   // (Gone, or renamed elsewhere.)
+                }
                 draw_and_show();
             }
         }
@@ -354,6 +377,8 @@ fn act(action: i64) {
         open_chosen();
     } else if action == DO_NEW_FOLDER {
         new_folder();
+    } else if action == DO_RENAME {
+        start_rename();
     } else if action == DO_DELETE {
         ask_delete();
     } else if action == DO_TERMINAL {   // A Terminal, its sh in this folder.
@@ -492,7 +517,17 @@ fn draw_row(i: i64, x: i64, y: i64, w: i64) {
         ink = WHITE;
     }
     draw_kind(r.kind, x + 4, y + 2);
-    _ = sans.draw(x + 26, y + 3, row_name(r), ink);
+    if renaming && i == chosen {        // Rename: a box to type in, and
+        text: []const u8 = new_name[0..new_len];    // a caret at its end.
+        tw: i64 = sans.width(text);
+        bw: i64 = max(tw + 10, 80);
+        gfx_rect(x + 22, y + 1, bw, ROW_H - 2, BLACK);
+        gfx_rect(x + 23, y + 2, bw - 2, ROW_H - 4, WHITE);
+        _ = sans.draw(x + 26, y + 3, text, BLACK);
+        gfx_rect(x + 27 + tw, y + 3, 1, ROW_H - 6, BLACK);
+    } else {
+        _ = sans.draw(x + 26, y + 3, row_name(r), ink);
+    }
     if r.kind != KIND_FOLDER {
         number: [24]u8;
         n: i64 = format_int(number[..], r.size);
@@ -615,7 +650,14 @@ fn list_event(m: *Message) {
         top = clamp(top, 0, last_top());
         draw_and_show();
     } else if m.kind == EVENT_MENU {
-        act(b);
+        if renaming {                   // (Another action: the name typed
+            finish_rename(true);        // is kept.)
+        }
+        if a == 1 {
+            edit(b);
+        } else {
+            act(b);
+        }
     } else if m.kind == EVENT_CLOSE {
         act(DO_CLOSE);
     } else if m.kind == EVENT_KEY {
@@ -643,6 +685,9 @@ fn list_event(m: *Message) {
 
 // press: on the Up button, the scroll bar, a row (twice: opened).
 fn press(x: i64, y: i64) {
+    if renaming {                       // A click elsewhere: the name
+        finish_rename(true);            // typed is kept.
+    }
     sx: i64, sy: i64, sw: i64, sh: i64 = scroll_bar();
     rx: i64, ry: i64, rw: i64, rh: i64 = rows_area();
     if inside(x, y, 4, 4, 26, 24) {
@@ -682,7 +727,22 @@ fn press(x: i64, y: i64) {
 // key: the arrows, Page Up and Down, Home and End choose; Enter opens;
 // Backspace goes up; Delete asks; a letter: the next row it starts.
 fn key(code: i64, c: u8, mods: i64) {
-    if mods & MOD_CTRL != 0 {
+    if renaming {
+        rename_key(code, c);
+        return;
+    }
+    if mods & MOD_CTRL != 0 {           // Cut, Copy, Paste (step 110)
+        if code == KEY_X {
+            edit(DO_CUT);
+        } else if code == KEY_C {
+            edit(DO_COPY);
+        } else if code == KEY_V {
+            edit(DO_PASTE);
+        }
+        return;
+    }
+    if code == KEY_F2 {
+        start_rename();
         return;
     }
     if code == KEY_UP || code == KEY_DOWN || code == KEY_PAGEUP || code == KEY_PAGEDOWN
@@ -824,6 +884,242 @@ fn dialog_done(ok: bool) {
         }
     }
     draw_and_show();
+}
+
+// --- Rename (step 110) -------------------------------------------------------
+
+// start_rename: the chosen row's name, in a box, to edit.
+fn start_rename() {
+    if chosen < 0 {
+        say("Choose what to rename first", "", "", "");
+        draw_and_show();
+        return;
+    }
+    r: *Row = &rows[chosen];
+    copy(old_name[..], row_name(r));
+    old_len = r.name_len;
+    copy(new_name[..], row_name(r));
+    new_len = r.name_len;
+    renaming = true;
+    in_sight();
+    say("Type a new name, then Enter", "", "", "");
+    draw_and_show();
+}
+
+// rename_key: typing in the box. No "/": a name, not a path.
+fn rename_key(code: i64, c: u8) {
+    if c == '\r' {
+        finish_rename(true);
+        return;
+    }
+    if code == KEY_ESC {
+        finish_rename(false);
+        return;
+    }
+    if c == 127 {                       // Backspace
+        if new_len > 0 {
+            new_len -= 1;
+        }
+    } else if c >= ' ' && c < 127 && c != '/' && new_len < NAME_MAX {
+        new_name[new_len] = c;
+        new_len += 1;
+    } else {
+        return;
+    }
+    draw_and_show();
+}
+
+// finish_rename: the box goes; with ok, the kernel renames (fs_rename:
+// only the entry changes).
+fn finish_rename(ok: bool) {
+    renaming = false;
+    message_len = 0;
+    old: []const u8 = old_name[0..old_len];
+    new: []const u8 = new_name[0..new_len];
+    if ok && new_len > 0 && !equal(old, new) {
+        from: [PATH_MAX + 32]u8;
+        to: [PATH_MAX + 32]u8;
+        err: i64 = rename(from[0..path_of(old, from[..])], to[0..path_of(new, to[..])]);
+        if err != 0 {
+            say("Can't rename ", old, ": ", error_text(err));
+        } else {
+            _ = read_folder();
+            chosen = find(new);
+            in_sight();
+            say("Renamed ", old, " to ", new);
+        }
+    }
+    draw_and_show();
+}
+
+// --- Cut, Copy, Paste (step 110) ---------------------------------------------
+
+// edit: the Edit menu. Cut and Copy put the chosen file's path on the
+// clipboard; Paste copies (or, after a Cut, moves) the file it names here.
+fn edit(action: i64) {
+    if action == DO_PASTE {
+        paste();
+        draw_and_show();
+        return;
+    }
+    if chosen < 0 {
+        say("Choose a file first", "", "", "");
+        draw_and_show();
+        return;
+    }
+    name: []const u8 = row_name(&rows[chosen]);
+    p: [PATH_MAX + 32]u8;
+    n: i64 = path_of(name, p[..]);
+    window_copy(p[0..n]);
+    if action == DO_CUT {
+        copy(cut_path[..], p[0..n]);
+        cut_len = n;
+        say("Cut ", name, " (Paste moves it)", "");
+    } else {
+        cut_len = 0;
+        say("Copied ", name, "", "");
+    }
+    draw_and_show();
+}
+
+// paste: the clipboard holds a path ("/docs/a.txt"): that file, copied
+// into this folder; under another name if its own is taken here
+// ("a-2.txt"). After a Cut of that same path: moved here instead.
+fn paste() {
+    text: []const u8 = window_paste();
+    if text.len == 0 || text[0] != '/' || text.len >= PATH_MAX + 32 {
+        say("Nothing to paste: Copy a file first", "", "", "");
+        return;
+    }
+    from: [PATH_MAX + 32]u8;            // (A copy: the clipboard may
+    copy(from[..], text);               // change meanwhile.)
+    from_len: i64 = text.len;
+    source: []const u8 = from[0..from_len];
+    name: []const u8 = last_name(source);
+    if name.len == 0 || name.len > NAME_MAX {
+        say("Nothing to paste: Copy a file first", "", "", "");
+        return;
+    }
+    to: [PATH_MAX + 32]u8;
+    if cut_len > 0 && equal(source, cut_path[0..cut_len]) {
+        n: i64 = path_of(name, to[..]);
+        if equal(to[0..n], source) {
+            say("It's in this folder already", "", "", "");
+            return;
+        }
+        err: i64 = rename(source, to[0..n]);
+        if err != 0 {
+            say("Can't move ", name, ": ", error_text(err));
+            return;
+        }
+        cut_len = 0;                    // (Moved: done.)
+        _ = read_folder();
+        chosen = find(name);
+        in_sight();
+        say("Moved ", name, " here", "");
+        return;
+    }
+    one: [1]Entry;
+    if list(source, one[..]) >= 0 {
+        say("Folders aren't copied: Cut moves one", "", "", "");
+        return;
+    }
+    fresh: [24]u8;
+    k: i64 = free_name(name, fresh[..]);
+    if k == 0 {
+        say("Can't paste ", name, ": its name is taken here", "");
+        return;
+    }
+    err: i64 = copy_file(source, to[0..path_of(fresh[0..k], to[..])]);
+    if err != 0 {
+        say("Can't copy ", name, ": ", error_text(err));
+        return;
+    }
+    _ = read_folder();
+    chosen = find(fresh[0..k]);
+    in_sight();
+    say("Pasted ", fresh[0..k], "", "");
+}
+
+// last_name: "/docs/a.txt" -> "a.txt"
+fn last_name(path: []const u8) -> []const u8 {
+    start: i64 = 0;
+    for i: i64 in 0..path.len {
+        if path[i] == '/' {
+            start = i + 1;
+        }
+    }
+    return path[start..path.len];
+}
+
+// free_name: name, if no row has it; else "a-2.txt", "a-3.txt"... (the
+// number before the extension), into to -> its length, or 0.
+fn free_name(name: []const u8, to: []u8) -> i64 {
+    if find(name) < 0 {
+        copy(to, name);
+        return name.len;
+    }
+    dot: i64 = name.len;                // Where the extension starts.
+    for i: i64 in 1..name.len {
+        if name[i] == '.' {
+            dot = i;
+        }
+    }
+    for k: i64 in 2..100 {
+        number: [8]u8;
+        d: i64 = format_int(number[..], k);
+        n: i64 = name.len + 1 + d;
+        if n > NAME_MAX {
+            return 0;
+        }
+        copy(to, name[0..dot]);
+        to[dot] = '-';
+        copy(to[dot + 1..], number[0..d]);
+        copy(to[dot + 1 + d..], name[dot..name.len]);
+        if find(to[0..n]) < 0 {
+            return n;
+        }
+    }
+    return 0;
+}
+
+// copy_file: from's bytes, a block at a time, into a new file -> 0, or
+// an error (and no half copy left).
+fn copy_file(from: []const u8, to: []const u8) -> i64 {
+    source: i64 = open(from, OPEN_READ);
+    if source < 0 {
+        return source;
+    }
+    target: i64 = open(to, OPEN_WRITE);
+    if target < 0 {
+        _ = close(source);
+        return target;
+    }
+    buf: [2048]u8;
+    err: i64 = 0;
+    while true {
+        n: i64 = read(source, buf[..]);
+        if n < 0 {
+            err = n;
+        }
+        if n <= 0 {
+            break;
+        }
+        w: i64 = write(target, buf[0..n]);
+        if w < 0 {
+            err = w;
+            break;
+        }
+    }
+    _ = close(source);
+    done: i64 = close(target);
+    if err == 0 {
+        err = done;
+    }
+    if err != 0 {
+        _ = remove(to);
+    }
+    return err;
 }
 
 // --- Small things ------------------------------------------------------------

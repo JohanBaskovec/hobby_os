@@ -5,7 +5,7 @@
 
 "powercut n" lets n more writes reach the disk, then cuts the power: the
 machine stops, as if unplugged. "check" reads the whole file system and
-says what's broken. This checks both, then pulls the plug on four
+says what's broken. This checks both, then pulls the plug on five
 changes to the file system, after each of their writes in turn: a cut
 after 0 writes, after 1, after 2... For each, it boots again, runs
 "check" and "ls", and compares with what the journal (step 54) promises:
@@ -23,6 +23,8 @@ journal, and says so. Never anything broken, never anything else:
 - "rm hobbyfs.txt": hobbyfs.txt as it was, or none;
 - "write hello.txt bye", over the old one: the old hello.txt, or the new
   one. (Step 53: from the moment the old one was deleted, none at all.)
+- "mv hobbyfs.txt moved.txt" (step 110): one name or the other, never
+  both, never neither.
 
 Then: a cut in the middle of mkdir, then a file written (step 53: it got
 the folder's block, and the damage spread); tools/mkfs.py finishing a
@@ -55,6 +57,7 @@ FILES = [os.path.join(ROOT, "disk", f) for f in ("hello.txt", "hobbyfs.txt")]
 CAT = os.path.join(ROOT, "build", "user", "cat")
 CP = os.path.join(ROOT, "build", "user", "cp")
 CMP = os.path.join(ROOT, "build", "user", "cmp")
+MV = os.path.join(ROOT, "build", "user", "mv")
 LOADER = os.path.join(ROOT, "build", "boot")
 CUT = b"[powercut: the power is out]"
 FINISHED = re.compile(r"File system: a change the power cut, finished from the journal "
@@ -153,7 +156,7 @@ def cut(image, n, command):
 
 HELLO = open(FILES[0]).read()
 
-# The four changes: the command; its writes; the one that makes it (the
+# The five changes: the command; its writes; the one that makes it (the
 # header): a cut after that many writes or more leaves the new file
 # system; the blocks it puts in the journal; and a function: the change
 # made or not -> (the names ls must show, those it mustn't, what cat
@@ -173,6 +176,11 @@ CHANGES = [
     # the same FAT, twice each, once each in the journal.
     ("write hello.txt bye", 7, 4, 2,
      lambda made: ({"hello.txt"}, set())),
+    # A program, mv (step 110): the old entry cleared, the new one
+    # written, in the same folder block: 1 into the journal.
+    ("mv hobbyfs.txt moved.txt", 4, 2, 1,
+     lambda made: ({"moved.txt"}, {"hobbyfs.txt"}) if made
+     else ({"hobbyfs.txt"}, {"moved.txt"})),
 ]
 
 
@@ -451,15 +459,15 @@ def main():
     tmp = tempfile.mkdtemp(prefix="hobby_crash_")
     try:
         base = os.path.join(tmp, "base.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", base] + FILES + [CAT, CMP, CP],
+        subprocess.check_call([sys.executable, MKFS, "--new", base] + FILES + [CAT, CMP, CP, MV],
                               stdout=subprocess.DEVNULL)
 
         print("-- check and powercut")
         m = Machine(copy(base, tmp, "first.img"))
         try:
             out = m.command("check")
-            check("  check on a new disk: 5 files, no problems",
-                  re.fullmatch(r"check: 5 files, 0 folders, \d+ blocks free\n"
+            check("  check on a new disk: 6 files, no problems",
+                  re.fullmatch(r"check: 6 files, 0 folders, \d+ blocks free\n"
                                r"check: no problems\n", out or ""), out)
             out = m.command("powercut")
             check("  powercut: off", out == "powercut: off\n", out)

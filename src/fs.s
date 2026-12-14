@@ -120,6 +120,7 @@
 .global fs_delete
 .global fs_mkdir
 .global fs_chdir
+.global fs_rename               # System call 39 (step 110)
 .global fs_print_error
 .global free_chain              # For proc.s: a program's file (step 74)
 .global fs_open_entry           # For file.hob, the open files (step 35):
@@ -301,6 +302,9 @@ fs_mkdir:
     j       fs_locked
 fs_chdir:
     la      t6, locked_chdir
+    j       fs_locked
+fs_rename:
+    la      t6, locked_rename
     j       fs_locked
 fs_open_entry:
     la      t6, locked_open_entry
@@ -1525,6 +1529,125 @@ locked_delete:
     ret
 
 # -----------------------------------------------------------------------------
+# fs_rename: give a file or a folder another name, or move it to another
+# folder (step 110). Only its ENTRY moves: a new one, with the new name, in
+# the new folder, says the same first block, type and size; the old one is
+# cleared. Its blocks stay where they are, even a folder's, with all it
+# holds: folders don't know their parent (".." is text, see fs_normalize).
+#   a0 = the path, a1 = the new path
+#   returns a0 = FS_OK or an error code:
+#     FS_EXISTS     the new name is taken (by something else)
+#     FS_BAD_NAME   the root, or a folder moved into itself ("mv a a/b"
+#                   would make a loop that nothing reaches any more)
+#
+# The two entry changes go through the journal, in one change: the file is
+# never in both places, nor in neither, even when the power goes out.
+# -----------------------------------------------------------------------------
+locked_rename:
+    addi    sp, sp, -64
+    sd      ra, 56(sp)
+    sd      s0, 48(sp)
+    sd      s1, 40(sp)
+    sd      s2, 32(sp)
+    sd      s3, 24(sp)
+    sd      s4, 16(sp)
+    sd      s5, 8(sp)
+    mv      s0, a0
+    mv      s1, a1              # s1 = the new path
+    call    check_ready
+    bnez    a0, .Lren_return
+    mv      a0, s0
+    call    fs_lookup
+    bnez    a0, .Lren_return
+    li      a0, FS_BAD_NAME     # Not the root!
+    beqz    a2, .Lren_return
+    mv      s2, a2              # s2 = the old entry's block
+    la      t0, fs_dirbuf
+    sub     s3, a1, t0          # s3 = where it is in the block
+    lhu     s4, E_FIRST(a1)     # s4 = its first block
+    lbu     s5, E_TYPE(a1)      # s5 = its type
+    lwu     t0, E_SIZE(a1)
+    sd      t0, 0(sp)           # (and its size)
+    la      t0, fs_path         # Keep its normalized path: fs_parent
+    la      t1, fs_old          # makes another one.
+1:  lbu     t2, 0(t0)
+    sb      t2, 0(t1)
+    addi    t0, t0, 1
+    addi    t1, t1, 1
+    bnez    t2, 1b
+
+    mv      a0, s1
+    call    fs_parent           # The new folder, and the new name in fs_last.
+    bnez    a0, .Lren_return
+    mv      s1, a1              # s1 = the new folder
+
+    la      t0, fs_old          # Not into itself: the new folder's path,
+    la      t1, fs_path         # left in fs_path, mustn't be the old path
+2:  lbu     t2, 0(t0)           # or start with it and a "/".
+    beqz    t2, 3f
+    lbu     t3, 0(t1)
+    bne     t2, t3, 4f
+    addi    t0, t0, 1
+    addi    t1, t1, 1
+    j       2b
+3:  lbu     t3, 0(t1)           # The old path is where the new one starts:
+    li      a0, FS_BAD_NAME
+    beqz    t3, .Lren_return    # "/a" -> "/a/b",
+    li      t4, '/'
+    beq     t3, t4, .Lren_return    # "/a" -> "/a/x/b". ("/ab/c" is fine.)
+
+4:  mv      a0, s1              # The new name taken?
+    la      a1, fs_last
+    call    find_in_folder
+    beqz    a0, 5f
+    la      t0, fs_dirbuf       # By itself ("mv a ./a"): nothing to do.
+    sub     t0, a0, t0
+    mv      t1, a0
+    li      a0, FS_EXISTS
+    bne     a1, s2, .Lren_return
+    bne     t0, s3, .Lren_return
+    li      a0, FS_OK
+    j       .Lren_return
+
+5:  call    count_free_blocks   # One, in case the new folder grows.
+    mv      t0, a0
+    li      a0, FS_DISK_FULL
+    beqz    t0, .Lren_return
+    mv      a0, s1
+    call    find_free_entry
+    bnez    a0, 6f
+    mv      a0, a1              # (The error.)
+    j       .Lren_return
+6:  mv      a2, s4              # The new entry (a0, a1: where).
+    mv      a3, s5
+    ld      a4, 0(sp)
+    call    fill_entry
+    mv      a0, s2              # Then the old one, cleared: its block read
+    la      a1, fs_dirbuf       # again (it may be the same block: the
+    call    disk_read           # journal has it, with the new entry).
+    la      t0, fs_dirbuf
+    add     t0, t0, s3
+    sd      zero, 0(t0)
+    sd      zero, 8(t0)
+    sd      zero, 16(t0)
+    sd      zero, 24(t0)
+    mv      a0, s2
+    la      a1, fs_dirbuf
+    call    fs_meta_write
+    call    fs_flush            # (The FAT, if the new folder grew.)
+    li      a0, FS_OK
+.Lren_return:
+    ld      ra, 56(sp)
+    ld      s0, 48(sp)
+    ld      s1, 40(sp)
+    ld      s2, 32(sp)
+    ld      s3, 24(sp)
+    ld      s4, 16(sp)
+    ld      s5, 8(sp)
+    addi    sp, sp, 64
+    ret
+
+# -----------------------------------------------------------------------------
 # fs_write: create a file (replacing any file of the same name).
 #   a0 = the path, a1 = address of the data, a2 = size in bytes
 #   returns a0 = FS_OK or an error code
@@ -1816,3 +1939,4 @@ journal:        .space Journal.SIZE             # journal.hob's Journal (step 54
 fs_path:        .space PATH_MAX + 1             # A normalized path
 fs_name:        .space NAME_MAX + 1             # A name, while walking
 fs_last:        .space NAME_MAX + 1             # The name to create
+fs_old:         .space PATH_MAX + 1             # fs_rename's old path

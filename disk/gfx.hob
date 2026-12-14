@@ -85,6 +85,7 @@ const KEY_M: i64 = 50;
 const KEY_LEFTSHIFT: i64 = 42;
 const KEY_RIGHTSHIFT: i64 = 54;
 const KEY_SPACE: i64 = 57;
+const KEY_F2: i64 = 60;         // (step 110: Files' Rename)
 const KEY_HOME: i64 = 102;
 const KEY_UP: i64 = 103;
 const KEY_PAGEUP: i64 = 104;

@@ -379,6 +379,12 @@ when clicked. The crash leaves a notice with its exit code; `hang` is
 Not Responding only after desk's pings go unanswered; its close button
 asks, Wait leaves it, End It ends it; `slow`, maximized while its pipe
 is full, gets its new size once it reads again.
+Step 110 ([docs/110-rename.md](../docs/110-rename.md)) renames in
+Files: F2, a name typed in the row, Enter (and a name that's taken,
+refused); Ctrl-C and Ctrl-V make `numbers-2.txt`; Ctrl-X, then Ctrl-V in
+another folder, moves it; the path, pasted in a Terminal. `shell.py`
+tries `mv` (`rename`, system call 39), and `crash.py` cuts the power
+after each of its writes.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

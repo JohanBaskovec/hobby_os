@@ -565,6 +565,17 @@ fn remove(path: []const u8) -> i64 {
     return syscall(SYS_REMOVE, path.ptr as i64, path.len, 0, 0);
 }
 
+const SYS_RENAME: i64 = 39;
+
+// rename: give a file or a folder another name, or move it to another
+// folder: rename("a.txt", "work/b.txt") (step 110) -> 0, or an error:
+// -10 if the new name is taken (nothing is replaced), -2 to move a
+// folder into itself. Nothing is copied: a folder moves with all it holds.
+fn rename(path: []const u8, new_path: []const u8) -> i64 {
+    return syscall(SYS_RENAME, path.ptr as i64, path.len, new_path.ptr as i64,
+                   new_path.len);
+}
+
 // --- Time --------------------------------------------------------------------
 
 // uptime: milliseconds since the computer started.

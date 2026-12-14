@@ -938,7 +938,7 @@ def test_files(m):
           text_shown(m, bold, 187, 76, "Files - /new-folder", D_WHITE)
           and files_status(m, sans, ""))
     m.click(200, 103)                   # File, Terminal Here.
-    m.click(240, 200)
+    m.click(240, 222)
     check("files: a Terminal, its sh in the folder",
           term_shows(m, ["sh> cd /new-folder", "sh:/new-folder>"]), "\n".join(term_text(m)))
     m.type_text("echo hi > note.txt")
@@ -984,6 +984,78 @@ def test_files(m):
           files_status(m, sans, "Opened greeter")
           and soon(lambda: pixel(m, 183, 80) != D_ACTIVE))
     leave_desk(m, start)
+
+
+def test_rename_and_paste(m):
+    """Files, since step 110: Rename (F2), the name edited in its row, the
+    kernel's rename doing the rest; Copy and Paste (a copy, under a free
+    name); Cut and Paste (moved, with rename)."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("write zz.txt copied by Files")   # (The last file.)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Files")
+    text_shown(m, bold, 187, 76, "Files - /", D_WHITE)
+    m.click(200, 103)                   # File, New Folder.
+    m.click(240, 148)
+    files_status(m, sans, "Made new-folder")
+    m.press("f2")
+    check("rename: F2, the name in a box to type in",
+          files_status(m, sans, "Type a new name, then Enter")
+          and files_row(m, sans, 0, "new-folder", D_BLACK))
+    for _ in range(10):
+        m.press("backspace")
+    m.type_text("work")
+    check("rename: typed", files_row(m, sans, 0, "work", D_BLACK))
+    m.press("ret")
+    check("rename: Enter, renamed by the kernel",
+          files_status(m, sans, "Renamed new-folder to work")
+          and files_row(m, sans, 0, "work", D_WHITE))
+    m.press("f2")
+    for _ in range(4):
+        m.press("backspace")
+    m.type_text("hello.txt")
+    m.press("ret")
+    check("rename: a name that's taken, refused",
+          files_status(m, sans, "Can't rename work: that name is taken")
+          and files_row(m, sans, 0, "work", D_WHITE))
+    m.press("end")                      # zz.txt
+    m.press("ctrl", "c")
+    check("files: Ctrl-C, the file's path copied",
+          files_status(m, sans, "Copied zz.txt"))
+    m.press("ctrl", "v")
+    check("files: Ctrl-V, a copy, under a free name",
+          files_status(m, sans, "Pasted zz-2.txt"))
+    m.press("ctrl", "x")
+    check("files: Ctrl-X, cut", files_status(m, sans, "Cut zz-2.txt (Paste moves it)"))
+    m.press("home")
+    m.press("ret")                      # Into work, and Paste: moved.
+    text_shown(m, bold, 187, 76, "Files - /work", D_WHITE)
+    m.press("ctrl", "v")
+    check("files: Paste after a Cut, moved",
+          files_status(m, sans, "Moved zz-2.txt here")
+          and files_row(m, sans, 0, "zz-2.txt", D_WHITE))
+    m.press("ctrl", "v")
+    check("files: Paste again: gone from where it was",
+          files_status(m, sans, "Can't copy zz-2.txt: no such file or folder"))
+    m.press("backspace")
+    m.press("end")
+    m.click(240, 103)                   # Edit, Copy: the same, from the
+    m.click(260, 148)                   # menu.
+    check("files: Edit, Copy", files_status(m, sans, "Copied zz.txt"))
+    m.click(200, 103)                   # A Terminal: the path pasted as
+    m.click(240, 222)                   # text.
+    term_shows(m, ["sh> cd /", "sh>"])
+    m.press("ctrl", "v")
+    check("files: the path, pasted in a Terminal",
+          term_shows(m, ["sh> cd /", "sh> /zz.txt"]), "\n".join(term_text(m)))
+    m.press("ret")
+    leave_desk(m, start)
+    out = m.command("cat work/zz-2.txt")
+    check("files: the copy, moved, holds what the file did",
+          out == m.command("cat zz.txt") and "copied by Files" in (out or ""), out)
 
 
 def held(m, key, seconds):
@@ -1470,6 +1542,7 @@ def main():
         test_terminal(m)
         test_clipboard(m)
         test_files(m)
+        test_rename_and_paste(m)
         test_games_in_windows(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()

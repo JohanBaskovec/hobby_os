@@ -36,7 +36,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "mkdir", "rm", "echo", "pwd", "sh", "ps", "spin")]
+                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -366,6 +366,32 @@ def main():
         tool("/ls box", "ls: box: no such file or folder\n[exited with code 1]\n",
              "...all gone")
         tool("/rm", "Usage: rm <file>...\n[exited with code 2]\n", "rm: no file")
+
+        # Step 110: mv, with the system call rename. Only the entry moves.
+        tool("/mkdir box box/in", "", "mv: (two folders)")
+        tool("/echo moved > mva.txt", "", "mv: (a file)")
+        tool("/mv mva.txt mvb.txt", "", "mv: a new name")
+        tool("cat mvb.txt", "moved\n", "...the same file")
+        tool("/ls mva.txt", "ls: mva.txt: no such file or folder\n[exited with code 1]\n",
+             "...and not under its old name")
+        tool("/mv mvb.txt box", "", "mv: into a folder")
+        tool("/ls box", line("in/", "folder") + line("mvb.txt", "6 bytes")
+             + "1 file, 1 folder\n", "...it's there")
+        tool("/mv box/mvb.txt box/in/mvc.txt", "", "mv: to another folder, another name")
+        tool("/mv box box2", "", "mv: a folder")
+        tool("cat box2/in/mvc.txt", "moved\n", "...with all it holds")
+        tool("/echo x > mvd.txt", "", "mv: (another file)")
+        tool("/mv mvd.txt box2/in/mvc.txt",
+             "mv: mvd.txt: that name is taken\n[exited with code 1]\n",
+             "mv: a name that's taken: refused, not replaced")
+        tool("/mv box2 box2/in/deeper",
+             "mv: box2: a folder can't go into itself\n[exited with code 1]\n",
+             "mv: a folder into itself")
+        tool("/mv nope x", "mv: nope: no such file or folder\n[exited with code 1]\n",
+             "mv: what isn't there")
+        tool("/mv mvd.txt ./mvd.txt", "", "mv: onto itself: nothing to do")
+        tool("/mv mvd.txt", "Usage: mv <from> <to>\n[exited with code 2]\n", "mv: one name")
+        tool("/rm mvd.txt box2/in/mvc.txt box2/in box2", "", "mv: (all gone)")
 
         # Step 45: sh, a shell that's a program.
         run("sh", "", "sh starts: its prompt")

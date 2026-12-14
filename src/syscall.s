@@ -104,6 +104,9 @@
 #   38  try_write   a0 = fd, a1 = data,          bytes written: all, or 0
 #                   a2 = its length              (no room in the pipe); or
 #                                                < 0 (file.hob, step 103)
+#   39  rename      a0 = path, a1 = its length,  0, or < 0 (a file or a
+#                   a2 = new path, a3 = its      folder; to another folder
+#                   length                       too: step 110)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -132,7 +135,7 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         39
+.equ SYS_COUNT,         40
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         40      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -628,6 +631,33 @@ path_call:
     addi    sp, sp, NAME_FRAME_16
     ret
 
+# --- 39: rename(path, new path) ---------------------------------------------
+# path_call with two paths: both copied, each in its NAME_SIZE bytes.
+sys_rename:
+    addi    sp, sp, -(2 * NAME_SIZE + 32)
+    sd      ra, 2 * NAME_SIZE + 24(sp)
+    sd      s0, 2 * NAME_SIZE + 16(sp)
+    sd      s1, 2 * NAME_SIZE + 8(sp)
+    mv      s0, a2              # s0, s1 = the new path, its length
+    mv      s1, a3
+    mv      a2, sp
+    call    copy_name
+    bnez    a0, 1f
+    mv      a0, s0
+    mv      a1, s1
+    addi    a2, sp, NAME_SIZE
+    call    copy_name
+    bnez    a0, 1f
+    mv      a0, sp
+    addi    a1, sp, NAME_SIZE
+    call    fs_rename
+    neg     a0, a0
+1:  ld      ra, 2 * NAME_SIZE + 24(sp)
+    ld      s0, 2 * NAME_SIZE + 16(sp)
+    ld      s1, 2 * NAME_SIZE + 8(sp)
+    addi    sp, sp, 2 * NAME_SIZE + 32
+    ret
+
 # --- 22: getcwd(buffer, size) ---------------------------------------------------
 # Copy the current folder's path, as much as fits (no 0 after it: a Hob
 # program knows the length). The kernel keeps "" for the root: that's "/".
@@ -878,7 +908,7 @@ syscall_table:
     .dword sys_mkdir, sys_remove, proc_catch_ctrl_c, proc_kill_child
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
     .dword proc_fork, display_mouse, sys_clock, sys_power
-    .dword sys_share, sys_unshare, sys_try_write
+    .dword sys_share, sys_unshare, sys_try_write, sys_rename
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"
