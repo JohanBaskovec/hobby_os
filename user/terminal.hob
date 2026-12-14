@@ -8,7 +8,9 @@
 // typed. As a terminal in "line mode", it shows the line being typed
 // itself (sh's input is a pipe: nobody else would), lets Backspace
 // change it, and sends it on Enter. Ctrl-C stops sh's programs: the ones
-// it waits for, and theirs. (docs/105-terminal.md)
+// it waits for, and theirs. Since step 106: Ctrl-V pastes, as if typed;
+// the mouse selects, and Ctrl-Shift-C copies (Ctrl-C is taken).
+// (docs/105-terminal.md, docs/106-clipboard.md)
 
 import "std";
 import "gfx";
@@ -47,6 +49,9 @@ drawn_x: i64 = -1;                      // where the cursor was drawn
 drawn_y: i64 = -1;
 line: [LINE_MAX]u8;                     // the line being typed
 line_len: i64;
+mark: i64 = -1;                         // the selection, cells in the grid
+mark_end: i64 = -1;                     // (row * MAX_COLS + col), both in
+selecting: bool;                        // (-1: none) (step 106)
 
 fn main() -> i64 {
     if !window_start() {
@@ -146,18 +151,107 @@ fn event(m: *Message) {
         dirty(0, MAX_ROWS - 1);
     } else if m.kind == EVENT_KEY {
         key(m.args[0], m.args[1] as u8, m.args[2]);
+    } else if m.kind == EVENT_PRESS {   // The mouse: a selection (106).
+        unmark();
+        mark = cell_at(m.args[0], m.args[1]);
+        selecting = true;
+    } else if m.kind == EVENT_MOVE && selecting {
+        mark_end = cell_at(m.args[0], m.args[1]);
+        dirty(0, rows - 1);
+    } else if m.kind == EVENT_RELEASE {
+        selecting = false;
+        if mark_end < 0 {               // A click: no selection.
+            mark = -1;
+        }
     }
+}
+
+// cell_at: the cell under (px, py), in the grid's shown part.
+fn cell_at(px: i64, py: i64) -> i64 {
+    col: i64 = clamp((px - MARGIN) / CELL_W, 0, cols - 1);
+    row: i64 = clamp((py - MARGIN) / CELL_H, 0, rows - 1);
+    return row * MAX_COLS + col;
+}
+
+// marked: is this cell in the selection? From one end to the other, row
+// after row, both ends in.
+fn marked(i: i64) -> bool {
+    if mark < 0 || mark_end < 0 {
+        return false;
+    }
+    return i >= gfx_min(mark, mark_end) && i <= gfx_max(mark, mark_end);
+}
+
+fn unmark() {
+    if mark_end >= 0 {
+        dirty(0, rows - 1);
+    }
+    mark = -1;
+    mark_end = -1;
+}
+
+// copy_marked: the selection's text, on the clipboard: its rows, each
+// without the blanks at its end, a newline between them.
+fn copy_marked() {
+    if mark < 0 || mark_end < 0 {
+        return;
+    }
+    from: i64 = gfx_min(mark, mark_end);
+    to: i64 = gfx_max(mark, mark_end);
+    out: [MAX_COLS * MAX_ROWS + MAX_ROWS]u8;
+    n: i64 = 0;
+    for row: i64 in from / MAX_COLS..to / MAX_COLS + 1 {
+        first: i64 = 0;
+        last: i64 = cols - 1;
+        if row == from / MAX_COLS {
+            first = from % MAX_COLS;
+        }
+        if row == to / MAX_COLS {
+            last = gfx_min(to % MAX_COLS, cols - 1);
+        }
+        while last >= first && text[row * MAX_COLS + last] == ' ' {
+            last -= 1;
+        }
+        if row > from / MAX_COLS {
+            out[n] = '\n';
+            n += 1;
+        }
+        for col: i64 in first..last + 1 {
+            out[n] = text[row * MAX_COLS + col];
+            n += 1;
+        }
+    }
+    window_copy(out[0..n]);
 }
 
 // key: a key typed. The line is ours until Enter: shown, and changed by
 // Backspace, then sent to sh, with its "\n".
 fn key(code: i64, c: u8, mods: i64) {
+    if c != 0 && mods & MOD_CTRL == 0 {
+        unmark();                       // (Typing: the selection goes;
+    }                                   // Ctrl or Shift alone: not.)
     if mods & MOD_CTRL != 0 {
-        if code == KEY_C {
+        if code == KEY_C && mods & MOD_SHIFT != 0 {
+            copy_marked();              // Ctrl-Shift-C (step 106)
+        } else if code == KEY_C {
             interrupt();
+        } else if code == KEY_V {       // Ctrl-V: as if typed, a newline
+            unmark();
+            for p: u8 in window_paste() {   // as Enter (step 106).
+                if p == '\n' {
+                    typed('\r');
+                } else {
+                    typed(p);
+                }
+            }
         }
         return;
     }
+    typed(c);
+}
+
+// typed: a character for the line: shown, Backspace and Enter as said.
+fn typed(c: u8) {
     if c == '\r' {
         line[line_len] = '\n';
         _ = write(to_sh, line[0..line_len + 1]);
@@ -429,6 +523,9 @@ fn show() {
             i: i64 = row * MAX_COLS + col;
             lit: bool = attr[i] != 0;
             if row == cy && col == cx {
+                lit = !lit;
+            }
+            if marked(i) {              // (Selected: reversed too.)
                 lit = !lit;
             }
             left: i64 = MARGIN + col * CELL_W;

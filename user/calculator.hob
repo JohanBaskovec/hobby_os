@@ -58,6 +58,18 @@ fn main() -> i64 {
             window_draw_on(win);
             draw();
             window_show(win, 0, 0, win.w, win.h);
+        } else if m.kind == EVENT_KEY && m.args[2] & MOD_CTRL != 0 {
+            if m.args[0] == KEY_C {     // The display, copied (step 106).
+                window_copy(calc.display());
+            } else if m.args[0] == KEY_V {  // A paste: as if typed ("12+3=").
+                for c: u8 in window_paste() {
+                    key: u8 = calc_key(0, c);
+                    if key != 0 && key != 'C' {
+                        calc.key(key);
+                    }
+                }
+                k = 'P';                // (Only to draw the display.)
+            }
         } else if m.kind == EVENT_KEY {
             k = calc_key(m.args[0], m.args[1] as u8);
         } else if m.kind == EVENT_PRESS || m.kind == EVENT_MOVE || m.kind == EVENT_RELEASE {
@@ -75,7 +87,9 @@ fn main() -> i64 {
             return 0;
         }
         if k != 0 {
-            calc.key(k);
+            if k != 'P' {
+                calc.key(k);
+            }
             window_draw_on(win);
             draw_display();
             window_show(win, 0, 0, win.w, CALC_PAD + CALC_DISPLAY_H);

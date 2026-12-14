@@ -79,6 +79,7 @@ const KEY_L: i64 = 38;
 const KEY_Z: i64 = 44;
 const KEY_X: i64 = 45;
 const KEY_C: i64 = 46;
+const KEY_V: i64 = 47;          // (step 106: paste)
 const KEY_N: i64 = 49;
 const KEY_M: i64 = 50;
 const KEY_LEFTSHIFT: i64 = 42;

@@ -45,6 +45,10 @@
 // menu when it's clicked, and says which item was chosen (EVENT_MENU).
 // window_dialog opens a window in front of another.
 //
+// The clipboard (step 106) is desk's: window_copy sends it a text, in
+// pieces, and desk writes it in memory it shares with every program that
+// asks; window_paste reads it there.
+//
 // A resizable window's memory is as big as the biggest inside desk can
 // show (3 MiB), from the start: it never has to change. Its pixels are
 // row after row of its width now, win.w. (docs/100-window-server.md)
@@ -83,6 +87,13 @@ const REQUEST_MENU: i64 = 6;            // a menu, in its menu bar: which;
                                         // its title, then its items, a line
                                         // each ("": a line across) (102)
 
+const REQUEST_COPY: i64 = 7;            // a piece of the clipboard's new
+                                        // text (step 106): where it goes,
+                                        // the whole text's length, its own
+const CLIPBOARD_KEY: i64 = 0x636c6970;  // "clip": the clipboard's memory,
+const CLIPBOARD_SIZE: i64 = 16384;      // shared: its length (8 bytes),
+const CLIPBOARD_MAX: i64 = 16376;       // then the text
+
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
 
@@ -102,6 +113,7 @@ struct Win {
 }
 
 _wins: [WINS]Win;
+_clipboard: []u8;                       // (step 106) once mapped
 _win_max_w: i64;                        // the biggest inside (EVENT_HELLO)
 _win_max_h: i64;
 _win_key: i64;                          // our first key
@@ -193,6 +205,47 @@ fn window_menu(win: *Win, menu: i64, text: []const u8) {
     m.args[0] = menu;
     set_text(&m, text);
     send(&m);
+}
+
+// window_copy: text, on the clipboard (step 106). desk keeps it: it's
+// sent in pieces of TEXT bytes, desk writes each into the clipboard's
+// memory, and the last makes the text the clipboard's. At most
+// CLIPBOARD_MAX bytes: the rest is left out.
+fn window_copy(text: []const u8) {
+    n: i64 = gfx_min(text.len, CLIPBOARD_MAX);
+    at: i64 = 0;
+    while true {
+        piece: i64 = gfx_min(n - at, TEXT);
+        m: Message = window_message(REQUEST_COPY, 0);
+        m.args[0] = at;
+        m.args[1] = n;
+        m.args[2] = piece;
+        for i: i64 in 0..piece {
+            m.text[i] = text[at + i];
+        }
+        send(&m);
+        at += piece;
+        if at >= n {                    // (An empty text: one piece.)
+            return;
+        }
+    }
+}
+
+// window_paste: the clipboard's text (step 106), where desk wrote it:
+// memory it shares with whoever asks. "" if there's none.
+fn window_paste() -> []const u8 {
+    if _clipboard.len == 0 {
+        memory: []u8, err: i64 = std.share(CLIPBOARD_KEY, CLIPBOARD_SIZE);
+        if err != 0 {
+            return "";
+        }
+        _clipboard = memory;
+    }
+    n: i64 = (_clipboard.ptr as *i64)[0..1][0];
+    if n < 0 || n > CLIPBOARD_MAX {
+        return "";
+    }
+    return _clipboard[8..8 + n];
 }
 
 // window_next: wait for desk's next event. Its window's size is noted

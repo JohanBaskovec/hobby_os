@@ -356,6 +356,12 @@ opens a Terminal: sh's prompt, a line typed and changed, `spin` stopped
 with Ctrl-C, a line dropped at the prompt, `escapes` drawn as on the
 console, `ps`, a maximized grid, `exit`, and the close button with
 `spin` running. desk catches Ctrl-C now: its tests leave by Shut Down.
+Step 106's clipboard ([docs/106-clipboard.md](../docs/106-clipboard.md)):
+`disk/text.hob` tests `remove` and `insert_text`; `tests/screen.py`
+copies the Calculator's result into the Editor, a selected line from
+the Editor into a Terminal, where it runs, the Terminal's selected
+output back into the Editor, cuts with the Edit menu, and pastes `7*6=`
+into the Calculator: `42`.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

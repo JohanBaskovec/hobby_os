@@ -82,6 +82,44 @@ fn Text.insert(t: *Text, c: u8) -> bool {
     return true;
 }
 
+// insert_text: bytes at the cursor, the cursor after them (step 106:
+// paste) -> false if they didn't all fit (then as many as fit went in).
+fn Text.insert_text(t: *Text, text: []const u8) -> bool {
+    for c: u8 in text {
+        if !t.insert(c) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// remove: the bytes from `from` to `to` (not included), the cursor where
+// they were (step 106: a selection cut).
+fn Text.remove(t: *Text, from: i64, to: i64) {
+    from = _clamp(from, 0, t.length);
+    to = _clamp(to, from, t.length);
+    n: i64 = to - from;
+    if n == 0 {
+        return;
+    }
+    for i: i64 in from..t.length - n {
+        t.bytes[i] = t.bytes[i + n];
+    }
+    t.length -= n;
+    t.cursor = from;
+    t.changed = true;
+}
+
+fn _clamp(n: i64, low: i64, high: i64) -> i64 {
+    if n < low {
+        return low;
+    }
+    if n > high {
+        return high;
+    }
+    return n;
+}
+
 // erase: the byte after the cursor (Delete). Backspace is left, then erase.
 fn Text.erase(t: *Text) {
     if t.cursor == t.length {
@@ -256,6 +294,19 @@ test "a newline typed splits a line" {
     expect(line == 1 && column == 0);
     t.backspace();                      // And Backspace joins them.
     expect(equal(t.content(), "onetwo") && t.lines() == 1);
+}
+
+test "a part removed, a text inserted" {
+    t: Text;
+    _ = t.set("one two three");
+    t.remove(3, 7);                     // " two"
+    expect(equal(t.content(), "one three") && t.cursor == 3 && t.changed);
+    expect(t.insert_text(" 2\n"));
+    expect(equal(t.content(), "one 2\n three") && t.cursor == 6 && t.lines() == 2);
+    t.remove(9, 99);                    // (Past the end: to the end.)
+    expect(equal(t.content(), "one 2\n th") && t.cursor == 9);
+    t.remove(4, 2);                     // (Backwards: nothing.)
+    expect(equal(t.content(), "one 2\n th"));
 }
 
 test "a file that isn't there" {

@@ -227,6 +227,7 @@ menu_choice: i64 = -1;                  // the item chosen
 clients: [CLIENTS]Client;               // (step 100)
 started: i64;                           // programs ever started: their keys
 no_pixels: [1]u32;                      // (desk's own windows' pixels)
+clipboard: []u8;                        // shared with the programs (106)
 
 fn main(args: []u8) -> i64 {
     if !gfx_open() {
@@ -246,6 +247,10 @@ fn main(args: []u8) -> i64 {
     widget_font = sans;
     make_menus();
     open_window(DO_WELCOME, 40, 40, 420, 230, "Welcome", paint_welcome, no_event);
+    memory: []u8, err: i64 = std.share(CLIPBOARD_KEY, CLIPBOARD_SIZE);
+    if err == 0 {                       // The clipboard (step 106): ours,
+        clipboard = memory;             // for as long as desk runs.
+    }
     start_program("processes");         // (A program since step 102.)
     rest: []const u8 = args;            // "desk greeter calculator": those
     while rest.len > 0 {                // too (step 103).
@@ -858,12 +863,39 @@ fn wait_requests(ms: i64) {
     }
 }
 
+// copy_piece: a piece of the clipboard's new text (step 106), at its
+// place. The first empties the clipboard; the last fills it: only then
+// does a paste see the new text. A piece that doesn't fit is dropped.
+fn copy_piece(m: *Message) {
+    at: i64 = m.args[0];
+    total: i64 = m.args[1];
+    n: i64 = m.args[2];
+    if clipboard.len == 0 || at < 0 || n < 0 || n > TEXT || total > CLIPBOARD_MAX
+       || at + n > total {
+        return;
+    }
+    length: []i64 = (clipboard.ptr as *i64)[0..1];
+    if at == 0 {
+        length[0] = 0;
+    }
+    for i: i64 in 0..n {
+        clipboard[8 + at + i] = m.text[i];
+    }
+    if at + n == total {
+        length[0] = total;
+    }
+}
+
 // request: a program's next request. Nothing more: it's gone.
 fn request(c: i64) {
     cl: *Client = &clients[c];
     m: Message;
     if !read_message(cl.requests, &m) {
         client_gone(c);
+        return;
+    }
+    if m.kind == REQUEST_COPY {         // (Any window's, or none.)
+        copy_piece(&m);
         return;
     }
     if m.window < 0 || m.window >= WINS {

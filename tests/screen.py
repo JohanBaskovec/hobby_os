@@ -33,6 +33,9 @@ compares each cell with src/font.s's characters). It checks:
   New, Open, a file that isn't there, scrolling four ways, Exit; a
   program of its own since step 102, its menu drawn by desk, its dialog
   its second window; Processes too;
+- the clipboard (step 106): the Calculator's result into the Editor,
+  the Editor's selection into the Terminal, the Terminal's into the
+  Editor, Cut from the Edit menu, a paste into the Calculator;
 - a terminal (step 105): sh in a window, its output, a line typed and
   changed, Ctrl-C for what sh runs and at its prompt, the console's
   escape sequences, a new size, exit, the close button;
@@ -684,6 +687,7 @@ def test_terminal(m):
           "\n".join(term_text(m)))
     m.type_text("clear")
     m.press("ret")
+    term_shows(m, ["sh>", ""])          # (Cleared first: then typed.)
     m.type_text("spin")
     m.press("ret")
     time.sleep(0.5)
@@ -716,6 +720,7 @@ def test_terminal(m):
     big = (8, 28, 84, 39)               # (1016 x 711: 84 columns, 39 rows.)
     m.type_text("clear")
     m.press("ret")
+    term_shows(m, ["sh>", ""], big)
     m.type_text("echo " + "x" * 79)     # 84 columns: on one line.
     m.press("ret")
     check("terminal: maximized, a bigger grid",
@@ -741,6 +746,79 @@ def test_terminal(m):
           "terminal" not in out and not re.search(r" sh$", out, re.M) and "spin" not in out, out)
 
 
+def open_program(m, y):
+    """Start, Programs, and the item at y (Calculator 657, Editor 679,
+    Terminal 723): its window, once it has drawn."""
+    m.click(30, 752)
+    slide(m, (170, 620), (330, 620), (330, y))
+    m.click(330, y)
+    time.sleep(1.5)
+
+
+def test_clipboard(m):
+    """Copy and paste between programs (step 106): desk keeps the
+    clipboard in memory it shares; a program sends it a text in pieces
+    (window_copy), and reads it there (window_paste)."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, 657)                # The Calculator: a result, copied.
+    m.type_text("12*12=")
+    m.press("ctrl", "c")
+    open_program(m, 679)                # The Editor: pasted.
+    m.type_text("x = ")
+    m.press("ctrl", "v")
+    check("clipboard: the Calculator's result, pasted in the Editor",
+          soon(lambda: editor_line(m, sans, 0, "x = 144")))
+    m.press("ret")
+    m.type_text("echo from the editor")
+    m.key("shift")                      # Shift-Home: the line, selected.
+    m.press("home")
+    m.key("shift", down=False)
+    m.press("ctrl", "c")
+    check("clipboard: the Editor's selection, copied",
+          soon(lambda: editor_status(m, sans, "Copied 20 bytes", "Ln 2, Col 1"))
+          and pixel(m, 132, 146) == (0xb4, 0xd0, 0xf4))
+    open_program(m, 723)                # The Terminal: pasted, as typed.
+    m.press("ctrl", "v")
+    m.press("ret")
+    check("clipboard: pasted in the Terminal, a command",
+          term_shows(m, ["sh> echo from the editor", "from the editor", "sh>"]),
+          "\n".join(term_text(m)))
+    m.drag([(30, 105), (120, 105), (198, 105)])     # Its output: selected,
+    m.key("ctrl")                       # Ctrl-Shift-C: copied.
+    m.key("shift")
+    m.press("c")
+    m.key("shift", down=False)
+    m.key("ctrl", down=False)
+    m.move(600, 760)                    # (The pointer: off the cells.)
+    cells = m.screen_cells(TERM_GRID)
+    check("clipboard: the Terminal's selection, reversed",
+          "".join(c for c, r in cells[1] if r) == "from the editor")
+    m.click(620, 752)                   # The Editor's taskbar button.
+    m.press("ctrl", "a")
+    m.press("ctrl", "v")                # All of it, replaced.
+    check("clipboard: the Terminal's text, pasted in the Editor",
+          soon(lambda: editor_line(m, sans, 0, "from the editor")
+               and editor_status(m, sans, None, "Ln 1, Col 16")))
+    m.press("ctrl", "a")
+    m.click(178, 113)                   # Edit, Cut.
+    m.click(220, 136)
+    check("clipboard: Edit, Cut", soon(lambda: editor_status(m, sans, "Copied 15 bytes", "Ln 1, Col 1"))
+          and pixel(m, 135, 136) == D_WHITE)
+    m.type_text("7*6=")
+    m.press("ctrl", "a")
+    m.press("ctrl", "c")
+    m.click(460, 752)                   # The Calculator's: a paste, as
+    m.press("esc")                      # if typed.
+    m.press("ctrl", "v")
+    check("clipboard: pasted in the Calculator, worked out",
+          soon(lambda: calc_shows(m, sans, "42")))
+    leave_desk(m, start)
+
+
 def test_many(m):
     """Room for more (step 104): desk with Processes and 10 programs, 8 of
     them greeters, 12 processes in all (8 slots until then, 6 programs
@@ -755,13 +833,13 @@ def test_many(m):
     check("desk with 10 programs: 12 processes",
           out.count("greeter") == 8 and "calculator" in out
           and "editor" in out and "processes" in out, out)
-    for _ in range(50):                 # (Each opens its window.)
-        out = m.command("mem") or ""
-        if "Shared       11 regions" in out:
+    for _ in range(50):                 # (Each opens its window; and the
+        out = m.command("mem") or ""    # clipboard, step 106.)
+        if "Shared       12 regions" in out:
             break
         time.sleep(0.1)
-    check("their windows: 11 regions of memory shared",
-          "Shared       11 regions" in out, out)
+    check("their windows and the clipboard: 12 regions of memory shared",
+          "Shared       12 regions" in out, out)
     m.command("kill " + (pid.group(1) if pid else "?"))
     for _ in range(20):
         out = m.command("ps") or ""
@@ -1154,6 +1232,7 @@ def main():
         test_crashes(m)
         test_many(m)
         test_terminal(m)
+        test_clipboard(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 
