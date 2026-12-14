@@ -182,7 +182,7 @@ def main():
         dir_start = struct.unpack_from("<I", data, 20)[0]
         entry = dir_start * 512
         assert data[entry:entry + 7] == b"kernel\0"
-        struct.pack_into("<I", data, entry + 28, size + 2048)
+        struct.pack_into("<I", data, entry + 52, size + 2048)
         open(image, "wb").write(data)
         out = boot_until(image, "boot: ")
         check("a damaged kernel", 'boot: the file "kernel" is damaged' in out, out)

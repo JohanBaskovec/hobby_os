@@ -538,6 +538,13 @@ used and the heap is small again. `screen.py` runs desk three times:
 Pictures through big pictures then a small one (`ps`: its memory goes
 down), the Editor with a big file then a small one, Files, the
 Calculator; after each session, `mem` says as many pages are free.
+Step 137 ([docs/137-longer-names.md](../docs/137-longer-names.md)):
+`fs.py` takes a name of 47 characters and refuses one of 48, makes paths
+of 127 characters from folders of 47, reads files and folders of long
+names made by mkfs.py, writes one, and gets it back with `mkfs.py
+--get`; a disk of the older format (names of 23 characters) is refused,
+with a message at boot, then made again by mkfs.py with its files.
+`crash.py` and `boot.py` find entries at their new offsets (64 bytes).
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

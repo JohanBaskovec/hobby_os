@@ -446,7 +446,7 @@ root_path:
     la      t1, path_buf
     li      t2, '/'
     sb      t2, 0(t1)
-    li      t3, 24              # 23 characters, and the 0.
+    li      t3, 48              # 47 characters, and the 0.
 1:  lbu     t0, 0(a0)
     beq     t0, t2, 2f
     addi    t1, t1, 1
@@ -579,7 +579,7 @@ cmd_write:
     ret
 
 # --- sector: show a raw 512-byte sector of the disk -----------------------------
-#   0000: 48 4f 42 42 59 46 53 00 00 20 00 00 01 00 00 00  HOBBYFS.. ......
+#   0000: 48 4f 42 42 59 46 53 32 00 40 00 00 01 00 00 00  HOBBYFS2.@......
 .equ SECTOR_SIZE,       512
 .equ DUMP_PER_LINE,     16
 
@@ -1077,7 +1077,7 @@ msg_reset_failed: .asciz "The firmware refused.\r\n"
 # --- The line being typed ------------------------------------------------------
 .section .bss
 line_buf:   .space LINE_MAX
-path_buf:   .space 32            # "/" and a program's name
+path_buf:   .space 64            # "/" and a program's name
 sector_buf: .space 512           # For the "sector" command
 .balign 8
 cl_state:   .space CommandLine.SIZE     # The line, cut up by cl_parse

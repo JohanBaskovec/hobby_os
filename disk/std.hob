@@ -946,8 +946,10 @@ fn poll(fds: []i64, ms: i64) -> i64 {
 // "/disk/hello.txt", "../work". Without a "/" at the start, it starts at
 // the program's CURRENT FOLDER, its parent's when it started.
 
+const FILE_NAME_MAX: i64 = 47;          // A file's name: 47 characters at
+                                        // most (step 137; 23 before)
 struct Entry {                          // What list gives, for each file
-    name: [24]u8,                       // its name, then zeros
+    name: [48]u8,                       // its name, then zeros
     size: i64,                          // in bytes (0 for a folder)
     folder: bool,
 }
@@ -955,7 +957,7 @@ struct Entry {                          // What list gives, for each file
 // entry_name: an Entry's name, without the zeros.
 fn entry_name(e: *Entry) -> []const u8 {
     n: i64 = 0;
-    while n < 24 && e.name[n] != 0 {
+    while n < FILE_NAME_MAX + 1 && e.name[n] != 0 {
         n += 1;
     }
     return e.name[0..n];

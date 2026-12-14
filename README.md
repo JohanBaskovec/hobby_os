@@ -242,6 +242,7 @@ Each step has a lesson in `docs/`:
 | 134 | Programs give memory back: the Editor's text on the heap, its room doubling as it grows and given back for a smaller one (files bigger than 64 KiB); Pictures gives back each file once it's decoded, and a room much too big; the page viewer its pictures' memory; `edit`, fonts, desk's settings | [docs/134-giving-back.md](docs/134-giving-back.md) |
 | 135 | The kernel takes memory back: `sbrk` with a negative size unmaps the heap's pages past its new end (not below its start, `P_HEAP`), freeing those no fork shares, with the kernel lock; std's `free` gives back a big free block at the heap's end, but 64 KiB; the Editor's old room given back first | [docs/135-heap-shrinks.md](docs/135-heap-shrinks.md) |
 | 136 | A long test, memory comes back to where it was: 4000 random allocs, frees and resizes, each block checked; three sessions of desk, as many pages free after each. Two bugs found: clean blocks joined kept their seams (a new block not all 0), and small blocks taken from the heap's top kept it from shrinking: the top is now taken last | [docs/136-memory-comes-back.md](docs/136-memory-comes-back.md) |
+| 137 | Longer names, a new disk format: entries of 64 bytes, names of 47 characters (23 before), the magic "HOBBYFS2". The kernel refuses an older disk, with a message; mkfs.py makes it again with its files. The seed kernel still gets disks of the old format | [docs/137-longer-names.md](docs/137-longer-names.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -641,7 +642,7 @@ assembled.
   - [x] 135. The kernel takes it back: the heap shrinks
   - [x] 136. A long test: memory comes back to where it was
 - [ ] 137-140. Files, grown up
-  - [ ] 137. Longer names: a new disk format
+  - [x] 137. Longer names: a new disk format
   - [ ] 138. When a file was changed: in Files and `ls -l`
   - [ ] 139. Several files chosen, dragged and copied together
   - [ ] 140. A Trash on the desktop

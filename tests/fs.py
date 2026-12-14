@@ -126,36 +126,40 @@ def session(image):
         run("write nope/a.txt x", "No such file or folder.\n")
         run("mkdir work", "That name is taken.\n")
         run("mkdir work/a.txt", "That name is taken.\n")
-        run("mkdir abcdefghijklmnopqrstuvwx", "Bad name: 1 to 23 characters, and 127 for a whole path.\n",
-            "a name of 24 characters")
-        run("mkdir abcdefghijklmnopqrstuvw", "", "a name of 23 characters")
-        run("rm abcdefghijklmnopqrstuvw", "")
-        # Paths of 127 characters at most: 5 folders of 23 characters make
-        # one of 120 ("/" and the name, 5 times). (The shell's lines are
-        # 127 characters long at most: a longer path can't be typed.)
-        name = "abcdefghijklmnopqrstuvw"
-        for i in range(5):
-            m.command(f"mkdir {name}")
-            m.command(f"cd {name}")
-        run("write abcdef x", "Wrote 2 bytes to abcdef\n", "a path of 127 characters")
-        run("write abcdefg x", "Bad name: 1 to 23 characters, and 127 for a whole path.\n",
+        long = "a-name-of-47-characters-since-the-step-137-disk"
+        assert len(long) == 47
+        run(f"mkdir {long}x", "Bad name: 1 to 47 characters, and 127 for a whole path.\n",
+            "a name of 48 characters")
+        run(f"mkdir {long}", "", "a name of 47 characters")
+        run(f"rm {long}", "")
+        # Paths of 127 characters at most: 2 folders of 47 characters make
+        # one of 96 ("/" and the name, twice), and a name of 30 one of 127.
+        # (The shell's lines are 127 characters long at most: a longer path
+        # can't be typed.)
+        for i in range(2):
+            m.command(f"mkdir {long}")
+            m.command(f"cd {long}")
+        run("write " + "f" * 30 + " x", "Wrote 2 bytes to " + "f" * 30 + "\n",
+            "a path of 127 characters")
+        run("write " + "f" * 31 + " x", "Bad name: 1 to 47 characters, and 127 for a whole path.\n",
             "a path of 128 characters")
-        run("cat ../abcdefg", "cat: ../abcdefg: no such file or folder\n[exited with code 1]\n",
+        run("cat ../" + "g" * 31, "cat: ../" + "g" * 31 + ": no such file or folder\n[exited with code 1]\n",
             "a path that's shorter once normalized")
-        run("rm abcdef", "")
-        for i in range(5):
+        run("rm " + "f" * 30, "")
+        for i in range(2):
             m.command("cd ..")
-            m.command(f"rm {name}")
-        run("ls " + name, "No such file or folder.\n", "and they're gone")
-        run("rm /", "Bad name: 1 to 23 characters, and 127 for a whole path.\n")
+            m.command(f"rm {long}")
+        run("ls " + long, "No such file or folder.\n", "and they're gone")
+        run("rm /", "Bad name: 1 to 47 characters, and 127 for a whole path.\n")
         run("rm work", "The folder isn't empty.\n")
         run("rm work/sub", "", "rm an empty folder")
         run("ls work", free_line(2, 0))
 
-        # A folder that grows past its first block (16 entries).
+        # A folder that grows past its first block (8 entries since step
+        # 137, 16 before).
         for i in range(20):
             m.command(f"write work/f{i}.txt {i}")
-        run("ls work", free_line(22, 0), "a folder of 22 files (2 blocks)")
+        run("ls work", free_line(22, 0), "a folder of 22 files (3 blocks)")
         run("cat work/f19.txt", "19\n")
         for i in range(20):
             m.command(f"rm work/f{i}.txt")
@@ -265,8 +269,54 @@ def main():
         subprocess.check_call([sys.executable, MKFS, "--get", image, "a/b/c/f39.txt", out])
         check("mkfs.py --get a/b/c/f39.txt", open(out).read(), open(HELLO_TXT).read())
 
+        # Names of 47 characters (step 137): from mkfs.py to the kernel, and
+        # back. Long names push ls's sizes, by one space at least.
+        long = "notes-from-the-week-the-disk-format-changed.txt"
+        assert len(long) == 47
+        cat = os.path.join(BUILD, "cat")
+        mkfs(image, [f"{long}={HELLO_TXT}", f"{long[:-4]}/inside.txt={HELLO_TXT}", cat])
+        m = Machine(image)
+        listed = m.command("ls")
+        check("a name of 47 characters: ls", listed, free_line(2, 1))
+        check("...the folder, and a space at least",
+              re.search(rf"^  {re.escape(long[:-4])}/ folder   \(first block \d+\)$",
+                        listed, re.M) is not None, True)
+        check("...the file", re.search(rf"^  {re.escape(long)} \d+ bytes   \(first block \d+\)$",
+                                       listed, re.M) is not None, True)
+        check("...and cat", m.command(f"cat {long}"), open(HELLO_TXT).read())
+        check("...a folder's", m.command(f"cat {long[:-4]}/inside.txt"), open(HELLO_TXT).read())
+        m.command(f"write {long[:-4]}/{long[:-5]}x a long name, written")
+        check("...ls in its folder", m.command(f"ls {long[:-4]}"), free_line(2, 0))
+        check("...a name of 48: refused", m.command(f"write {long}x y"),
+              "Bad name: 1 to 47 characters, and 127 for a whole path.\n")
+        check("...check", m.command("check").splitlines()[0],
+              re.compile(r"check: 4 files, 1 folders?, \d+ blocks free"))
+        m.stop()
+        subprocess.check_call([sys.executable, MKFS, "--get", image,
+                               f"{long[:-4]}/{long[:-5]}x", out])
+        check("mkfs.py --get, a long name", open(out).read(), "a long name, written\n")
+
+        # A disk of today's layout but the old format (steps 122 to 136,
+        # names of 23 characters): refused, and mkfs.py makes it again.
+        before = tool.Disk(layout=(16384, 1, 64, 65, 16, 162, 81, 81), wide=False)
+        before.add("hello.txt", open(HELLO_TXT, "rb").read())
+        before.add("docs/a-name-of-23-chars.txt", b"short names\n")
+        before.add("cat", open(cat, "rb").read())
+        before.save(image)
+        m = Machine(image)
+        check("a disk of steps 122-136: refused", m.command("ls"),
+              "There's no file system (no disk, or not HobbyFS).\n")
+        m.stop()
+        upgrade = subprocess.run([sys.executable, MKFS, image], capture_output=True, text=True)
+        check("mkfs.py makes it again", upgrade.stdout.splitlines()[0],
+              f"{image}: an older layout: copying its files to a new one")
+        m = Machine(image)
+        check("...with its files", m.command("cat docs/a-name-of-23-chars.txt"), "short names\n")
+        m.stop()
+
         # A disk of the old layout (2 MiB, a root of 128 entries, until step
-        # 44): the kernel reads it, and mkfs.py makes it a new one.
+        # 44), and of the old format (names of 23 characters, until step
+        # 137): the kernel refuses it, and mkfs.py makes it a new one.
         old = tool.Disk(layout=tool.OLD_LAYOUT)
         old.add("hello.txt", open(HELLO_TXT, "rb").read())
         old.add("cat", open(os.path.join(BUILD, "cat"), "rb").read())
@@ -275,8 +325,11 @@ def main():
         old.folder("empty", create=True)
         old.save(image)
         m = Machine(image)
-        check("an old disk: ls", m.command("ls"), free_line(2, 2))
-        check("an old disk: a file in a folder", m.command("cat a/b/f19.txt"), "file 19\n")
+        check("an old disk: refused, and why",
+              "File system: an older HobbyFS, with names of 23 characters: make the disk again"
+              in (m.boot_text or ""), True)
+        check("an old disk: ls", m.command("ls"),
+              "There's no file system (no disk, or not HobbyFS).\n")
         m.stop()
         upgrade = subprocess.run([sys.executable, MKFS, image], capture_output=True, text=True)
         check("mkfs.py upgrades it", upgrade.stdout.splitlines()[0],
@@ -289,8 +342,9 @@ def main():
         m.stop()
 
         # A disk of the layout of steps 44 to 121 (4 MiB, a FAT of 32 blocks,
-        # a journal of 65): the kernel reads it, without its journal (80
-        # blocks a change now), and mkfs.py makes it an 8 MiB one.
+        # a journal of 65), but of today's format: the kernel reads it,
+        # without its journal (80 blocks a change now), and mkfs.py makes it
+        # an 8 MiB one.
         step44 = tool.Disk(layout=(8192, 1, 32, 33, 16, 114, 49, 65))
         step44.add("hello.txt", open(HELLO_TXT, "rb").read())
         step44.add("cat", open(os.path.join(BUILD, "cat"), "rb").read())

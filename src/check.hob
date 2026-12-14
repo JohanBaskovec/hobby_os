@@ -27,9 +27,9 @@
 // (docs/53-pulling-the-plug.md)
 
 const SECTOR: i64 = 512;
-const ENTRIES: i64 = 16;                // entries in a folder's block
-const ENTRY: i64 = 32;                  // bytes in an entry
-const NAME: i64 = 24;                   // bytes for its name, with its 0
+const ENTRIES: i64 = 8;                 // entries in a folder's block
+const ENTRY: i64 = 64;                  // bytes in an entry
+const NAME: i64 = 48;                   // bytes for its name, with its 0
 const FAT_END: i64 = 0xFFFF;
 const T_FILE: i64 = 0;
 const T_FOLDER: i64 = 1;
@@ -149,7 +149,7 @@ fn check_folder_block(w: *Work, block: i64) {
 // check_entry: check a file's or a folder's entry, and its chain.
 fn check_entry(w: *Work, e: i64) {
     length: i64 = 0;                    // Its name's length: a 0 before the
-    while length < NAME && *((e + length) as *u8) != 0 {  // 24th byte.
+    while length < NAME && *((e + length) as *u8) != 0 {  // 48th byte.
         length += 1;
     }
     if length == NAME {
@@ -158,9 +158,9 @@ fn check_entry(w: *Work, e: i64) {
             check_print("a name without an end\n");
         }
     }
-    first: i64 = (*((e + 24) as *u16)) as i64;
-    kind: i64 = (*((e + 26) as *u8)) as i64;
-    size: i64 = (*((e + 28) as *u32)) as i64;
+    first: i64 = (*((e + 48) as *u16)) as i64;
+    kind: i64 = (*((e + 50) as *u8)) as i64;
+    size: i64 = (*((e + 52) as *u32)) as i64;
 
     if kind == T_FOLDER {
         w.folder_count += 1;

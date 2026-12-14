@@ -82,10 +82,10 @@
 .equ SB_LOG_START,  32          # The journal (step 54): its first block,
 .equ SB_LOG_BLOCKS, 36          # and how many (0: none)
 .equ LOG_SLOTS,     80          # A change in it: 80 blocks at most
-.equ ENTRY_SIZE,    32          # An entry: name (24 bytes, "" for
-.equ E_FIRST,       24          # a free entry), first block (16 bits),
-.equ E_TYPE,        26          # type (8 bits: 0 = file, 1 = folder),
-.equ E_SIZE,        28          # size in bytes (32 bits)
+.equ ENTRY_SIZE,    64          # An entry: name (48 bytes, "" for
+.equ E_FIRST,       48          # a free entry), first block (16 bits),
+.equ E_TYPE,        50          # type (8 bits: 0 = file, 1 = folder),
+.equ E_SIZE,        52          # size in bytes (32 bits)
 .equ FAT_END,       0xffff      # In the FAT: the last block of a file
 
 .equ UART_BASE,     0x10000000  # The serial port (see src/uart.s)
@@ -129,8 +129,8 @@ moved:                          # From here on, we run at HIGH.
     li      a0, 0
     call    read_buffer
     li      t0, BUFFER
-    ld      t1, 0(t0)           # The magic: "HOBBYFS" and a zero byte, read
-    li      t2, 0x0053465942424f48  # as one little-endian number.
+    ld      t1, 0(t0)           # The magic: "HOBBYFS2", read as one
+    li      t2, 0x3253465942424f48  # little-endian number.
     la      a0, msg_not_hobbyfs
     bne     t1, t2, fail
     lwu     s2, SB_FAT_START(t0)    # s2 = first block of the FAT

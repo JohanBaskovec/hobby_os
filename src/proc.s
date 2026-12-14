@@ -329,18 +329,22 @@ locked_spawn:
     sd      zero, P_CATCH(s3)
     mv      t0, s0              # The name: what follows the path's last
     li      t1, '/'             # "/", if any ("src/hello" -> "hello").
-    mv      t3, s0              # It was found on the disk, so it fits: 23
-9:  lbu     t2, 0(t0)           # characters at most.
+    mv      t3, s0              # A file's name has 47 characters at most
+9:  lbu     t2, 0(t0)           # since step 137: a process's, 23. Cut.
     addi    t0, t0, 1
     bne     t2, t1, 13f
     mv      t3, t0
 13: bnez    t2, 9b
     addi    t1, s3, P_NAME
+    addi    t4, t1, NAME_SIZE - 1   # (t4 = where the zero goes, at most)
 9:  lbu     t2, 0(t3)
     sb      t2, 0(t1)
     addi    t3, t3, 1
     addi    t1, t1, 1
-    bnez    t2, 9b
+    beqz    t2, 14f
+    bltu    t1, t4, 9b
+    sb      zero, 0(t1)
+14:
     call    proc_cwd            # The current folder: the shell's.
     addi    t1, s3, P_CWD
 9:  lbu     t2, 0(a0)

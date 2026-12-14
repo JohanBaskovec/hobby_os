@@ -33,6 +33,11 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KERNEL = os.environ.get("HOBBY_KERNEL", os.path.join(ROOT, "build", "kernel"))
+# The seed kernel reads disks of the old layout and format only (step 26,
+# step 137): mkfs.py --old-layout. Any other kernel, today's.
+SEED_KERNEL = os.path.join(ROOT, "seed", "kernel")
+LAYOUT_ARGS = (["--old-layout"] if os.path.exists(KERNEL) and os.path.exists(SEED_KERNEL)
+               and os.path.samefile(KERNEL, SEED_KERNEL) else [])
 HOBC = os.path.join(ROOT, "build", "user", "hobc")
 MKFS = os.path.join(ROOT, "tools", "mkfs.py")
 STD = os.path.join(ROOT, "disk", "std.hob")      # the library, for import "std"

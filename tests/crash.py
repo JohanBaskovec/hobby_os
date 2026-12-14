@@ -52,6 +52,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, MKFS, TIMEOUT      # tools/machine.py
+import mkfs as tool                                     # tools/mkfs.py: its Disk
 import mkfs as tool                     # tools/mkfs.py: its Disk, to read one
 
 FILES = [os.path.join(ROOT, "disk", f) for f in ("hello.txt", "hobbyfs.txt")]
@@ -332,8 +333,10 @@ def after_a_cut(base, tmp):
 
     print("-- a disk without a journal")
     image = os.path.join(tmp, "old.img")
-    subprocess.check_call([sys.executable, MKFS, "--new", "--old-layout", image] + FILES + [CAT],
-                          stdout=subprocess.DEVNULL)
+    disk = tool.Disk(layout=tool.OLD_LAYOUT, wide=True)    # (2 MiB, no journal; and
+    for path in FILES + [CAT]:                              # today's entries)
+        disk.add(os.path.basename(path), open(path, "rb").read())
+    disk.save(image)
     m = Machine(image)
     try:
         before = writes(m)
@@ -396,8 +399,8 @@ def layout(data):
 def entry(data, name):
     """The offset of a root entry, by name."""
     _, dir_start, dir_blocks = layout(data)
-    for at in range(dir_start * 512, (dir_start + dir_blocks) * 512, 32):
-        if data[at:at + 24].split(b"\0")[0] == name.encode():
+    for at in range(dir_start * 512, (dir_start + dir_blocks) * 512, 64):
+        if data[at:at + 48].split(b"\0")[0] == name.encode():
             return at
     raise KeyError(name)
 
@@ -414,25 +417,25 @@ def broken_on_purpose(base, tmp):
     print("-- check, on disks broken on purpose")
 
     def size(d):
-        struct.pack_into("<I", d, entry(d, "hello.txt") + 28, 1000)
+        struct.pack_into("<I", d, entry(d, "hello.txt") + 52, 1000)
 
     def loop(d):
-        first = struct.unpack_from("<H", d, entry(d, "hobbyfs.txt") + 24)[0]
+        first = struct.unpack_from("<H", d, entry(d, "hobbyfs.txt") + 48)[0]
         fat(d, fat(d, first), first)
 
     def outside(d):
-        first = struct.unpack_from("<H", d, entry(d, "hobbyfs.txt") + 24)[0]
+        first = struct.unpack_from("<H", d, entry(d, "hobbyfs.txt") + 48)[0]
         fat(d, first, 5)
 
     def lost(d):
         fat(d, 4000, 0xFFFF)
 
     def kind(d):
-        d[entry(d, "hello.txt") + 26] = 7
+        d[entry(d, "hello.txt") + 50] = 7
 
     def endless(d):
         at = entry(d, "hello.txt")
-        d[at:at + 24] = b"a_name_of_24_characters!"
+        d[at:at + 48] = b"a_name_of_48_characters_and_not_one_zero_after!!"
 
     cases = [
         ("a size its chain doesn't match", size,
@@ -446,7 +449,7 @@ def broken_on_purpose(base, tmp):
         ("a lost block", lost, r"check: 1 block used, in no file \(lost\): 4000"),
         ("an unknown type", kind, r"check: hello.txt: type 7, neither a file nor a folder\n"
                                   r"check: 1 block used, in no file \(lost\): \d+"),
-        ("a name without an end", endless, r"check: a_name_of_24_characters: a name without an end"),
+        ("a name without an end", endless, r"check: a_name_of_48_characters_and_not_one_zero_after!: a name without an end"),
     ]
     for what, change, pattern in cases:
         image = copy(base, tmp, "broken.img")
@@ -488,7 +491,7 @@ def main():
             check("  ...a file written: 93 to go", out == "powercut: after 93 more disk writes\n", out)
             out = m.command("journal")
             check("  journal: where it is, a change of 2 blocks",
-                  out == "Journal: blocks 81 to 161, room for a change of 80 blocks\n"
+                  out == "Journal: blocks 97 to 177, room for a change of 80 blocks\n"
                          "Changes: 1 since the boot, 2 blocks; the last one, 2 blocks\n", out)
         finally:
             m.stop()

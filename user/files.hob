@@ -55,12 +55,12 @@ const DO_CLOSE: i64 = 7;
 const DO_CUT: i64 = 0;                  // the Edit menu's (step 110)
 const DO_COPY: i64 = 1;
 const DO_PASTE: i64 = 2;
-const NAME_MAX: i64 = 23;               // the kernel's, for a name
+const NAME_MAX: i64 = FILE_NAME_MAX;    // the kernel's, for a name
 const LIST: i64 = 0;                    // our windows' numbers
 const DIALOG: i64 = 1;
 
 struct Row {                            // a file, or a folder, shown
-    name: [24]u8,
+    name: [48]u8,
     name_len: i64,
     size: i64,
     kind: i64,                          // KIND_...
@@ -88,11 +88,11 @@ thumb_grab: i64;                        // ...here, from its top
 message: [128]u8;                       // the status bar's, until the
 message_len: i64;                       // next move
 renaming: bool;                         // Rename: the chosen row's name,
-old_name: [24]u8;                       // this one...
+old_name: [48]u8;                       // this one...
 old_len: i64;
-new_name: [24]u8;                       // ...being edited into this one
+new_name: [48]u8;                       // ...being edited into this one
 new_len: i64;
-cut_path: [PATH_MAX + 32]u8;            // Cut: the path to move, when
+cut_path: [PATH_MAX + 48]u8;            // Cut: the path to move, when
 cut_len: i64;                           // the clipboard still holds it
 list_font: *Font;                       // the list's: bigger with desk's
 row_h: i64 = ROW_H;                     // Bigger text (step 131); a row
@@ -195,7 +195,7 @@ fn read_folder() -> bool {
     if same {
         return false;
     }
-    kept: [24]u8;                       // The chosen one's name.
+    kept: [48]u8;                       // The chosen one's name.
     kept_len: i64 = 0;
     if chosen >= 0 && chosen < count {
         copy(kept[..], row_name(&rows[chosen]));
@@ -225,7 +225,7 @@ fn kind_of(e: *Entry, name: []const u8) -> i64 {
     if i >= 0 && rows[i].size == e.size {
         return rows[i].kind;
     }
-    p: [PATH_MAX + 32]u8;
+    p: [PATH_MAX + 48]u8;
     fd: i64 = open(p[0..path_of(name, p[..])], OPEN_READ);
     if fd < 0 {
         return KIND_TEXT;
@@ -291,7 +291,7 @@ fn path_of(name: []const u8, to: []u8) -> i64 {
 
 // go_into: the folder named, in this one: shown in place of it.
 fn go_into(name: []const u8) {
-    p: [PATH_MAX + 32]u8;
+    p: [PATH_MAX + 48]u8;
     n: i64 = path_of(name, p[..]);
     if n >= PATH_MAX {
         say("Too long a path", "", "", "");
@@ -311,8 +311,8 @@ fn go_up() {
     while cut > 0 && folder[cut] != '/' {
         cut -= 1;
     }
-    name: [24]u8;
-    n: i64 = min(folder_len - cut - 1, 24);
+    name: [48]u8;
+    n: i64 = min(folder_len - cut - 1, 48);
     copy(name[..], folder[cut + 1..cut + 1 + n]);
     folder_len = max(cut, 1);
     moved(name[0..n]);
@@ -352,7 +352,7 @@ fn open_chosen() {
     r: *Row = &rows[chosen];
     name: []const u8 = row_name(r);
     if r.kind == KIND_FOLDER {
-        copied: [24]u8;                 // (A copy: moved changes rows.)
+        copied: [48]u8;                 // (A copy: moved changes rows.)
         copy(copied[..], name);
         go_into(copied[0..name.len]);
         return;
@@ -424,7 +424,7 @@ fn act(action: i64) {
 
 // new_folder: "new-folder", or "new-folder-2" if that's taken... chosen.
 fn new_folder() {
-    name: [24]u8;
+    name: [48]u8;
     err: i64 = 0;
     for k: i64 in 1..10 {
         copy(name[..], "new-folder");
@@ -436,7 +436,7 @@ fn new_folder() {
         if find(name[0..n]) >= 0 {
             continue;
         }
-        p: [PATH_MAX + 32]u8;
+        p: [PATH_MAX + 48]u8;
         err = mkdir(p[0..path_of(name[0..n], p[..])]);
         if err == 0 {
             _ = read_folder();
@@ -711,7 +711,7 @@ fn list_event(m: *Message) {
         if abs(a - held_x) > DRAG_FROM || abs(b - held_y) > DRAG_FROM {
             row_held = false;           // Dragged out: desk carries its
             last_row = -1;              // path (step 130).
-            p: [PATH_MAX + 32]u8;
+            p: [PATH_MAX + 48]u8;
             n: i64 = path_of(row_name(&rows[chosen]), p[..]);
             if !window_drag(p[0..n]) {
                 say("Too long a path to drag", "", "", "");
@@ -928,10 +928,10 @@ fn dialog_done(ok: bool) {
     window_close(dialog);
     dialog_open = false;
     if ok && chosen >= 0 {
-        name: [24]u8;
+        name: [48]u8;
         n: i64 = rows[chosen].name_len;
         copy(name[..], row_name(&rows[chosen]));
-        p: [PATH_MAX + 32]u8;
+        p: [PATH_MAX + 48]u8;
         err: i64 = remove(p[0..path_of(name[0..n], p[..])]);
         if err != 0 {
             say("Can't delete ", name[0..n], ": ", error_text(err));
@@ -995,8 +995,8 @@ fn finish_rename(ok: bool) {
     old: []const u8 = old_name[0..old_len];
     new: []const u8 = new_name[0..new_len];
     if ok && new_len > 0 && !equal(old, new) {
-        from: [PATH_MAX + 32]u8;
-        to: [PATH_MAX + 32]u8;
+        from: [PATH_MAX + 48]u8;
+        to: [PATH_MAX + 48]u8;
         err: i64 = rename(from[0..path_of(old, from[..])], to[0..path_of(new, to[..])]);
         if err != 0 {
             say("Can't rename ", old, ": ", error_text(err));
@@ -1026,7 +1026,7 @@ fn edit(action: i64) {
         return;
     }
     name: []const u8 = row_name(&rows[chosen]);
-    p: [PATH_MAX + 32]u8;
+    p: [PATH_MAX + 48]u8;
     n: i64 = path_of(name, p[..]);
     window_copy(p[0..n]);
     if action == DO_CUT {
@@ -1053,7 +1053,7 @@ fn dropped(text: []const u8) {
     if text.len == 0 || text[0] != '/' {
         return;
     }
-    here: [PATH_MAX + 32]u8;
+    here: [PATH_MAX + 48]u8;
     if equal(here[0..path_of(last_name(text), here[..])], text) {
         return;
     }
@@ -1064,11 +1064,11 @@ fn dropped(text: []const u8) {
 // bring: the file at this path, copied here; moved, if may_move and it
 // was Cut (paste).
 fn bring(text: []const u8, may_move: bool) {
-    if text.len == 0 || text[0] != '/' || text.len >= PATH_MAX + 32 {
+    if text.len == 0 || text[0] != '/' || text.len >= PATH_MAX + 48 {
         say("Nothing to paste: Copy a file first", "", "", "");
         return;
     }
-    from: [PATH_MAX + 32]u8;            // (A copy: the clipboard may
+    from: [PATH_MAX + 48]u8;            // (A copy: the clipboard may
     copy(from[..], text);               // change meanwhile.)
     from_len: i64 = text.len;
     source: []const u8 = from[0..from_len];
@@ -1077,7 +1077,7 @@ fn bring(text: []const u8, may_move: bool) {
         say("Nothing to paste: Copy a file first", "", "", "");
         return;
     }
-    to: [PATH_MAX + 32]u8;
+    to: [PATH_MAX + 48]u8;
     if may_move && cut_len > 0 && equal(source, cut_path[0..cut_len]) {
         n: i64 = path_of(name, to[..]);
         if equal(to[0..n], source) {
@@ -1101,7 +1101,7 @@ fn bring(text: []const u8, may_move: bool) {
         say("Folders aren't copied: Cut moves one", "", "", "");
         return;
     }
-    fresh: [24]u8;
+    fresh: [48]u8;
     k: i64 = free_name(name, fresh[..]);
     if k == 0 {
         say("Can't paste ", name, ": its name is taken here", "");

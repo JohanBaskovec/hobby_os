@@ -30,11 +30,11 @@ picture: Picture;
 why: []const u8;                        // "": the picture is there
 folder: [PATH]u8;                       // where it is: "/photos/"
 folder_len: i64;
-names: [NAMES][24]u8;                   // the pictures there, by name
+names: [NAMES][48]u8;                   // the pictures there, by name
 name_lens: [NAMES]i64;
 count: i64;
 at: i64;                                // the one shown
-shown: [24]u8;                          // its name
+shown: [48]u8;                          // its name
 shown_len: i64;
 status_room: [160]u8;
 whole: bool = true;                     // made to fit, or its real size
@@ -180,7 +180,7 @@ fn load(path: []const u8) {
     while slash > 0 && path[slash - 1] != '/' {
         slash -= 1;
     }
-    shown_len = min(path.len - slash, 24);
+    shown_len = min(path.len - slash, 48);
     copy(shown[..], path[slash..slash + shown_len]);
     whole = true;
     left = 0;

@@ -30,7 +30,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from machine import Machine, HOBC, MKFS, STD        # tools/machine.py
+from machine import Machine, LAYOUT_ARGS, HOBC, MKFS, STD        # tools/machine.py
 
 
 def main():
@@ -50,7 +50,7 @@ def main():
         hobc = os.path.join(tmp, "hobc")
         shutil.copy(compiler, hobc)
         image = os.path.join(tmp, "disk.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", "--old-layout", image, hobc, STD, source] + imported,
+        subprocess.check_call([sys.executable, MKFS, "--new"] + LAYOUT_ARGS + [image, hobc, STD, source] + imported,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
         out = m.command(("hobc -k " if kernel else "hobc ") + os.path.basename(source))

@@ -131,11 +131,11 @@ def find_tests():
         tests.append(t)
     names = [t.name for t in tests]
     for n in names:
-        if len(n) + 4 > 23:
-            sys.exit(f"{n}.hob: the name is too long for HobbyFS (23 characters)")
+        if len(n) + 4 > 47:
+            sys.exit(f"{n}.hob: the name is too long for HobbyFS (47 characters)")
     for t in tests:
-        if t.testing and len(t.name) + 5 > 23:
-            sys.exit(f"{t.name}_test: the name is too long for HobbyFS (23 characters)")
+        if t.testing and len(t.name) + 5 > 47:
+            sys.exit(f"{t.name}_test: the name is too long for HobbyFS (47 characters)")
         if names.count(n) > 1:
             sys.exit(f"two tests are named {n}: names must be different")
     return tests

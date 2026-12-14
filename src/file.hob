@@ -105,7 +105,7 @@ struct File {
     dirty: bool,                        // buf has what the disk hasn't
     entry_block: i64,                   // where its entry is (writing)
     entry_place: i64,
-    name: [24]u8,                       // ... and the name it has there
+    name: [48]u8,                       // ... and the name it has there
     buf: [BLOCK]u8,
     other: i64,                         // a pipe: its other end, 0 once
                                         // that's closed

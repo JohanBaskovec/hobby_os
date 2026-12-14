@@ -23,25 +23,30 @@ the disk, and the folders on the way are created ("src/boot.s=src/boot.s").
 
 HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
 
-    block 0          superblock: magic "HOBBYFS", then the layout below
-    blocks 1-32      FAT: one 16-bit entry per block of the disk
+    block 0          superblock: magic "HOBBYFS2", then the layout below
+    blocks 1-64      FAT: one 16-bit entry per block of the disk
                          0      = the block is free
                          0xFFFF = last block of a file (or reserved)
                          n      = the file continues in block n
-    blocks 33-48     the root folder: 256 entries of 32 bytes
-                         name (24 bytes, zero-terminated, so 23 chars max)
+    blocks 65-96     the root folder: 256 entries of 64 bytes
+                         name (48 bytes, zero-terminated, so 47 chars max)
                          first block (16 bits, 0 for an empty file)
                          type (8 bits): 0 = file, 1 = folder; then 8 bits, 0
                          size in bytes (32 bits; 0 for a folder)
+                         8 bytes, 0 (step 138: when it was changed)
                      an entry whose name starts with a 0 byte is free
-    blocks 49-113    the journal (step 54): a header (how many blocks,
-                     and where each goes: 32-bit numbers), then 64 blocks
-    blocks 114-8191  file contents, and the other folders: chains of
+    blocks 97-177    the journal (step 54): a header (how many blocks,
+                     and where each goes: 32-bit numbers), then 80 blocks
+    blocks 178-16383 file contents, and the other folders: chains of
                      blocks of entries like the root's (see src/fs.s)
 
-The superblock: "HOBBYFS\0", then 32-bit numbers: the number of blocks,
+The superblock: "HOBBYFS2", then 32-bit numbers: the number of blocks,
 the FAT's first block and its size, the root's, the first block for
 contents, the journal's first block and its size (0: no journal).
+
+Until step 137 an entry was 32 bytes, its name 24 (23 characters), and
+the magic "HOBBYFS\0": the OLD FORMAT. The old layout (--old-layout) is
+always of the old format.
 
 The disk is 8 MiB since step 122 (4 MiB from step 44: a FAT of 32 blocks,
 the root at 33-48, a journal of 65 blocks; 2 MiB before, with a root of
@@ -66,26 +71,33 @@ BLOCK_COUNT = 16384                                 # 8 MiB disk
 FAT_START = 1
 FAT_BLOCKS = BLOCK_COUNT * 2 // BLOCK_SIZE          # 64
 DIR_START = FAT_START + FAT_BLOCKS                  # 65
-DIR_BLOCKS = 16                                     # 256 entries
-LOG_START = DIR_START + DIR_BLOCKS                  # 81: the journal
+DIR_BLOCKS = 32                                     # 256 entries of 64
+LOG_START = DIR_START + DIR_BLOCKS                  # 97: the journal
 LOG_BLOCKS = 81                                     # its header, 80 blocks
-DATA_START = LOG_START + LOG_BLOCKS                 # 162
+DATA_START = LOG_START + LOG_BLOCKS                 # 178
 LAYOUT = (BLOCK_COUNT, FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START,
           LOG_START, LOG_BLOCKS)
 OLD_LAYOUT = (4096, 1, 16, 17, 8, 25, 0, 0)         # 2 MiB, until step 44
 SUPER = "<8s8I"                                     # The superblock
-ENTRY_SIZE = 32
-ENTRY = "<24sHBxI"          # name, first block, type, (unused), size
-PER_BLOCK = BLOCK_SIZE // ENTRY_SIZE                # 16
-NAME_MAX = 23
+MAGIC = b"HOBBYFS2"                                 # Since step 137,
+ENTRY_SIZE = 64                                     # entries of 64 bytes:
+ENTRY = "<48sHBxIQ"         # name, first block, type, (unused), size, (time)
+NAME_MAX = 47
+E_FIRST, E_TYPE, E_SIZE = 48, 50, 52                # (for the tests)
+OLD_MAGIC = b"HOBBYFS\0"                            # Before: 32 bytes.
+OLD_ENTRY_SIZE = 32
+OLD_ENTRY = "<24sHBxI"
+OLD_NAME_MAX = 23
 END_OF_CHAIN = 0xFFFF
 FILE, FOLDER = 0, 1
 
 
 class Disk:
-    def __init__(self, path=None, layout=LAYOUT):
-        if path is None:                            # An empty disk.
-            self.use_layout(layout)
+    def __init__(self, path=None, layout=LAYOUT, wide=None):
+        if path is None:                            # An empty disk: of the
+            if wide is None:                        # old format if it's of
+                wide = layout != OLD_LAYOUT         # the old layout.
+            self.use_layout(layout, wide)
             self.image = bytearray(self.count * BLOCK_SIZE)
             self.fat = [0] * self.count
             for block in range(self.data_start):    # Superblock, FAT, root
@@ -95,21 +107,26 @@ class Disk:
         magic, *layout = struct.unpack_from(SUPER, self.image, 0)
         count, fat_start, fat_blocks, dir_start, dir_blocks, data_start, log_start, log_blocks \
             = layout
-        if (magic != b"HOBBYFS\0" or len(self.image) != count * BLOCK_SIZE
+        if (magic not in (MAGIC, OLD_MAGIC) or len(self.image) != count * BLOCK_SIZE
                 or fat_blocks * BLOCK_SIZE // 2 < count
                 or not fat_start < dir_start < data_start <= count):
             sys.exit(f"{path} isn't a HobbyFS disk made by this tool "
                      "(use --new to start over)")
-        self.use_layout(layout)
+        self.use_layout(layout, magic == MAGIC)
         if log_blocks:
             self.replay(path)
         self.fat = list(struct.unpack_from(f"<{count}H", self.image,
                                            fat_start * BLOCK_SIZE))
 
-    def use_layout(self, layout):
+    def use_layout(self, layout, wide):
         (self.count, self.fat_start, self.fat_blocks, self.dir_start, self.dir_blocks,
          self.data_start, self.log_start, self.log_blocks) = self.layout = tuple(layout)
         self.root = self.dir_start          # A folder is known by its first block.
+        self.wide = wide                    # Entries of 64 bytes, or 32 (old)
+        self.entry_size = ENTRY_SIZE if wide else OLD_ENTRY_SIZE
+        self.entry_format = ENTRY if wide else OLD_ENTRY
+        self.name_max = NAME_MAX if wide else OLD_NAME_MAX
+        self.per_block = BLOCK_SIZE // self.entry_size
 
     def replay(self, path):
         """A change in the journal (src/journal.hob): put its blocks in their
@@ -129,7 +146,7 @@ class Disk:
         print(f"{path}: a change the power cut, finished from the journal ({n} blocks)")
 
     def save(self, path):
-        struct.pack_into(SUPER, self.image, 0, b"HOBBYFS", *self.layout)
+        struct.pack_into(SUPER, self.image, 0, MAGIC if self.wide else OLD_MAGIC, *self.layout)
         struct.pack_into(f"<{self.count}H", self.image,
                          self.fat_start * BLOCK_SIZE, *self.fat)
         with open(path, "wb") as f:
@@ -138,7 +155,7 @@ class Disk:
     def upgraded(self):
         """This disk, if its layout is today's; or else a new disk, with the
         same files and folders."""
-        if self.layout == LAYOUT:
+        if self.layout == LAYOUT and self.wide:
             return self
         new = Disk()
 
@@ -168,16 +185,18 @@ class Disk:
     def entries(self, folder):
         """(block, slot, name, first, type, size) for each used entry."""
         for block in self.folder_blocks(folder):
-            for slot in range(PER_BLOCK):
+            for slot in range(self.per_block):
                 name, first, kind, size = struct.unpack_from(
-                    ENTRY, self.image, block * BLOCK_SIZE + slot * ENTRY_SIZE)
+                    self.entry_format, self.image,
+                    block * BLOCK_SIZE + slot * self.entry_size)[:4]
                 name = name.split(b"\0")[0]
                 if name:
                     yield block, slot, name.decode(), first, kind, size
 
     def set_entry(self, block, slot, name, first, kind, size):
-        struct.pack_into(ENTRY, self.image, block * BLOCK_SIZE + slot * ENTRY_SIZE,
-                         name.encode(), first, kind, size)
+        struct.pack_into(self.entry_format, self.image,
+                         block * BLOCK_SIZE + slot * self.entry_size,
+                         name.encode(), first, kind, size, *([0] if self.wide else []))
 
     def find(self, folder, name):
         for entry in self.entries(folder):
@@ -196,8 +215,8 @@ class Disk:
 
     def free_slot(self, folder):
         for block in self.folder_blocks(folder):
-            for slot in range(PER_BLOCK):
-                offset = block * BLOCK_SIZE + slot * ENTRY_SIZE
+            for slot in range(self.per_block):
+                offset = block * BLOCK_SIZE + slot * self.entry_size
                 if self.image[offset] == 0:
                     return block, slot
         if folder == self.root:
@@ -213,7 +232,7 @@ class Disk:
         for name in [n for n in path.split("/") if n]:
             entry = self.find(folder, name)
             if entry is None and create:
-                check_name(name)
+                self.check_name(name)
                 block = self.alloc(1)[0]
                 self.image[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = bytes(BLOCK_SIZE)
                 self.set_entry(*self.free_slot(folder), name, block, FOLDER, 0)
@@ -229,7 +248,7 @@ class Disk:
 
     def add(self, path, data):
         folder_path, _, name = path.rpartition("/")
-        check_name(name)
+        self.check_name(name)
         folder = self.folder(folder_path, create=True)
         old = self.find(folder, name)
         if old:                                     # Replace it.
@@ -261,10 +280,9 @@ class Disk:
             n += self.count_files(entry[3]) if entry[4] == FOLDER else 1
         return n
 
-
-def check_name(name):
-    if not 0 < len(name.encode()) <= NAME_MAX:
-        sys.exit(f"{name}: a name has 1 to {NAME_MAX} characters")
+    def check_name(self, name):
+        if not 0 < len(name.encode()) <= self.name_max:
+            sys.exit(f"{name}: a name has 1 to {self.name_max} characters")
 
 
 def where(arg):
@@ -301,7 +319,7 @@ def main():
         disk = Disk()
     else:
         disk = Disk(image_path)
-    if disk.layout != LAYOUT and not old:
+    if (disk.layout != LAYOUT or not disk.wide) and not old:
         print(f"{image_path}: an older layout: copying its files to a new one")
         disk = disk.upgraded()
     added = []

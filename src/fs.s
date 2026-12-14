@@ -4,18 +4,19 @@
 #
 # The disk is a row of 512-byte blocks (one block = one sector):
 #
-#   block 0          superblock: "HOBBYFS", then where everything else is
+#   block 0          superblock: "HOBBYFS2", then where everything else is
 #   blocks 1-64      FAT (File Allocation Table): a 16-bit number per block
 #                        0      = free
 #                        0xFFFF = last block of a file (or reserved)
 #                        n      = the file continues in block n
-#   blocks 65-80     the root folder: 256 entries of 32 bytes
-#                        name (24 bytes, zero-terminated; "" = a free entry)
+#   blocks 65-96     the root folder: 256 entries of 64 bytes (step 137)
+#                        name (48 bytes, zero-terminated; "" = a free entry)
 #                        first block (16 bits, 0 if the file is empty)
 #                        type (8 bits): 0 = a file, 1 = a folder
 #                        (8 bits unused, 0)
 #                        size in bytes (32 bits; 0 for a folder)
-#   blocks 81-16383  file contents, and the other folders (since step 54:
+#                        (8 bytes unused, 0)
+#   blocks 97-16383  file contents, and the other folders (since step 54:
 #                    the journal first, see below)
 #
 # A file is a CHAIN of blocks: its entry gives the first one, and the FAT
@@ -25,12 +26,16 @@
 #   FAT:    [22] = 23    [23] = 24    [24] = 0xFFFF
 #
 # A FOLDER (step 29) is a chain of blocks too, holding entries like the
-# root's: 16 per block. It starts with one block, and gets one more when
-# it's full. Only the root has a fixed size, and fixed blocks (65-80, not a
+# root's: 8 per block. It starts with one block, and gets one more when
+# it's full. Only the root has a fixed size, and fixed blocks (65-96, not a
 # chain). A folder is known by its first block: the root's is 65.
 #
-# Those are the numbers of tools/mkfs.py's disks since step 122: 8 MiB.
-# (Steps 44 to 121: 4 MiB, a FAT of 32 blocks, the root at 33-48. Until
+# Before step 137 an entry was 32 bytes, with names of 23 characters at
+# most, and the magic was "HOBBYFS" and a zero byte. That older disk is
+# refused with a message: tools/mkfs.py makes it again, keeping its files.
+#
+# Those are the numbers of tools/mkfs.py's disks since step 137: 8 MiB,
+# and a root of 32 blocks. (Steps 122-136: the root at 65-80. Steps 44 to 121: 4 MiB, a FAT of 32 blocks, the root at 33-48. Until
 # then: 2 MiB, a FAT of 16 blocks, a root of 8: 128 entries.) The kernel
 # reads them in the superblock, so it reads any of them.
 #
@@ -72,7 +77,7 @@
 .equ FAT_END,           0xFFFF
 
 # Superblock fields (offsets)
-.equ SB_MAGIC,          0       # "HOBBYFS\0"
+.equ SB_MAGIC,          0       # "HOBBYFS2" (before step 137: "HOBBYFS\0")
 .equ SB_BLOCK_COUNT,    8
 .equ SB_FAT_START,      12
 .equ SB_FAT_BLOCKS,     16
@@ -83,12 +88,14 @@
 .equ SB_LOG_BLOCKS,     36      # and how many (0: none)
 
 # Entry fields (offsets)
-.equ ENTRY_SIZE,        32
+.equ ENTRY_SIZE,        64
 .equ E_NAME,            0
-.equ NAME_MAX,          23      # 24 bytes, including the terminating zero
-.equ E_FIRST,           24      # 16 bits
-.equ E_TYPE,            26      # 8 bits
-.equ E_SIZE,            28      # 32 bits
+.equ NAME_MAX,          47      # 48 bytes, including the terminating zero
+.equ E_FIRST,           48      # 16 bits
+.equ E_TYPE,            50      # 8 bits
+.equ E_SIZE,            52      # 32 bits
+.equ LIST_COLUMN,       24      # fs_list: where the sizes start (a long
+                                # name pushes them, by one space)
 .equ T_FILE,            0
 .equ T_FOLDER,          1
 
@@ -447,10 +454,14 @@ fs_init:
     li      a0, 0               # Block 0: the superblock.
     la      a1, fs_super
     call    disk_read
-    la      a0, fs_super        # Does it start with "HOBBYFS"?
-    la      a1, str_magic
-    call    str_equal
-    beqz    a0, .Lnot_hobbyfs
+    la      t0, fs_super        # Does it start with "HOBBYFS2"? The 8
+    ld      t1, SB_MAGIC(t0)    # bytes, read as one little-endian number.
+    li      t2, 0x3253465942424f48
+    beq     t1, t2, 1f
+    li      t2, 0x0053465942424f48  # "HOBBYFS" and a zero: the older format.
+    beq     t1, t2, .Lold_hobbyfs
+    j       .Lnot_hobbyfs
+1:
 
     # Copy the layout into variables, and check the FAT fits our buffer.
     la      t0, fs_super
@@ -520,6 +531,10 @@ fs_init:
     call    uart_puts
     j       .Linit_done
 
+.Lold_hobbyfs:
+    la      a0, msg_old_hobbyfs
+    call    uart_puts
+    j       .Linit_done
 .Lnot_hobbyfs:
     la      a0, msg_not_hobbyfs
     call    uart_puts
@@ -1065,10 +1080,14 @@ delete_entry:
     mv      s1, a1
     lhu     a0, E_FIRST(s0)     # Free its blocks (only in the FAT: fs_dirbuf
     call    free_chain          # doesn't change).
-    sd      zero, 0(s0)         # Clear the 32-byte entry: its name now
+    sd      zero, 0(s0)         # Clear the entry: its name now
     sd      zero, 8(s0)         # starts with 0, so it's free.
-    sd      zero, 16(s0)
+    sd      zero, 16(s0)            # (All 64 bytes, since step 137.)
     sd      zero, 24(s0)
+    sd      zero, 32(s0)
+    sd      zero, 40(s0)
+    sd      zero, 48(s0)
+    sd      zero, 56(s0)
     mv      a0, s1
     la      a1, fs_dirbuf
     call    fs_meta_write
@@ -1089,6 +1108,10 @@ fill_entry:
     sd      zero, 8(a0)
     sd      zero, 16(a0)
     sd      zero, 24(a0)
+    sd      zero, 32(a0)
+    sd      zero, 40(a0)
+    sd      zero, 48(a0)
+    sd      zero, 56(a0)
     sh      a2, E_FIRST(a0)
     sb      a3, E_TYPE(a0)
     sw      a4, E_SIZE(a0)
@@ -1212,7 +1235,7 @@ print_entry:
     call    uart_puts           # The name,
     mv      a0, s0
     call    str_len
-    li      s1, NAME_MAX + 1    # (s1 = the spaces to the next column)
+    li      s1, LIST_COLUMN     # (s1 = the spaces to the next column)
     sub     s1, s1, a0
     lbu     t0, E_TYPE(s0)
     beqz    t0, 1f
@@ -1252,12 +1275,12 @@ print_entry:
 #           with more, the program can ask again with more room), or
 #           -error (-FS_NOT_FOLDER for a file: it's in its folder's list).
 #
-# A copied entry is LIST_SIZE bytes, std.hob's Entry: the name (24 bytes,
+# A copied entry is LIST_SIZE bytes, std.hob's Entry: the name (48 bytes,
 # zeros after it), the size (64 bits), 1 if it's a folder (64 bits). Not
 # the disk's own format: Hob has no 16- or 32-bit numbers, and where a
 # file starts on the disk is none of a program's business.
 # -----------------------------------------------------------------------------
-.equ LIST_SIZE,         40
+.equ LIST_SIZE,         64
 
 locked_entries:
     addi    sp, sp, -64
@@ -1320,7 +1343,7 @@ locked_entries:
 entries_put:
     addi    s2, s2, 1
     beqz    s1, 2f              # No room: only counted.
-    li      t0, 0               # The name: 24 bytes.
+    li      t0, 0               # The name: 48 bytes.
 1:  add     t1, a0, t0
     lbu     t2, 0(t1)
     add     t1, s0, t0
@@ -1329,9 +1352,9 @@ entries_put:
     li      t1, NAME_MAX + 1
     bltu    t0, t1, 1b
     lwu     t0, E_SIZE(a0)      # The size,
-    sd      t0, 24(s0)
+    sd      t0, 48(s0)          # (after the 48 bytes of the name)
     lbu     t0, E_TYPE(a0)      # and folder or not.
-    sd      t0, 32(s0)
+    sd      t0, 56(s0)
     addi    s0, s0, LIST_SIZE
     addi    s1, s1, -1
 2:  ret
@@ -1411,7 +1434,7 @@ locked_read:
 # -----------------------------------------------------------------------------
 # fs_open_entry: find a file to open, and where its entry is (step 35).
 #   a0 = the path, a1 = 1 to create it first (empty, replacing a file of the
-#   same name), a2 = 24 bytes where its name is copied
+#   same name), a2 = 48 bytes where its name is copied
 #   returns a0 = FS_OK or an error code; a1 = its first block, a2 = its
 #   size, a3 = the block that holds its entry, a4 = where in that block
 #
@@ -1439,7 +1462,7 @@ locked_open_entry:
     beqz    a2, 3f              # (The root.)
     lbu     t0, E_TYPE(a1)
     bnez    t0, 3f
-    li      t0, 0               # Its name, 24 bytes.
+    li      t0, 0               # Its name, 48 bytes.
 2:  add     t1, a1, t0
     lbu     t2, E_NAME(t1)
     add     t1, s1, t0
@@ -1660,6 +1683,10 @@ locked_rename:
     sd      zero, 8(t0)
     sd      zero, 16(t0)
     sd      zero, 24(t0)
+    sd      zero, 32(t0)
+    sd      zero, 40(t0)
+    sd      zero, 48(t0)
+    sd      zero, 56(t0)
     mv      a0, s2
     la      a1, fs_dirbuf
     call    fs_meta_write
@@ -1904,12 +1931,12 @@ fs_print_error:
     ret
 
 .section .rodata
-str_magic:          .asciz "HOBBYFS"
 msg_fs:             .asciz "File system: HobbyFS, "
 msg_files:          .asciz " files, "
 msg_folders:        .asciz " folders, "
 msg_kib_free:       .asciz " KiB free\r\n"
 msg_not_hobbyfs:    .asciz "File system: the disk isn't formatted with HobbyFS\r\n"
+msg_old_hobbyfs:    .asciz "File system: an older HobbyFS, with names of 23 characters: make the disk again\r\n"
 msg_unsupported:    .asciz "File system: HobbyFS, but too big for this kernel\r\n"
 msg_replayed_1:     .asciz "File system: a change the power cut, finished from the journal ("
 msg_replayed_2:     .asciz " blocks)\r\n"
@@ -1922,7 +1949,7 @@ msg_first:          .asciz "   (first block "
 msg_close:          .asciz ")\r\n"
 err_ok:             .asciz "OK\r\n"
 err_not_found:      .asciz "No such file or folder.\r\n"
-err_bad_name:       .asciz "Bad name: 1 to 23 characters, and 127 for a whole path.\r\n"
+err_bad_name:       .asciz "Bad name: 1 to 47 characters, and 127 for a whole path.\r\n"
 err_dir_full:       .asciz "The root folder is full.\r\n"
 err_disk_full:      .asciz "Not enough free space on the disk.\r\n"
 err_no_fs:          .asciz "There's no file system (no disk, or not HobbyFS).\r\n"
@@ -1940,10 +1967,11 @@ error_messages:     .dword err_ok, err_not_found, err_bad_name
 .section .data
 .balign 8
 fs_root_entry:                          # The root's made-up entry:
-    .space  24                          # no name,
+    .space  NAME_MAX + 1                # no name,
     .half   0                           # its first block (set by fs_init),
     .byte   T_FOLDER, 0                 # a folder,
-    .word   0                           # no size.
+    .word   0                           # no size,
+    .dword  0                           # (and 8 bytes unused).
 
 .section .bss
 .balign 8

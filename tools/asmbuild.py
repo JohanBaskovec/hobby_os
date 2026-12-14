@@ -32,7 +32,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from machine import Machine, MKFS, ROOT     # tools/machine.py
+from machine import Machine, LAYOUT_ARGS, MKFS, ROOT     # tools/machine.py
 
 ASM = os.path.join(ROOT, "build", "user", "asm")
 USER_LD = os.path.join(ROOT, "user", "user.ld")    # where asm puts what
@@ -74,7 +74,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="asmbuild_")
     try:
         image = os.path.join(tmp, "disk.img")
-        subprocess.check_call([sys.executable, MKFS, "--new", "--old-layout", image, ASM, USER_LD] + files,
+        subprocess.check_call([sys.executable, MKFS, "--new"] + LAYOUT_ARGS + [image, ASM, USER_LD] + files,
                               stdout=subprocess.DEVNULL)
         m = Machine(image)
         out = m.command(command)
