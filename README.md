@@ -220,6 +220,7 @@ Each step has a lesson in `docs/`:
 | 112 | full-screen programs in the Terminal: `getc` reads the standard input when it isn't the console; `ESC [ ? 60 h` asks the Terminal for each key at once, the special ones as escape sequences (std.hob's `keys_at_once`); sh puts it back to lines before each prompt; `edit` works in a window | [docs/112-full-screen.md](docs/112-full-screen.md) |
 | 113 | Undo and Find in the Editor: text.hob notes each change (what was put in or taken away, and where) in a log of 256, in groups (a word, a run of Backspaces, a paste), and takes the last group back; `find` looks from the cursor, round to the start; Ctrl-Z, Ctrl-F, F3 | [docs/113-undo-and-find.md](docs/113-undo-and-find.md) |
 | 114 | Build from the Editor: Ctrl-B saves and runs hobc with its output to a pipe, polled with desk's messages; its errors listed under the text, a click or F8 goes to one; Ctrl-R runs the program in a Terminal | [docs/114-build.md](docs/114-build.md) |
+| 115 | desk's settings, kept: `/desk.txt`, a text a line a setting, read when desk starts and written when one changes: the desktop's colour, window places (Keep window places), the programs it starts with (Start these programs); Edit settings opens it in the Editor | [docs/115-settings.md](docs/115-settings.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -562,13 +563,13 @@ assembled.
   - [x] 107. A file browser
   - [x] 108. sketch and rally in windows
   - [x] 109. desk, more patient with programs that hang
-- [ ] 110-115. Developing on the desktop
+- [x] 110-115. Developing on the desktop
   - [x] 110. Rename, and files moved and copied in Files
   - [x] 111. Terminal scrollback and colours
   - [x] 112. Full-screen programs in the Terminal
   - [x] 113. Undo and Find in the Editor
   - [x] 114. Build from the Editor
-  - [ ] 115. desk settings that are kept
+  - [x] 115. desk settings that are kept
 - [ ] 116-117. The network on the desktop
   - [ ] 116. A chat window
   - [ ] 117. A page viewer

@@ -1284,6 +1284,66 @@ def test_build(m):
     check("build: the program, in the shell", "built here" in out, out)
 
 
+def settings_item(m, y):
+    """Start, Settings, and the item whose middle is at y."""
+    m.click(30, 752)
+    slide(m, (100, 650), (250, 650), (250, y))
+    m.click(250, y)
+
+
+NIGHT_Y, KEEP_Y, START_THESE_Y, EDIT_SETTINGS_Y = 628, 680, 702, 724    # (Settings' items)
+D_NIGHT = (0x20, 0x28, 0x48)
+
+
+def test_settings(m):
+    """desk's settings, kept (step 115): in /desk.txt, written when one
+    changes, read when desk starts: the desktop's colour, where programs'
+    windows were, the programs it starts with."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    settings_item(m, NIGHT_Y)
+    check("settings: a night desktop", wait_pixel(m, 5, 5, D_NIGHT))
+    settings_item(m, KEEP_Y)            # Keep window places.
+    open_program(m, "Calculator")
+    m.drag([(700, 310), (550, 260), (400, 210)])    # Its title: up, left.
+    check("settings: the Calculator, moved",
+          soon(lambda: text_shown(m, bold, 307, 206, "Calculator", D_WHITE)))
+    settings_item(m, START_THESE_Y)     # Processes and the Calculator.
+    settings_item(m, EDIT_SETTINGS_Y)   # The file, in the Editor.
+    check("settings: Edit settings, the file in the Editor",
+          soon(lambda: text_shown(m, bold, 127, 86, "/desk.txt - Editor", D_WHITE)
+               and editor_line(m, sans, 1, "desktop night")))
+    leave_desk(m, start)
+    out = m.command("cat /desk.txt") or ""
+    check("settings: in /desk.txt",
+          "desktop night\n" in out and "places on\n" in out
+          and "place calculator 300 200 252 223\n" in out
+          and "start processes\nstart calculator\n" in out, out)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    check("settings: read again: the desktop's colour",
+          until(lambda: pixel(m, 5, 5) == D_NIGHT, 10))
+    check("settings: the programs it starts with, the Calculator where it was",
+          soon(lambda: text_shown(m, bold, 307, 206, "Calculator", D_WHITE)))
+    settings_item(m, KEEP_Y)            # Forget window places.
+    leave_desk(m, start)
+    out = m.command("cat /desk.txt") or ""
+    check("settings: forgotten", "places off\n" in out and "place " not in out, out)
+    m.command("rm /desk.txt")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    shown = until(lambda: pixel(m, 5, 5) == D_DESKTOP, 10)
+    time.sleep(1.5)
+    check("settings: no file: as before, no Calculator",
+          shown and pixel(m, 305, 205) != D_ACTIVE)    # (No title bar there.)
+    leave_desk(m, start)
+
+
 def held(m, key, seconds):
     """A key held down this long, then let go."""
     m.key(key)
@@ -1432,8 +1492,8 @@ def test_start_menu(m):
           wait_pixel(m, 43, 50, D_ACTIVE) and pixel(m, 6, 700) == D_DESKTOP
           and pixel(m, 2, 742) == D_WHITE)
     m.click(30, 752)
-    slide(m, (100, 650), (250, 650), (250, 671))    # Settings, Night desktop.
-    m.click(250, 671)
+    slide(m, (100, 650), (250, 650), (250, NIGHT_Y))    # Settings, Night desktop.
+    m.click(250, NIGHT_Y)
     check("start menu: Settings, a desktop of another colour",
           wait_pixel(m, 5, 5, (0x20, 0x28, 0x48)))
     m.click(30, 752)
@@ -1777,6 +1837,7 @@ def main():
         test_scrollback(m)
         test_full_screen(m)
         test_build(m)
+        test_settings(m)
         test_games_in_windows(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()

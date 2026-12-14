@@ -406,6 +406,11 @@ Step 114 ([docs/114-build.md](../docs/114-build.md)): `screen.py`'s
 when Ctrl-B asks, and builds it: hobc's error is listed and gone to, by a
 click and by F8; fixed, built again, the next one; fixed, Ctrl-R runs it
 in a Terminal, and the shell runs it after desk.
+Step 115 ([docs/115-settings.md](../docs/115-settings.md)): `screen.py`'s
+`test_settings` changes the desktop's colour, keeps window places, moves
+the Calculator, keeps the programs running, and opens the settings in
+the Editor; `/desk.txt` says it all, and the next desk starts that way;
+then the places are forgotten, and without the file desk is as before.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

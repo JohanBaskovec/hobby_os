@@ -115,6 +115,12 @@ const DO_NOTICE: i64 = 24;              // program not responding, one ended
 const PING_MS: i64 = 1000;              // each program asked this often if
 const LATE_MS: i64 = 5000;              // it's there; this long without an
                                         // answer: Not Responding (109)
+const DO_KEEP_PLACES: i64 = 25;         // Settings (step 115): window
+const DO_START_THESE: i64 = 26;         // places, programs at the start,
+const DO_EDIT_SETTINGS: i64 = 27;       // and the file, in the Editor
+const PLACES: i64 = 12;                 // window places kept, at most
+const SETTINGS_SIZE: i64 = 4096;        // the file, at most
+const KEEP_ITEM: i64 = 4;               // Settings' item that says it
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
 const ICON_SKETCH: i64 = 10;
@@ -176,6 +182,15 @@ struct Window {
     fixed: bool,                        // ... it can't change size
     bar: i64,                           // ... the menus in its menu bar
                                         // (step 102): 0, no bar
+}
+
+struct Place {                          // Where a program's window was
+    name: [TEXT]u8,                     // (step 115): the program,
+    len: i64,
+    x: i64,                             // its window's corner,
+    y: i64,
+    w: i64,                             // and its inside's size
+    h: i64,
 }
 
 struct Client {                         // A program in windows (step 100).
@@ -253,6 +268,14 @@ notice_name: [TEXT]u8;                  // a program that ended badly:
 notice_len: i64;                        // its command's first word,
 notice_code: i64;                       // and its exit code
 notice_buttons: [1]Button;              // OK
+places: [PLACES]Place;                  // (step 115) where windows were,
+place_count: i64;                       // if they're kept
+keep_places: bool;
+starts: [CLIENTS][TEXT]u8;              // the programs desk starts with
+start_lens: [CLIENTS]i64;
+start_count: i64;
+saved: [SETTINGS_SIZE]u8;               // the settings file, as written
+saved_len: i64;
 
 fn main(args: []u8) -> i64 {
     if !gfx_open() {
@@ -276,7 +299,10 @@ fn main(args: []u8) -> i64 {
     if err == 0 {                       // The clipboard (step 106): ours,
         clipboard = memory;             // for as long as desk runs.
     }
-    start_program("processes");         // (A program since step 102.)
+    load_settings();                    // (Step 115: the desktop's colour,
+    for i: i64 in 0..start_count {      // window places, and which
+        start_program(starts[i][0..start_lens[i]]);     // programs: since
+    }                                   // step 102, Processes.)
     rest: []const u8 = args;            // "desk greeter calculator": those
     while rest.len > 0 {                // too (step 103).
         name: []const u8, after: []const u8 = split_word(rest);
@@ -451,8 +477,13 @@ fn to_front(kind: i64, x: i64, y: i64) {
 // release: the left button went up. A title button acts if the pointer is
 // still on it: a click that changed its mind can slide off.
 fn release() {
+    moved_it: bool = dragging || resizing != 0;
     dragging = false;
     resizing = 0;
+    if moved_it && count > 0 && keep_places {   // Where it is now: kept
+        note_place(&windows[count - 1]);        // (step 115).
+        save_settings();
+    }
     if captured {
         captured = false;
         to_front(EVENT_RELEASE, mouse_x, mouse_y);
@@ -1074,6 +1105,18 @@ fn open_client_window(c: i64, m: *Message) {
         x = 120 + 30 * (opened % 8);    // further each time.
         y = 60 + 30 * (opened % 8);
     }
+    p: i64 = -1;                        // Its main window, where it was
+    if keep_places && over < 0 && m.window == 0 {   // (step 115).
+        p = find_place(program_name(clients[c].command));
+    }
+    if p >= 0 {
+        x = clamp(places[p].x, 0, screen_width - 60);
+        y = clamp(places[p].y, 0, screen_height - TASKBAR_H - TITLE_H);
+        if resizable {
+            iw = clamp(places[p].w, 1, max_w);
+            ih = clamp(places[p].h, 1, max_h);
+        }
+    }
     before: i64 = active();
     open_window(-1, x, y, iw + 2 * EDGE, ih + 2 * EDGE + TITLE_H + 1, keep_title(c, m),
         paint_client, client_event);
@@ -1572,6 +1615,10 @@ fn make_menus() {
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
+    add(SETTINGS_MENU, "", ICON_NONE, -1, DO_NOTHING);  // (Step 115.)
+    add(SETTINGS_MENU, "Keep window places", ICON_WINDOW, -1, DO_KEEP_PLACES);
+    add(SETTINGS_MENU, "Start these programs", ICON_WINDOW, -1, DO_START_THESE);
+    add(SETTINGS_MENU, "Edit settings", ICON_EDITOR, -1, DO_EDIT_SETTINGS);
     add(SHUT_DOWN_MENU, "Back to the shell", ICON_NONE, -1, DO_QUIT);
     add(SHUT_DOWN_MENU, "Restart", ICON_NONE, -1, DO_RESTART);
     add(SHUT_DOWN_MENU, "Power off", ICON_NONE, -1, DO_POWER_OFF);
@@ -1789,6 +1836,28 @@ fn act(action: i64) {
     } else if action == DO_TEAL || action == DO_NIGHT || action == DO_SAND {
         desktop = action_color(action);
         paint(0, 0, screen_width, screen_height);
+        save_settings();                // (Kept since step 115.)
+    } else if action == DO_KEEP_PLACES {
+        keep_places = !keep_places;
+        place_count = 0;                // (From now on: none yet.)
+        if keep_places {
+            for i: i64 in 0..count {    // The windows open now: here.
+                note_place(&windows[i]);
+            }
+        }
+        keep_label();
+        save_settings();
+    } else if action == DO_START_THESE {
+        start_count = 0;                // The programs running now, next
+        for c: i64 in 0..CLIENTS {      // time desk starts.
+            if clients[c].pid != 0 {
+                add_start(clients[c].command);
+            }
+        }
+        save_settings();
+    } else if action == DO_EDIT_SETTINGS {
+        save_settings();                // (So that there's a file.)
+        start_program("editor /desk.txt");
     } else if action == DO_QUIT {
         exit(0);
     } else if action == DO_RESTART {
@@ -2007,4 +2076,178 @@ fn min(a: i64, b: i64) -> i64 {
         return a;
     }
     return b;
+}
+
+// --- Settings (step 115) --------------------------------------------------------
+// /desk.txt, a text a line a setting, which the Editor can change too:
+//
+//   desktop night                  the desktop's colour
+//   places on                      window places kept
+//   place calculator 300 200 250 300    where its window was, its size
+//   start processes                a program desk starts with
+//
+// desk reads it when it starts, and writes it when a setting changes.
+
+fn load_settings() {
+    start_count = 0;
+    data: []u8, err: i64 = read_file("/desk.txt");
+    if err != 0 {                       // None yet: as before step 115.
+        add_start("processes");
+        keep_label();
+        return;
+    }
+    rest: []const u8 = data;
+    while rest.len > 0 {
+        n: i64 = 0;
+        while n < rest.len && rest[n] != '\n' {
+            n += 1;
+        }
+        setting(rest[0..n]);
+        rest = rest[min(n + 1, rest.len)..];
+    }
+    keep_label();
+}
+
+// setting: one line of the file (one it doesn't know: nothing).
+fn setting(text: []const u8) {
+    if text.len > 0 && text[text.len - 1] == '\r' {
+        text = text[0..text.len - 1];
+    }
+    word: []const u8, after: []const u8 = split_word(text);
+    if equal(word, "desktop") {
+        if equal(after, "night") {
+            desktop = NIGHT;
+        } else if equal(after, "sand") {
+            desktop = SAND;
+        } else {
+            desktop = TEAL;
+        }
+    } else if equal(word, "places") {
+        keep_places = equal(after, "on");
+    } else if equal(word, "start") && after.len > 0 {
+        add_start(after);
+    } else if equal(word, "place") && place_count < PLACES {
+        name: []const u8, numbers: []const u8 = split_word(after);
+        values: [4]i64;
+        for i: i64 in 0..4 {
+            number: []const u8, others: []const u8 = split_word(numbers);
+            value: i64, ok: bool = parse_int(number);
+            if !ok || name.len == 0 || name.len > TEXT {
+                return;
+            }
+            values[i] = value;
+            numbers = others;
+        }
+        p: *Place = &places[place_count];
+        copy(p.name[..], name);
+        p.len = name.len;
+        p.x = values[0];
+        p.y = values[1];
+        p.w = values[2];
+        p.h = values[3];
+        place_count += 1;
+    }
+}
+
+fn add_start(command: []const u8) {
+    if start_count < CLIENTS && command.len <= TEXT {
+        copy(starts[start_count][..], command);
+        start_lens[start_count] = command.len;
+        start_count += 1;
+    }
+}
+
+// keep_label: Settings' item says what it will do.
+fn keep_label() {
+    label: []const u8 = "Keep window places";
+    if keep_places {
+        label = "Forget window places";
+    }
+    menus[SETTINGS_MENU].items[KEEP_ITEM].label = label;
+}
+
+// save_settings: all of them, into /desk.txt.
+fn save_settings() {
+    saved_len = 0;
+    put("# desk's settings (step 115): Start, Settings changes them\n");
+    put("desktop ");
+    if desktop == NIGHT {
+        put("night\n");
+    } else if desktop == SAND {
+        put("sand\n");
+    } else {
+        put("teal\n");
+    }
+    if keep_places {
+        put("places on\n");
+    } else {
+        put("places off\n");
+    }
+    for i: i64 in 0..place_count {
+        p: *Place = &places[i];
+        put("place ");
+        put(p.name[0..p.len]);
+        put_number(p.x);
+        put_number(p.y);
+        put_number(p.w);
+        put_number(p.h);
+        put("\n");
+    }
+    for i: i64 in 0..start_count {
+        put("start ");
+        put(starts[i][0..start_lens[i]]);
+        put("\n");
+    }
+    _ = write_file("/desk.txt", saved[0..saved_len]);
+}
+
+fn put(text: []const u8) {
+    n: i64 = min(text.len, SETTINGS_SIZE - saved_len);
+    copy(saved[saved_len..], text[0..n]);
+    saved_len += n;
+}
+
+fn put_number(n: i64) {
+    number: [24]u8;
+    put(" ");
+    put(number[0..format_int(number[..], n)]);
+}
+
+// note_place: where a program's main window is, kept (not a maximized
+// one: where it was before is what counts).
+fn note_place(w: *Window) {
+    if w.client < 0 || w.number != 0 || w.maximized || w.minimized {
+        return;
+    }
+    name: []const u8 = program_name(clients[w.client].command);
+    p: i64 = find_place(name);
+    if p < 0 {
+        if place_count == PLACES || name.len > TEXT {
+            return;
+        }
+        p = place_count;
+        place_count += 1;
+        copy(places[p].name[..], name);
+        places[p].len = name.len;
+    }
+    _: i64, _: i64, iw: i64, ih: i64 = inner(w);
+    places[p].x = w.x;
+    places[p].y = w.y;
+    places[p].w = iw;
+    places[p].h = ih;
+}
+
+fn find_place(name: []const u8) -> i64 {
+    for i: i64 in 0..place_count {
+        if equal(places[i].name[0..places[i].len], name) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// program_name: a command's first word: "editor notes.txt", editor.
+fn program_name(command: []const u8) -> []const u8 {
+    name: []const u8, _: []const u8 = split_word(command);
+    return name;
 }
