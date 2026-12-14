@@ -227,6 +227,7 @@ Each step has a lesson in `docs/`:
 | 119 | Putting text together: std.hob's `Builder` writes pieces (`add`, `add_char`, `add_int`, `add_padded`) one after the other into room it's given, and cuts what doesn't fit (`cut`), never writing past it; the Editor, the Page Viewer, desk's settings, chat, get and serve use it instead of their own `put`s and `say`s | [docs/119-builder.md](docs/119-builder.md) |
 | 120 | Every function's error at once: hobc compiles the bodies in a copy of itself (fork); a copy that stops at an error says in which function, through a pipe, and the next copy skips it and goes on, without printing the same errors again; without fork (the seed's kernel), as before; the Editor lists them all | [docs/120-errors-in-copies.md](docs/120-errors-in-copies.md) |
 | 121 | `mk`, a make for hobby_os: a Mkfile's rules (target, prerequisites, commands), the prerequisites made first; HobbyFS has no dates, so a target is made again when the FNV-1a fingerprint of its prerequisites' bytes and commands differs from the one kept in `.mkstate` (a prerequisite made into the same bytes stops there: early cutoff); `mk -n`; `hobc -o` names the program | [docs/121-mk.md](docs/121-mk.md) |
+| 122 | An 8 MiB disk, so hobby_os can rebuild itself: 16384 blocks, a FAT of 64 blocks (the most `fs_fat_dirty`'s 64 bits can mark), the root at 65, a journal of 80 blocks a change (deleting a file as big as the disk touches all 64 FAT blocks); `check` within its page; 4 MiB disks still read, and upgraded by `make run` | [docs/122-bigger-disk.md](docs/122-bigger-disk.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -590,20 +591,21 @@ assembled.
   - [x] 118. min, max, clamp and abs in std
   - [x] 119. Building strings
   - [x] 120. Several errors at once from hobc
-- [ ] 121-123. Rebuilding the OS from the desktop
+- [ ] 121-124. Rebuilding the OS from the desktop
   - [x] 121. mk: a make inside hobby_os
-  - [ ] 122. hobc and the kernel rebuilt inside, and checked
-  - [ ] 123. Restart into the new kernel, from the desktop
-- [ ] 124-127. The network, further
-  - [ ] 124. TCP when packets are lost
-  - [ ] 125. An address from DHCP
-  - [ ] 126. Pages from outside
-  - [ ] 127. Pictures: BMP, an image viewer, images in pages
-- [ ] 128-131. A friendlier desktop
-  - [ ] 128. Icons on the desktop
-  - [ ] 129. Files dragged into the Editor and the Terminal
-  - [ ] 130. A bigger font, as a setting
-  - [ ] 131. An About window
+  - [x] 122. An 8 MiB disk
+  - [ ] 123. hobby_os's Mkfile: the kernel and hobc rebuilt inside, and checked
+  - [ ] 124. Build and restart into the new kernel, from the desktop
+- [ ] 125-128. The network, further
+  - [ ] 125. TCP when packets are lost
+  - [ ] 126. An address from DHCP
+  - [ ] 127. Pages from outside
+  - [ ] 128. Pictures: BMP, an image viewer, images in pages
+- [ ] 129-132. A friendlier desktop
+  - [ ] 129. Icons on the desktop
+  - [ ] 130. Files dragged into the Editor and the Terminal
+  - [ ] 131. A bigger font, as a setting
+  - [ ] 132. An About window
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

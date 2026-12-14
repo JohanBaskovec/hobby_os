@@ -11,7 +11,7 @@
 // written here (journal_read): the change sees itself. When it's done
 // (the last fs_unlock, fs.s), journal_commit writes it, in four steps:
 //
-//   1. the blocks, into the journal on the disk: blocks 50, 51... (the
+//   1. the blocks, into the journal on the disk: blocks 82, 83... (the
 //      superblock says where);
 //   2. the journal's first block, its HEADER: how many blocks, and where
 //      each one goes. This one write is the change: before it, the disk
@@ -39,14 +39,17 @@
 // The Journal lives in fs.s, which passes it: kernel code in Hob has no
 // globals. (docs/54-journal.md)
 
-const SLOTS: i64 = 64;                  // blocks in a change, at most
+const SLOTS: i64 = 80;                  // blocks in a change, at most
+                                        // (64 before step 122: the FAT
+                                        // grew to 64 blocks, all of which
+                                        // one change could touch)
 const SECTOR: i64 = 512;
 
 struct Journal {
     start: i64,                         // the header's block (0: no journal)
     used: i64,                          // the blocks of the change being made:
     target: [SLOTS]i64,                 // where each one goes,
-    data: [32768]u8,                    // and what (SLOTS x 512 bytes)
+    data: [40960]u8,                    // and what (SLOTS x 512 bytes)
     header: [512]u8,                    // the header, read or about to be written
     changes: i64,                       // changes written through it,
     blocks: i64,                        // and their blocks,
@@ -154,7 +157,7 @@ fn journal_commit(j: *Journal) {
 }
 
 // journal_command: the shell's "journal" (step 55).
-//     Journal: blocks 49 to 113, room for a change of 64 blocks
+//     Journal: blocks 81 to 161, room for a change of 80 blocks
 //     Changes: 12 since the boot, 31 blocks; the last one, 2 blocks
 fn journal_command(j: *Journal) {
     if j.start == 0 {

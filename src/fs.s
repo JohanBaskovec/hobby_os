@@ -5,17 +5,17 @@
 # The disk is a row of 512-byte blocks (one block = one sector):
 #
 #   block 0          superblock: "HOBBYFS", then where everything else is
-#   blocks 1-32      FAT (File Allocation Table): a 16-bit number per block
+#   blocks 1-64      FAT (File Allocation Table): a 16-bit number per block
 #                        0      = free
 #                        0xFFFF = last block of a file (or reserved)
 #                        n      = the file continues in block n
-#   blocks 33-48     the root folder: 256 entries of 32 bytes
+#   blocks 65-80     the root folder: 256 entries of 32 bytes
 #                        name (24 bytes, zero-terminated; "" = a free entry)
 #                        first block (16 bits, 0 if the file is empty)
 #                        type (8 bits): 0 = a file, 1 = a folder
 #                        (8 bits unused, 0)
 #                        size in bytes (32 bits; 0 for a folder)
-#   blocks 49-8191   file contents, and the other folders (since step 54:
+#   blocks 81-16383  file contents, and the other folders (since step 54:
 #                    the journal first, see below)
 #
 # A file is a CHAIN of blocks: its entry gives the first one, and the FAT
@@ -26,12 +26,13 @@
 #
 # A FOLDER (step 29) is a chain of blocks too, holding entries like the
 # root's: 16 per block. It starts with one block, and gets one more when
-# it's full. Only the root has a fixed size, and fixed blocks (33-48, not a
-# chain). A folder is known by its first block: the root's is 33.
+# it's full. Only the root has a fixed size, and fixed blocks (65-80, not a
+# chain). A folder is known by its first block: the root's is 65.
 #
-# Those are the numbers of tools/mkfs.py's disks since step 44: 4 MiB. (Until
+# Those are the numbers of tools/mkfs.py's disks since step 122: 8 MiB.
+# (Steps 44 to 121: 4 MiB, a FAT of 32 blocks, the root at 33-48. Until
 # then: 2 MiB, a FAT of 16 blocks, a root of 8: 128 entries.) The kernel
-# reads them in the superblock, so it reads either.
+# reads them in the superblock, so it reads any of them.
 #
 # A PATH names a file through folders: "src/kernel.s", "/disk/hello.txt",
 # "../notes". It starts at the root if it begins with "/", or else at the
@@ -42,7 +43,7 @@
 # find "kernel.s" in it. ".." never reaches the disk: folders don't know
 # their parent, the text does.
 #
-# The FAT is small (8 KiB), so we keep a copy in memory, and write it back
+# The FAT is small (32 KiB), so we keep a copy in memory, and write it back
 # after every change. Folders are read from the disk when needed, a block at
 # a time (into fs_dirbuf).
 #
@@ -93,8 +94,9 @@
 
 .equ PATH_MAX,          127     # A normalized path: 128 bytes with its 0
                                 # (proc.s keeps the current folder in as many)
-.equ MAX_FAT_BLOCKS,    32      # Room we reserve for the in-memory FAT:
-                                # disks of 8192 blocks (4 MiB) at most
+.equ MAX_FAT_BLOCKS,    64      # Room we reserve for the in-memory FAT:
+                                # disks of 16384 blocks (8 MiB) at most.
+                                # (No more: fs_fat_dirty has 64 bits.)
 
 # Error codes returned by the functions below (system calls return them
 # negated: -1 for "no such file")
@@ -208,7 +210,7 @@ fs_unlock:
     la      a0, journal         # (With the lock still: the disk wants it.)
     call    journal_commit
     la      t0, fs_freed        # The blocks freed by the change are free
-    li      t1, MAX_FAT_BLOCKS * BLOCK_SIZE / 16  # now. (1 KiB: one bit
+    li      t1, MAX_FAT_BLOCKS * BLOCK_SIZE / 16  # now. (2 KiB: one bit
     add     t1, t0, t1                            # per block.)
 1:  sd      zero, 0(t0)
     addi    t0, t0, 8

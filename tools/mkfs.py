@@ -43,8 +43,9 @@ The superblock: "HOBBYFS\0", then 32-bit numbers: the number of blocks,
 the FAT's first block and its size, the root's, the first block for
 contents, the journal's first block and its size (0: no journal).
 
-The disk is 4 MiB since step 44 (2 MiB before, with a root of 128 entries:
-blocks 1-16, 17-24, 25-4095), with a journal since step 54. The kernel
+The disk is 8 MiB since step 122 (4 MiB from step 44: a FAT of 32 blocks,
+the root at 33-48, a journal of 65 blocks; 2 MiB before, with a root of
+128 entries: blocks 1-16, 17-24, 25-4095), with a journal since step 54. The kernel
 and the boot loader read the layout from the superblock, so they read
 all of them. Given a disk of an older layout, this makes a new one, with
 the same files and folders. Given a disk whose journal holds a change
@@ -61,14 +62,14 @@ import struct
 import sys
 
 BLOCK_SIZE = 512
-BLOCK_COUNT = 8192                                  # 4 MiB disk
+BLOCK_COUNT = 16384                                 # 8 MiB disk
 FAT_START = 1
-FAT_BLOCKS = BLOCK_COUNT * 2 // BLOCK_SIZE          # 32
-DIR_START = FAT_START + FAT_BLOCKS                  # 33
+FAT_BLOCKS = BLOCK_COUNT * 2 // BLOCK_SIZE          # 64
+DIR_START = FAT_START + FAT_BLOCKS                  # 65
 DIR_BLOCKS = 16                                     # 256 entries
-LOG_START = DIR_START + DIR_BLOCKS                  # 49: the journal
-LOG_BLOCKS = 65                                     # its header, 64 blocks
-DATA_START = LOG_START + LOG_BLOCKS                 # 114
+LOG_START = DIR_START + DIR_BLOCKS                  # 81: the journal
+LOG_BLOCKS = 81                                     # its header, 80 blocks
+DATA_START = LOG_START + LOG_BLOCKS                 # 162
 LAYOUT = (BLOCK_COUNT, FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START,
           LOG_START, LOG_BLOCKS)
 OLD_LAYOUT = (4096, 1, 16, 17, 8, 25, 0, 0)         # 2 MiB, until step 44

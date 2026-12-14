@@ -52,6 +52,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, MKFS, TIMEOUT      # tools/machine.py
+import mkfs as tool                     # tools/mkfs.py: its Disk, to read one
 
 FILES = [os.path.join(ROOT, "disk", f) for f in ("hello.txt", "hobbyfs.txt")]
 CAT = os.path.join(ROOT, "build", "user", "cat")
@@ -287,10 +288,17 @@ def after_a_cut(base, tmp):
         after = writes(m)
         out = m.command("journal")
         last = re.search(r"the last one, (\d+) blocks", out or "")
-        check("  journal: cp k2 kernel, a change of 3 blocks (the entry's, 2 of the FAT)",
-              last and last.group(1) == "3", out)
     finally:
         m.stop()
+    # The change: the root's block with the entry, and each block of the
+    # FAT the new chain goes through (256 entries in one). Which ones
+    # depends on where the copy landed: 2 or 3 of them.
+    disk = tool.Disk(counted)
+    entry = disk.find(disk.root, "kernel")
+    fat_blocks = {b // 256 for b in disk.chain(entry[3])}
+    blocks = 1 + len(fat_blocks)
+    check(f"  journal: cp k2 kernel, a change of {blocks} blocks (the entry's, "
+          f"{len(fat_blocks)} of the FAT)", last and last.group(1) == str(blocks), out)
     m = Machine(counted)
     try:
         out = problems(m.command("check"))
@@ -299,9 +307,9 @@ def after_a_cut(base, tmp):
         check("  ...kernel is k2", (out or "").startswith("the same"), out)
     finally:
         m.stop()
-    # cp's change: the entry and the FAT, 3 blocks. Cut right after its
-    # header: decided, nothing in place.
-    n = after - before - 4
+    # cp's change: the entry and the FAT. Cut right after its header:
+    # decided, nothing in place.
+    n = after - before - (blocks + 1)
     m = Machine(image)
     try:
         m.command(f"powercut {n}")
@@ -315,8 +323,8 @@ def after_a_cut(base, tmp):
         check(f"  a cut after write {n} of cp k2 kernel: the loader finds kernel, whole",
               f"Loading kernel ({os.path.getsize(KERNEL)} bytes)" in text, text)
         found = FINISHED.search(text)
-        check("  ...and the kernel it loaded finishes the change (3 blocks)",
-              found and found.group(1) == "3", text)
+        check(f"  ...and the kernel it loaded finishes the change ({blocks} blocks)",
+              found and found.group(1) == str(blocks), text)
         out = problems(m.command("check"))
         check("  ...nothing broken", out == "", out)
     finally:
@@ -480,7 +488,7 @@ def main():
             check("  ...a file written: 93 to go", out == "powercut: after 93 more disk writes\n", out)
             out = m.command("journal")
             check("  journal: where it is, a change of 2 blocks",
-                  out == "Journal: blocks 49 to 113, room for a change of 64 blocks\n"
+                  out == "Journal: blocks 81 to 161, room for a change of 80 blocks\n"
                          "Changes: 1 since the boot, 2 blocks; the last one, 2 blocks\n", out)
         finally:
             m.stop()

@@ -81,7 +81,7 @@
 .equ SB_DIR_BLOCKS, 24
 .equ SB_LOG_START,  32          # The journal (step 54): its first block,
 .equ SB_LOG_BLOCKS, 36          # and how many (0: none)
-.equ LOG_SLOTS,     64          # A change in it: 64 blocks at most
+.equ LOG_SLOTS,     80          # A change in it: 80 blocks at most
 .equ ENTRY_SIZE,    32          # An entry: name (24 bytes, "" for
 .equ E_FIRST,       24          # a free entry), first block (16 bits),
 .equ E_TYPE,        26          # type (8 bits: 0 = file, 1 = folder),

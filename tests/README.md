@@ -440,6 +440,11 @@ small Mkfile: everything made the first time, prerequisites first, then
 nothing; `mk -n`; a comment changed, the program made again into the same
 bytes, and what's made from it not (early cutoff); a target that's no
 file; each mistake; and `hobc -o`.
+Step 122 ([docs/122-bigger-disk.md](../docs/122-bigger-disk.md)): the
+disk is 8 MiB. `fs.py` fills it with one file and deletes it, a change
+of 65 blocks (the whole FAT and the root's), and reads, writes and
+upgrades a disk of the 4 MiB layout; `crash.py` counts `cp k2 kernel`'s
+change from where the copy landed.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

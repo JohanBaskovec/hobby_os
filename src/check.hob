@@ -33,17 +33,17 @@ const NAME: i64 = 24;                   // bytes for its name, with its 0
 const FAT_END: i64 = 0xFFFF;
 const T_FILE: i64 = 0;
 const T_FOLDER: i64 = 1;
-const MAX_BLOCKS: i64 = 8192;           // fs.s: a FAT of 32 blocks at most
-const MAX_FOLDERS: i64 = 256;           // folders waiting to be read
+const MAX_BLOCKS: i64 = 16384;          // fs.s: a FAT of 64 blocks at most
+const MAX_FOLDERS: i64 = 128;           // folders waiting to be read
 const SHOWN: i64 = 20;                  // problems shown at most
 const LOST_SHOWN: i64 = 8;              // lost blocks shown at most
 const MAX_PROCS: i64 = 32;               // the process table's slots (proc.s)
 
 // The work: one page (size_of(Work) is under 4096).
 struct Work {
-    seen: [1024]u8,                     // a bit per block: in a chain already?
+    seen: [2048]u8,                     // a bit per block: in a chain already?
     buf: [512]u8,                       // a block of a folder
-    folders: [256]i64,                  // folders to read: their first blocks
+    folders: [128]i64,                  // folders to read: their first blocks
     waiting: i64,                       // how many
     blocks: i64,                        // the file system's layout
     data_start: i64,
