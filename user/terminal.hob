@@ -10,7 +10,8 @@
 // change it, and sends it on Enter. Ctrl-C stops sh's programs: the ones
 // it waits for, and theirs. Since step 106: Ctrl-V pastes, as if typed;
 // the mouse selects, and Ctrl-Shift-C copies (Ctrl-C is taken).
-// (docs/105-terminal.md, docs/106-clipboard.md)
+// (docs/105-terminal.md, docs/106-clipboard.md) Since step 130, a file
+// dropped on it is typed: its path, and a space. (docs/130-drag-and-drop.md)
 //
 // Since step 111: the lines that go up off the grid are kept, 500 of
 // them: the mouse's wheel, or Shift-Page Up and Down, scroll back to
@@ -187,6 +188,11 @@ fn event(m: *Message) {
         dirty_all();
     } else if m.kind == EVENT_KEY {
         key(m.args[0], m.args[1] as u8, m.args[2]);
+    } else if m.kind == EVENT_DROP {    // A file (step 130): its path,
+        unmark();                       // typed, then a space.
+        view(0);
+        type_in(message_text(m));
+        type_in(" ");
     } else if m.kind == EVENT_PRESS {   // The mouse: a selection (106).
         unmark();
         mark = cell_at(m.args[0], m.args[1]);
@@ -295,20 +301,25 @@ fn key(code: i64, c: u8, mods: i64) {
         } else if code == KEY_V {       // Ctrl-V: as if typed, a newline
             unmark();
             view(0);
-            for p: u8 in window_paste() {   // as Enter (step 106).
-                if p == '\n' {
-                    p = '\r';
-                }
-                if at_once {
-                    send_key(0, p, 0);
-                } else {
-                    typed(p);
-                }
-            }
+            type_in(window_paste());    // as Enter (step 106).
         }
         return;
     }
     typed(c);
+}
+
+// type_in: a text, as if typed (a paste, a drop): a newline is Enter.
+fn type_in(typing: []const u8) {
+    for p: u8 in typing {
+        if p == '\n' {
+            p = '\r';
+        }
+        if at_once {
+            send_key(0, p, 0);
+        } else {
+            typed(p);
+        }
+    }
 }
 
 // send_key: a key, at once, as the console sends it (step 112): the

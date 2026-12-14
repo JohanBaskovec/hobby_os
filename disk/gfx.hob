@@ -117,6 +117,7 @@ const POINTER_WE: i64 = 1;
 const POINTER_NS: i64 = 2;
 const POINTER_NWSE: i64 = 3;
 const POINTER_NESW: i64 = 4;
+const POINTER_CARRY: i64 = 5;   // an arrow carrying a page (step 130)
 const DAMAGE: i64 = 8;          // rectangles noted before a flush
 const CLIPS: i64 = 8;           // clips inside clips
 
@@ -253,8 +254,28 @@ gfx_pointers: [_][]const u8 = {   // X black, o white, . what's under it
     ".XooooooX..........",
     ".XXXXXXXX..........",
     "...................",
+    // POINTER_CARRY: the arrow, a page at its foot (step 130)
+    "X..................",
+    "XX.................",
+    "XoX................",
+    "XooX...............",
+    "XoooX..............",
+    "XooooX.............",
+    "XoooooX............",
+    "XooooooX...........",
+    "XoooooooX..........",
+    "XooooooooX.........",
+    "XoooooooooX........",
+    "XooooooXXXXX.......",
+    "XoooXooX....XXXXX..",
+    "XooXXooX....XoooXX.",
+    "XoX..XooX...XoooXXX",
+    "XX...XooX...XoooooX",
+    "X.....XooX..XoooooX",
+    "......XooX..XoooooX",
+    ".......XX...XXXXXXX",
 };
-gfx_hot: [_]i64 = { 0, 9, 9, 9, 9 };   // where each one points
+gfx_hot: [_]i64 = { 0, 9, 9, 9, 9, 0 };   // where each one points
 
 // gfx_open: take the screen. -> false if there's none (make run has no
 // screen: make screen has one), or another program has it.

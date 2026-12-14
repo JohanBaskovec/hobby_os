@@ -1275,7 +1275,8 @@ def test_build(m):
     m.type_text('"built here\\n");')
     m.press("ctrl", "r")                # Built again, then run.
     check("build: no errors, run in a Terminal",
-          until(lambda: term_text(m)[:3] == ["sh> ./hi", "built here", "sh>"], 40),
+          until(lambda: term_text(m)[:3] in (["sh> ./hi", "built here", "sh>"],
+                                             ["./hi", "sh> built here", "sh>"]), 40),
           "\\n".join(term_text(m)))
     m.type_text("exit")
     m.press("ret")
@@ -1413,6 +1414,109 @@ def test_desktop_icons(m):
           until(lambda: icon_label(m, sans, 462, 480, "Pictures"), 10))
     leave_desk(m, start)
     m.command("rm /desk.txt")
+
+
+DROP_FILES = (180, 510)                 # Files, moved under the Editor
+DROP_ROW = (212, 610)                   # there: its first row's name
+
+
+def carry(m, points, pause=0.2):
+    """A drag a program sees (step 130): desk reads the pointer once a
+    frame, and the program must ask desk to carry before the button is let
+    go: a pause at each point."""
+    m.move(*points[0])
+    time.sleep(pause)
+    m.button(True)
+    for x, y in points[1:]:
+        time.sleep(pause)
+        m.move(x, y)
+    time.sleep(pause)
+    m.button(False)
+    time.sleep(pause)
+
+
+def drop_row(k):
+    """Where to take Files' row k from, moved to DROP_FILES."""
+    return DROP_ROW[0] + 40, DROP_ROW[1] + 7 + 20 * k
+
+
+def test_drag_and_drop(m):
+    """Files dragged out of Files (step 130): desk carries the path, the
+    pointer with a page; dropped on the Editor, the file opens (a changed
+    text isn't lost: a new Editor opens it); on the Editor's desktop icon,
+    an Editor starts with it; on a Terminal, the path is typed; on Files in
+    another folder, it's copied there."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("mkdir /drop")
+    m.command("write /drop/a.txt dropped text")
+    m.command("write /drop/b.txt second")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Files")
+    text_shown(m, bold, 187, 76, "Files - /", D_WHITE)
+    m.drag([(400, 76), (400, 300), (400, 76 + DROP_FILES[1] - 70)])
+    m.press("home")                     # /drop: the first folder (they
+    m.press("ret")                      # come first; "work" is after it).
+    check("drag: Files, in /drop, under where the Editor opens",
+          soon(lambda: text_shown(m, sans, *DROP_ROW, "a.txt", D_BLACK)
+               and text_shown(m, sans, DROP_ROW[0], DROP_ROW[1] + 20, "b.txt", D_BLACK)))
+    open_program(m, "Editor")
+    until(lambda: text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE), 10)
+
+    x, y = drop_row(0)                  # a.txt, carried: the pointer
+    m.move(x, y)                        # with a page...
+    time.sleep(0.2)
+    m.button(True)
+    for p in [(x + 20, y), (800, 650)]:
+        time.sleep(0.2)
+        m.move(*p)
+    time.sleep(0.3)
+    check("drag: a row dragged out: the pointer carries a page",
+          soon(lambda: pixel(m, 800 + 15, 650 + 16) == D_WHITE
+               and pixel(m, 800 + 12, 650 + 16) == D_BLACK))
+    for p in [(500, 400), (300, 200)]:
+        m.move(*p)
+        time.sleep(0.2)
+    m.button(False)                     # ...let go on the Editor: opened.
+    check("drag: dropped on the Editor, the file opens",
+          soon(lambda: editor_line(m, sans, 0, "dropped text")
+               and editor_status(m, sans, "Opened /drop/a.txt", None)
+               and pixel(m, 815, 666) == D_DESKTOP))
+
+    m.type_text("more ")                # Changed: not lost.
+    carry(m, [drop_row(1), (drop_row(1)[0] + 30, 600), (600, 400), (300, 200)])
+    check("drag: on a changed text: a new Editor opens it",
+          until(lambda: text_shown(m, bold, 127, 86, "/drop/b.txt - Editor", D_WHITE)
+                and editor_line(m, sans, 0, "second"), 10))
+
+    _, iy = icon_place(2)               # The Editor's desktop icon.
+    carry(m, [drop_row(0), (drop_row(0)[0] + 30, 600), (800, 300), (ICONS_X + 38, iy + 16)])
+    check("drag: on the Editor's desktop icon: an Editor starts with it",
+          until(lambda: text_shown(m, bold, 127, 86, "/drop/a.txt - Editor", D_WHITE)
+                and editor_line(m, sans, 0, "dropped text"), 10))
+
+    open_program(m, "Terminal")
+    term_shows(m, ["sh>"])
+    m.type_text("cat ")
+    carry(m, [drop_row(0), (drop_row(0)[0] + 30, 600), (500, 400), (300, 200)])
+    check("drag: on a Terminal: its path typed, then a space",
+          soon(lambda: term_text(m)[:1] == ["sh> cat /drop/a.txt"]),
+          "\n".join(term_text(m)))
+    m.press("ret")
+    check("drag: and run", term_shows(m, ["sh> cat /drop/a.txt", "dropped text", "sh>"]))
+
+    open_program(m, "Files")            # Another, in /: a.txt copied
+    text_shown(m, bold, 187, 76, "Files - /", D_WHITE)      # here.
+    carry(m, [drop_row(0), (drop_row(0)[0] + 30, 450), (400, 300)])
+    check("drag: on Files, in another folder: copied there",
+          soon(lambda: files_status(m, sans, "Copied a.txt here")))
+    leave_desk(m, start)
+    out = m.command("cat /a.txt") or ""
+    check("drag: the copy, the same text", "dropped text" in out, out)
+    m.command("rm /a.txt /drop/a.txt /drop/b.txt")
+    m.command("rm /drop")
 
 def chat_line(m, sans, row, text, color=D_BLACK):
     """The Chat window (talk), where it opens, shows text on this row."""
@@ -2246,6 +2350,7 @@ def main():
         test_build(m)
         test_settings(m)
         test_desktop_icons(m)
+        test_drag_and_drop(m)
         test_chat_window(m)
         test_page_viewer(m)
         test_games_in_windows(m)

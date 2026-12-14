@@ -18,13 +18,18 @@
 //
 // Since step 128, a .bmp opens in Pictures, an .html in the Page Viewer.
 // (docs/128-pictures.md)
+//
+// Since step 130, a row can be dragged out: desk carries its path, to the
+// Editor, a Terminal, another program's window, or a desktop icon. One
+// dropped here, from another folder, is copied here. (docs/130-drag-and-drop.md)
 
 import "std";
 import "gfx";
 import "window";
 import "widgets";
 
-const MAX_ROWS: i64 = 128;              // a folder's files, shown at most
+const MAX_ROWS: i64 = 256;              // a folder's files, shown at most
+const DRAG_FROM: i64 = 6;               // pixels a row moves to be dragged
 const PATH_MAX: i64 = 96;               // the folder's path, at most
 const ROW_H: i64 = 20;                  // a file's row
 const BAR_H: i64 = 32;                  // the Up button, and the path
@@ -88,6 +93,9 @@ new_name: [24]u8;                       // ...being edited into this one
 new_len: i64;
 cut_path: [PATH_MAX + 32]u8;            // Cut: the path to move, when
 cut_len: i64;                           // the clipboard still holds it
+row_held: bool;                         // a row pressed, the button held:
+held_x: i64;                            // where; moved far enough from
+held_y: i64;                            // there, it's dragged (step 130)
 
 fn main(args: []u8) -> i64 {
     if !window_start() {
@@ -684,7 +692,21 @@ fn list_event(m: *Message) {
         room: i64 = sh - 2 * SCROLL_W - th;
         top = clamp((b - thumb_grab - sy - SCROLL_W) * last_top() / max(room, 1), 0, last_top());
         draw_and_show();
+    } else if m.kind == EVENT_MOVE && row_held && chosen >= 0 {
+        if abs(a - held_x) > DRAG_FROM || abs(b - held_y) > DRAG_FROM {
+            row_held = false;           // Dragged out: desk carries its
+            last_row = -1;              // path (step 130).
+            p: [PATH_MAX + 32]u8;
+            n: i64 = path_of(row_name(&rows[chosen]), p[..]);
+            if !window_drag(p[0..n]) {
+                say("Too long a path to drag", "", "", "");
+                draw_and_show();
+            }
+        }
+    } else if m.kind == EVENT_DROP {
+        dropped(message_text(m));
     } else if m.kind == EVENT_RELEASE {
+        row_held = false;
         dragging_thumb = false;
         if up_down {                    // Up: let go on it.
             up_down = false;
@@ -733,6 +755,9 @@ fn press(x: i64, y: i64) {
             chosen = i;
             last_row = i;
             last_click = uptime();
+            row_held = true;            // (It may be dragged: step 130.)
+            held_x = x;
+            held_y = y;
         }
     }
     draw_and_show();
@@ -1000,7 +1025,26 @@ fn edit(action: i64) {
 // into this folder; under another name if its own is taken here
 // ("a-2.txt"). After a Cut of that same path: moved here instead.
 fn paste() {
-    text: []const u8 = window_paste();
+    bring(window_paste(), true);
+}
+
+// dropped: a path dropped on our window (step 130): that file, copied
+// here; but not from here (a row dragged and let go in its own folder).
+fn dropped(text: []const u8) {
+    if text.len == 0 || text[0] != '/' {
+        return;
+    }
+    here: [PATH_MAX + 32]u8;
+    if equal(here[0..path_of(last_name(text), here[..])], text) {
+        return;
+    }
+    bring(text, false);
+    draw_and_show();
+}
+
+// bring: the file at this path, copied here; moved, if may_move and it
+// was Cut (paste).
+fn bring(text: []const u8, may_move: bool) {
     if text.len == 0 || text[0] != '/' || text.len >= PATH_MAX + 32 {
         say("Nothing to paste: Copy a file first", "", "", "");
         return;
@@ -1015,7 +1059,7 @@ fn paste() {
         return;
     }
     to: [PATH_MAX + 32]u8;
-    if cut_len > 0 && equal(source, cut_path[0..cut_len]) {
+    if may_move && cut_len > 0 && equal(source, cut_path[0..cut_len]) {
         n: i64 = path_of(name, to[..]);
         if equal(to[0..n], source) {
             say("It's in this folder already", "", "", "");
@@ -1052,7 +1096,11 @@ fn paste() {
     _ = read_folder();
     chosen = find(fresh[0..k]);
     in_sight();
-    say("Pasted ", fresh[0..k], "", "");
+    if may_move {
+        say("Pasted ", fresh[0..k], "", "");
+    } else {
+        say("Copied ", fresh[0..k], " here", "");
+    }
 }
 
 // last_name: "/docs/a.txt" -> "a.txt"

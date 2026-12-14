@@ -45,6 +45,12 @@
 // menu when it's clicked, and says which item was chosen (EVENT_MENU).
 // window_dialog opens a window in front of another.
 //
+// Since step 130, a program can drag a text out of its window: a file's
+// path, say, from Files. window_drag, while the button is held: desk
+// carries it with the pointer, and when the button is let go, gives it to
+// the window under the pointer (EVENT_DROP), or to a desktop icon's
+// program. (docs/130-drag-and-drop.md)
+//
 // The clipboard (step 106) is desk's: window_copy sends it a text, in
 // pieces, and desk writes it in memory it shares with every program that
 // asks; window_paste reads it there. window_start_program asks desk to
@@ -103,6 +109,11 @@ const REQUEST_START: i64 = 8;           // a program, in windows of its
                                         // own: its command line (step 107)
 const REQUEST_PONG: i64 = 9;            // here: EVENT_PING's number back
                                         // (step 109)
+const REQUEST_DRAG: i64 = 10;           // carry this text with the pointer
+                                        // while the button is held: a
+                                        // file's path (step 130)
+const EVENT_DROP: i64 = 11;             // a text dropped on the window: x,
+                                        // y in its inside (step 130)
 
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
@@ -252,6 +263,21 @@ fn window_start_program(command: []const u8) -> bool {
     for i: i64 in 0..command.len {
         m.text[i] = command[i];
     }
+    send(&m);
+    return true;
+}
+
+// window_drag: while the button is held in our window, desk carries
+// this text with the pointer (step 130), and drops it where the button is
+// let go: EVENT_DROP, to that window's program. Our window is told
+// EVENT_RELEASE now: the press is over for us. -> false if it's too long
+// for a message (TEXT - 1 bytes).
+fn window_drag(text: []const u8) -> bool {
+    if text.len > TEXT - 1 {
+        return false;
+    }
+    m: Message = window_message(REQUEST_DRAG, 0);
+    set_text(&m, text);
     send(&m);
     return true;
 }

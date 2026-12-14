@@ -235,6 +235,7 @@ Each step has a lesson in `docs/`:
 | 127 | Pages from outside: `disk/http.hob`, shared by `get` and `view`: HTTP/1.1 with `Host` and `Connection: close`, redirections (301 to 308, 5 at most), Content-Length and chunked pages, headers in any case, relative addresses (`url_join`), https said impossible; `/hosts` names addresses without DNS; the Page Viewer reads UTF-8 and entities, accents taken off | [docs/127-pages-from-outside.md](docs/127-pages-from-outside.md) |
 | 128 | Pictures: `disk/bmp.hob` reads BMP (1, 4, 8 bits with a palette; 16 and 32 with bitfields; 24; top down or bottom up), draws it made to fit (nearest pixel), saves it; Pictures, a viewer (its real size, the folder's next one); Sketch saves its page (S); the Page Viewer shows `<img>`, from the disk or a server, a box with its alt text for what it can't; `tools/picture.py` draws the disk's `hills.bmp` | [docs/128-pictures.md](docs/128-pictures.md) |
 | 129 | Icons on the desktop: the programs' pictures, twice as big (`icon_rect`, a scale), with their names, in a column on the right, under the windows; a click chooses one, a double click starts its program, a drag moves it, and `/desk.txt` keeps where | [docs/129-desktop-icons.md](docs/129-desktop-icons.md) |
+| 130 | Drag and drop: a file dragged out of Files (6 pixels from the press), its path carried by desk (`REQUEST_DRAG`, a pointer with a page), dropped on a program's window (`EVENT_DROP`): the Editor opens it (a new Editor if the text has changes), a Terminal types it, the Page Viewer and Pictures show it, Files copies it; on a desktop icon, its program starts with it | [docs/130-drag-and-drop.md](docs/130-drag-and-drop.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -618,7 +619,7 @@ assembled.
   - [x] 128. Pictures: BMP, an image viewer, images in pages
 - [ ] 129-132. A friendlier desktop
   - [x] 129. Icons on the desktop
-  - [ ] 130. Files dragged into the Editor and the Terminal
+  - [x] 130. Files dragged into the Editor and the Terminal
   - [ ] 131. A bigger font, as a setting
   - [ ] 132. An About window
 

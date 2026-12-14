@@ -87,6 +87,13 @@ fn main(args: []u8) -> i64 {
             show();
         } else if m.kind == EVENT_KEY {
             key(m.args[0], m.args[1] as u8);
+        } else if m.kind == EVENT_DROP {    // A picture, from Files (step
+            find_pictures(message_text(&m));    // 130): its folder's
+            whole = true;                       // are the ones shown now.
+            left = 0;
+            top = 0;
+            retitle();
+            show();
         }
     }
     return 0;

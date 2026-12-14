@@ -14,7 +14,8 @@
 // one, or F8, goes to its line. Run builds, then runs the program in a
 // Terminal. Since step 124, Make (F7) runs mk in the file's folder: its
 // Mkfile says what to make, and hobc's errors, in any of the files it
-// compiles, are listed the same way. (docs/97-editor.md,
+// compiles, are listed the same way. Since step 130, a file dropped on
+// it (from Files) opens. (docs/97-editor.md,
 // docs/102-editor-and-processes.md, docs/106-clipboard.md,
 // docs/113-undo-and-find.md, docs/114-build.md, docs/124-make-and-restart.md)
 
@@ -206,7 +207,25 @@ fn load(name: []const u8) {
     editor_changed();
 }
 
-// say: a message on the status bar, in up to four parts.
+// dropped: a file dropped on the Editor (step 130): it opens, in place
+// of the text; but changes not saved aren't lost: a new Editor opens it.
+fn dropped(path: []const u8) {
+    if doc.changed {
+        room: [TEXT + 8]u8;
+        command: Builder = builder(room[..]);
+        command.add("editor ");
+        command.add(path);
+        if window_start_program(command.text()) {
+            say("Changes not saved: a new Editor opens ", path, "", "");
+        } else {
+            say("Can't open ", path, ": too long a name", "");
+        }
+        editor_changed();
+        return;
+    }
+    load(path);
+}
+
 // say: a message on the status bar, in up to four pieces. (One with a
 // number in it: said.clear(), then said.add, said.add_int...)
 fn say(a: []const u8, b: []const u8, c: []const u8, d: []const u8) {
@@ -485,6 +504,8 @@ fn editor_event(m: *Message) {
         act(b);                         // File
     } else if m.kind == EVENT_CLOSE {
         act(DO_EXIT);
+    } else if m.kind == EVENT_DROP {    // A file, from Files (step 130).
+        dropped(message_text(m));
     } else if m.kind == EVENT_KEY {
         editor_key(a, b as u8, m.args[2], ih);
     } else if m.kind == EVENT_PRESS {

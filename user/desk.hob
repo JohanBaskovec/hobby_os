@@ -32,6 +32,11 @@
 // Since step 129, icons on the desktop, on its right: a program's picture
 // and name. A click chooses one, a double click starts its program; drag
 // one elsewhere, and desk keeps where (/desk.txt). (docs/129-desktop-icons.md)
+//
+// Since step 130, a program can ask desk to carry a text with the pointer
+// (REQUEST_DRAG): a file's path, dragged out of Files. Let go on a
+// program's window, the program gets it (EVENT_DROP); on a desktop icon,
+// its program starts with it. (docs/130-drag-and-drop.md)
 
 import "std";
 import "gfx";
@@ -306,6 +311,9 @@ icon_dy: i64;
 icon_moved: bool;                       // it was dragged, not only clicked
 icon_click: i64 = -10000;               // when an icon was last clicked
 icon_scale: i64 = 1;                    // draw_icon's: 1 in menus
+carrying: bool;                         // a text carried with the pointer
+carried: [TEXT]u8;                      // (step 130): a file's path,
+carried_len: i64;                       // dragged from Files
 
 fn main(args: []u8) -> i64 {
     if !gfx_open() {
@@ -373,6 +381,8 @@ fn frame() {
             drag_to(mx, my);
         } else if icon_dragged >= 0 {
             drag_icon(mx, my);
+        } else if carrying {            // (The pointer carries it: step
+            gfx_set_pointer(POINTER_CARRY);     // 130.)
         } else if resizing != 0 {
             resize_to(mx, my);
         } else if captured {
@@ -511,6 +521,10 @@ fn to_front(kind: i64, x: i64, y: i64) {
 // release: the left button went up. A title button acts if the pointer is
 // still on it: a click that changed its mind can slide off.
 fn release() {
+    if carrying {                       // Dropped (step 130).
+        carrying = false;
+        drop_carried();
+    }
     if icon_dragged >= 0 {              // An icon, put down (step 129).
         if icon_moved {
             save_settings();
@@ -1030,6 +1044,10 @@ fn request(c: i64) {
         copy_piece(&m);
         return;
     }
+    if m.kind == REQUEST_DRAG {         // Carry this (step 130).
+        start_carrying(c, &m);
+        return;
+    }
     if m.kind == REQUEST_START {        // Another program (step 107): its
         n: i64 = 0;                     // command, up to the first zero.
         while n < TEXT && m.text[n] != 0 {
@@ -1088,6 +1106,61 @@ fn request(c: i64) {
         paint_window(i);
         tell_size(w);
     }
+}
+
+// start_carrying: program c asks to drag a text (step 130). It must be
+// the one the button is held in: the front window's, captured. From now
+// on the pointer carries the text, and the program's press is over: as
+// if the button was let go, for it.
+fn start_carrying(c: i64, m: *Message) {
+    if !captured || count == 0 || windows[count - 1].client != c {
+        return;                         // (Let go already.)
+    }
+    text: []const u8 = message_text(m);
+    copy(carried[..], text);
+    carried_len = text.len;
+    carrying = true;
+    captured = false;
+    to_front(EVENT_RELEASE, mouse_x, mouse_y);
+    gfx_pointer_hide();
+    gfx_set_pointer(POINTER_CARRY);
+}
+
+// drop_carried: the button let go, carrying a text (step 130). On a
+// program's window, in its inside: that window comes to the front, and
+// its program is told (EVENT_DROP, where). On a desktop icon whose program
+// opens files: it starts, with the text ("editor /notes.txt"). Anywhere
+// else: nothing happens.
+fn drop_carried() {
+    text: []const u8 = carried[0..carried_len];
+    i: i64 = window_at(mouse_x, mouse_y);
+    if i < 0 {
+        k: i64 = icon_at(mouse_x, mouse_y);
+        if k < 0 || mouse_y >= screen_height - TASKBAR_H {
+            return;
+        }
+        a: i64 = desk_icons[k].action;
+        if a == DO_EDITOR || a == DO_VIEW || a == DO_PICTURES || a == DO_FILES {
+            room: [2 * TEXT]u8;
+            command: Builder = builder(room[..]);
+            command.add(desk_icons[k].name);
+            command.add_char(' ');
+            command.add(text);
+            start_program(command.text());
+        }
+        return;
+    }
+    raise(i);
+    w: *Window = &windows[count - 1];
+    ix: i64, iy: i64, iw: i64, ih: i64 = inner(w);
+    if w.client < 0 || !inside(mouse_x, mouse_y, ix, iy, iw, ih) {
+        return;
+    }
+    m: Message = window_message(EVENT_DROP, w.number);
+    m.args[0] = mouse_x - ix;
+    m.args[1] = mouse_y - iy;
+    set_text(&m, text);
+    _ = try_write(clients[w.client].events, (&m as i64 as *u8)[0..MESSAGE]);
 }
 
 // client_window: program c's window number, in windows, or -1.

@@ -490,6 +490,12 @@ Step 129 ([docs/129-desktop-icons.md](../docs/129-desktop-icons.md)):
 pictures twice the menus' size; a click lights an icon's name, a double
 click starts the Terminal; Pictures, dragged elsewhere, stays there, in
 `/desk.txt` and when desk starts again.
+Step 130 ([docs/130-drag-and-drop.md](../docs/130-drag-and-drop.md)):
+`screen.py` drags files out of Files: the pointer carries a page;
+dropped on the Editor, the file opens, and on a changed text a second
+Editor opens it; on the Editor's desktop icon, an Editor starts with it;
+on a Terminal, its path is typed and runs; on Files in another folder,
+it's copied there.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
