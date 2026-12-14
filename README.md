@@ -237,6 +237,7 @@ Each step has a lesson in `docs/`:
 | 129 | Icons on the desktop: the programs' pictures, twice as big (`icon_rect`, a scale), with their names, in a column on the right, under the windows; a click chooses one, a double click starts its program, a drag moves it, and `/desk.txt` keeps where | [docs/129-desktop-icons.md](docs/129-desktop-icons.md) |
 | 130 | Drag and drop: a file dragged out of Files (6 pixels from the press), its path carried by desk (`REQUEST_DRAG`, a pointer with a page), dropped on a program's window (`EVENT_DROP`): the Editor opens it (a new Editor if the text has changes), a Terminal types it, the Page Viewer and Pictures show it, Files copies it; on a desktop icon, its program starts with it | [docs/130-drag-and-drop.md](docs/130-drag-and-drop.md) |
 | 131 | Bigger text, a setting: the font drawn again at 15 pixels (`sans_big.font`, `sans_bold_big.font`); desk says so in `EVENT_HELLO` and, when it changes, `EVENT_TEXT_SIZE`; `window_text_font` gives the font; the Editor, Files and the Page Viewer work out their lines' height from it, and change at once | [docs/131-bigger-text.md](docs/131-bigger-text.md) |
+| 132 | About, the system as it is: system call 42 (`system`) gives the memory's pages and the disk's blocks, used and free (`fs_space`, with the file system's lock); About shows the harts and how busy they are, memory and disk with bars, the processes, the network's address, the time up, measured again each second | [docs/132-about.md](docs/132-about.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -620,11 +621,11 @@ assembled.
   - [x] 126. TCP when packets are lost
   - [x] 127. Pages from outside
   - [x] 128. Pictures: BMP, an image viewer, images in pages
-- [ ] 129-132. A friendlier desktop
+- [x] 129-132. A friendlier desktop
   - [x] 129. Icons on the desktop
   - [x] 130. Files dragged into the Editor and the Terminal
   - [x] 131. A bigger font, as a setting
-  - [ ] 132. An About window
+  - [x] 132. An About window
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

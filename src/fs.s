@@ -139,6 +139,7 @@
 .global fs_check                # The shell's "check" (step 53)
 .global fs_journal              # and "journal" (step 55)
 .global fs_layout
+.global fs_space                # System call 42 (step 132)
 .global journal                 # For disk.s (step 54)
 
 # -----------------------------------------------------------------------------
@@ -320,6 +321,32 @@ fs_journal:                     # The shell's "journal" (step 55; journal.hob
 fs_check:                       # check.hob reads the whole file system:
     la      t6, check_command   # nothing may change meanwhile.
     j       fs_locked
+
+# fs_space: for system call 42 (step 132). -> a0 = the blocks for files'
+# contents, in all, a1 = how many of them are free (0 and 0 without a file
+# system). With the lock: the FAT doesn't change while it's counted.
+fs_space:
+    la      t6, locked_space
+    j       fs_locked
+locked_space:
+    la      t0, fs_ready
+    ld      t0, 0(t0)
+    beqz    t0, 1f
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    count_free_blocks
+    mv      a1, a0
+    la      t0, fs_block_count
+    ld      a0, 0(t0)
+    la      t0, fs_data_start
+    ld      t0, 0(t0)
+    sub     a0, a0, t0
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+1:  li      a0, 0
+    li      a1, 0
+    ret
 
 # fs_layout: for check.hob. -> a0 = the number of blocks (0 if there's no
 # file system), a1 = the first block for contents, a2 = the root's first

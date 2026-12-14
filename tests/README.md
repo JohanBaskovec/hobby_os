@@ -501,6 +501,11 @@ Step 131 ([docs/131-bigger-text.md](../docs/131-bigger-text.md)):
 font, 19 pixels apart, its status bar as before; Normal text, and the
 open Editor changes at once; `/desk.txt` keeps it, and a new Editor is
 bigger from the start.
+Step 132 ([docs/132-about.md](../docs/132-about.md)): `screen.py`
+opens About hobby_os: a row for each thing (processors, memory, disk,
+programs, network, up for), the harts QEMU was given, the address
+10.0.2.15, the memory and disk bars partly filled (system call 42), the
+time up changing each second, and one process more with the Calculator.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

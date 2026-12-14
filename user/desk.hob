@@ -42,6 +42,11 @@
 // file's, a page's, Files' list) 15 pixels high, not 12. desk tells each
 // program when it starts (EVENT_HELLO), and the ones running when it
 // changes (EVENT_TEXT_SIZE). (docs/131-bigger-text.md)
+//
+// Since step 132, About hobby_os shows the system as it is: its harts and
+// how busy they are, the memory and the disk used (system call 42), the
+// processes, the network's address, how long it has been up; measured
+// again each second while it's open. (docs/132-about.md)
 
 import "std";
 import "gfx";
@@ -60,6 +65,7 @@ const ACTIVE_RIGHT: u32 = 0x1084d0;     // gradient, dark blue to blue
 const INACTIVE_LEFT: u32 = 0x808080;
 const INACTIVE_RIGHT: u32 = 0xb5b5b5;
 const LOGO: u32 = 0xe8743b;             // the start button's mark
+const ABOUT_BAR: i64 = 100;             // About's bars (step 132)
 
 const TASKBAR_H: i64 = 30;
 const EDGE: i64 = 4;                    // a window's frame
@@ -319,6 +325,13 @@ icon_moved: bool;                       // it was dragged, not only clicked
 icon_click: i64 = -10000;               // when an icon was last clicked
 icon_scale: i64 = 1;                    // draw_icon's: 1 in menus
 big_text: bool;                         // programs' text, bigger (131)
+about_harts: i64;                       // About (step 132): what it shows,
+about_busy: i64;                        // measured each second: the harts,
+about_was_busy: i64;                    // busy (%), from these sums at the
+about_was_up: i64;                      // last measure (microseconds)
+about_system: SystemInfo;               // memory and disk
+about_processes: i64;
+about_ip: i64;                          // 0: no network card
 carrying: bool;                         // a text carried with the pointer
 carried: [TEXT]u8;                      // (step 130): a file's path,
 carried_len: i64;                       // dragged from Files
@@ -429,6 +442,7 @@ fn frame() {
     if uptime() >= next_ping {          // Each second: are they there?
         next_ping = uptime() + PING_MS;
         ping_all();
+        about_again();                  // (And About's numbers: step 132.)
     }
     t: i64 = clock();                   // Once a minute, the clock.
     if t / 60 != minute {
@@ -1970,7 +1984,8 @@ fn act(action: i64) {
     } else if action == DO_RALLY {
         show_program("rally");
     } else if action == DO_ABOUT {
-        show_window(DO_ABOUT, 300, 220, 400, 190, "About hobby_os", paint_about, no_event);
+        measure_about();                // (Step 132: the numbers, now.)
+        show_window(DO_ABOUT, 300, 220, 420, 300, "About hobby_os", paint_about, no_event);
     } else if action == DO_EDITOR {
         show_program("editor");         // (step 102: a program of its own)
     } else if action == DO_TEAL || action == DO_NIGHT || action == DO_SAND {
@@ -2282,7 +2297,8 @@ fn paint_welcome(w: *Window, x: i64, y: i64, width: i64, height: i64) {
     }
 }
 
-// paint_about: what hobby_os is, and how long it has been up.
+// paint_about: what hobby_os is; and since step 132, the system as it was
+// at the last measure: a row for each thing, a bar for what's used.
 fn paint_about(w: *Window, x: i64, y: i64, width: i64, height: i64) {
     gfx_rect(x, y, width, height, FACE);
     gfx_rect(x + 16, y + 16, 40, 40, LOGO);
@@ -2291,13 +2307,126 @@ fn paint_about(w: *Window, x: i64, y: i64, width: i64, height: i64) {
     for i: i64 in 0..about.len {
         _ = sans.draw(x + 72, y + 40 + i * 16, about[i], BLACK);
     }
-    table: [8]Hart;
-    n: i64 = harts(table[..]);
-    buffer: [24]u8;
-    e: i64 = sans.draw(x + 72, y + 100, buffer[0..format_int(buffer[..], n)], BLACK);
-    e = sans.draw(e, y + 100, " harts, up for ", BLACK);
-    e = sans.draw(e, y + 100, buffer[0..format_int(buffer[..], uptime() / 60000)], BLACK);
-    _ = sans.draw(e, y + 100, " minutes", BLACK);
+    gfx_rect(x + 16, y + 98, width - 32, 1, SHADOW);    // A line across.
+    gfx_rect(x + 16, y + 99, width - 32, 1, WHITE);
+    room: [64]u8;
+    t: Builder = builder(room[..]);
+    t.add_int(about_harts);
+    t.add(" hart");
+    if about_harts != 1 {
+        t.add_char('s');
+    }
+    t.add(", ");
+    t.add_int(about_busy);
+    t.add("% busy");
+    about_row(x, y + 110, width, "Processors", t.text(), about_busy, 100);
+    s: *SystemInfo = &about_system;
+    t.clear();                          // Pages of 4 KiB: KiB, x 4.
+    add_size(&t, (s.pages - s.pages_free) * 4);
+    t.add(" used of ");
+    add_size(&t, s.pages * 4);
+    about_row(x, y + 132, width, "Memory", t.text(), s.pages - s.pages_free, s.pages);
+    t.clear();                          // Blocks of 512 bytes: KiB, / 2.
+    add_size(&t, (s.blocks - s.blocks_free) / 2);
+    t.add(" used of ");
+    add_size(&t, s.blocks / 2);
+    about_row(x, y + 154, width, "Disk", t.text(), s.blocks - s.blocks_free, s.blocks);
+    t.clear();
+    t.add_int(about_processes);
+    t.add(" processes");
+    about_row(x, y + 176, width, "Programs", t.text(), 0, 0);
+    t.clear();
+    if about_ip == 0 {
+        t.add("no network card");
+    } else {
+        ip: [16]u8;
+        t.add(ip[0..format_ip(ip[..], about_ip)]);
+    }
+    about_row(x, y + 198, width, "Network", t.text(), 0, 0);
+    t.clear();
+    seconds: i64 = uptime() / 1000;
+    if seconds >= 3600 {
+        t.add_int(seconds / 3600);
+        t.add(" h ");
+    }
+    if seconds >= 60 {
+        t.add_int(seconds / 60 % 60);
+        t.add(" min ");
+    }
+    t.add_int(seconds % 60);
+    t.add(" s");
+    about_row(x, y + 220, width, "Up for", t.text(), 0, 0);
+}
+
+// about_row: a row of About: its name, what it says, and a bar filled as
+// used is to all (none if all is 0).
+fn about_row(x: i64, y: i64, width: i64, label: []const u8, text: []const u8, used: i64, all: i64) {
+    _ = bold.draw(x + 16, y, label, BLACK);
+    _ = sans.draw(x + 104, y, text, BLACK);
+    if all <= 0 {
+        return;
+    }
+    bx: i64 = x + width - 16 - ABOUT_BAR;
+    sunken(bx, y - 1, ABOUT_BAR, 16);
+    gfx_rect(bx + 2, y + 1, ABOUT_BAR - 4, 12, WHITE);
+    filled: i64 = clamp(used * (ABOUT_BAR - 4) / all, 0, ABOUT_BAR - 4);
+    gfx_rect(bx + 2, y + 1, filled, 12, ACTIVE_LEFT);
+}
+
+// add_size: KiB, as MiB with a decimal from 1 MiB on: "512 KiB", "21.4 MiB".
+fn add_size(t: *Builder, kib: i64) {
+    if kib < 1024 {
+        t.add_int(kib);
+        t.add(" KiB");
+        return;
+    }
+    t.add_int(kib / 1024);
+    t.add_char('.');
+    t.add_int(kib % 1024 * 10 / 1024);
+    t.add(" MiB");
+}
+
+// measure_about: the numbers About shows, now (step 132). The harts' busy
+// time: how much of it, since the last measure, they spent running
+// programs (busy and up are sums, since they started: harts, step 49).
+fn measure_about() {
+    table: [16]Hart;
+    n: i64 = min(harts(table[..]), 16);
+    busy: i64 = 0;
+    up: i64 = 0;
+    for i: i64 in 0..n {
+        busy += table[i].busy;
+        up += table[i].up;
+    }
+    about_harts = n;
+    if up > about_was_up {
+        about_busy = clamp((busy - about_was_busy) * 100 / (up - about_was_up), 0, 100);
+    }
+    about_was_busy = busy;
+    about_was_up = up;
+    if system_info(&about_system) != 0 {
+        about_system = SystemInfo { pages: 0, pages_free: 0, blocks: 0, blocks_free: 0 };
+    }
+    none: [1]Process;
+    about_processes = processes(none[0..0]);
+    info: NetInfo;
+    about_ip = 0;
+    if network_info(&info) == 0 {
+        about_ip = info.ip;
+    }
+}
+
+// about_again: each second, if About is open (and not minimized): its
+// numbers measured again, and shown.
+fn about_again() {
+    for i: i64 in 0..count {
+        w: *Window = &windows[i];
+        if w.program == DO_ABOUT && !w.minimized {
+            measure_about();
+            ix: i64, iy: i64, iw: i64, ih: i64 = inner(w);
+            repaint(w, 0, 98, iw, ih - 98);
+        }
+    }
 }
 
 // --- Small things ------------------------------------------------------------------

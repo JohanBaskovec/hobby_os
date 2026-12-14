@@ -1565,6 +1565,69 @@ def test_bigger_text(m):
     leave_desk(m, start)
     m.command("rm /desk.txt")
 
+
+ABOUT_IN = (304, 243)                   # About's inside, where it opens
+ABOUT_ROWS = ["Processors", "Memory", "Disk", "Programs", "Network", "Up for"]
+
+
+def about_row(m, bold, k, label):
+    """About's row k (step 132) has this name."""
+    return text_shown(m, bold, ABOUT_IN[0] + 16, ABOUT_IN[1] + 110 + 22 * k, label, D_BLACK)
+
+
+def about_value(m, sans, k, text):
+    """...and says this."""
+    return text_shown(m, sans, ABOUT_IN[0] + 104, ABOUT_IN[1] + 110 + 22 * k, text, D_BLACK)
+
+
+def about_bar(m, k):
+    """How much of row k's bar is filled: its blue pixels, of 96."""
+    x0 = ABOUT_IN[0] + 412 - 16 - 100 + 2
+    y = ABOUT_IN[1] + 110 + 22 * k + 6
+    return sum(1 for x in range(x0, x0 + 96) if pixel(m, x, y) == D_ACTIVE)
+
+
+def about_uptime(m):
+    """The pixels of what Up for says."""
+    w, _, data = m.screenshot()
+    y0 = ABOUT_IN[1] + 110 + 22 * 5
+    return [data[3 * (y * w + ABOUT_IN[0] + 104):3 * (y * w + ABOUT_IN[0] + 240)]
+            for y in range(y0, y0 + 14)]
+
+
+def test_about(m):
+    """About hobby_os, the system as it is (step 132): its harts, the
+    memory and the disk used (system call 42, with a bar each), the
+    processes, the network's address, how long it's been up; measured again
+    each second."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    harts = int(os.environ.get("HOBBY_SMP") or 1)     # (machine.py: QEMU -smp)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    m.click(30, 752)
+    m.click(100, 683)                   # Start, About hobby_os.
+    check("about: a row for each thing",
+          soon(lambda: text_shown(m, bold, 307, 226, "About hobby_os", D_WHITE)
+               and all(about_row(m, bold, k, label) for k, label in enumerate(ABOUT_ROWS))))
+    check("about: the harts, the network's address",
+          about_value(m, sans, 0, f"{harts} hart{'s' if harts > 1 else ''},") and about_value(m, sans, 4, "10.0.2.15"))
+    memory, disk = about_bar(m, 1), about_bar(m, 2)
+    check("about: memory and disk, some used, not all",
+          0 < memory < 96 and 0 < disk < 96, f"memory {memory}, disk {disk} of 96")
+    before = about_uptime(m)
+    check("about: measured again each second (Up for changes)",
+          until(lambda: about_uptime(m) != before, 3))
+    check("about: the processes: the shell's, desk, processes",
+          about_value(m, sans, 3, "3 processes"))
+    open_program(m, "Calculator")       # A program more.
+    m.click(30, 752)
+    m.click(100, 683)
+    check("about: a program more, counted",
+          soon(lambda: about_value(m, sans, 3, "4 processes")))
+    leave_desk(m, start)
+
 def chat_line(m, sans, row, text, color=D_BLACK):
     """The Chat window (talk), where it opens, shows text on this row."""
     return text_shown(m, sans, 570, 428 + 16 * row, text, color)
@@ -2400,6 +2463,7 @@ def main():
         test_desktop_icons(m)
         test_drag_and_drop(m)
         test_bigger_text(m)
+        test_about(m)
         test_chat_window(m)
         test_page_viewer(m)
         test_games_in_windows(m)

@@ -925,6 +925,24 @@ fn network_set(info: *NetInfo) -> i64 {
     return syscall(SYS_NETWORK, info as i64, 1, 0, 0);
 }
 
+// --- The system, in numbers (step 132) ---
+//
+// What desk's About window shows: the memory and the disk, used and free.
+
+const SYS_SYSTEM: i64 = 42;
+
+struct SystemInfo {
+    pages: i64,                         // memory: the pages of 4 KiB the
+    pages_free: i64,                    // kernel manages, and free now
+    blocks: i64,                        // the disk: its blocks of 512 bytes
+    blocks_free: i64,                   // for files, and free now
+}
+
+// system_info: the numbers, now, into info -> 0, or an error.
+fn system_info(info: *SystemInfo) -> i64 {
+    return syscall(SYS_SYSTEM, info as i64, 0, 0, 0);
+}
+
 // udp_open: a socket for datagrams to (ip, port), from our port local_port
 // (udp_connect chooses one) -> its descriptor, or an error. To
 // 255.255.255.255: to everyone on our network, and what comes back to
