@@ -1211,6 +1211,79 @@ def test_full_screen(m):
     leave_desk(m, start)
 
 
+LIST_Y = 456                            # the Editor's list of errors, one long: its row
+
+
+def until(test, seconds):
+    """test() is true within this many seconds."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(0.1)
+    return test()
+
+
+def test_build(m):
+    """Build from the Editor (step 114): Ctrl-B runs hobc on the file,
+    its output read through a pipe while the Editor goes on; the errors
+    listed under the text, the first gone to; F8 and a click go to one.
+    Ctrl-R builds, then runs the program in a Terminal."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Editor")
+    for line in ['import "std";', "fn main(args: []u8) -> i64 {",
+                 "    print(greeting);", "    return two();", "}",
+                 "fn two() -> i64 {", "    return nothing;", "}"]:
+        m.type_text(line)
+        m.press("ret")
+    m.press("ctrl", "b")                # No name yet: Save As first.
+    check("build: not saved yet, Save As",
+          text_shown(m, bold, 237, 146, "Save As", D_WHITE)
+          and editor_status(m, sans, "Save it first, as a .hob file", None))
+    m.type_text("hi.hob")
+    m.press("ret")
+    m.press("ctrl", "b")
+    check("build: hobc's error, gone to",
+          until(lambda: editor_status(m, sans, "Error 1 of 1: error: unknown name", "Ln 3, Col 11"), 40))
+    check("build: the error listed under the text",
+          text_shown(m, sans, 130, LIST_Y, "hi.hob:3:11: error: unknown name", D_BLACK))
+    m.press("up")
+    m.click(300, LIST_Y + 4)            # The error, clicked.
+    check("build: a click on the error goes there", editor_status(m, sans, None, "Ln 3, Col 11"))
+    m.press("shift", "end")             # "greeting);", replaced.
+    m.type_text('"built here\\n");')
+    m.press("ctrl", "b")                # Saved, built again: the next.
+    check("build: saved, built again, the next error",
+          until(lambda: editor_status(m, sans, "Error 1 of 1", "Ln 7, Col 12"), 40)
+          and text_shown(m, sans, 130, LIST_Y, "hi.hob:7:12: error: unknown name", D_BLACK))
+    m.press("up")
+    m.press("f8")
+    check("build: F8 goes to it", editor_status(m, sans, None, "Ln 7, Col 12"))
+    m.press("end")
+    for _ in range(len("nothing;")):
+        m.press("backspace")
+    m.type_text("0;")
+    m.press("ctrl", "r")                # Built again, then run.
+    check("build: no errors, run in a Terminal",
+          until(lambda: term_text(m)[:3] == ["sh> ./hi", "built here", "sh>"], 40),
+          "\\n".join(term_text(m)))
+    m.type_text("exit")
+    m.press("ret")
+    time.sleep(1)
+    check("build: hobc's last line on the status bar",
+          editor_status(m, sans, "hobc: wrote hi (", None))
+    m.click(140, 113)                   # File, Exit.
+    m.click(180, 232)
+    wait_pixel(m, 400, 300, D_DESKTOP)
+    leave_desk(m, start)
+    out = m.command("hi") or ""
+    check("build: the program, in the shell", "built here" in out, out)
+
+
 def held(m, key, seconds):
     """A key held down this long, then let go."""
     m.key(key)
@@ -1303,9 +1376,10 @@ def test_many(m):
     check("their windows and the clipboard: 12 regions of memory shared",
           "Shared       12 regions" in out, out)
     m.command("kill " + (pid.group(1) if pid else "?"))
-    for _ in range(20):
-        out = m.command("ps") or ""
-        if "greeter" not in out:
+    for _ in range(50):                 # (Each ends when it reads its
+        out = m.command("ps") or ""     # events' end.)
+        table = out.split("NAME", 1)[-1]
+        if "greeter" not in table and "editor" not in table:
             break
         time.sleep(0.1)
     table = out.split("NAME", 1)[-1]    # (Not the shell's "[desk (pid 41)
@@ -1702,6 +1776,7 @@ def main():
         test_rename_and_paste(m)
         test_scrollback(m)
         test_full_screen(m)
+        test_build(m)
         test_games_in_windows(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()

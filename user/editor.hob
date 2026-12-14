@@ -9,8 +9,11 @@
 // (window_menu), and says which item was chosen. text.hob keeps the text.
 // Since step 106, a part of it can be selected (Shift and the cursor's
 // keys, or the mouse), cut, copied and pasted, through desk's clipboard.
-// (docs/97-editor.md, docs/102-editor-and-processes.md,
-// docs/106-clipboard.md)
+// Since step 113: Undo and Find. Since step 114, a .hob file can be built:
+// Build runs hobc on it, and lists its errors under the text; a click on
+// one, or F8, goes to its line. Run builds, then runs the program in a
+// Terminal. (docs/97-editor.md, docs/102-editor-and-processes.md,
+// docs/106-clipboard.md, docs/113-undo-and-find.md, docs/114-build.md)
 
 import "std";
 import "gfx";
@@ -42,6 +45,12 @@ const KIND_OTHER: i64 = 0;              // keys, for Undo's groups (113)
 const KIND_TYPING: i64 = 1;
 const KIND_BACKSPACE: i64 = 2;
 const KIND_DELETE: i64 = 3;
+const DO_BUILD: i64 = 0;                // the Build menu's (step 114)
+const DO_RUN: i64 = 1;
+const DO_NEXT_ERROR: i64 = 3;           // (2: a line)
+const OUTPUT_MAX: i64 = 8192;           // hobc's output, kept: at most
+const ERRORS_MAX: i64 = 32;             // errors listed, at most
+const LIST_ROWS: i64 = 4;               // the list shows this many
 const SELECTED: u32 = 0xb4d0f4;         // behind the selected text
 const EDITOR: i64 = 0;                  // our windows' numbers
 const DIALOG: i64 = 1;
@@ -70,6 +79,19 @@ last_kind: i64;                         // the last key's KIND_ (113)
 last_char: u8;                          // and, typing, its character
 wanted: [FIND_MAX]u8;                   // what Find looks for (113)
 wanted_len: i64;
+building: i64;                          // hobc's PID, while it runs (114)
+from_build: i64;                        // what it writes: our end
+run_after: bool;                        // Run: when it's built, run it
+output: [OUTPUT_MAX]u8;                 // what hobc wrote
+output_len: i64;
+errors: i64;                            // its errors: how many
+error_line: [ERRORS_MAX]i64;            // where (from 0), in which file
+error_column: [ERRORS_MAX]i64;
+error_here: [ERRORS_MAX]bool;           // in the file being edited
+error_start: [ERRORS_MAX]i64;           // its line, in output
+error_len: [ERRORS_MAX]i64;
+current: i64;                           // the error gone to last
+list_top: i64;                          // the first one the list shows
 
 fn main(args: []u8) -> i64 {
     if !window_start() {
@@ -92,12 +114,26 @@ fn main(args: []u8) -> i64 {
     window_smallest(editor, 252, 113);
     window_menu(editor, 0, "File\nNew\nOpen...\nSave\nSave As...\n\nExit");
     window_menu(editor, 1, "Edit\nUndo\n\nCut\nCopy\nPaste\n\nSelect All\n\nFind...\nFind Next");
+    window_menu(editor, 2, "Build\nBuild\nRun\n\nNext Error");
     if args.len > 0 && args.len <= NAME_MAX {   // "editor notes.txt": that
         load(args);                             // file (step 107: Files).
     }
     while running {
+        if building > 0 {               // hobc runs (step 114): what it
+            fds: [2]i64;                // writes, and desk's messages.
+            fds[0] = STDIN;
+            fds[1] = from_build;
+            ready: i64 = poll(fds[..], -1);
+            if ready & 2 != 0 {
+                take_output();
+            }
+            if ready & 1 == 0 {
+                continue;
+            }
+        }
         m: Message = window_next();
         if m.kind == EVENT_END {
+            stop_build();
             return 0;
         } else if m.window == DIALOG && dialog_open {
             dialog_event(&m);
@@ -123,6 +159,7 @@ fn act(action: i64) {
     } else if action == DO_SAVE {
         save();
     } else if action == DO_EXIT {
+        stop_build();
         if dialog_open {
             window_close(dialog);
         }
@@ -309,7 +346,18 @@ fn editor_changed() {
 // with the scroll bar on its right, and the status bar at the bottom.
 // (The menu bar is desk's, above the inside.)
 fn text_box(iw: i64, ih: i64) -> (i64, i64, i64, i64) {
-    return 0, 0, iw, ih - STATUS_H;
+    _: i64, ly: i64, _: i64, _: i64 = error_list(iw, ih);
+    return 0, 0, iw, ly;
+}
+
+// error_list: hobc's errors, under the text (step 114): as high as up to
+// LIST_ROWS of them; none, if there are none.
+fn error_list(iw: i64, ih: i64) -> (i64, i64, i64, i64) {
+    h: i64 = 0;
+    if errors > 0 {
+        h = min(errors, LIST_ROWS) * LINE_H + 6;
+    }
+    return 0, ih - STATUS_H - h, iw, h;
 }
 
 fn scroll_bar(iw: i64, ih: i64) -> (i64, i64, i64, i64) {
@@ -355,6 +403,7 @@ fn draw_editor() {
     gfx_rect(bx + 2, by + 2, bw - 4 - SCROLL_W, bh - 4, WHITE);
     draw_text(bx + 2, by + 2, bw - 4 - SCROLL_W, bh - 4, height);
     draw_scroll_bar(width, height);
+    draw_errors(width, height);
     sy: i64 = height - STATUS_H + 2;    // The status bar: a message,
     sunken(0, sy, width, STATUS_H - 2); // and where the cursor is.
     gfx_push_clip(1, sy + 1, width - 2, STATUS_H - 4);
@@ -428,6 +477,8 @@ fn editor_event(m: *Message) {
         editor_changed();
     } else if m.kind == EVENT_MENU && a == 1 {
         edit(b);                        // Edit (step 106)
+    } else if m.kind == EVENT_MENU && a == 2 {
+        build_menu(b);                  // Build (step 114)
     } else if m.kind == EVENT_MENU {
         act(b);                         // File
     } else if m.kind == EVENT_CLOSE {
@@ -437,8 +488,14 @@ fn editor_event(m: *Message) {
     } else if m.kind == EVENT_PRESS {
         sx: i64, sy: i64, sw: i64, sh: i64 = scroll_bar(iw, ih);
         bx: i64, by: i64, bw: i64, bh: i64 = text_box(iw, ih);
+        lx: i64, ly: i64, lw: i64, lh: i64 = error_list(iw, ih);
         if inside(a, b, sx, sy, sw, sh) {
             scroll_press(b, iw, ih);
+        } else if errors > 0 && inside(a, b, lx, ly, lw, lh) {
+            k: i64 = list_top + (b - ly - 3) / LINE_H;      // An error:
+            if b >= ly + 3 && k < errors {                  // go there.
+                go_to_error(k);
+            }
         } else if inside(a, b, bx, by, bw, bh) {    // In the text: the
             cursor_at(a, b, iw, ih);                // cursor there, and
             anchor = doc.cursor;                    // a selection from
@@ -551,11 +608,19 @@ fn editor_key(code: i64, c: u8, mods: i64, ih: i64) {
             edit(DO_UNDO);              // (Step 113.)
         } else if code == KEY_F {
             edit(DO_FIND);
+        } else if code == KEY_B {
+            build_menu(DO_BUILD);       // (Step 114.)
+        } else if code == KEY_R {
+            build_menu(DO_RUN);
         }
         return;
     }
     if code == KEY_F3 {
         edit(DO_FIND_NEXT);
+        return;
+    }
+    if code == KEY_F8 {                 // (Step 114.)
+        build_menu(DO_NEXT_ERROR);
         return;
     }
     // Undo's groups: a word typed (with the space after it), a run of
@@ -775,6 +840,276 @@ fn dialog_done(ok: bool) {
         file_name_len = field_len;
         save();
     }
+}
+
+// --- Build (step 114) -------------------------------------------------------------
+
+fn build_menu(action: i64) {
+    if action == DO_NEXT_ERROR {
+        if errors == 0 {
+            say("No errors to go to: Build first", "", "", "");
+            editor_changed();
+        } else {
+            go_to_error((current + 1) % errors);
+        }
+    } else if action == DO_BUILD || action == DO_RUN {
+        build(action == DO_RUN);
+    }
+}
+
+// build: the file saved, then hobc started on it, its output to a pipe of
+// ours. main reads it as it comes (take_output), and desk's messages too:
+// the Editor keeps working while hobc runs.
+fn build(run: bool) {
+    if building > 0 {
+        say("Building already: wait for it", "", "", "");
+        editor_changed();
+        return;
+    }
+    name: []const u8 = file_name[0..file_name_len];
+    if file_name_len == 0 {
+        say("Save it first, as a .hob file", "", "", "");
+        open_dialog(DO_SAVE_AS);
+        editor_changed();
+        return;
+    }
+    if name.len < 5 || !equal(name[name.len - 4..], ".hob") {
+        say("Only a .hob file can be built", "", "", "");
+        editor_changed();
+        return;
+    }
+    if doc.changed {
+        save();
+        if doc.changed {                // It couldn't be saved: said.
+            return;
+        }
+    }
+    command: [NAME_MAX + 8]u8;
+    copy(command[..], "hobc ");
+    copy(command[5..], name);
+    out: [2]i64;
+    nothing: [2]i64;                    // Its input: a pipe nobody writes:
+    if pipe(&out) != 0 {                // reading it, the end at once.
+        say("Can't build: no pipe", "", "", "");
+        editor_changed();
+        return;
+    }
+    if pipe(&nothing) != 0 {
+        _ = close(out[0]);
+        _ = close(out[1]);
+        say("Can't build: no pipe", "", "", "");
+        editor_changed();
+        return;
+    }
+    pid: i64 = spawn_job(command[0..5 + name.len], nothing[0], out[1], out[1], NEW_GROUP, false, true);
+    _ = close(nothing[0]);              // (Its ends, not ours: when it
+    _ = close(nothing[1]);              // ends, its output does too.)
+    _ = close(out[1]);
+    if pid < 0 {
+        _ = close(out[0]);
+        say("Can't start hobc: ", error_text(pid), "", "");
+        editor_changed();
+        return;
+    }
+    building = pid;
+    from_build = out[0];
+    run_after = run;
+    output_len = 0;
+    errors = 0;
+    current = -1;
+    list_top = 0;
+    say("Building ", name, "...", "");
+    editor_changed();
+}
+
+// take_output: what hobc wrote, kept; at its end, what it said.
+fn take_output() {
+    some: [512]u8;
+    n: i64 = read(from_build, some[..]);
+    if n > 0 {
+        k: i64 = min(n, OUTPUT_MAX - output_len);   // (Past 8 KiB: not
+        copy(output[output_len..], some[0..k]);     // kept.)
+        output_len += k;
+        return;
+    }
+    _ = close(from_build);              // Its end: hobc has finished.
+    code: i64 = wait(building);
+    building = 0;
+    built(code);
+}
+
+// built: hobc's errors listed, the first gone to; or, if it wrote the
+// program, its last line ("hobc: wrote hello (1234 bytes)"), and Run
+// runs it.
+fn built(code: i64) {
+    find_errors();
+    last: []const u8 = last_line(output[0..output_len]);
+    if errors > 0 {
+        go_to_error(0);
+        return;
+    }
+    if code != 0 {
+        if last.len == 0 {
+            last = "hobc failed";
+        }
+        say(last, "", "", "");
+        editor_changed();
+        return;
+    }
+    say(last, "", "", "");
+    if run_after {
+        run_program();
+    }
+    editor_changed();
+}
+
+// find_errors: the lines "name.hob:12:5: error: ..." in hobc's output.
+fn find_errors() {
+    at: i64 = 0;
+    while at < output_len && errors < ERRORS_MAX {
+        end: i64 = at;
+        while end < output_len && output[end] != '\n' {
+            end += 1;
+        }
+        error_from(at, end);
+        at = end + 1;
+    }
+}
+
+// error_from: the line output[at..end], if it's an error: noted.
+fn error_from(at: i64, end: i64) {
+    text: []const u8 = output[at..end];
+    first: i64 = index_of(text, ':');   // After the file's name...
+    if first <= 0 {
+        return;
+    }
+    line: i64, n: i64 = number_at(text, first + 1);     // ...its line,
+    if n == 0 || first + 1 + n >= text.len || text[first + 1 + n] != ':' {
+        return;
+    }
+    column: i64, m: i64 = number_at(text, first + 2 + n);   // its column.
+    if m == 0 {
+        return;
+    }
+    name: []const u8 = file_name[0..file_name_len];
+    error_line[errors] = line - 1;
+    error_column[errors] = column - 1;
+    error_here[errors] = equal(text[0..first], name);
+    error_start[errors] = at;
+    error_len[errors] = end - at;
+    errors += 1;
+}
+
+// number_at: the digits in text from i -> their value, and how many.
+fn number_at(text: []const u8, i: i64) -> (i64, i64) {
+    value: i64 = 0;
+    n: i64 = 0;
+    while i + n < text.len && text[i + n] >= '0' && text[i + n] <= '9' {
+        value = value * 10 + (text[i + n] - '0') as i64;
+        n += 1;
+    }
+    return value, n;
+}
+
+fn index_of(text: []const u8, c: u8) -> i64 {
+    for i: i64 in 0..text.len {
+        if text[i] == c {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// last_line: the last line of text that isn't empty.
+fn last_line(text: []const u8) -> []const u8 {
+    end: i64 = text.len;
+    while end > 0 && (text[end - 1] == '\n' || text[end - 1] == '\r') {
+        end -= 1;
+    }
+    start: i64 = end;
+    while start > 0 && text[start - 1] != '\n' {
+        start -= 1;
+    }
+    return text[start..end];
+}
+
+// go_to_error: the k-th error: the cursor at its place, if it's in this
+// file; its message on the status bar; the list scrolled to show it.
+fn go_to_error(k: i64) {
+    current = k;
+    if k < list_top {
+        list_top = k;
+    } else if k >= list_top + LIST_ROWS {
+        list_top = k - LIST_ROWS + 1;
+    }
+    text: []const u8 = output[error_start[k]..error_start[k] + error_len[k]];
+    message_at: i64 = index_of(text, ' ');  // After "name:12:5: ".
+    number: [12]u8;
+    n: i64 = format_int(number[..], k + 1);
+    count: [12]u8;
+    c: i64 = format_int(count[..], errors);
+    say("Error ", number[0..n], " of ", count[0..c]);
+    say_more(": ");
+    say_more(text[message_at + 1..]);
+    if error_here[k] {
+        anchor = -1;
+        doc.move_to(error_line[k], error_column[k]);
+        goal_x = -1;
+        in_sight(editor.h);
+    }
+    editor_changed();
+}
+
+// run_program: the program just built, in a Terminal of its own: desk
+// starts "terminal hello", which types "hello" at its prompt.
+fn run_program() {
+    name: []const u8 = file_name[0..file_name_len];
+    command: [NAME_MAX + 16]u8;
+    copy(command[..], "terminal ");
+    n: i64 = 9;
+    if index_of(name, '/') < 0 {        // (Not a path: sh looks for it in
+        copy(command[n..], "./");       // its folder first, then the root.)
+        n += 2;
+    }
+    copy(command[n..], name[0..name.len - 4]);
+    n += name.len - 4;
+    if !window_start_program(command[0..n]) {
+        say("Can't start a Terminal", "", "", "");
+    }
+}
+
+// stop_build: hobc stopped, if it runs (the Editor ends).
+fn stop_build() {
+    if building > 0 {
+        _ = kill(building);
+        _ = close(from_build);
+        _ = wait(building);
+        building = 0;
+    }
+}
+
+// draw_errors: the list of errors, if there are some, the one gone to
+// marked.
+fn draw_errors(iw: i64, ih: i64) {
+    lx: i64, ly: i64, lw: i64, lh: i64 = error_list(iw, ih);
+    if lh == 0 {
+        return;
+    }
+    sunken(lx, ly, lw, lh);
+    gfx_rect(lx + 2, ly + 2, lw - 4, lh - 4, WHITE);
+    gfx_push_clip(lx + 2, ly + 2, lw - 4, lh - 4);
+    for row: i64 in 0..LIST_ROWS {
+        k: i64 = list_top + row;
+        if k >= errors {
+            break;
+        }
+        y: i64 = ly + 3 + row * LINE_H;
+        if k == current {
+            gfx_rect(lx + 2, y, lw - 4, LINE_H, SELECTED);
+        }
+        _ = sans.draw(lx + 6, y + 1, output[error_start[k]..error_start[k] + error_len[k]], BLACK);
+    }
+    gfx_pop_clip();
 }
 
 fn has_newline(text: []const u8) -> bool {

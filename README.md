@@ -219,6 +219,7 @@ Each step has a lesson in `docs/`:
 | 111 | the Terminal keeps 500 lines above its grid: the wheel and Shift-Page Up scroll back, typing comes down, a selection is by line number; colours (`ESC [ 31 m`...); system call 40 marks a Terminal's pipe, so that `ls` (folders in blue) and `grep` (matches in red) know they may use them | [docs/111-scrollback.md](docs/111-scrollback.md) |
 | 112 | full-screen programs in the Terminal: `getc` reads the standard input when it isn't the console; `ESC [ ? 60 h` asks the Terminal for each key at once, the special ones as escape sequences (std.hob's `keys_at_once`); sh puts it back to lines before each prompt; `edit` works in a window | [docs/112-full-screen.md](docs/112-full-screen.md) |
 | 113 | Undo and Find in the Editor: text.hob notes each change (what was put in or taken away, and where) in a log of 256, in groups (a word, a run of Backspaces, a paste), and takes the last group back; `find` looks from the cursor, round to the start; Ctrl-Z, Ctrl-F, F3 | [docs/113-undo-and-find.md](docs/113-undo-and-find.md) |
+| 114 | Build from the Editor: Ctrl-B saves and runs hobc with its output to a pipe, polled with desk's messages; its errors listed under the text, a click or F8 goes to one; Ctrl-R runs the program in a Terminal | [docs/114-build.md](docs/114-build.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -565,7 +566,7 @@ assembled.
   - [x] 111. Terminal scrollback and colours
   - [x] 112. Full-screen programs in the Terminal
   - [x] 113. Undo and Find in the Editor
-  - [ ] 114. Build from the Editor
+  - [x] 114. Build from the Editor
   - [ ] 115. desk settings that are kept
 - [ ] 116-117. The network on the desktop
   - [ ] 116. A chat window

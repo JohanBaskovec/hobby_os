@@ -401,6 +401,11 @@ a cut and a paste, a group at a time, forget the oldest changes when the
 log is full, and find. `screen.py`'s `test_editor` undoes "one two three"
 a word at a time, then finds "line 5" in `numbers.txt` from the cursor,
 F3 the next one, and undoes typing over it.
+Step 114 ([docs/114-build.md](../docs/114-build.md)): `screen.py`'s
+`test_build` writes a program with two mistakes in the Editor, saves it
+when Ctrl-B asks, and builds it: hobc's error is listed and gone to, by a
+click and by F8; fixed, built again, the next one; fixed, Ctrl-R runs it
+in a Terminal, and the shell runs it after desk.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
