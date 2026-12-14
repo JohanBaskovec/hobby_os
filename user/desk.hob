@@ -109,6 +109,7 @@ const FRAME_MS: i64 = 20;
 const DO_GREETER: i64 = 18;             // (step 100: a program of its own)
 const DO_TERMINAL: i64 = 19;            // (step 105)
 const ICON_TERMINAL: i64 = 9;
+const DO_FILES: i64 = 20;               // (step 107)
 const CLIENTS: i64 = 12;                // programs in windows (step 100):
                                         // 6 until step 104. Two pipes each:
                                         // 24 descriptors, of desk's 32
@@ -170,7 +171,8 @@ struct Window {
 
 struct Client {                         // A program in windows (step 100).
     pid: i64,                           // 0: a free place
-    command: []const u8,                // what started it: "calculator"
+    command: []const u8,                // what started it: "calculator",
+    line: [TEXT]u8,                     // kept here (step 107)
     events: i64,                        // the pipe desk writes events to
     requests: i64,                      // the pipe desk reads requests from
     key: i64,                           // its windows' keys: key + number
@@ -806,7 +808,11 @@ fn start_program(command: []const u8) {
     cl: *Client = &clients[c];
     cl.pid = pid;
     cl.stuck = false;
-    cl.command = command;
+    n: i64 = gfx_min(command.len, TEXT);    // (A copy: the command can be
+    for i: i64 in 0..n {                    // a message's, step 107.)
+        cl.line[i] = command[i];
+    }
+    cl.command = cl.line[0..n];
     cl.events = events[1];
     cl.requests = requests[0];
     cl.key = key;
@@ -896,6 +902,18 @@ fn request(c: i64) {
     }
     if m.kind == REQUEST_COPY {         // (Any window's, or none.)
         copy_piece(&m);
+        return;
+    }
+    if m.kind == REQUEST_START {        // Another program (step 107): its
+        n: i64 = 0;                     // command, up to the first zero.
+        while n < TEXT && m.text[n] != 0 {
+            n += 1;
+        }
+        command: [TEXT]u8;
+        for i: i64 in 0..n {
+            command[i] = m.text[i];
+        }
+        start_program(command[0..n]);
         return;
     }
     if m.window < 0 || m.window >= WINS {
@@ -1367,6 +1385,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Editor", ICON_EDITOR, -1, DO_EDITOR);
     add(PROGRAMS_MENU, "Greeter", ICON_WINDOW, -1, DO_GREETER);
     add(PROGRAMS_MENU, "Terminal", ICON_TERMINAL, -1, DO_TERMINAL);
+    add(PROGRAMS_MENU, "Files", ICON_FOLDER, -1, DO_FILES);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -1574,6 +1593,8 @@ fn act(action: i64) {
         start_program("greeter");       // (Another one each time.)
     } else if action == DO_TERMINAL {
         start_program("terminal");      // (Another one each time.)
+    } else if action == DO_FILES {
+        start_program("files");         // (Here too: step 107.)
     } else if action == DO_ABOUT {
         show_window(DO_ABOUT, 300, 220, 400, 190, "About hobby_os", paint_about, no_event);
     } else if action == DO_EDITOR {

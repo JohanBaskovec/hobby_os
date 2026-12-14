@@ -1,0 +1,857 @@
+// files.hob - a folder's files, in a window (step 107)
+//
+// Start, Programs, Files. A folder's list: its folders first, then its
+// files, each with a picture, its name and its size. A double click, or
+// Enter, opens: a folder here; a text in a new Editor; a program made for
+// windows in a window of its own, any other in a new Terminal. desk starts
+// them, on our request (window_start_program). Backspace, or the Up
+// button, goes to the folder above. The File menu makes a folder, deletes
+// (once a dialog has asked), and opens a Terminal in the folder. The list
+// is read again each second: what changes elsewhere shows.
+// (docs/107-files.md)
+
+import "std";
+import "gfx";
+import "window";
+import "widgets";
+
+const MAX_ROWS: i64 = 128;              // a folder's files, shown at most
+const PATH_MAX: i64 = 96;               // the folder's path, at most
+const ROW_H: i64 = 20;                  // a file's row
+const BAR_H: i64 = 32;                  // the Up button, and the path
+const HEAD_H: i64 = 20;                 // the list's titles: Name, Bytes
+const SIZE_W: i64 = 90;                 // the Bytes column
+const STATUS_H: i64 = 22;               // the status bar, at the bottom
+const SCROLL_W: i64 = 16;
+const TRACK: u32 = 0xe8e8e8;            // the scroll bar's
+const CHOSEN_BG: u32 = 0x000080;        // behind the chosen row
+const FOLDER_YELLOW: u32 = 0xf0d060;
+const FOLDER_EDGE: u32 = 0x806000;
+const DOUBLE_MS: i64 = 500;             // two clicks this close: a double
+const KIND_FOLDER: i64 = 0;             // what a row is
+const KIND_PROGRAM: i64 = 1;
+const KIND_TEXT: i64 = 2;
+const DO_OPEN: i64 = 0;                 // the File menu's items
+const DO_NEW_FOLDER: i64 = 1;
+const DO_DELETE: i64 = 2;
+const DO_TERMINAL: i64 = 4;             // (3 and 5: lines across)
+const DO_CLOSE: i64 = 6;
+const LIST: i64 = 0;                    // our windows' numbers
+const DIALOG: i64 = 1;
+
+struct Row {                            // a file, or a folder, shown
+    name: [24]u8,
+    name_len: i64,
+    size: i64,
+    kind: i64,                          // KIND_...
+}
+
+win: *Win;
+dialog: *Win;
+dialog_open: bool;
+dialog_buttons: [2]Button;              // Delete, Cancel
+sans: *Font;
+running: bool = true;
+shown: bool;                            // (Not drawn before its first size.)
+folder: [PATH_MAX]u8;                   // the folder shown: "/", "/docs"
+folder_len: i64;
+rows: [MAX_ROWS]Row;                    // its files, folders first
+count: i64;
+more: bool;                             // it has more than MAX_ROWS
+chosen: i64 = -1;                       // the row chosen, or -1
+top: i64;                               // the first row shown
+last_click: i64;                        // when, and on which row: two on
+last_row: i64 = -1;                     // the same, soon after, open it
+up_down: bool;                          // the Up button, held
+dragging_thumb: bool;                   // the scroll bar's thumb, held...
+thumb_grab: i64;                        // ...here, from its top
+message: [128]u8;                       // the status bar's, until the
+message_len: i64;                       // next move
+
+fn main(args: []u8) -> i64 {
+    if !window_start() {
+        print("files: start it from desk (Start, Programs, Files)\n");
+        return 1;
+    }
+    s: ?*Font = gfx_font_load("/sans.font");
+    if s == null {
+        return 1;
+    }
+    sans = s;
+    widget_font = sans;
+    start: []const u8 = args;           // ("files /docs": that folder.)
+    if start.len == 0 || start[0] != '/' || start.len >= PATH_MAX {
+        start = "/";
+    }
+    copy(folder[..], start);
+    folder_len = start.len;
+    w: ?*Win = window_open("Files", 180, 70, 420, 360, true);
+    if w == null {
+        return 1;
+    }
+    win = w;
+    window_smallest(win, 240, 160);
+    window_menu(win, 0, "File\nOpen\nNew Folder\nDelete\n\nTerminal Here\n\nClose");
+    retitle();
+    _ = read_folder();
+    next: i64 = uptime() + 1000;
+    while running {
+        m: Message = window_wait(max(next - uptime(), 0));
+        if m.kind == EVENT_END {
+            return 0;
+        }
+        if m.kind != EVENT_NONE && m.window == DIALOG && dialog_open {
+            dialog_event(&m);
+        } else if m.kind != EVENT_NONE && m.window == LIST {
+            list_event(&m);
+        }
+        if uptime() >= next {           // Each second: the folder again.
+            next = uptime() + 1000;     // Drawn again if it changed.
+            if read_folder() && shown {
+                draw_and_show();
+            }
+        }
+    }
+    return 0;
+}
+
+// --- The folder --------------------------------------------------------------
+
+// read_folder: the folder's list, from the kernel, sorted -> whether it
+// changed. The chosen row stays chosen, by its name.
+fn read_folder() -> bool {
+    found: [MAX_ROWS]Entry;
+    n: i64 = list(folder[0..folder_len], found[..]);
+    if n < 0 {                          // (Gone, or not a folder: empty.)
+        n = 0;
+    }
+    more = n > MAX_ROWS;
+    n = min(n, MAX_ROWS);
+    fresh: [MAX_ROWS]Row;
+    for i: i64 in 0..n {
+        e: *Entry = &found[i];
+        r: *Row = &fresh[i];
+        name: []const u8 = entry_name(e);
+        copy(r.name[..], name);
+        r.name_len = name.len;
+        r.size = e.size;
+        r.kind = kind_of(e, name);
+    }
+    for i: i64 in 1..n {                // Sorted: an insertion sort.
+        j: i64 = i;
+        while j > 0 && before(&fresh[j], &fresh[j - 1]) {
+            t: Row = fresh[j];
+            fresh[j] = fresh[j - 1];
+            fresh[j - 1] = t;
+            j -= 1;
+        }
+    }
+    same: bool = n == count;
+    for i: i64 in 0..n {
+        if same && (!equal(row_name(&fresh[i]), row_name(&rows[i]))
+                    || fresh[i].size != rows[i].size) {
+            same = false;
+        }
+    }
+    if same {
+        return false;
+    }
+    kept: [24]u8;                       // The chosen one's name.
+    kept_len: i64 = 0;
+    if chosen >= 0 && chosen < count {
+        copy(kept[..], row_name(&rows[chosen]));
+        kept_len = rows[chosen].name_len;
+    }
+    was: i64 = chosen;
+    for i: i64 in 0..n {
+        rows[i] = fresh[i];
+    }
+    count = n;
+    chosen = find(kept[0..kept_len]);
+    if chosen < 0 && was >= 0 && count > 0 {    // (Gone: the one after it.)
+        chosen = min(was, count - 1);
+    }
+    top = clamp(top, 0, last_top());
+    return true;
+}
+
+// kind_of: a folder, a program (hobc's header: a jump over it, then
+// "HOB!", step 88), or a text. A file seen in the last list keeps its
+// kind: the folder is read each second, its files only when they change.
+fn kind_of(e: *Entry, name: []const u8) -> i64 {
+    if e.folder {
+        return KIND_FOLDER;
+    }
+    i: i64 = find(name);
+    if i >= 0 && rows[i].size == e.size {
+        return rows[i].kind;
+    }
+    p: [PATH_MAX + 32]u8;
+    fd: i64 = open(p[0..path_of(name, p[..])], OPEN_READ);
+    if fd < 0 {
+        return KIND_TEXT;
+    }
+    header: [8]u8;
+    n: i64 = read(fd, header[..]);
+    _ = close(fd);
+    if n == 8 && equal(header[4..8], "HOB!") {
+        return KIND_PROGRAM;
+    }
+    return KIND_TEXT;
+}
+
+// before: a's place is before b's: folders first, then by name, capitals
+// or not.
+fn before(a: *Row, b: *Row) -> bool {
+    if (a.kind == KIND_FOLDER) != (b.kind == KIND_FOLDER) {
+        return a.kind == KIND_FOLDER;
+    }
+    for i: i64 in 0..min(a.name_len, b.name_len) {
+        x: u8 = lower(a.name[i]);
+        y: u8 = lower(b.name[i]);
+        if x != y {
+            return x < y;
+        }
+    }
+    return a.name_len < b.name_len;
+}
+
+fn lower(c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+fn row_name(r: *Row) -> []const u8 {
+    return r.name[0..r.name_len];
+}
+
+// find: the row with this name, or -1.
+fn find(name: []const u8) -> i64 {
+    for i: i64 in 0..count {
+        if equal(row_name(&rows[i]), name) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// path_of: the folder's path, then the name: "/docs" and "a.txt" make
+// "/docs/a.txt", in to -> its length.
+fn path_of(name: []const u8, to: []u8) -> i64 {
+    copy(to, folder[0..folder_len]);
+    n: i64 = folder_len;
+    if n > 0 && folder[n - 1] != '/' {
+        to[n] = '/';
+        n += 1;
+    }
+    copy(to[n..], name);
+    return n + name.len;
+}
+
+// go_into: the folder named, in this one: shown in place of it.
+fn go_into(name: []const u8) {
+    p: [PATH_MAX + 32]u8;
+    n: i64 = path_of(name, p[..]);
+    if n >= PATH_MAX {
+        say("Too long a path", "", "", "");
+        return;
+    }
+    copy(folder[..], p[0..n]);
+    folder_len = n;
+    moved("");
+}
+
+// go_up: the folder above, the one we were in chosen.
+fn go_up() {
+    if folder_len <= 1 {
+        return;                         // ("/": none above.)
+    }
+    cut: i64 = folder_len - 1;
+    while cut > 0 && folder[cut] != '/' {
+        cut -= 1;
+    }
+    name: [24]u8;
+    n: i64 = min(folder_len - cut - 1, 24);
+    copy(name[..], folder[cut + 1..cut + 1 + n]);
+    folder_len = max(cut, 1);
+    moved(name[0..n]);
+}
+
+// moved: another folder: its list, from the top, this row chosen.
+fn moved(choose: []const u8) {
+    count = 0;
+    chosen = -1;
+    top = 0;
+    last_row = -1;
+    _ = read_folder();
+    chosen = find(choose);
+    in_sight();
+    message_len = 0;
+    retitle();
+    draw_and_show();
+}
+
+// retitle: "Files - /docs": desk shows it, on the title bar and the
+// taskbar.
+fn retitle() {
+    t: [TEXT]u8;
+    copy(t[..], "Files - ");
+    n: i64 = min(folder_len, TEXT - 8);
+    copy(t[8..], folder[0..n]);
+    window_title(win, t[0..8 + n]);
+}
+
+// --- What the rows open ------------------------------------------------------
+
+// open_chosen: a folder, here; a file, in a program that desk starts.
+fn open_chosen() {
+    if chosen < 0 {
+        return;
+    }
+    r: *Row = &rows[chosen];
+    name: []const u8 = row_name(r);
+    if r.kind == KIND_FOLDER {
+        copied: [24]u8;                 // (A copy: moved changes rows.)
+        copy(copied[..], name);
+        go_into(copied[0..name.len]);
+        return;
+    }
+    command: [PATH_MAX + 48]u8;
+    n: i64 = 0;
+    if r.kind == KIND_TEXT {
+        copy(command[..], "editor ");
+        n = 7;
+    } else if !window_program(name) {   // Its output needs somewhere to go.
+        copy(command[..], "terminal ");
+        n = 9;
+    }
+    n += path_of(name, command[n..]);
+    start_command(command[0..n], name);
+}
+
+// window_program: a program made for desk's windows. Another kind of
+// program writes text, and reads keys: it runs in a Terminal.
+fn window_program(name: []const u8) -> bool {
+    return equal(name, "calculator") || equal(name, "editor") || equal(name, "files")
+        || equal(name, "greeter") || equal(name, "processes") || equal(name, "terminal")
+        || equal(name, "sketch") || equal(name, "rally");
+}
+
+// start: desk starts it (a message's text: TEXT bytes at most).
+fn start_command(command: []const u8, what: []const u8) {
+    if !window_start_program(command) {
+        say("Too long a path to open ", what, "", "");
+    } else {
+        say("Opened ", what, "", "");
+    }
+    draw_and_show();
+}
+
+fn act(action: i64) {
+    if action == DO_OPEN {
+        open_chosen();
+    } else if action == DO_NEW_FOLDER {
+        new_folder();
+    } else if action == DO_DELETE {
+        ask_delete();
+    } else if action == DO_TERMINAL {   // A Terminal, its sh in this folder.
+        command: [PATH_MAX + 16]u8;
+        copy(command[..], "terminal cd ");
+        copy(command[12..], folder[0..folder_len]);
+        start_command(command[0..12 + folder_len], "a Terminal");
+    } else if action == DO_CLOSE {
+        if dialog_open {
+            window_close(dialog);
+        }
+        window_close(win);
+        running = false;
+    }
+}
+
+// new_folder: "new-folder", or "new-folder-2" if that's taken... chosen.
+fn new_folder() {
+    name: [24]u8;
+    err: i64 = 0;
+    for k: i64 in 1..10 {
+        copy(name[..], "new-folder");
+        n: i64 = 10;
+        if k > 1 {
+            name[n] = '-';
+            n += 1 + format_int(name[n + 1..], k);
+        }
+        if find(name[0..n]) >= 0 {
+            continue;
+        }
+        p: [PATH_MAX + 32]u8;
+        err = mkdir(p[0..path_of(name[0..n], p[..])]);
+        if err == 0 {
+            _ = read_folder();
+            chosen = find(name[0..n]);
+            in_sight();
+            say("Made ", name[0..n], "", "");
+        } else {
+            say("Can't make ", name[0..n], ": ", error_text(err));
+        }
+        draw_and_show();
+        return;
+    }
+}
+
+// --- Drawing -----------------------------------------------------------------
+
+// The list's box, under the bar and over the status bar; its rows, in it,
+// under the titles, with the scroll bar on their right.
+fn list_box() -> (i64, i64, i64, i64) {
+    return 0, BAR_H, win.w, win.h - BAR_H - STATUS_H;
+}
+
+fn rows_area() -> (i64, i64, i64, i64) {
+    x: i64, y: i64, w: i64, h: i64 = list_box();
+    return x + 2, y + 2 + HEAD_H, w - 4 - SCROLL_W, h - 4 - HEAD_H;
+}
+
+fn scroll_bar() -> (i64, i64, i64, i64) {
+    x: i64, y: i64, w: i64, h: i64 = list_box();
+    return x + w - 2 - SCROLL_W, y + 2, SCROLL_W, h - 4;
+}
+
+// visible: how many rows fit, whole.
+fn visible() -> i64 {
+    _: i64, _: i64, _: i64, h: i64 = rows_area();
+    return max(1, h / ROW_H);
+}
+
+fn last_top() -> i64 {
+    return max(0, count - visible());
+}
+
+// in_sight: scrolled, if need be, so that the chosen row shows.
+fn in_sight() {
+    if chosen < 0 {
+        return;
+    }
+    if chosen < top {
+        top = chosen;
+    } else if chosen >= top + visible() {
+        top = chosen - visible() + 1;
+    }
+}
+
+fn draw_and_show() {
+    draw();
+    window_show(win, 0, 0, win.w, win.h);
+}
+
+// draw: all of the inside, on its pixels.
+fn draw() {
+    window_draw_on(win);
+    width: i64 = win.w;
+    height: i64 = win.h;
+    gfx_rect(0, 0, width, height, FACE);
+    d: i64 = 0;                         // The Up button: an arrow, up.
+    if up_down {
+        d = 1;
+    }
+    button(4, 4, 26, 24, up_down);
+    for k: i64 in 0..5 {
+        gfx_rect(16 - k + d, 9 + k + d, 2 * k + 1, 1, BLACK);
+    }
+    gfx_rect(15 + d, 14 + d, 3, 7, BLACK);
+    raised(34, 4, width - 38, 24, SHADOW, WHITE, BLACK, LIGHT);     // Where:
+    gfx_rect(36, 6, width - 42, 20, WHITE);                         // the
+    gfx_push_clip(36, 6, width - 42, 20);                           // path.
+    _ = sans.draw(40, 10, folder[0..folder_len], BLACK);
+    gfx_pop_clip();
+    bx: i64, by: i64, bw: i64, bh: i64 = list_box();
+    raised(bx, by, bw, bh, SHADOW, WHITE, BLACK, LIGHT);
+    x: i64, y: i64, w: i64, h: i64 = rows_area();
+    gfx_rect(x, y - HEAD_H, w, h + HEAD_H, WHITE);
+    button(x, y - HEAD_H, w - SIZE_W, HEAD_H, false);    // The titles.
+    button(x + w - SIZE_W, y - HEAD_H, SIZE_W, HEAD_H, false);
+    _ = sans.draw(x + 6, y - HEAD_H + 3, "Name", BLACK);
+    _ = sans.draw(x + w - 8 - sans.width("Bytes"), y - HEAD_H + 3, "Bytes", BLACK);
+    gfx_push_clip(x, y, w, h);
+    for k: i64 in 0..visible() + 1 {
+        if top + k >= count {
+            break;
+        }
+        draw_row(top + k, x, y + k * ROW_H, w);
+    }
+    gfx_pop_clip();
+    draw_scroll_bar();
+    draw_status();
+}
+
+fn draw_row(i: i64, x: i64, y: i64, w: i64) {
+    r: *Row = &rows[i];
+    ink: u32 = BLACK;
+    if i == chosen {
+        gfx_rect(x, y, w, ROW_H, CHOSEN_BG);
+        ink = WHITE;
+    }
+    draw_kind(r.kind, x + 4, y + 2);
+    _ = sans.draw(x + 26, y + 3, row_name(r), ink);
+    if r.kind != KIND_FOLDER {
+        number: [24]u8;
+        n: i64 = format_int(number[..], r.size);
+        _ = sans.draw(x + w - 8 - sans.width(number[0..n]), y + 3, number[0..n], ink);
+    }
+}
+
+// draw_kind: a row's picture, 16 x 16: a folder, a program (a small
+// window), a text (a page, written).
+fn draw_kind(kind: i64, x: i64, y: i64) {
+    if kind == KIND_FOLDER {
+        gfx_rect(x, y + 2, 7, 3, FOLDER_EDGE);          // its tab
+        gfx_rect(x, y + 4, 16, 11, FOLDER_EDGE);
+        gfx_rect(x + 1, y + 5, 14, 9, FOLDER_YELLOW);
+    } else if kind == KIND_PROGRAM {
+        gfx_rect(x, y + 1, 16, 14, BLACK);
+        gfx_rect(x + 1, y + 2, 14, 12, WHITE);
+        gfx_rect(x + 1, y + 2, 14, 3, CHOSEN_BG);
+    } else {
+        gfx_rect(x + 2, y, 12, 16, BLACK);
+        gfx_rect(x + 3, y + 1, 10, 14, WHITE);
+        for k: i64 in 0..4 {
+            gfx_rect(x + 4, y + 3 + k * 3, 8 - k % 2 * 3, 1, SHADOW);
+        }
+    }
+}
+
+// thumb: where the scroll bar's thumb is, and how long (0: all shown).
+fn thumb() -> (i64, i64) {
+    _: i64, sy: i64, _: i64, sh: i64 = scroll_bar();
+    track_y: i64 = sy + SCROLL_W;
+    track_h: i64 = sh - 2 * SCROLL_W;
+    most: i64 = last_top();
+    if most == 0 || track_h < 12 {
+        return track_y, 0;
+    }
+    h: i64 = clamp(track_h * visible() / count, 12, track_h);
+    return track_y + (track_h - h) * top / most, h;
+}
+
+fn draw_scroll_bar() {
+    sx: i64, sy: i64, sw: i64, sh: i64 = scroll_bar();
+    gfx_rect(sx, sy, sw, sh, TRACK);
+    button(sx, sy, SCROLL_W, SCROLL_W, false);
+    button(sx, sy + sh - SCROLL_W, SCROLL_W, SCROLL_W, false);
+    for k: i64 in 0..4 {                // The arrows: up, down.
+        gfx_rect(sx + 7 - k, sy + 6 + k, 2 * k + 1, 1, BLACK);
+        gfx_rect(sx + 7 - k, sy + sh - 7 - k, 2 * k + 1, 1, BLACK);
+    }
+    ty: i64, th: i64 = thumb();
+    if th > 0 {
+        button(sx, ty, SCROLL_W, th, false);
+    }
+}
+
+// draw_status: what was done, or the chosen row; how many on the right.
+fn draw_status() {
+    width: i64 = win.w;
+    sy: i64 = win.h - STATUS_H + 2;
+    sunken(0, sy, width, STATUS_H - 2);
+    gfx_push_clip(1, sy + 1, width - 2, STATUS_H - 4);
+    text: [160]u8;
+    n: i64 = 0;
+    if message_len > 0 {
+        copy(text[..], message[0..message_len]);
+        n = message_len;
+    } else if chosen >= 0 {
+        r: *Row = &rows[chosen];
+        copy(text[..], row_name(r));
+        n = r.name_len;
+        what: []const u8 = ": a text";
+        if r.kind == KIND_FOLDER {
+            what = ": a folder";
+        } else if r.kind == KIND_PROGRAM {
+            what = ": a program";
+        }
+        copy(text[n..], what);
+        n += what.len;
+    }
+    _ = sans.draw(6, sy + 4, text[0..n], BLACK);
+    how_many: [40]u8;
+    k: i64 = format_int(how_many[..], count);
+    copy(how_many[k..], " items");
+    k += 6;
+    if count == 1 {
+        k -= 1;                         // ("1 item")
+    }
+    if more {
+        copy(how_many[k..], " (more)");
+        k += 7;
+    }
+    tw: i64 = sans.width(how_many[0..k]);
+    gfx_rect(width - tw - 16, sy + 1, tw + 15, STATUS_H - 4, FACE);
+    _ = sans.draw(width - tw - 8, sy + 4, how_many[0..k], BLACK);
+    gfx_pop_clip();
+}
+
+// say: a message on the status bar, in up to four parts.
+fn say(a: []const u8, b: []const u8, c: []const u8, d: []const u8) {
+    message_len = 0;
+    say_more(a);
+    say_more(b);
+    say_more(c);
+    say_more(d);
+}
+
+fn say_more(part: []const u8) {
+    n: i64 = min(part.len, message.len - message_len);
+    copy(message[message_len..], part[0..n]);
+    message_len += n;
+}
+
+// --- Events ------------------------------------------------------------------
+
+fn list_event(m: *Message) {
+    a: i64 = m.args[0];
+    b: i64 = m.args[1];
+    if m.kind == EVENT_SIZE {
+        shown = true;
+        top = clamp(top, 0, last_top());
+        draw_and_show();
+    } else if m.kind == EVENT_MENU {
+        act(b);
+    } else if m.kind == EVENT_CLOSE {
+        act(DO_CLOSE);
+    } else if m.kind == EVENT_KEY {
+        key(a, b as u8, m.args[2]);
+    } else if m.kind == EVENT_PRESS {
+        press(a, b);
+    } else if m.kind == EVENT_MOVE && dragging_thumb {
+        _: i64, sy: i64, _: i64, sh: i64 = scroll_bar();
+        _: i64, th: i64 = thumb();
+        room: i64 = sh - 2 * SCROLL_W - th;
+        top = clamp((b - thumb_grab - sy - SCROLL_W) * last_top() / max(room, 1), 0, last_top());
+        draw_and_show();
+    } else if m.kind == EVENT_RELEASE {
+        dragging_thumb = false;
+        if up_down {                    // Up: let go on it.
+            up_down = false;
+            if inside(a, b, 4, 4, 26, 24) {
+                go_up();
+            } else {
+                draw_and_show();
+            }
+        }
+    }
+}
+
+// press: on the Up button, the scroll bar, a row (twice: opened).
+fn press(x: i64, y: i64) {
+    sx: i64, sy: i64, sw: i64, sh: i64 = scroll_bar();
+    rx: i64, ry: i64, rw: i64, rh: i64 = rows_area();
+    if inside(x, y, 4, 4, 26, 24) {
+        up_down = true;
+    } else if inside(x, y, sx, sy, sw, sh) {
+        ty: i64, th: i64 = thumb();
+        if y < sy + SCROLL_W {
+            top = max(top - 1, 0);
+        } else if y >= sy + sh - SCROLL_W {
+            top = min(top + 1, last_top());
+        } else if th > 0 && y >= ty && y < ty + th {
+            dragging_thumb = true;
+            thumb_grab = y - ty;
+        } else if y < ty {
+            top = max(top - visible(), 0);
+        } else {
+            top = min(top + visible(), last_top());
+        }
+    } else if inside(x, y, rx, ry, rw, rh) {
+        i: i64 = top + (y - ry) / ROW_H;
+        message_len = 0;
+        if i >= count {
+            chosen = -1;
+        } else if i == last_row && uptime() - last_click < DOUBLE_MS {
+            last_row = -1;
+            open_chosen();
+            return;
+        } else {
+            chosen = i;
+            last_row = i;
+            last_click = uptime();
+        }
+    }
+    draw_and_show();
+}
+
+// key: the arrows, Page Up and Down, Home and End choose; Enter opens;
+// Backspace goes up; Delete asks; a letter: the next row it starts.
+fn key(code: i64, c: u8, mods: i64) {
+    if mods & MOD_CTRL != 0 {
+        return;
+    }
+    if code == KEY_UP || code == KEY_DOWN || code == KEY_PAGEUP || code == KEY_PAGEDOWN
+       || code == KEY_HOME || code == KEY_END {
+        if count == 0 {
+            return;
+        }
+        step: i64 = 1;
+        if code == KEY_PAGEUP || code == KEY_PAGEDOWN {
+            step = visible();
+        } else if code == KEY_HOME || code == KEY_END {
+            step = count;
+        }
+        if code == KEY_UP || code == KEY_PAGEUP || code == KEY_HOME {
+            step = -step;
+        }
+        from: i64 = chosen;             // (None chosen: from just
+        if from < 0 && step > 0 {       // before the first, or just after
+            from = -1;                  // the last.)
+        } else if from < 0 {
+            from = count;
+        }
+        chosen = clamp(from + step, 0, count - 1);
+    } else if code == KEY_DELETE {
+        ask_delete();
+        return;
+    } else if c == '\r' {
+        open_chosen();
+        return;
+    } else if c == 127 {                // Backspace
+        go_up();
+        return;
+    } else if c > ' ' && c < 127 {
+        jump(lower(c));
+    } else {
+        return;
+    }
+    message_len = 0;
+    in_sight();
+    draw_and_show();
+}
+
+// jump: the next row, after the chosen one, whose name starts with c.
+fn jump(c: u8) {
+    for k: i64 in 1..count + 1 {
+        i: i64 = (chosen + k) % count;
+        if i >= 0 && rows[i].name_len > 0 && lower(rows[i].name[0]) == c {
+            chosen = i;
+            return;
+        }
+    }
+}
+
+// --- A dialog: are you sure? -------------------------------------------------
+
+// ask_delete: a dialog in front of the list: Delete, or Cancel.
+fn ask_delete() {
+    if chosen < 0 {
+        say("Choose what to delete first", "", "", "");
+        draw_and_show();
+        return;
+    }
+    if dialog_open {
+        draw_dialog();
+        window_show(dialog, 0, 0, dialog.w, dialog.h);
+        return;
+    }
+    d: ?*Win = window_dialog("Delete", 320, 104, win);
+    if d != null {
+        dialog = d;
+        dialog_open = true;
+    }
+}
+
+fn draw_dialog() {
+    window_draw_on(dialog);
+    width: i64 = dialog.w;
+    height: i64 = dialog.h;
+    gfx_rect(0, 0, width, height, FACE);
+    if chosen >= 0 {
+        r: *Row = &rows[chosen];
+        e: i64 = sans.draw(16, 16, "Delete ", BLACK);
+        e = sans.draw(e, 16, row_name(r), BLACK);
+        _ = sans.draw(e, 16, "?", BLACK);
+        if r.kind == KIND_FOLDER {
+            _ = sans.draw(16, 36, "(Only if it's empty.)", BLACK);
+        }
+    }
+    dialog_buttons[0] = Button { x: width - 180, y: height - 36, w: 80, h: 26, label: "Delete", key: 0, color: BLACK };
+    dialog_buttons[1] = Button { x: width - 92, y: height - 36, w: 80, h: 26, label: "Cancel", key: 0, color: BLACK };
+    draw_buttons(DIALOG, dialog_buttons[..], 0, 0);
+}
+
+// dialog_event: Enter is Delete, Esc Cancel; or the buttons.
+fn dialog_event(m: *Message) {
+    if m.kind == EVENT_SIZE {
+        draw_dialog();
+        window_show(dialog, 0, 0, dialog.w, dialog.h);
+    } else if m.kind == EVENT_CLOSE {
+        dialog_done(false);
+    } else if m.kind == EVENT_KEY {
+        c: u8 = m.args[1] as u8;
+        if c == '\r' {
+            dialog_done(true);
+        } else if c == 27 {
+            dialog_done(false);
+        }
+    } else if m.kind == EVENT_PRESS || m.kind == EVENT_MOVE || m.kind == EVENT_RELEASE {
+        acted: i64, again: i64 = button_event(DIALOG, dialog_buttons[..], m.kind, m.args[0], m.args[1]);
+        if again >= 0 {
+            bt: *Button = &dialog_buttons[again];
+            window_draw_on(dialog);
+            draw_button(DIALOG, dialog_buttons[..], again, 0, 0);
+            window_show(dialog, bt.x, bt.y, bt.w, bt.h);
+        }
+        if acted >= 0 {
+            dialog_done(acted == 0);
+        }
+    }
+}
+
+// dialog_done: the dialog goes; Delete removes the chosen file, or
+// folder, if the kernel lets it.
+fn dialog_done(ok: bool) {
+    window_close(dialog);
+    dialog_open = false;
+    if ok && chosen >= 0 {
+        name: [24]u8;
+        n: i64 = rows[chosen].name_len;
+        copy(name[..], row_name(&rows[chosen]));
+        p: [PATH_MAX + 32]u8;
+        err: i64 = remove(p[0..path_of(name[0..n], p[..])]);
+        if err != 0 {
+            say("Can't delete ", name[0..n], ": ", error_text(err));
+        } else {
+            _ = read_folder();
+            in_sight();
+            say("Deleted ", name[0..n], "", "");
+        }
+    }
+    draw_and_show();
+}
+
+// --- Small things ------------------------------------------------------------
+
+fn inside(px: i64, py: i64, x: i64, y: i64, w: i64, h: i64) -> bool {
+    return px >= x && px < x + w && py >= y && py < y + h;
+}
+
+fn clamp(n: i64, low: i64, high: i64) -> i64 {
+    if n < low {
+        return low;
+    }
+    if n > high {
+        return high;
+    }
+    return n;
+}
+
+fn max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}

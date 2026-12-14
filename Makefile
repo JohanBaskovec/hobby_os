@@ -82,7 +82,7 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               cat grep head sort uniq tee host udp get serve nc chat time \
               ls mkdir rm echo pwd sh ps \
               remote login burn bench desk date greeter calculator editor \
-              processes terminal clear
+              processes terminal clear files
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -192,6 +192,7 @@ $(BUILD)/user/editor: disk/gfx.hob disk/window.hob disk/widgets.hob disk/text.ho
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob
 $(BUILD)/user/terminal: disk/gfx.hob disk/window.hob
+$(BUILD)/user/files: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/calculator: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calc.hob disk/math.hob
 $(BUILD)/user/date: disk/calendar.hob
 $(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc: disk/dns.hob

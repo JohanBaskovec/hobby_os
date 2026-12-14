@@ -47,7 +47,8 @@
 //
 // The clipboard (step 106) is desk's: window_copy sends it a text, in
 // pieces, and desk writes it in memory it shares with every program that
-// asks; window_paste reads it there.
+// asks; window_paste reads it there. window_start_program asks desk to
+// start another program (step 107).
 //
 // A resizable window's memory is as big as the biggest inside desk can
 // show (3 MiB), from the start: it never has to change. Its pixels are
@@ -93,6 +94,8 @@ const REQUEST_COPY: i64 = 7;            // a piece of the clipboard's new
 const CLIPBOARD_KEY: i64 = 0x636c6970;  // "clip": the clipboard's memory,
 const CLIPBOARD_SIZE: i64 = 16384;      // shared: its length (8 bytes),
 const CLIPBOARD_MAX: i64 = 16376;       // then the text
+const REQUEST_START: i64 = 8;           // a program, in windows of its
+                                        // own: its command line (step 107)
 
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
@@ -229,6 +232,21 @@ fn window_copy(text: []const u8) {
             return;
         }
     }
+}
+
+// window_start_program: desk starts a program, as if from its menu:
+// "editor /notes.txt" (step 107). Its windows are its own, and so is its
+// end. -> false if the command is too long for a message (TEXT bytes).
+fn window_start_program(command: []const u8) -> bool {
+    if command.len > TEXT {
+        return false;
+    }
+    m: Message = window_message(REQUEST_START, 0);
+    for i: i64 in 0..command.len {
+        m.text[i] = command[i];
+    }
+    send(&m);
+    return true;
 }
 
 // window_paste: the clipboard's text (step 106), where desk wrote it:

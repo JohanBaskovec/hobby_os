@@ -33,6 +33,9 @@ compares each cell with src/font.s's characters). It checks:
   New, Open, a file that isn't there, scrolling four ways, Exit; a
   program of its own since step 102, its menu drawn by desk, its dialog
   its second window; Processes too;
+- a file browser (step 107): a folder made, gone into, a Terminal
+  there, a file it wrote opened in the Editor, deleted, the folder
+  too; a program run in a Terminal, another in its window;
 - the clipboard (step 106): the Calculator's result into the Editor,
   the Editor's selection into the Terminal, the Terminal's into the
   Editor, Cut from the Edit menu, a paste into the Calculator;
@@ -82,6 +85,7 @@ CALCULATOR = os.path.join(ROOT, "build", "user", "calculator")    # step 101
 EDITOR = os.path.join(ROOT, "build", "user", "editor")      # step 102
 PROCESSES = os.path.join(ROOT, "build", "user", "processes")
 TERMINAL = os.path.join(ROOT, "build", "user", "terminal")  # step 105, with
+FILES = os.path.join(ROOT, "build", "user", "files")        # step 107
 SH, ECHO, PS, CLEAR = (os.path.join(ROOT, "build", "user", p) for p in ("sh", "echo", "ps", "clear"))
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
@@ -352,13 +356,13 @@ def test_calculator(m):
     m.press("ret")
     wait_pixel(m, 5, 5, D_DESKTOP)
     m.click(30, 752)
-    slide(m, (170, 620), (330, 620), (330, 663))    # Programs, Calculator.
-    m.click(330, 663)
+    slide(m, (170, 620), (330, 620), (330, program_y("Calculator")))    # Programs, Calculator.
+    m.click(330, program_y("Calculator"))
     check("calculator: from Programs, a window",
           text_shown(m, bold, 607, 306, "Calculator", D_WHITE) and calc_shows(m, sans, "0"))
     m.click(30, 752)                    # Again: the same one (step 101).
-    slide(m, (170, 620), (330, 620), (330, 663))
-    m.click(330, 663)
+    slide(m, (170, 620), (330, 620), (330, program_y("Calculator")))
+    m.click(330, program_y("Calculator"))
     time.sleep(1.2)                     # (Processes: once a second.)
     check("calculator: a program of its own (step 101), in Processes, started once",
           text_shown(m, sans, 554, 219, "calculator", D_BLACK)    # (After processes,
@@ -447,8 +451,8 @@ def test_editor(m):
     m.press("ret")
     wait_pixel(m, 5, 5, D_DESKTOP)
     m.click(30, 752)
-    slide(m, (170, 620), (330, 620), (330, 685))    # Programs, Editor.
-    m.click(330, 685)
+    slide(m, (170, 620), (330, 620), (330, program_y("Editor")))    # Programs, Editor.
+    m.click(330, program_y("Editor"))
     check("editor: from Programs, a window, its status bar",
           text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE)
           and editor_status(m, sans, "", "Ln 1, Col 1"))
@@ -546,8 +550,8 @@ def test_greeter(m):
     m.press("ret")
     wait_pixel(m, 5, 5, D_DESKTOP)
     m.click(30, 752)
-    slide(m, (170, 620), (330, 620), (330, 707))    # Programs, Greeter.
-    m.click(330, 707)
+    slide(m, (170, 620), (330, 620), (330, program_y("Greeter")))    # Programs, Greeter.
+    m.click(330, program_y("Greeter"))
     check("greeter: from Programs, a window, its inside drawn by another process",
           text_shown(m, bold, 187, 126, "Greeter", D_WHITE)
           and text_shown(m, bold, 194, 151, "Hello from another process!", D_WHITE)
@@ -670,14 +674,15 @@ def test_terminal(m):
     m.press("ret")
     wait_pixel(m, 5, 5, D_DESKTOP)
     m.click(30, 752)
-    slide(m, (170, 620), (330, 620), (330, 723))    # Programs, Terminal.
-    m.click(330, 723)
+    slide(m, (170, 620), (330, 620), (330, program_y("Terminal")))    # Programs, Terminal.
+    m.click(330, program_y("Terminal"))
     check("terminal: from Programs, a window, sh's prompt",
           term_shows(m, ["sh>"]) and text_shown(m, bold, 23, 56, "Terminal", D_WHITE),
           "\n".join(term_text(m)))
     m.type_text("echo hello")
     m.press("ret")
-    m.type_text("echo tyop")            # A line, changed before it's sent.
+    term_shows(m, ["sh> echo hello", "hello", "sh>"])  # (Its answer, then
+    m.type_text("echo tyop")            # the next: not in between.)            # A line, changed before it's sent.
     for _ in range(3):
         m.press("backspace")
     m.type_text("ypo")
@@ -731,8 +736,8 @@ def test_terminal(m):
     check("terminal: exit, its window goes", wait_pixel(m, 300, 400, D_DESKTOP))
 
     m.click(30, 752)                    # Another, and its close button
-    slide(m, (170, 620), (330, 620), (330, 723))    # while spin runs.
-    m.click(330, 723)
+    slide(m, (170, 620), (330, 620), (330, program_y("Terminal")))    # while spin runs.
+    m.click(330, program_y("Terminal"))
     term_shows(m, ["sh>"])
     m.type_text("spin")
     m.press("ret")
@@ -746,9 +751,19 @@ def test_terminal(m):
           "terminal" not in out and not re.search(r" sh$", out, re.M) and "spin" not in out, out)
 
 
-def open_program(m, y):
-    """Start, Programs, and the item at y (Calculator 657, Editor 679,
-    Terminal 723): its window, once it has drawn."""
+# The Programs menu's items, in order (step 107): it sits on the taskbar,
+# so each one more moves the others up.
+PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files"]
+
+
+def program_y(name):
+    """The middle of Start, Programs, name: where to click it."""
+    return 723 - 22 * (len(PROGRAMS) - 1 - PROGRAMS.index(name))
+
+
+def open_program(m, name):
+    """Start, Programs, and this item: its window, once it has drawn."""
+    y = program_y(name)
     m.click(30, 752)
     slide(m, (170, 620), (330, 620), (330, y))
     m.click(330, y)
@@ -764,10 +779,10 @@ def test_clipboard(m):
     m.type_text("desk")
     m.press("ret")
     wait_pixel(m, 5, 5, D_DESKTOP)
-    open_program(m, 657)                # The Calculator: a result, copied.
+    open_program(m, "Calculator")                # The Calculator: a result, copied.
     m.type_text("12*12=")
     m.press("ctrl", "c")
-    open_program(m, 679)                # The Editor: pasted.
+    open_program(m, "Editor")                # The Editor: pasted.
     m.type_text("x = ")
     m.press("ctrl", "v")
     check("clipboard: the Calculator's result, pasted in the Editor",
@@ -781,7 +796,7 @@ def test_clipboard(m):
     check("clipboard: the Editor's selection, copied",
           soon(lambda: editor_status(m, sans, "Copied 20 bytes", "Ln 2, Col 1"))
           and pixel(m, 132, 146) == (0xb4, 0xd0, 0xf4))
-    open_program(m, 723)                # The Terminal: pasted, as typed.
+    open_program(m, "Terminal")                # The Terminal: pasted, as typed.
     m.press("ctrl", "v")
     m.press("ret")
     check("clipboard: pasted in the Terminal, a command",
@@ -816,6 +831,95 @@ def test_clipboard(m):
     m.press("ctrl", "v")
     check("clipboard: pasted in the Calculator, worked out",
           soon(lambda: calc_shows(m, sans, "42")))
+    leave_desk(m, start)
+
+
+FILES_ROW = (212, 170)                  # its first row's name (step 107)
+FILES_STATUS = (190, 457)               # its status bar's text
+
+
+def files_row(m, sans, k, text, color=D_BLACK):
+    """Files' row k (from the top shown) is this name."""
+    return text_shown(m, sans, FILES_ROW[0], FILES_ROW[1] + 20 * k, text, color)
+
+
+def files_status(m, sans, text):
+    return text_shown(m, sans, FILES_STATUS[0], FILES_STATUS[1], text, D_BLACK)
+
+
+def test_files(m):
+    """A file browser (step 107): files lists a folder, and asks desk to
+    start what it opens (REQUEST_START): a text in an Editor, a program
+    in a Terminal, or in its own window if it's made for one."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Files")
+    check("files: from Programs, a window: the top folder",
+          text_shown(m, bold, 187, 76, "Files - /", D_WHITE)
+          and text_shown(m, sans, 224, 123, "/", D_BLACK)
+          and text_shown(m, sans, 192, 150, "Name", D_BLACK))
+    m.press("end")
+    check("files: End, the last file chosen, the list scrolled",
+          soon(lambda: files_status(m, sans, "window.hob: a text"))
+          and pixel(m, 595, 425) == (0xc0, 0xc0, 0xc0))     # (The thumb.)
+    m.click(200, 103)                   # File, New Folder.
+    m.click(240, 148)
+    check("files: New Folder: made, first, chosen",
+          files_status(m, sans, "Made new-folder")
+          and files_row(m, sans, 0, "new-folder", D_WHITE))
+    m.press("ret")                      # Into it.
+    check("files: Enter, into the folder",
+          text_shown(m, bold, 187, 76, "Files - /new-folder", D_WHITE)
+          and files_status(m, sans, ""))
+    m.click(200, 103)                   # File, Terminal Here.
+    m.click(240, 200)
+    check("files: a Terminal, its sh in the folder",
+          term_shows(m, ["sh> cd /new-folder", "sh:/new-folder>"]), "\n".join(term_text(m)))
+    m.type_text("echo hi > note.txt")
+    m.press("ret")
+    m.type_text("exit")
+    m.press("ret")
+    wait_pixel(m, 100, 500, D_DESKTOP)
+    m.click(400, 76)                    # Files, in front: within a
+    check("files: what changed elsewhere, shown",   # second, the file.
+          files_row(m, sans, 0, "note.txt") and files_status(m, sans, ""))
+    m.click(250, 177)                   # A double click: opened, in an
+    m.click(250, 177)                   # Editor.
+    check("files: a text, opened in the Editor",
+          soon(lambda: editor_line(m, sans, 0, "hi")
+               and editor_status(m, sans, "Opened /new-folder/note.txt", None)))
+    m.click(400, 76)
+    m.press("delete")                   # Delete: a dialog asks.
+    time.sleep(1)
+    m.press("ret")
+    check("files: Delete, asked, done",
+          files_status(m, sans, "Deleted note.txt"))
+    m.press("backspace")                # Up: the folder we were in, chosen.
+    check("files: Backspace, the folder above, ours chosen",
+          text_shown(m, bold, 187, 76, "Files - /", D_WHITE)
+          and files_row(m, sans, 0, "new-folder", D_WHITE))
+    m.press("delete")
+    time.sleep(1)
+    m.press("ret")
+    check("files: an empty folder, deleted",
+          files_status(m, sans, "Deleted new-folder"))
+    m.press("home")
+    m.type_text("d")                    # date: not for windows, so in a
+    m.press("ret")                      # Terminal.
+    check("files: a program, run in a Terminal",
+          term_shows(m, ["sh> /date"]) and soon(lambda: re.match(
+              r"\w{3} \d{4}-\d\d-\d\d ", (term_text(m) + ["", ""])[1]) is not None),
+          "\n".join(term_text(m)))
+    m.click(460, 752)                   # (Its taskbar button: the
+    m.press("home")                     # Terminal covers it.)
+    m.type_text("gg")                   # gfx.hob, then greeter: in a
+    m.press("ret")                      # window of its own.
+    check("files: a program for windows, in its own, in front",
+          files_status(m, sans, "Opened greeter")
+          and soon(lambda: pixel(m, 183, 80) != D_ACTIVE))
     leave_desk(m, start)
 
 
@@ -884,13 +988,13 @@ def test_start_menu(m):
     slide(m, (170, 620))                # On Programs: lit, its submenu.
     check("start menu: the item under the pointer is lit, its submenu opens",
           text_shown(m, sans, 57, 617, "Programs", D_WHITE)
-          and text_shown(m, sans, 222, 608, "Welcome", D_BLACK)    # (Up 5 pixels since
-          and text_shown(m, sans, 222, 718, "Terminal", D_BLACK))  # step 105: room.)
-    slide(m, (330, 620), (330, 615))    # On Welcome, in the submenu.
+          and text_shown(m, sans, 222, program_y("Welcome") - 5, "Welcome", D_BLACK)
+          and text_shown(m, sans, 222, program_y("Files") - 5, "Files", D_BLACK))
+    slide(m, (330, 620), (330, program_y("Welcome")))    # On Welcome, in the submenu.
     check("start menu: and the submenu's items",
-          text_shown(m, sans, 222, 608, "Welcome", D_WHITE)
+          text_shown(m, sans, 222, program_y("Welcome") - 5, "Welcome", D_WHITE)
           and text_shown(m, sans, 57, 617, "Programs", D_WHITE))
-    m.click(330, 615)
+    m.click(330, program_y("Welcome"))
     check("start menu: an item: the menus close, Welcome comes to the front",
           wait_pixel(m, 43, 50, D_ACTIVE) and pixel(m, 6, 700) == D_DESKTOP
           and pixel(m, 2, 742) == D_WHITE)
@@ -995,7 +1099,7 @@ def main():
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
-                     TERMINAL, SH, ECHO, PS, CLEAR,
+                     TERMINAL, SH, ECHO, PS, CLEAR, FILES,
                      crash, hang, numbers])
 
         m = Machine(image, screen=True)
@@ -1233,6 +1337,7 @@ def main():
         test_many(m)
         test_terminal(m)
         test_clipboard(m)
+        test_files(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 

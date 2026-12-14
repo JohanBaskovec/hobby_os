@@ -53,7 +53,7 @@ mark: i64 = -1;                         // the selection, cells in the grid
 mark_end: i64 = -1;                     // (row * MAX_COLS + col), both in
 selecting: bool;                        // (-1: none) (step 106)
 
-fn main() -> i64 {
+fn main(args: []u8) -> i64 {
     if !window_start() {
         print("terminal: start it from desk (Start, Programs, Terminal)\n");
         return 1;
@@ -87,13 +87,21 @@ fn main() -> i64 {
     fds: [2]i64;
     fds[0] = STDIN;                     // desk's events
     fds[1] = from_sh;                   // what sh writes
-    while true {
-        ready: i64 = poll(fds[..], -1);
+    first: []const u8 = args;           // "terminal /date": a line typed
+    while true {                        // first, once sh's prompt is here
+        ready: i64 = poll(fds[..], -1); // (step 107: Files).
         if ready & 2 != 0 {
             if !take_output() {         // sh has ended (exit): so do we.
                 window_close(win);
                 _ = wait(sh);
                 return 0;
+            }
+            if first.len > 0 {
+                for c: u8 in first {
+                    typed(c);
+                }
+                typed('\r');
+                first = "";
             }
         }
         if ready & 1 != 0 {

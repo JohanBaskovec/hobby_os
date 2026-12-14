@@ -362,6 +362,12 @@ copies the Calculator's result into the Editor, a selected line from
 the Editor into a Terminal, where it runs, the Terminal's selected
 output back into the Editor, cuts with the Edit menu, and pastes `7*6=`
 into the Calculator: `42`.
+Step 107's file browser ([docs/107-files.md](../docs/107-files.md)):
+`tests/screen.py` makes a folder with Files, opens a Terminal there that
+writes a file, sees it appear, opens it in the Editor, deletes it and
+the folder, and runs `date` (in a Terminal) and `greeter` (in its own
+window) from the list. The Programs menu's items are found by name now
+(`program_y`): each new one moves the others up.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
