@@ -213,6 +213,7 @@ Each step has a lesson in `docs/`:
 | 105 | A terminal: `sh` in a window, through two pipes; a grid with the console's escape sequences, drawn row by row as it changes; line mode; desk catches Ctrl-C and gives it to the window in front, its programs in groups of their own; `kill` reaches a child's children; `clear` | [docs/105-terminal.md](docs/105-terminal.md) |
 | 106 | A clipboard between programs: desk keeps it in shared memory that any program maps to paste; a copy reaches desk in pieces (`REQUEST_COPY`), desk the only writer; the Editor selects (Shift, the mouse), with an Edit menu and Ctrl-X/C/V/A; the Terminal selects cells with the mouse and copies with Ctrl-Shift-C; the Calculator copies its display and takes a paste as keys | [docs/106-clipboard.md](docs/106-clipboard.md) |
 | 107 | A file browser: `files` lists a folder (folders first, a picture, a size), opens a folder in place, a text in the Editor, a program in its own window or in a Terminal; New Folder, Delete with a dialog, Terminal Here; a program asks desk to start another (`REQUEST_START`); `editor` and `terminal` take an argument | [docs/107-files.md](docs/107-files.md) |
+| 108 | sketch and rally in windows: window.hob's frames (`frame_open`, `frame_key`, `frame_show`...) run a program drawn in frames on the screen or in a window, the same code; desk tells a window a key went up (`EVENT_KEY_UP`), to the one it went down in; rally's title placed from the middle; Sketch and Rally in Programs | [docs/108-games-in-windows.md](docs/108-games-in-windows.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -546,7 +547,7 @@ assembled.
   - [x] 105. A terminal: the shell in a window
   - [x] 106. A clipboard between programs
   - [x] 107. A file browser
-  - [ ] 108. sketch and rally in windows
+  - [x] 108. sketch and rally in windows
   - [ ] 109. desk, more patient with programs that hang
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

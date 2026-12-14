@@ -48,7 +48,9 @@
 // The clipboard (step 106) is desk's: window_copy sends it a text, in
 // pieces, and desk writes it in memory it shares with every program that
 // asks; window_paste reads it there. window_start_program asks desk to
-// start another program (step 107).
+// start another program (step 107). A program drawn in frames (sketch,
+// rally) runs on the screen or in a window, the same code: frame_open,
+// frame_key, frame_show (step 108).
 //
 // A resizable window's memory is as big as the biggest inside desk can
 // show (3 MiB), from the start: it never has to change. Its pixels are
@@ -71,6 +73,7 @@ const EVENT_SIZE: i64 = 5;              // its inside's size now: w, h
 const EVENT_CLOSE: i64 = 6;             // its close button was clicked
 const EVENT_HELLO: i64 = 7;             // the first: the biggest inside,
                                         // w and h, the first key, MAGIC
+const EVENT_KEY_UP: i64 = 9;            // a key let go: its code (step 108)
 const EVENT_MENU: i64 = 8;              // an item of its menu bar chosen:
                                         // the menu, the item (step 102)
 
@@ -264,6 +267,168 @@ fn window_paste() -> []const u8 {
         return "";
     }
     return _clipboard[8..8 + n];
+}
+
+// --- Frames (step 108) ----------------------------------------------------------
+// A program drawn in frames, like a game (sketch, rally): the same code
+// on the whole screen, started from a shell, or in a window, started from
+// desk. frame_open opens one or the other. frame_key gives key events as
+// gfx_key does (+code: down, -code: up): in a window, desk's events
+// turned into them (a press is BTN_LEFT, the close button Esc).
+// frame_mouse is gfx_mouse; frame_show and frame_show_damage show what
+// was drawn, as gfx_flush and gfx_flush_damage do. In a window, there's
+// no pointer to draw: desk draws its own.
+
+_framed: bool;                          // in a window
+_frame_win: *Win;
+_frame_keys: [64]i64;                   // events turned into keys, waiting
+_frame_first: i64;
+_frame_count: i64;
+_frame_x: i64 = -1;                     // the pointer, in the window (-1:
+_frame_y: i64 = -1;                     // not seen yet)
+_frame_buttons: i64;
+_frame_sized: bool;                     // a new size since frame_resized
+
+// frame_open: a window w x h at (x, y), if desk started us; or else the
+// screen -> false if neither.
+fn frame_open(title: []const u8, x: i64, y: i64, w: i64, h: i64, resizable: bool) -> bool {
+    if !window_start() {
+        return gfx_open();
+    }
+    opened: ?*Win = window_open(title, x, y, w, h, resizable);
+    if opened == null {
+        return false;
+    }
+    _frame_win = opened;
+    _framed = true;
+    window_draw_on(_frame_win);         // (Drawn on before its first size:
+    return true;                        // shown once desk says it.)
+}
+
+// frame_in_window: is it a window?
+fn frame_in_window() -> bool {
+    return _framed;
+}
+
+// frame_key: the next key event, as gfx_key: +code, -code, or 0.
+fn frame_key() -> i64 {
+    if !_framed {
+        return gfx_key();
+    }
+    while _frame_count == 0 {
+        m: Message = window_wait(0);
+        if m.kind == EVENT_NONE {
+            return 0;
+        }
+        _frame_event(&m);
+    }
+    key: i64 = _frame_keys[_frame_first];
+    _frame_first = (_frame_first + 1) % _frame_keys.len;
+    _frame_count -= 1;
+    return key;
+}
+
+fn _frame_event(m: *Message) {
+    if m.kind == EVENT_KEY {
+        _frame_push(m.args[0]);
+    } else if m.kind == EVENT_KEY_UP {
+        _frame_push(-m.args[0]);
+    } else if m.kind == EVENT_PRESS || m.kind == EVENT_MOVE || m.kind == EVENT_RELEASE {
+        _frame_x = m.args[0];
+        _frame_y = m.args[1];
+        if m.kind == EVENT_PRESS {
+            _frame_buttons = MOUSE_LEFT;
+            _frame_push(BTN_LEFT);
+        } else if m.kind == EVENT_RELEASE {
+            _frame_buttons = 0;
+            _frame_push(-BTN_LEFT);
+        }
+    } else if m.kind == EVENT_SIZE {    // (window_next noted the size.)
+        window_draw_on(_frame_win);
+        _frame_sized = true;
+    } else if m.kind == EVENT_CLOSE || m.kind == EVENT_END {
+        _frame_push(KEY_ESC);           // The end: as if Esc.
+    }
+}
+
+fn _frame_push(key: i64) {
+    if _frame_count == _frame_keys.len {
+        return;                         // (Full: a frame's worth, dropped.)
+    }
+    _frame_keys[(_frame_first + _frame_count) % _frame_keys.len] = key;
+    _frame_count += 1;
+}
+
+// frame_mouse: the pointer, and the buttons held, as gfx_mouse.
+fn frame_mouse() -> (i64, i64, i64) {
+    if !_framed {
+        x: i64, y: i64, buttons: i64 = gfx_mouse();
+        return x, y, buttons;
+    }
+    return _frame_x, _frame_y, _frame_buttons;
+}
+
+// frame_resized: the window has a new size (and screen_width and
+// screen_height say it) since the last time it was asked.
+fn frame_resized() -> bool {
+    sized: bool = _frame_sized;
+    _frame_sized = false;
+    return sized;
+}
+
+// frame_show: all of it, shown.
+fn frame_show() {
+    if !_framed {
+        gfx_flush();
+        return;
+    }
+    gfx_damages = 0;
+    window_show(_frame_win, 0, 0, _frame_win.w, _frame_win.h);
+}
+
+// frame_show_damage: what gfx_damage noted, shown. In a window: one
+// rectangle around all of it, one request.
+fn frame_show_damage() {
+    if !_framed {
+        gfx_flush_damage();
+        return;
+    }
+    if gfx_damages == 0 {
+        return;
+    }
+    left: i64 = _frame_win.w;
+    top: i64 = _frame_win.h;
+    right: i64 = 0;
+    bottom: i64 = 0;
+    for i: i64 in 0..gfx_damages {
+        r: *GfxRect = &gfx_damaged[i];
+        left = gfx_min(left, r.x);
+        top = gfx_min(top, r.y);
+        right = gfx_max(right, r.x + r.w);
+        bottom = gfx_max(bottom, r.y + r.h);
+    }
+    gfx_damages = 0;
+    left = gfx_max(left, 0);
+    top = gfx_max(top, 0);
+    right = gfx_min(right, _frame_win.w);
+    bottom = gfx_min(bottom, _frame_win.h);
+    if right > left && bottom > top {
+        window_show(_frame_win, left, top, right - left, bottom - top);
+    }
+}
+
+// frame_pointer_show, frame_pointer_hide: gfx's pointer, on the screen
+// only.
+fn frame_pointer_show(x: i64, y: i64) {
+    if !_framed {
+        gfx_pointer_show(x, y);
+    }
+}
+
+fn frame_pointer_hide() {
+    if !_framed {
+        gfx_pointer_hide();
+    }
 }
 
 // window_next: wait for desk's next event. Its window's size is noted

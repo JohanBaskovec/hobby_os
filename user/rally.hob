@@ -16,10 +16,13 @@
 // It's built in frames, like sketch (step 33), 50 a second: read the keys,
 // move everything, draw everything, show it, sleep. Drawing the whole
 // screen takes a few milliseconds: there's no need to draw only what
-// changed. (docs/34-rally.md)
+// changed. Since step 108, desk starts it in a window too: the court is
+// the window's inside, and window.hob's frames turn desk's events into
+// keys. (docs/34-rally.md, docs/108-games-in-windows.md)
 
 import "std";
 import "gfx";
+import "window";
 
 // The look.
 const COURT: u32 = 0x13293d;            // deep sea blue
@@ -85,7 +88,7 @@ fn main(args: []u8) -> i64 {
             return 1;
         }
     }
-    if !gfx_open() {
+    if !frame_open("Rally", 58, 20, 900, 620, false) {
         print("rally: no screen (make screen has one)\n");
         return 1;
     }
@@ -103,7 +106,7 @@ fn main(args: []u8) -> i64 {
             update();
         }
         draw();
-        gfx_flush();
+        frame_show();
         next += FRAME_MS;               // The next frame, on time.
         pause: i64 = next - uptime();
         if pause > 0 {
@@ -118,7 +121,7 @@ fn main(args: []u8) -> i64 {
 // read_keys: the key events since the last frame. -> false for Esc.
 fn read_keys() -> bool {
     while true {
-        key: i64 = gfx_key();
+        key: i64 = frame_key();
         if key == 0 {
             return true;
         }
@@ -341,20 +344,24 @@ fn draw() {
     }
 }
 
+// draw_title: placed from the court's middle, and the screen's: in a
+// window too (step 108), it's all there.
 fn draw_title() {
+    middle: i64 = (top + bottom) / 2;   // (428 on a 1024 x 768 screen)
+    left: i64 = screen_width / 2 - 262;
     width: i64 = gfx_text_width("rally", 16);
     x: i64 = (screen_width - width) / 2 - 12;
-    gfx_text(x, 170, "rally", CREAM, 16);
-    gfx_rect(x + width + 12, 170 + 7 * 16, 16, 16, BALL_COLOR);    // its full stop
+    gfx_text(x, middle - 258, "rally", CREAM, 16);
+    gfx_rect(x + width + 12, middle - 258 + 7 * 16, 16, 16, BALL_COLOR);   // its full stop
     gfx_rect(left_x, left_y, PADDLE_W, PADDLE_H, LEFT_COLOR);
     gfx_rect(right_x, right_y, PADDLE_W, PADDLE_H, RIGHT_COLOR);
 
-    gfx_text(250, 390, "1", BALL_COLOR, 3);
-    gfx_text(310, 390, "one player, against the computer", CREAM, 3);
-    gfx_text(250, 440, "2", BALL_COLOR, 3);
-    gfx_text(310, 440, "two players", CREAM, 3);
-    center("left paddle: w and s        right paddle: up and down", 560, MUTED, 2);
-    center(join("first to ", to_win, "        p: pause        esc: quit"), 600, MUTED, 2);
+    gfx_text(left, middle - 38, "1", BALL_COLOR, 3);
+    gfx_text(left + 60, middle - 38, "one player, against the computer", CREAM, 3);
+    gfx_text(left, middle + 12, "2", BALL_COLOR, 3);
+    gfx_text(left + 60, middle + 12, "two players", CREAM, 3);
+    center("left paddle: w and s        right paddle: up and down", middle + 132, MUTED, 2);
+    center(join("first to ", to_win, "        p: pause        esc: quit"), middle + 172, MUTED, 2);
 }
 
 // banner: a box in the middle of the court, with two lines.

@@ -71,7 +71,7 @@ const TASK_W: i64 = 160;
 // Menus (step 95).
 const MENUS: i64 = 5;                   // the start menu and its submenus,
                                         // the Editor's File menu
-const ITEMS: i64 = 8;                   // items in a menu, at most
+const ITEMS: i64 = 10;                  // items in a menu, at most
 const LEVELS: i64 = 3;                  // menus open at once, at most
 const BAND: i64 = 22;                   // the start menu's band, on its left
 const START_W: i64 = 190;               // the start menu: wide, tall items
@@ -110,6 +110,10 @@ const DO_GREETER: i64 = 18;             // (step 100: a program of its own)
 const DO_TERMINAL: i64 = 19;            // (step 105)
 const ICON_TERMINAL: i64 = 9;
 const DO_FILES: i64 = 20;               // (step 107)
+const DO_SKETCH: i64 = 21;              // (step 108)
+const DO_RALLY: i64 = 22;
+const ICON_SKETCH: i64 = 10;
+const ICON_RALLY: i64 = 11;
 const CLIENTS: i64 = 12;                // programs in windows (step 100):
                                         // 6 until step 104. Two pipes each:
                                         // 24 descriptors, of desk's 32
@@ -203,6 +207,9 @@ opened: i64;                            // windows ever opened: the next id
 sans: *Font;
 bold: *Font;
 held: [KEY_COUNT]bool;
+key_window: [KEY_COUNT]i64;             // the window (its id) a key went
+                                        // down in: its up goes there too
+                                        // (step 108)
 mouse_x: i64;
 mouse_y: i64;
 dragging: bool;                         // the front window, by its title
@@ -315,11 +322,14 @@ fn frame() {
                                                     // the wheel too.
                 shift: bool = held[KEY_LEFTSHIFT] || held[KEY_RIGHTSHIFT];
                 w.event(w, EVENT_KEY, key, gfx_char_of(key, shift) as i64);
+                key_window[key] = w.id + 1;
             }
         } else {
             held[-key] = false;
             if -key == BTN_LEFT {
                 release();
+            } else if key_window[-key] > 0 {
+                key_up(-key);
             }
         }
     }
@@ -869,6 +879,18 @@ fn wait_requests(ms: i64) {
     }
 }
 
+// key_up: a key let go: the window it went down in is told, if it's a
+// program's and still there (step 108: a game holds keys down).
+fn key_up(key: i64) {
+    id: i64 = key_window[key] - 1;
+    key_window[key] = 0;
+    for i: i64 in 0..count {
+        if windows[i].id == id && windows[i].client >= 0 {
+            tell(&windows[i], EVENT_KEY_UP, key, 0);
+        }
+    }
+}
+
 // copy_piece: a piece of the clipboard's new text (step 106), at its
 // place. The first empties the clipboard; the last fills it: only then
 // does a paste see the new text. A piece that doesn't fit is dropped.
@@ -1386,6 +1408,8 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Greeter", ICON_WINDOW, -1, DO_GREETER);
     add(PROGRAMS_MENU, "Terminal", ICON_TERMINAL, -1, DO_TERMINAL);
     add(PROGRAMS_MENU, "Files", ICON_FOLDER, -1, DO_FILES);
+    add(PROGRAMS_MENU, "Sketch", ICON_SKETCH, -1, DO_SKETCH);
+    add(PROGRAMS_MENU, "Rally", ICON_RALLY, -1, DO_RALLY);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -1595,6 +1619,10 @@ fn act(action: i64) {
         start_program("terminal");      // (Another one each time.)
     } else if action == DO_FILES {
         start_program("files");         // (Here too: step 107.)
+    } else if action == DO_SKETCH {
+        start_program("sketch");        // (step 108)
+    } else if action == DO_RALLY {
+        show_program("rally");
     } else if action == DO_ABOUT {
         show_window(DO_ABOUT, 300, 220, 400, 190, "About hobby_os", paint_about, no_event);
     } else if action == DO_EDITOR {
@@ -1699,6 +1727,17 @@ fn draw_icon(kind: i64, x: i64, y: i64, action: i64) {
         gfx_rect(x + 1, y + 2, 14, 12, 0x101820);       // a prompt on it
         gfx_text(x + 3, y + 4, ">", 0xd8d8d0, 1);
         gfx_rect(x + 9, y + 10, 4, 1, 0xd8d8d0);
+    } else if kind == ICON_SKETCH {
+        gfx_rect(x + 1, y + 1, 14, 14, BLACK);          // a page, a line
+        gfx_rect(x + 2, y + 2, 12, 12, 0xf4f0e6);       // across it
+        for k: i64 in 0..8 {
+            gfx_rect(x + 3 + k, y + 11 - k, 2, 2, 0xe63946);
+        }
+    } else if kind == ICON_RALLY {
+        gfx_rect(x, y + 1, 16, 14, 0x13293d);           // a court: two
+        gfx_rect(x + 1, y + 4, 2, 6, 0xff6b6b);         // paddles, a ball
+        gfx_rect(x + 13, y + 6, 2, 6, 0x4ecdc4);
+        gfx_rect(x + 7, y + 7, 3, 3, 0xffe66d);
     } else if kind == ICON_CALCULATOR {
         gfx_rect(x + 2, y, 12, 16, BLACK);              // a pocket
         gfx_rect(x + 3, y + 1, 10, 14, SHADOW);         // calculator:

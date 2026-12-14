@@ -368,6 +368,11 @@ writes a file, sees it appear, opens it in the Editor, deletes it and
 the folder, and runs `date` (in a Terminal) and `greeter` (in its own
 window) from the list. The Programs menu's items are found by name now
 (`program_y`): each new one moves the others up.
+Step 108 ([docs/108-games-in-windows.md](../docs/108-games-in-windows.md))
+runs sketch and rally from desk's Programs menu, in windows: an arrow
+held draws and stops when it's let go (`EVENT_KEY_UP`), Space, a drag,
+a new page when maximized; rally's title, its paddles, S held and let
+go; Esc ends both.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

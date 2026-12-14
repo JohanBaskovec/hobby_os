@@ -33,6 +33,8 @@ compares each cell with src/font.s's characters). It checks:
   New, Open, a file that isn't there, scrolling four ways, Exit; a
   program of its own since step 102, its menu drawn by desk, its dialog
   its second window; Processes too;
+- sketch and rally in windows (step 108): keys held and let go, the
+  mouse, a new size, Esc;
 - a file browser (step 107): a folder made, gone into, a Terminal
   there, a file it wrote opened in the Editor, deleted, the folder
   too; a program run in a Terminal, another in its window;
@@ -753,7 +755,8 @@ def test_terminal(m):
 
 # The Programs menu's items, in order (step 107): it sits on the taskbar,
 # so each one more moves the others up.
-PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files"]
+PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files",
+            "Sketch", "Rally"]
 
 
 def program_y(name):
@@ -923,6 +926,72 @@ def test_files(m):
     leave_desk(m, start)
 
 
+def held(m, key, seconds):
+    """A key held down this long, then let go."""
+    m.key(key)
+    time.sleep(seconds)
+    m.key(key, down=False)
+
+
+def test_games_in_windows(m):
+    """sketch and rally in windows (step 108): window.hob's frames turn
+    desk's events into keys, EVENT_KEY_UP included, and show what they
+    draw; the same programs take the whole screen from the shell."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Sketch")           # At (60, 40): its inside at (64, 63).
+    pen_x, pen_y = 64 + (760 - 6) // 2, 63 + (480 + 40 - 6) // 2
+    check("sketch in a window: its bar, its pen",
+          text_shown(m, bold, 76, 77, "sketch", PAPER)
+          and text_shown(m, bold, 67, 46, "Sketch", D_WHITE)
+          and wait_pixel(m, pen_x + 3, pen_y + 3, BLUE))
+    held(m, "right", 0.5)               # Held, then let go: it stops.
+    check("sketch in a window: a key held down draws",
+          wait_pixel(m, pen_x + 30, pen_y + 3, BLUE))
+    time.sleep(0.5)
+    check("sketch in a window: let go (EVENT_KEY_UP), it stops",
+          pixel(m, pen_x + 250, pen_y + 3) == PAPER)
+    m.press("spc")
+    check("sketch in a window: Space, the next colour",
+          wait_pixel(m, 64 + 760 - 28, 63 + 20, RED))
+    m.drag([(200, 400), (250, 400), (300, 400)])
+    check("sketch in a window: the mouse draws",
+          wait_pixel(m, 250, 400, RED))
+    m.click(400, 46)                    # Its title, twice: maximized, a
+    m.click(400, 46)                    # new page.
+    m.move(600, 760)
+    check("sketch in a window: a new size, a new page",
+          wait_pixel(m, 900, 40, BAR) and pixel(m, 250, 400) == PAPER
+          and pixel(m, 900, 600) == PAPER)
+    m.press("esc")
+    check("sketch in a window: Esc, it ends, its window goes",
+          wait_pixel(m, 300, 600, D_DESKTOP))
+
+    open_program(m, "Rally")            # At (58, 20): inside (62, 43),
+    m.move(600, 760)                    # 900 x 620.
+    check("rally in a window: its title",
+          wait_pixel(m, 62 + 450 + 238, 43 + 354 - 140, R_BALL))
+    m.press("2")
+    left_x, right_x, middle = 62 + 48, 62 + 852, 43 + (92 + 616 - 96) // 2
+    check("rally in a window: two players, the paddles in the middle",
+          soon(lambda: paddle_top(m, left_x, R_LEFT) == middle
+               and paddle_top(m, right_x, R_RIGHT) == middle))
+    held(m, "s", 0.3)                   # Down, then let go.
+    time.sleep(0.2)
+    moved = paddle_top(m, left_x, R_LEFT)
+    time.sleep(0.5)
+    check("rally in a window: S held moves the paddle, let go it stops",
+          moved is not None and moved > middle and paddle_top(m, left_x, R_LEFT) == moved,
+          f"{middle} -> {moved}")
+    m.press("esc")
+    check("rally in a window: Esc, its window goes",
+          wait_pixel(m, 300, 500, D_DESKTOP))
+    leave_desk(m, start)
+
+
 def test_many(m):
     """Room for more (step 104): desk with Processes and 10 programs, 8 of
     them greeters, 12 processes in all (8 slots until then, 6 programs
@@ -950,8 +1019,9 @@ def test_many(m):
         if "greeter" not in out:
             break
         time.sleep(0.1)
-    check("desk killed: its 10 programs end", "greeter" not in out
-          and "editor" not in out and "desk" not in out, out)
+    table = out.split("NAME", 1)[-1]    # (Not the shell's "[desk (pid 41)
+    check("desk killed: its 10 programs end", "greeter" not in table    # exited...]".)
+          and "editor" not in table and "desk" not in table, out)
 
 
 def editor_line(m, sans, row, text):
@@ -989,7 +1059,7 @@ def test_start_menu(m):
     check("start menu: the item under the pointer is lit, its submenu opens",
           text_shown(m, sans, 57, 617, "Programs", D_WHITE)
           and text_shown(m, sans, 222, program_y("Welcome") - 5, "Welcome", D_BLACK)
-          and text_shown(m, sans, 222, program_y("Files") - 5, "Files", D_BLACK))
+          and text_shown(m, sans, 222, program_y("Rally") - 5, "Rally", D_BLACK))
     slide(m, (330, 620), (330, program_y("Welcome")))    # On Welcome, in the submenu.
     check("start menu: and the submenu's items",
           text_shown(m, sans, 222, program_y("Welcome") - 5, "Welcome", D_WHITE)
@@ -1338,6 +1408,7 @@ def main():
         test_terminal(m)
         test_clipboard(m)
         test_files(m)
+        test_games_in_windows(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 

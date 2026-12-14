@@ -12,9 +12,15 @@
 // keys that went down or up since the last frame, moves the pen if an
 // arrow is held or the mouse moved, draws, and shows only the parts of the
 // screen that changed. Then it sleeps until the next frame.
+//
+// Since step 108, desk starts it in a window too (Start, Programs,
+// Sketch): window.hob's frames give it desk's events as keys, and show
+// what it drew. The page is the window's inside; a new size, a new page.
+// (docs/33-graphics.md, docs/108-games-in-windows.md)
 
 import "std";
 import "gfx";
+import "window";
 
 const PAPER: u32 = 0xf4f0e6;            // warm white
 const BAR: u32 = 0x1d3557;              // the title bar: a dark blue
@@ -34,7 +40,7 @@ mouse_x: i64;                           // where the pointer is (-1: no
 mouse_y: i64;                           // mouse)
 
 fn main() -> i64 {
-    if !gfx_open() {
+    if !frame_open("Sketch", 60, 40, 760, 480, true) {
         print("sketch: no screen (make screen has one)\n");
         return 1;
     }
@@ -43,17 +49,22 @@ fn main() -> i64 {
     x = (screen_width - PEN) / 2;
     y = (screen_height + BAR_H - PEN) / 2;
     new_page();
-    start_x: i64, start_y: i64, _: i64 = gfx_mouse();  // The pointer:
+    start_x: i64, start_y: i64, _: i64 = frame_mouse(); // The pointer:
     mouse_x = start_x;                          // where it is (the pen
     mouse_y = start_y;                          // stays put).
     next: i64 = uptime();
     while true {
         old_x: i64 = x;
         old_y: i64 = y;
-        mx: i64, my: i64, _: i64 = gfx_mouse();
+        if frame_resized() {            // (In a window: a new size, a
+            x = clamp(x, 0, screen_width - PEN);    // new page.)
+            y = clamp(y, BAR_H, screen_height - PEN);
+            new_page();
+        }
+        mx: i64, my: i64, _: i64 = frame_mouse();
         moved: bool = mx >= 0 && (mx != mouse_x || my != mouse_y);
         if moved {                      // The pen follows the pointer.
-            gfx_pointer_hide();
+            frame_pointer_hide();
             x = clamp(mx - PEN / 2, 0, screen_width - PEN);
             y = clamp(my - PEN / 2, BAR_H, screen_height - PEN);
             mouse_x = mx;
@@ -80,13 +91,13 @@ fn main() -> i64 {
         x = clamp(x, 0, screen_width - PEN);
         y = clamp(y, BAR_H, screen_height - PEN);
         if !moved && (x != old_x || y != old_y) {
-            gfx_pointer_hide();         // (STEP is less than PEN: the
+            frame_pointer_hide();       // (STEP is less than PEN: the
             line(old_x, old_y, x, y);   // squares overlap, no gaps.)
         }
         if mouse_x >= 0 && !gfx_pointer_on {
-            gfx_pointer_show(mouse_x, mouse_y);
+            frame_pointer_show(mouse_x, mouse_y);
         }
-        gfx_flush_damage();
+        frame_show_damage();
         next += FRAME_MS;               // The next frame, on time: sleep
         wait: i64 = next - uptime();    // what's left of this one.
         if wait > 0 {
@@ -101,7 +112,7 @@ fn main() -> i64 {
 // read_keys: the key events since the last frame. -> false for Esc.
 fn read_keys() -> bool {
     while true {
-        key: i64 = gfx_key();
+        key: i64 = frame_key();
         if key == 0 {
             return true;
         }
@@ -120,7 +131,7 @@ fn read_keys() -> bool {
             } else if key == KEY_C {
                 new_page();
             } else if key == BTN_LEFT {     // A dot, even without moving.
-                gfx_pointer_hide();
+                frame_pointer_hide();
                 line(x, y, x, y);
             }
         }
@@ -129,11 +140,11 @@ fn read_keys() -> bool {
 }
 
 fn new_page() {
-    gfx_pointer_hide();
+    frame_pointer_hide();
     gfx_clear(PAPER);
     draw_bar();
     gfx_rect(x, y, PEN, PEN, colors[color]);
-    gfx_flush();
+    frame_show();
 }
 
 // line: the pen from (x0, y0) to (x1, y1), a square every 2 pixels or
@@ -157,7 +168,7 @@ fn abs(n: i64) -> i64 {
 
 // draw_bar: the title, the help, and the colour.
 fn draw_bar() {
-    gfx_pointer_hide();
+    frame_pointer_hide();
     gfx_rect(0, 0, screen_width, BAR_H, BAR);
     help: []const u8 = "arrows or mouse: draw     space or right button: colour     c: clear     esc: quit";
     b: ?*Font = bold;                   // The fonts of step 92, if they're
