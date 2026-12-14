@@ -71,7 +71,7 @@ const TASK_W: i64 = 160;
 // Menus (step 95).
 const MENUS: i64 = 5;                   // the start menu and its submenus,
                                         // the Editor's File menu
-const ITEMS: i64 = 10;                  // items in a menu, at most
+const ITEMS: i64 = 12;                  // items in a menu, at most
 const LEVELS: i64 = 3;                  // menus open at once, at most
 const BAND: i64 = 22;                   // the start menu's band, on its left
 const START_W: i64 = 190;               // the start menu: wide, tall items
@@ -110,6 +110,7 @@ const DO_GREETER: i64 = 18;             // (step 100: a program of its own)
 const DO_TERMINAL: i64 = 19;            // (step 105)
 const ICON_TERMINAL: i64 = 9;
 const DO_FILES: i64 = 20;               // (step 107)
+const DO_CHAT: i64 = 28;                // (step 116)
 const DO_END_IT: i64 = 23;              // desk's dialogs (step 109): a
 const DO_NOTICE: i64 = 24;              // program not responding, one ended
 const PING_MS: i64 = 1000;              // each program asked this often if
@@ -1612,6 +1613,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Files", ICON_FOLDER, -1, DO_FILES);
     add(PROGRAMS_MENU, "Sketch", ICON_SKETCH, -1, DO_SKETCH);
     add(PROGRAMS_MENU, "Rally", ICON_RALLY, -1, DO_RALLY);
+    add(PROGRAMS_MENU, "Chat", ICON_WINDOW, -1, DO_CHAT);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -1823,6 +1825,8 @@ fn act(action: i64) {
         start_program("greeter");       // (Another one each time.)
     } else if action == DO_TERMINAL {
         start_program("terminal");      // (Another one each time.)
+    } else if action == DO_CHAT {
+        start_program("talk");          // (step 116)
     } else if action == DO_FILES {
         start_program("files");         // (Here too: step 107.)
     } else if action == DO_SKETCH {

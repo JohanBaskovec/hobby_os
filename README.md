@@ -221,6 +221,7 @@ Each step has a lesson in `docs/`:
 | 113 | Undo and Find in the Editor: text.hob notes each change (what was put in or taken away, and where) in a log of 256, in groups (a word, a run of Backspaces, a paste), and takes the last group back; `find` looks from the cursor, round to the start; Ctrl-Z, Ctrl-F, F3 | [docs/113-undo-and-find.md](docs/113-undo-and-find.md) |
 | 114 | Build from the Editor: Ctrl-B saves and runs hobc with its output to a pipe, polled with desk's messages; its errors listed under the text, a click or F8 goes to one; Ctrl-R runs the program in a Terminal | [docs/114-build.md](docs/114-build.md) |
 | 115 | desk's settings, kept: `/desk.txt`, a text a line a setting, read when desk starts and written when one changes: the desktop's colour, window places (Keep window places), the programs it starts with (Start these programs); Edit settings opens it in the Editor | [docs/115-settings.md](docs/115-settings.md) |
+| 116 | A chat window: the kernel delivers packets to our own address itself (loopback: 127.0.0.1 too), in a ring, so that TCP to ourselves works (it found TCP counting a segment as sent after sending it); `talk`, Start, Programs, Chat, joins `chat` running in a Terminal | [docs/116-chat-window.md](docs/116-chat-window.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -572,7 +573,7 @@ assembled.
   - [x] 114. Build from the Editor
   - [x] 115. desk settings that are kept
 - [ ] 116-117. The network on the desktop
-  - [ ] 116. A chat window
+  - [x] 116. A chat window
   - [ ] 117. A page viewer
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

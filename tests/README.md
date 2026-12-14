@@ -411,6 +411,11 @@ Step 115 ([docs/115-settings.md](../docs/115-settings.md)): `screen.py`'s
 the Calculator, keeps the programs running, and opens the settings in
 the Editor; `/desk.txt` says it all, and the next desk starts that way;
 then the places are forgotten, and without the file desk is as before.
+Step 116 ([docs/116-chat-window.md](../docs/116-chat-window.md)):
+`net.py` pings 10.0.2.15, ourselves, through the loopback. `screen.py`'s
+`test_chat_window` runs `chat` in a Terminal and joins it from the Chat
+window: the welcome, lines both ways, `/nick`, the server's console, and
+the server stopped.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

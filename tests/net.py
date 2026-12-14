@@ -310,6 +310,10 @@ def user_network(image, www):
               "ARP cache\n"
               "  10.0.2.2  52:55:0a:00:02:02\n"
               "  10.0.2.3  52:55:0a:00:02:03\n", out)
+        out = m.command("ping 10.0.2.15 1")
+        check("ping 10.0.2.15: ourselves, through the loopback (step 116)", re.fullmatch(
+            r"reply from 10\.0\.2\.15: seq 1, ttl \d+, \d+\.\d\d\d ms\n1 sent, 1 received\n",
+            out), out)
         for line, message in [("arp", "no address"), ("arp 10.0.2", "3 numbers"),
                               ("arp 10.0.2.256", "256"), ("arp 10.0.2.2x", "a letter")]:
             out = m.command(line)

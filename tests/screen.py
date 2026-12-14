@@ -95,6 +95,7 @@ LS, GREP, MKDIR, RM = (os.path.join(ROOT, "build", "user", p)    # step 111
                        for p in ("ls", "grep", "mkdir", "rm"))
 SH, ECHO, PS, CLEAR = (os.path.join(ROOT, "build", "user", p) for p in ("sh", "echo", "ps", "clear"))
 CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
+TALK, CHAT = (os.path.join(ROOT, "build", "user", p) for p in ("talk", "chat"))     # step 116
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
 SANS = os.path.join(ROOT, "disk", "sans.font")          # step 92
@@ -847,7 +848,7 @@ def test_terminal(m):
 # The Programs menu's items, in order (step 107): it sits on the taskbar,
 # so each one more moves the others up.
 PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files",
-            "Sketch", "Rally"]
+            "Sketch", "Rally", "Chat"]
 
 
 def program_y(name):
@@ -1344,6 +1345,65 @@ def test_settings(m):
     leave_desk(m, start)
 
 
+D_MINE = (0, 0, 0x80)                   # talk's: your own lines
+
+
+def chat_line(m, sans, row, text, color=D_BLACK):
+    """The Chat window (talk), where it opens, shows text on this row."""
+    return text_shown(m, sans, 570, 428 + 16 * row, text, color)
+
+
+def test_chat_window(m):
+    """A chat window (step 116): chat, the server of step 89, runs in a
+    Terminal; talk connects to it on this computer (127.0.0.1: the
+    kernel's loopback), shows what's said, and says what's typed."""
+    sans = read_hob_font(SANS)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Terminal")
+    term_shows(m, ["sh>"])
+    m.type_text("chat")
+    m.press("ret")
+    check("chat window: chat, the server, in a Terminal",
+          term_shows(m, ["sh> chat", "Chat on port 7000. What you type goes to everyone; Ctrl-D stops."]),
+          "\n".join(term_text(m)))
+    open_program(m, "Chat")
+    check("chat window: connected to this computer, the server's welcome",
+          soon(lambda: chat_line(m, sans, 1, "* Connected", (0x80, 0x80, 0x80))
+               and chat_line(m, sans, 2, "Welcome, guest1. Nobody else is here.")
+               and chat_line(m, sans, 3, "Commands: /nick name, /who, /quit")))
+    check("chat window: the server sees it join",
+          term_shows(m, ["sh> chat", "Chat on port 7000. What you type goes to everyone; Ctrl-D stops.",
+                         "* guest1 joined"]), "\n".join(term_text(m)))
+    m.type_text("hello there")
+    m.press("ret")
+    m.type_text("/nick alice")
+    m.press("ret")
+    check("chat window: your lines, shown, and sent",
+          soon(lambda: chat_line(m, sans, 4, "you: hello there", D_MINE)
+               and term_text(m)[3:5] == ["guest1: hello there", "* guest1 is now alice"]),
+          "\n".join(term_text(m)))
+    m.click(100, 300)                   # The Terminal: chat's console.
+    m.type_text("hi from the console")
+    m.press("ret")
+    m.click(700, 680)                   # The Chat window, to the front.
+    check("chat window: what others say",
+          soon(lambda: chat_line(m, sans, 6, "* guest1 is now alice")      # (Everyone
+               and chat_line(m, sans, 7, "server: hi from the console")))  # is told.)
+    m.click(100, 300)
+    m.press("ctrl", "c")                # The server stopped.
+    m.click(700, 680)
+    check("chat window: the server gone, said",
+          soon(lambda: chat_line(m, sans, 8, "* The server closed the connection", (0x80, 0x80, 0x80))))
+    m.type_text("anyone?")
+    m.press("ret")
+    check("chat window: nobody to send to, said",
+          soon(lambda: chat_line(m, sans, 9, "* Not connected: nobody hears it", (0x80, 0x80, 0x80))))
+    leave_desk(m, start)
+
+
 def held(m, key, seconds):
     """A key held down this long, then let go."""
     m.key(key)
@@ -1595,7 +1655,7 @@ def main():
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
-                     crash, hang, slow, numbers])
+                     TALK, CHAT, crash, hang, slow, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -1838,6 +1898,7 @@ def main():
         test_full_screen(m)
         test_build(m)
         test_settings(m)
+        test_chat_window(m)
         test_games_in_windows(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()

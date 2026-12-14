@@ -153,6 +153,8 @@ struct TcpHead {
     window: i64,
 }
 
+const LOOPS: i64 = 8;                   // packets to ourselves, waiting
+
 struct Net {
     card: i64,                          // the NetCard (virtio.hob)
     mac: [6]u8,                         // ours
@@ -174,6 +176,11 @@ struct Net {
     sockets: [SOCKETS]Socket,
     next_port: i64,                     // for the next connection
     segment: [IP_MAX_DATA]u8,           // a UDP datagram or TCP segment
+    loops: [LOOPS][ETH_MAX]u8,          // packets to ourselves (step 116),
+    loop_lens: [LOOPS]i64,              // waiting to be received: a ring
+    loop_first: i64,
+    loop_count: i64,
+    looping: bool,                      // being received now
 }
 
 // The kernel's functions.
@@ -474,6 +481,9 @@ fn ip_receive(n: *Net, from: []const u8, p: []u8) {
 // for ARP. -> false if it couldn't be sent.
 fn ip_send(n: *Net, to: i64, protocol: i64, data: []const u8) -> bool {
     mac: [6]u8;
+    if to == n.ip {                     // Ourselves (step 116): no ARP.
+        return ip_send_to(n, n.mac[..], to, protocol, data);
+    }
     if !net_route(n, to, mac[..]) {
         return false;
     }
@@ -484,6 +494,12 @@ fn ip_send(n: *Net, to: i64, protocol: i64, data: []const u8) -> bool {
 // mac: to's own, or the router's. May sleep, for ARP. -> false if
 // there's no answer.
 fn net_route(n: *Net, to: i64, mac: []u8) -> bool {
+    if to == n.ip {                     // Ourselves (step 116): our card.
+        for i: i64 in 0..6 {
+            mac[i] = n.mac[i];
+        }
+        return true;
+    }
     next: i64 = to;
     if to & n.netmask != n.ip & n.netmask {
         next = n.gateway;               // Another network: the router.
@@ -521,9 +537,45 @@ fn ip_send_to(n: *Net, mac: []const u8, to: i64, protocol: i64, data: []const u8
     for i: i64 in 0..data.len {
         p[IP_HEADER + i] = data[i];
     }
-    ok: bool = net_send_frame(n, mac, ETH_IP, p);
+    ok: bool = false;
+    if to == n.ip {                     // To ourselves (step 116): not
+        ok = loop_back(n, p);           // through the card, but received
+    } else {                            // here.
+        ok = net_send_frame(n, mac, ETH_IP, p);
+    }
     interrupts_restore(old);
     return ok;
+}
+
+// loop_back: a packet to ourselves, received as if it had come from the
+// card (interrupts off). Receiving it can send others, to ourselves too
+// (a SYN, then its SYN ACK...): they wait in a ring, and the first call
+// receives them all, one after the other, rather than inside one another.
+// -> false if the ring is full (lost, as on a network: TCP sends again).
+fn loop_back(n: *Net, p: []const u8) -> bool {
+    if n.loop_count == LOOPS {
+        return false;
+    }
+    k: i64 = (n.loop_first + n.loop_count) % LOOPS;
+    for i: i64 in 0..p.len {
+        n.loops[k][i] = p[i];
+    }
+    n.loop_lens[k] = p.len;
+    n.loop_count += 1;
+    n.sent += 1;
+    if n.looping {                      // Received by the call below us,
+        return true;                    // once it's done with the others.
+    }
+    n.looping = true;
+    while n.loop_count > 0 {
+        first: i64 = n.loop_first;      // (Still counted while received:
+        n.received += 1;                // nothing is put in its place.)
+        ip_receive(n, n.mac[..], n.loops[first][0..n.loop_lens[first]]);
+        n.loop_first = (first + 1) % LOOPS;
+        n.loop_count -= 1;
+    }
+    n.looping = false;
+    return true;
 }
 
 // net_checksum: the Internet checksum of b: add it up as 16-bit numbers,
@@ -1031,6 +1083,9 @@ fn net_socket_open(n: *Net, protocol: i64, ip: i64, port: i64, local_port: i64) 
         || (ip != 0 && port == 0) {
         return -ERR_BAD_FD;
     }
+    if ip >> 24 == 127 {                // 127.0.0.1, "this computer"
+        ip = n.ip;                      // (step 116): ours.
+    }
     mac: [6]u8;                         // TCP: the card all its segments
     if protocol == IP_TCP && ip != 0 && !net_route(n, ip, mac[..]) {   // go to.
         return -ERR_TIMEOUT;            // (No answer to ARP.)
@@ -1285,6 +1340,7 @@ fn tcp_write(n: *Net, s: *Socket, data: []const u8) -> i64 {
             window = 1;                 // see when it opens.
         }
         limit: i64 = seq_add(s.snd_una, window);
+        before: i64 = s.snd_una;
         while seq_lt(s.snd_nxt, end) && seq_lt(s.snd_nxt, limit) {
             at: i64 = seq_add(s.snd_nxt, -start);
             count: i64 = seq_add(limit, -s.snd_nxt);
@@ -1294,14 +1350,16 @@ fn tcp_write(n: *Net, s: *Socket, data: []const u8) -> i64 {
             if count > s.mss {
                 count = s.mss;
             }
-            _ = tcp_output(n, s, TCP_ACK | TCP_PSH, s.snd_nxt, data[at..at + count]);
-            s.snd_nxt = seq_add(s.snd_nxt, count);
-        }
+            seq: i64 = s.snd_nxt;       // Sent: before it goes, since
+            s.snd_nxt = seq_add(seq, count);    // its ACK can come back
+            _ = tcp_output(n, s, TCP_ACK | TCP_PSH, seq, data[at..at + count]);
+        }                               // at once (to ourselves: step 116).
         if deadline == 0 {
             deadline = net_deadline(wait);
         }
-        before: i64 = s.snd_una;
-        sleep_until(s as i64, deadline);        // An ACK, or the deadline.
+        if s.snd_una == before {        // (Already ACKed: no wait.)
+            sleep_until(s as i64, deadline);    // An ACK, or the deadline.
+        }
         if s.snd_una != before {
             tries = 0;                  // Progress.
             wait = TCP_WAIT;
@@ -1354,13 +1412,14 @@ fn net_socket_close(n: *Net, id: i64) {
 // tcp_fin: our side is done: FIN. ESTABLISHED -> FIN_WAIT_1 (they may
 // still send), CLOSE_WAIT -> LAST_ACK (they're done too).
 fn tcp_fin(n: *Net, s: *Socket) {
-    _ = tcp_output(n, s, TCP_FIN | TCP_ACK, s.snd_nxt, n.segment[0..0]);
-    s.snd_nxt = seq_add(s.snd_nxt, 1);
+    seq: i64 = s.snd_nxt;               // (Before it goes: its ACK can
+    s.snd_nxt = seq_add(seq, 1);        // come back at once, step 116.)
     if s.state == Tcp.established {
         s.state = Tcp.fin_wait_1;
     } else {
         s.state = Tcp.last_ack;
     }
+    _ = tcp_output(n, s, TCP_FIN | TCP_ACK, seq, n.segment[0..0]);
 }
 
 // net_socket_shutdown: shutdown(fd), step 86: we have nothing more to
