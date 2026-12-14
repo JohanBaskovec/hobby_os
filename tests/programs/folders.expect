@@ -39,5 +39,5 @@ through the pipe
 then: 0
 cat read this from the pipe
 cat: 0
-pipes until it's full: 6
+pipes until it's full: 14
 too many open files

@@ -66,7 +66,8 @@
 .equ ARGS_SIZE,     128         # Room for the arguments, at the top
 
 # --- The process table ----------------------------------------------------------
-.equ MAX_PROCS,     8           # Slot 0 (the shell) + 7 programs
+.equ MAX_PROCS,     32          # Slot 0 (the shell) + 31 programs (7
+                                # until step 104)
 
 # One slot (offsets):
 .equ P_STATE,       0           # UNUSED, READY, SLEEPING or ZOMBIE
@@ -106,10 +107,10 @@
                                 # its COW pages aren't all its file's
 .equ P_CODE,        704         # Where its code starts (step 88): from
                                 # there on, its file is read-only. 0: none
-.equ P_FILES,       712         # Its file descriptors (step 35): 16 since
-                                # step 99 (8 before), each the address of
-                                # an open File, or 0
-.equ PROC_SIZE,     840
+.equ P_FILES,       712         # Its file descriptors (step 35): 32 since
+                                # step 104 (8, then 16 at step 99), each
+                                # the address of an open File, or 0
+.equ PROC_SIZE,     968
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -1611,7 +1612,7 @@ proc_number:
     divu    a0, t0, t1
     ret
 
-# proc_files: -> a0 = the address of the running process's 16 file
+# proc_files: -> a0 = the address of the running process's 32 file
 # descriptors (for file.hob, step 35)
 proc_files:
     ld      a0, H_PROC(tp)

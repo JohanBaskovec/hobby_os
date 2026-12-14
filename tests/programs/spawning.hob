@@ -73,10 +73,10 @@ fn main(args: []u8) -> i64 {
     print_int(wait(pid));
     print("\n");
 
-    // 8 slots: the shell, us, the one that naps, and 5 more.
-    pids: [8]i64;
+    // 32 slots: the shell, us, the one that naps, and 29 more.
+    pids: [32]i64;
     started: i64 = 0;
-    for i: i64 in 0..8 {
+    for i: i64 in 0..32 {
         pids[i] = spawn("spawning nap", STDIN, STDOUT);
         if pids[i] > 0 {
             started += 1;

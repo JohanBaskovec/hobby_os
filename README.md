@@ -209,6 +209,7 @@ Each step has a lesson in `docs/`:
 | 101 | The Calculator, a program of its own: `user/calculator.hob`; its buttons and boxes in `disk/widgets.hob`, shared with desk (a widget says what changed, the caller draws it); desk brings a running program's window to the front instead of starting it again | [docs/101-calculator.md](docs/101-calculator.md) |
 | 102 | The Editor and Processes, programs of their own: desk draws a program's menu bar and menus and says which item was chosen; a dialog, a program's second window, in front of its first; Ctrl and Shift sent with the keys; Processes waits for events a second at most | [docs/102-editor-and-processes.md](docs/102-editor-and-processes.md) |
 | 103 | A program that crashes doesn't take the desktop down: the end of its requests pipe closes its windows; `try_write` (system call 38) never waits and never ends the writer, so a program that hangs is "Not Responding" and its close button kills it; desk's end, by Ctrl-C or Back to the shell, ends its programs; `desk greeter calculator` starts programs | [docs/103-crashes.md](docs/103-crashes.md) |
+| 104 | Room for more: 32 processes (8 before), 32 descriptors each, `poll` on 32, 128 open files; desk takes 12 programs and 16 windows; what fixed tables cost, and the four copies of `MAX_PROCS` | [docs/104-more-processes.md](docs/104-more-processes.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -533,6 +534,13 @@ assembled.
   - [x] 101. The Calculator, a program of its own
   - [x] 102. The Editor and Processes: menus and dialogs across processes
   - [x] 103. A program that crashes doesn't take the desktop down
+- [ ] 104-109. A desktop to live in
+  - [x] 104. Room for more: 32 processes, 32 descriptors
+  - [ ] 105. A terminal: the shell in a window
+  - [ ] 106. A clipboard between programs
+  - [ ] 107. A file browser
+  - [ ] 108. sketch and rally in windows
+  - [ ] 109. desk, more patient with programs that hang
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

@@ -14,10 +14,10 @@
 import "std";
 
 fn main(args: []u8) -> i64 {
-    list: [16]Process;                  // (The table has 8 slots.)
+    list: [32]Process;                  // (The table has 32 slots.)
     n: i64 = processes(list[..]);
-    if n > 16 {
-        n = 16;
+    if n > 32 {
+        n = 32;
     }
     print("  PID  PARENT  STATE      MEMORY  NAME\n");
     for i: i64 in 0..n {

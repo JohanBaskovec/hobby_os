@@ -37,7 +37,7 @@ const MAX_BLOCKS: i64 = 8192;           // fs.s: a FAT of 32 blocks at most
 const MAX_FOLDERS: i64 = 256;           // folders waiting to be read
 const SHOWN: i64 = 20;                  // problems shown at most
 const LOST_SHOWN: i64 = 8;              // lost blocks shown at most
-const MAX_PROCS: i64 = 8;               // the process table's slots (proc.s)
+const MAX_PROCS: i64 = 32;               // the process table's slots (proc.s)
 
 // The work: one page (size_of(Work) is under 4096).
 struct Work {

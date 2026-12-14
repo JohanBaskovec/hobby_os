@@ -769,7 +769,8 @@ sys_shutdown:
 
 # --- 30: poll(fds, count, ms) ---------------------------------------------------
 # file_poll(table, our descriptors, fds, count, ms), once the list is
-# checked: 1 to 16 descriptors of 8 bytes (step 85; 8 until step 99).
+# checked: 1 to 32 descriptors of 8 bytes (step 85; 8 until step 99, 16
+# until step 104).
 sys_poll:
     addi    sp, sp, -32
     sd      ra, 24(sp)
@@ -780,8 +781,8 @@ sys_poll:
     mv      s1, a1
     mv      s2, a2
     li      a0, -ERR_BAD_FD
-    addi    t0, s1, -1          # count - 1, unsigned, below 16?
-    li      t1, 16
+    addi    t0, s1, -1          # count - 1, unsigned, below 32?
+    li      t1, 32
     bgeu    t0, t1, 1f
     mv      a0, s0
     slli    a1, s1, 3

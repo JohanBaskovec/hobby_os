@@ -51,7 +51,7 @@ const EDGE: i64 = 4;                    // a window's frame
 const TITLE_H: i64 = 18;
 const BUTTON_W: i64 = 16;               // the title's buttons
 const BUTTON_H: i64 = 14;
-const MAX_WINDOWS: i64 = 8;
+const MAX_WINDOWS: i64 = 16;
 const MIN_W: i64 = 200;                 // a window can't be smaller
 const MIN_H: i64 = 100;
 const CORNER: i64 = 16;                 // how far a corner reaches along
@@ -106,8 +106,9 @@ const ICON_CALCULATOR: i64 = 7;
 const ICON_EDITOR: i64 = 8;
 const FRAME_MS: i64 = 20;
 const DO_GREETER: i64 = 18;             // (step 100: a program of its own)
-const CLIENTS: i64 = 6;                 // programs in windows (step 100):
-                                        // 8 slots, less the shell and desk
+const CLIENTS: i64 = 12;                // programs in windows (step 100):
+                                        // 6 until step 104. Two pipes each:
+                                        // 24 descriptors, of desk's 32
 const KEYS: i64 = 0x6465736b0000;       // their memory's keys: "desk", then
                                         // WINS for each program it starts
 const BAR_H: i64 = 20;                  // a window's menu bar (step 102)

@@ -105,7 +105,7 @@ fn main(args: []u8) -> i64 {
     _ = close(ends[1]);                 // cat sees the end,
     result("cat", wait(pid));           // and exits.
 
-    count: i64 = 0;                     // 16 descriptors: 0 to 2 taken,
+    count: i64 = 0;                     // 32 descriptors: 0 to 2 taken,
     while pipe(&ends) == 0 {            // 2 more by each pipe.
         count += 1;
     }

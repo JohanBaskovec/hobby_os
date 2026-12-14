@@ -20,7 +20,7 @@
 // The first copy prints; the others' output is thrown away.
 import "std";
 
-const SLOTS: i64 = 8;                   // The kernel's process table (proc.s)
+const SLOTS: i64 = 32;                  // The kernel's process table (proc.s)
 const MAX_COPIES: i64 = 8;
 
 fn main(args: []u8) -> i64 {

@@ -33,6 +33,7 @@ compares each cell with src/font.s's characters). It checks:
   New, Open, a file that isn't there, scrolling four ways, Exit; a
   program of its own since step 102, its menu drawn by desk, its dialog
   its second window; Processes too;
+- room for more (step 104): desk with 10 programs, 12 processes;
 - programs that go wrong (step 103): one that crashes, its window gone,
   desk carrying on; one that doesn't read its events, not responding,
   ended by its close button; desk's end, the end of its programs;
@@ -632,6 +633,37 @@ def test_crashes(m):
           "desk" not in out and "greeter" not in out and "processes" not in out, out)
 
 
+def test_many(m):
+    """Room for more (step 104): desk with Processes and 10 programs, 8 of
+    them greeters, 12 processes in all (8 slots until then, 6 programs
+    for desk); killed from the serial port, its programs end too."""
+    out = m.command("desk " + " ".join(["greeter"] * 8) + " calculator editor &") or ""
+    pid = re.search(r"pid (\d+)", out)
+    for _ in range(50):                 # (desk starts them one by one.)
+        out = m.command("ps") or ""
+        if "editor" in out:
+            break
+        time.sleep(0.1)
+    check("desk with 10 programs: 12 processes",
+          out.count("greeter") == 8 and "calculator" in out
+          and "editor" in out and "processes" in out, out)
+    for _ in range(50):                 # (Each opens its window.)
+        out = m.command("mem") or ""
+        if "Shared       11 regions" in out:
+            break
+        time.sleep(0.1)
+    check("their windows: 11 regions of memory shared",
+          "Shared       11 regions" in out, out)
+    m.command("kill " + (pid.group(1) if pid else "?"))
+    for _ in range(20):
+        out = m.command("ps") or ""
+        if "greeter" not in out:
+            break
+        time.sleep(0.1)
+    check("desk killed: its 10 programs end", "greeter" not in out
+          and "editor" not in out and "desk" not in out, out)
+
+
 def editor_line(m, sans, row, text):
     """The Editor, where it opens, shows text on this row of its box."""
     return text_shown(m, sans, 130, 128 + row * 16, text, D_BLACK)
@@ -1000,6 +1032,7 @@ def main():
         test_editor(m)
         test_greeter(m)
         test_crashes(m)
+        test_many(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 

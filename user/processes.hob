@@ -65,7 +65,7 @@ fn draw() {
     _ = bold.draw(170, 6, "State", BLACK);
     _ = bold.draw(260, 6, "Memory", BLACK);
     gfx_rect(4, 22, width - 8, 1, SHADOW);
-    table: [16]Process;
+    table: [32]Process;
     n: i64 = processes(table[..]);
     buffer: [24]u8;
     for i: i64 in 0..min(n, table.len) {

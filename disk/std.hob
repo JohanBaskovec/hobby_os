@@ -508,8 +508,8 @@ fn pipe(ends: *[2]i64) -> i64 {
 // poll: wait until one of fds can be read without waiting (there's
 // something to read, or read would say it's the end), or for ms
 // milliseconds (-1: for ever, 0: just look) -> a bit for each one that
-// can, bit i for fds[i] (0: the time ran out), or an error code. 1 to 16
-// descriptors. (Step 85.)
+// can, bit i for fds[i] (0: the time ran out), or an error code. 1 to 32
+// descriptors. (Step 85; 16 since step 99, 32 since step 104.)
 fn poll(fds: []i64, ms: i64) -> i64 {
     return syscall(SYS_POLL, fds.ptr as i64, fds.len, ms, 0);
 }

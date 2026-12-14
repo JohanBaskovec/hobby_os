@@ -100,7 +100,7 @@ fn main(args: []u8) -> i64 {
 
     // Until there's no slot left: each child waits for its pipe's end.
     _ = pipe(&p);
-    pids: [8]i64;
+    pids: [32]i64;
     count: i64 = 0;
     err: i64 = 0;
     while err == 0 && count < pids.len {

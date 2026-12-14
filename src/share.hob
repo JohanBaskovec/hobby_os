@@ -37,7 +37,7 @@
 // descriptor, to the processes it's for. (docs/98-shared-memory.md)
 
 const PAGE: i64 = 4096;
-const MAX_PROCS: i64 = 8;               // the process table's slots (proc.s)
+const MAX_PROCS: i64 = 32;               // the process table's slots (proc.s)
 const SHARES: i64 = 32;                 // regions at once, at most
 const LIST: i64 = PAGE / 8;             // a page of pages' addresses: 512
 const LISTS: i64 = 2;

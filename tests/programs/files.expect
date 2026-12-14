@@ -6,7 +6,7 @@ open to write: 3
 1298 bytes after appending: and one more line
 new
 -1 -12 -12 -12 -12 -8
-12 more opened, then: -11
+28 more opened, then: -11
 and fd 1 is the console
 so is fd 2
 no such file or folder

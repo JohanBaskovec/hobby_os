@@ -1,7 +1,7 @@
-the last descriptor: 14
-one more file: 15
+the last descriptor: 30
+one more file: 31
 and then: -11
-poll 16, nothing written, 0 ms: 0
-poll 16 after a write to the fifth pipe: 1040
-poll 17: -12
-then the third pipe closed: 17684
+poll 32, nothing written, 0 ms: 0
+poll 32 after a write to the fifth pipe: 262160
+poll 33: -12
+then the third pipe closed: 1074069524

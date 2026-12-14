@@ -342,6 +342,13 @@ that go wrong, `crash` and `hang`, and runs `desk crash hang`: the one
 that crashes loses its window and desk carries on; the one that stops
 reading its events is "Not Responding", and its close button ends it;
 Ctrl-C on desk, and Back to the shell, end desk's programs too.
+Step 104 ([docs/104-more-processes.md](../docs/104-more-processes.md))
+raises the limits: `programs/spawning` starts 29 programs before the
+table is full, `programs/fork` has room for 32 forks, `programs/many_fds`
+fills 32 descriptors and polls 32 (33 refused), `programs/files` and
+`programs/folders` open 28 files and 14 pipes; `tests/screen.py` runs
+desk with 10 programs from the serial port, 8 of them greeters, checks
+`ps` and `mem`, and kills desk: all 10 end.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

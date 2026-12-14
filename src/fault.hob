@@ -86,7 +86,7 @@ const PTE_D: i64 = 1 << 7;
 const PTE_SHARED: i64 = 1 << 8;         // the screen's, not the program's
 const PTE_COW: i64 = 1 << 9;            // (step 75) a page of the file, not
                                         // written: perhaps shared
-const MAX_PROCS: i64 = 8;               // the process table's slots (proc.s)
+const MAX_PROCS: i64 = 32;               // the process table's slots (proc.s)
 
 const CAUSE_FETCH_PAGE_FAULT: i64 = 12;
 const CAUSE_LOAD_PAGE_FAULT: i64 = 13;
