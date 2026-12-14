@@ -1,0 +1,134 @@
+// A long test of the heap (step 136): 4000 allocs, frees and resizes,
+// at random, of sizes from 1 byte to 100 KB. Each block is filled with
+// its own pattern, checked before it's given back: no block ever overlaps
+// another, none loses its bytes when resize moves it, and every new one is
+// all zeros. At the end, all given back: the heap is used by nothing, and
+// it's small again (std keeps 64 to 128 KiB free at its end).
+import "std";
+
+const SLOTS: i64 = 64;
+const ROUNDS: i64 = 4000;
+
+blocks: [SLOTS][]u8;
+seeds: [SLOTS]u8;
+seed: i64 = 12345;
+
+fn random(n: i64) -> i64 {              // (A linear congruential generator.)
+    seed = (seed * 6364136223846793005 + 1442695040888963407) & 0x7fffffffffffffff;
+    return (seed >> 33) % n;
+}
+
+fn size() -> i64 {                      // Mostly small, some big.
+    k: i64 = random(100);
+    if k < 70 {
+        return 1 + random(200);
+    }
+    if k < 95 {
+        return 1 + random(8000);
+    }
+    return 1 + random(100000);
+}
+
+fn pattern(s: u8, i: i64) -> u8 {
+    return (s as i64 + i * 7) as u8;
+}
+
+fn fill(k: i64, from: i64) {
+    for i: i64 in from..blocks[k].len {
+        blocks[k][i] = pattern(seeds[k], i);
+    }
+}
+
+fn intact(k: i64, len: i64) -> bool {
+    for i: i64 in 0..len {
+        if blocks[k][i] != pattern(seeds[k], i) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn zeros(bytes: []const u8) -> bool {
+    for c: u8 in bytes {
+        if c != 0 {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn fail(what: []const u8, round: i64) -> i64 {
+    print(what);
+    print(", round ");
+    print_int(round);
+    print("\n");
+    return 1;
+}
+
+fn main() -> i64 {
+    start: i64 = syscall(SYS_SBRK, 0, 0, 0, 0);
+    most: i64 = 0;
+    counts: [3]i64;
+    for round: i64 in 0..ROUNDS {
+        k: i64 = random(SLOTS);
+        b: []u8 = blocks[k];
+        what: i64 = random(3);
+        if b.len == 0 {                 // Empty: a new block.
+            b = alloc(size());
+            if !zeros(b) {
+                return fail("a new block that isn't all 0", round);
+            }
+            blocks[k] = b;
+            seeds[k] = random(256) as u8;
+            fill(k, 0);
+            counts[0] += 1;
+        } else if what == 0 {           // Given back, once checked.
+            if !intact(k, b.len) {
+                return fail("a block changed", round);
+            }
+            free(b);
+            blocks[k] = b[0..0];
+            counts[1] += 1;
+        } else {                        // Longer or shorter.
+            if !intact(k, b.len) {
+                return fail("a block changed", round);
+            }
+            n: i64 = size();
+            kept: i64 = min(n, b.len);
+            r: []u8 = resize(b, n);
+            blocks[k] = r;
+            if r.len != n || !intact(k, kept) {
+                return fail("resize lost bytes", round);
+            }
+            if !zeros(r[kept..]) {
+                return fail("resize's new bytes aren't 0", round);
+            }
+            fill(k, kept);
+            counts[2] += 1;
+        }
+        most = max(most, heap_size());
+    }
+    for k: i64 in 0..SLOTS {            // All given back.
+        if !intact(k, blocks[k].len) {
+            return fail("a block changed", ROUNDS);
+        }
+        free(blocks[k]);
+    }
+    print("allocs, frees, resizes: ");
+    print_int(counts[0]);
+    print(", ");
+    print_int(counts[1]);
+    print(", ");
+    print_int(counts[2]);
+    print("\nevery block intact, every new byte 0\n");
+    if most > 4 << 20 {
+        print("the heap grew past 4 MiB\n");
+    }
+    if heap_used() == 0 {
+        print("at the end, nothing used\n");
+    }
+    if syscall(SYS_SBRK, 0, 0, 0, 0) - start <= 2 * 65536 + 4096 {
+        print("and the heap small again: 128 KiB at most\n");
+    }
+    return 0;
+}

@@ -2051,6 +2051,80 @@ def test_pictures(m):
     leave_desk(m, start)
 
 
+def free_pages(m):
+    """The kernel shell's mem: how many pages of memory are free."""
+    out = m.command("mem") or ""
+    found = re.search(r"Pages\s+(\d+) free of", out)
+    return int(found.group(1)) if found else None
+
+
+def memory_round(m, sans, measure):
+    """One session of desk: Pictures through its pictures, the big one
+    included, then a small one; the Editor and a big file, then a small
+    one; Files, the Calculator, a Terminal; then desk ends, and with it all
+    of them. measure: ps in the Terminal, with what Pictures has at the big
+    picture and at the small one."""
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Pictures")
+    until(lambda: pic_status(m, sans, "a1.bmp"), 5)
+    m.press("end")                      # Sketch's, 760 x 440,
+    until(lambda: pic_status(m, sans, "sketch1.bmp"), 5)
+    m.press("pgup")                     # then big.bmp, 1100 x 800.
+    big_shown = until(lambda: pic_status(m, sans, "big.bmp   1100 x 800"), 10)
+    open_program(m, "Terminal")
+    term_shows(m, ["sh>"])
+    big = small = None
+    lines = 0
+    if measure:
+        big, lines = term_memory(m, "pictures")
+    m.click(TASK_EDITOR, 752)           # (The 3rd button: Pictures.)
+    m.press("home")                     # a1.bmp, 40 x 30.
+    small_shown = until(lambda: pic_status(m, sans, "a1.bmp"), 5)
+    m.click(TASK_TERMINAL, 752)
+    if measure:
+        small, _ = term_memory(m, "pictures", lines)
+    open_program(m, "Editor")
+    m.press("ctrl", "o")
+    m.type_text("/big.txt")
+    m.press("ret")
+    until(lambda: editor_status(m, sans, "Opened /big.txt", None), 10)
+    m.press("ctrl", "o")
+    for _ in range(len("/big.txt")):
+        m.press("backspace")
+    m.type_text("/hello.txt")
+    m.press("ret")
+    until(lambda: editor_status(m, sans, "Opened /hello.txt", None), 10)
+    open_program(m, "Files")
+    open_program(m, "Calculator")
+    leave_desk(m, start)
+    return big_shown and small_shown, big, small
+
+
+def test_memory_comes_back(m):
+    """A long test (step 136): desk's programs, the same ones three times,
+    with big pictures and a big file each time. Within a session, Pictures
+    gives back the room of a big picture once it shows a small one (ps).
+    After each session, the kernel has as many free pages as after the one
+    before: nothing was lost, desk's programs', the windows' shared
+    memory, the kernel's own."""
+    sans = read_hob_font(SANS)
+    pages = []
+    for k in range(3):
+        shown, big, small = memory_round(m, sans, k == 0)
+        if k == 0:
+            check("memory: Pictures, big.bmp, then a1.bmp", shown)
+            check("memory: big.bmp's room, then a1.bmp's: given back (ps)",
+                  big is not None and small is not None and big >= 3500 and small <= big - 3000,
+                  f"{big} KiB, then {small} KiB")
+        pages.append(free_pages(m))
+    check("memory: after each session, as many pages free",
+          None not in pages and pages[1] == pages[2] and abs(pages[0] - pages[1]) <= 8,
+          f"free pages after each: {pages}")
+
+
 def held(m, key, seconds):
     """A key held down this long, then let go."""
     m.key(key)
@@ -2566,6 +2640,7 @@ def main():
         test_page_viewer(m)
         test_games_in_windows(m)
         test_pictures(m)
+        test_memory_comes_back(m)
         test_start_menu(m)              # (It powers the machine off.)
         m.stop()
 

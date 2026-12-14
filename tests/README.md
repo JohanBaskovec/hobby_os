@@ -530,6 +530,14 @@ is all zeros; `sbrk` below the heap's start is refused.
 child gives back pages it shares with its parent, whose bytes stay.
 `screen.py` opens a big file in the Editor, then a small one in its
 place: `ps`, in a Terminal, says the Editor's memory went down.
+Step 136 ([docs/136-memory-comes-back.md](../docs/136-memory-comes-back.md)):
+`programs/heap_long.hob` does 4000 allocs, frees and resizes at random
+(a fixed seed), each block with its own pattern, checked: none overlaps
+another, resize keeps the bytes, new bytes are 0; at the end nothing is
+used and the heap is small again. `screen.py` runs desk three times:
+Pictures through big pictures then a small one (`ps`: its memory goes
+down), the Editor with a big file then a small one, Files, the
+Calculator; after each session, `mem` says as many pages are free.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

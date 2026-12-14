@@ -135,6 +135,9 @@ fn getc_timeout(ms: i64) -> i64 {
 // Since step 135 it shrinks too: a big free block at the heap's end goes
 // back to the kernel (sbrk, with a negative size), but for HEAP_KEEP
 // bytes, kept for the next allocs. (docs/135-heap-shrinks.md)
+// For that, the free block at the end (the TOP) is the last one alloc
+// takes from: a small block there would keep everything before it from
+// going back (step 136, docs/136-memory-comes-back.md).
 //
 //   a block, at an address that's a multiple of 16:
 //     +0    its size (a multiple of 16), | HEAP_USED, | HEAP_DIRTY
@@ -213,11 +216,20 @@ fn _heap_unlink(b: i64) {
 
 // _heap_free_block: a free block, joined with the free ones on either
 // side, on its list -> where the joined block starts.
+//
+// A block that isn't DIRTY is all 0 but for its own header, +8, links
+// and footer. Two of them joined: the words where they met (a footer, a
+// header, links; a fence, when the heap grew) are inside the new block,
+// so they're set to 0 too, a SEAM. (Step 136 found them: a test that
+// takes and gives back thousands of blocks saw one not all 0.)
 fn _heap_free_block(b: i64, size: i64, flags: i64) -> i64 {
+    seam_after: i64 = 0;
+    seam_before: i64 = 0;
     after: i64 = _heap_get(b + size);
     if after & HEAP_USED == 0 {         // The next one is free: one block.
         _heap_unlink(b + size);
         flags |= after & HEAP_DIRTY;
+        seam_after = b + size;
         size += after & ~HEAP_FLAGS;
     }
     footer: i64 = _heap_get(b - 8);
@@ -225,12 +237,27 @@ fn _heap_free_block(b: i64, size: i64, flags: i64) -> i64 {
         before: i64 = b - (footer & ~HEAP_FLAGS);
         _heap_unlink(before);
         flags |= footer & HEAP_DIRTY;
+        seam_before = b;
         size += footer & ~HEAP_FLAGS;
         b = before;
+    }
+    if flags & HEAP_DIRTY == 0 {        // (A dirty one is zeroed by alloc.)
+        _heap_seam(seam_after);
+        _heap_seam(seam_before);
     }
     _heap_mark(b, size, flags);
     _heap_link(b);
     return b;
+}
+
+// _heap_seam: where two clean blocks met, the words set to 0: the first's
+// footer, the second's header, +8 and links.
+fn _heap_seam(at: i64) {
+    if at != 0 {
+        for i: i64 in 0..5 {
+            _heap_set(at - 8 + 8 * i, 0);
+        }
+    }
 }
 
 // _heap_trim: the free block b, if it's at the end of the heap and big:
@@ -314,10 +341,14 @@ fn try_alloc(size: i64) -> []u8 {
     }
     need: i64 = max((size + HEAP_EXTRA + 15) & ~15, HEAP_MIN);
     b: i64 = 0;
-    for k: i64 in _heap_bin(need)..HEAP_BINS {   // The first big enough.
-        c: i64 = _heap_bins[k];
-        while c != 0 && b == 0 {
-            if _heap_get(c) & ~HEAP_FLAGS >= need {
+    top: i64 = 0;                       // The free block at the heap's end:
+    for k: i64 in _heap_bin(need)..HEAP_BINS {   // the last one taken from
+        c: i64 = _heap_bins[k];                  // (step 136). The first
+        while c != 0 && b == 0 {                 // other big enough.
+            c_size: i64 = _heap_get(c) & ~HEAP_FLAGS;
+            if c + c_size == _heap_fence {
+                top = c;
+            } else if c_size >= need {
                 b = c;
             }
             c = _heap_get(c + 16);
@@ -325,6 +356,9 @@ fn try_alloc(size: i64) -> []u8 {
         if b != 0 {
             break;
         }
+    }
+    if b == 0 && top != 0 && _heap_get(top) & ~HEAP_FLAGS >= need {
+        b = top;
     }
     if b == 0 {
         if !_heap_grow(need) {
@@ -348,6 +382,9 @@ fn try_alloc(size: i64) -> []u8 {
         for i: i64 in 0..words.len {
             words[i] = 0;
         }
+    } else {                            // Clean: but for its links (136).
+        _heap_set(b + 16, 0);
+        _heap_set(b + 24, 0);
     }
     return ((b + 16) as *u8)[0..size];
 }

@@ -1,0 +1,4 @@
+allocs, frees, resizes: 1007, 960, 2033
+every block intact, every new byte 0
+at the end, nothing used
+and the heap small again: 128 KiB at most
