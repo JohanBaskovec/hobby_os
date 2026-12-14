@@ -89,26 +89,27 @@
 .equ P_CWD,         256         # Its current folder, 128 bytes: "/src", or
                                 # "" for the root (step 29; see fs.s)
 .equ CWD_SIZE,      128
-.equ P_FILES,       384         # Its file descriptors (step 35): 8, each
-                                # the address of an open File, or 0
-.equ P_PARENT,      448         # Who started it (step 43): its PID
-.equ P_CATCH,       456         # 1 = Ctrl-C doesn't stop it: it reads it,
+.equ P_PARENT,      384         # Who started it (step 43): its PID
+.equ P_CATCH,       392         # 1 = Ctrl-C doesn't stop it: it reads it,
                                 # as a key (step 45: a shell)
-.equ P_HART,        464         # The hart running it (its record), or 0
+.equ P_HART,        400         # The hart running it (its record), or 0
                                 # (step 48)
-.equ P_FREGS,       472         # Its f0-f31 and fcsr, while it's switched
+.equ P_FREGS,       408         # Its f0-f31 and fcsr, while it's switched
                                 # out (step 72): 33 * 8 bytes
-.equ P_EXE,         736         # Its file (step 74): the first block of its
+.equ P_EXE,         672         # Its file (step 74): the first block of its
                                 # chain on the disk (0: empty, or none)
-.equ P_EXE_SIZE,    744         # ... its size, when the program started
-.equ P_EXE_KEPT,    752         # 1: the file changed since (or is gone),
+.equ P_EXE_SIZE,    680         # ... its size, when the program started
+.equ P_EXE_KEPT,    688         # 1: the file changed since (or is gone),
                                 # its blocks are kept for the program
                                 # (fault.hob reads its pages there)
-.equ P_FORKED,      760         # 1: it forked, or was forked (step 87):
+.equ P_FORKED,      696         # 1: it forked, or was forked (step 87):
                                 # its COW pages aren't all its file's
-.equ P_CODE,        768         # Where its code starts (step 88): from
+.equ P_CODE,        704         # Where its code starts (step 88): from
                                 # there on, its file is read-only. 0: none
-.equ PROC_SIZE,     776
+.equ P_FILES,       712         # Its file descriptors (step 35): 16 since
+                                # step 99 (8 before), each the address of
+                                # an open File, or 0
+.equ PROC_SIZE,     840
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -1610,7 +1611,7 @@ proc_number:
     divu    a0, t0, t1
     ret
 
-# proc_files: -> a0 = the address of the running process's 8 file
+# proc_files: -> a0 = the address of the running process's 16 file
 # descriptors (for file.hob, step 35)
 proc_files:
     ld      a0, H_PROC(tp)

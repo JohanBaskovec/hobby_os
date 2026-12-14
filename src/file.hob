@@ -10,8 +10,8 @@
 //     write(fd, "Hello\n")                    -> 6
 //     close(fd)
 //
-// Each process has 8 descriptors (in its slot, P_FILES in proc.s). Each is
-// 0 (closed) or the address of a File, in a table of 32 that the whole
+// Each process has 16 descriptors (in its slot, P_FILES in proc.s). Each is
+// 0 (closed) or the address of a File, in a table of 64 that the whole
 // kernel shares. Two descriptors can point to the same File, in two
 // processes even: refs counts them, and the File is closed when the last
 // one goes.
@@ -59,8 +59,8 @@
 // docs/37-pipes.md, docs/41-udp.md, docs/42-tcp.md, docs/44-folders.md,
 // docs/51-disk-sleeps.md)
 
-const FILE_COUNT: i64 = 32;             // open files, for the whole kernel
-const FD_COUNT: i64 = 8;                // descriptors per process (proc.s)
+const FILE_COUNT: i64 = 64;             // open files, for the whole kernel
+const FD_COUNT: i64 = 16;               // descriptors per process (proc.s)
 const BLOCK: i64 = 512;
 const LINE_SIZE: i64 = 256;             // a line typed on the console
 

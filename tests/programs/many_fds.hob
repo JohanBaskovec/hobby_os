@@ -1,0 +1,40 @@
+// many_fds (step 99): 16 descriptors for a process, and poll on up to 16
+// of them at once (8 and 8 before).
+import "std";
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print(": ");
+    print_int(n);
+    print("\n");
+}
+
+fn main() -> i64 {
+    reads: [6]i64;                      // 0 to 2 taken: 6 pipes is 15.
+    writes: [6]i64;
+    for i: i64 in 0..6 {
+        ends: [2]i64;
+        if pipe(&ends) != 0 {
+            show("pipe failed", i);
+            return 1;
+        }
+        reads[i] = ends[0];
+        writes[i] = ends[1];
+    }
+    show("the last descriptor", writes[5]);
+    file: i64 = open("many.txt", OPEN_WRITE);
+    show("one more file", file);        // 15: the 16th descriptor
+    show("and then", open("many.txt", OPEN_READ));
+
+    list: [16]i64;                      // 16 to watch: each read end, a
+    for i: i64 in 0..16 {               // few times over
+        list[i] = reads[i % 6];
+    }
+    show("poll 16, nothing written, 0 ms", poll(list[0..16], 0));
+    _ = write(writes[4], "x");          // list[4] and list[10]
+    show("poll 16 after a write to the fifth pipe", poll(list[0..16], 100));
+    show("poll 17", poll((list[0..16].ptr as *i64)[0..17], 0));
+    _ = close(writes[2]);               // The end: readable too.
+    show("then the third pipe closed", poll(list[0..16], 0));
+    return 0;
+}

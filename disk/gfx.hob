@@ -46,6 +46,9 @@
 // they need: f.draw(x, y, text, color) writes with it, f.width(text) says
 // how wide. "/sans.font" and "/sans_bold.font" are on the disk.
 // (docs/92-fonts.md)
+//
+// Surfaces (step 99): gfx_surface(pixels, w, h) draws into any memory
+// instead of the screen, a window's for example. (docs/99-surfaces.md)
 
 const SYS_SCREEN: i64 = 9;
 const SYS_FLUSH: i64 = 10;
@@ -258,6 +261,22 @@ fn gfx_open() -> bool {
     gfx_unclip();
     gfx_load_font();
     return true;
+}
+
+// gfx_surface: draw somewhere else than the screen (step 99): into
+// pixels, w wide and h high, row after row as the screen's. From now on
+// everything draws there: gfx_rect, gfx_text, fonts, clips (the clip
+// becomes the whole surface). A program that has no screen draws its
+// window this way, in memory it shares with the program that shows it
+// (step 100). pixels must hold w * h of them. gfx_flush is for the
+// screen: it shows the screen, wherever the drawing went.
+fn gfx_surface(pixels: []u32, w: i64, h: i64) {
+    screen = pixels[0..w * h];
+    screen_width = w;
+    screen_height = h;
+    gfx_clip_count = 0;
+    gfx_unclip();
+    gfx_load_font();
 }
 
 // gfx_flush: show the whole screen. gfx_flush_rect: a part of it.

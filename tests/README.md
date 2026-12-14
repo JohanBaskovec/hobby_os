@@ -17,8 +17,8 @@ loader (see [further](#the-boot-loader)), the file system's folders (see
 [the end](#open-files)).
 
 ```
-Running 524 tests...
-524/524 passed
+Running 526 tests...
+526/526 passed
 python3 tests/asm.py
 Running 68 assembler tests...
 68/68 passed
@@ -309,6 +309,13 @@ its child writing and reading the same region, a second key, `unshare`,
 a region made again zeroed once nobody has it, and the errors;
 `tests/shell.py` counts regions with `mem` (`shell/hold.hob` holds one):
 one for two holders, freed when the last ends, by `kill` or Ctrl-C too.
+`programs/many_fds` tests step 99's 16 descriptors
+([docs/99-surfaces.md](../docs/99-surfaces.md)): 6 pipes and a file,
+then none left, and `poll` on 16 of them (17 is refused);
+`programs/surface` has a child draw with gfx.hob into memory it shares
+with its parent (`gfx_surface`), and the parent count the pixels; then
+two surfaces, one after the other. `programs/files` and `programs/folders`
+now find 16 descriptors before they run out.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

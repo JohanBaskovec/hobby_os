@@ -1,0 +1,68 @@
+// surface (step 99): gfx.hob draws into any memory, not just the screen.
+// Here a child draws in memory it shares with its parent (step 98), as a
+// program will draw its window for the desktop (step 100), and the
+// parent reads the pixels.
+import "std";
+import "gfx";
+
+const W: i64 = 40;
+const H: i64 = 20;
+const BACK: u32 = 0x204060;
+const RED: u32 = 0xe63946;
+const INK: u32 = 0xf4f0e6;
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print(": ");
+    print_int(n);
+    print("\n");
+}
+
+fn pixels_of(p: []u32, color: u32) -> i64 {
+    n: i64 = 0;
+    for c: u32 in p {
+        if c == color {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn main() -> i64 {
+    memory: []u8, err: i64 = share(7, W * H * 4);
+    show("share", err);
+    pixels: []u32 = (memory.ptr as *u32)[0..W * H];
+
+    pid: i64 = fork();
+    if pid == 0 {
+        mine: []u8, _: i64 = share(7, W * H * 4);
+        gfx_surface((mine.ptr as *u32)[0..W * H], W, H);
+        gfx_clear(BACK);
+        gfx_rect(-5, -5, 10, 10, RED);      // 5 x 5 inside, at the corner
+        gfx_rect(35, 15, 100, 100, RED);    // 5 x 5 at the other one
+        gfx_text(10, 6, "Hi", INK, 1);
+        return 0;
+    }
+    show("the child's exit code", wait(pid));
+    show("width", W);
+    show("red pixels, two corners cut", pixels_of(pixels, RED));
+    show("top left red", (pixels[0] == RED) as i64);
+    show("bottom right red", (pixels[W * H - 1] == RED) as i64);
+    show("text pixels (H and i)", pixels_of(pixels, INK));
+    show("background", pixels_of(pixels, BACK));
+
+    // Two surfaces of our own, one after the other: each keeps its pixels.
+    a: []u32 = (alloc(8 * 4 * 4).ptr as *u32)[0..32];
+    b: []u32 = (alloc(4 * 4 * 4).ptr as *u32)[0..16];
+    gfx_surface(a, 8, 4);
+    gfx_clear(1);
+    gfx_clip(2, 1, 3, 2);                   // a clip, dropped by the next
+    gfx_surface(b, 4, 4);                   // surface: all of it
+    gfx_clear(2);
+    gfx_surface(a, 8, 4);
+    gfx_rect(6, 0, 2, 4, 3);
+    show("a: 1s", pixels_of(a, 1));
+    show("a: 3s", pixels_of(a, 3));
+    show("b: 2s", pixels_of(b, 2));
+    return 0;
+}
