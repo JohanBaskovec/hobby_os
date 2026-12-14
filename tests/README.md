@@ -467,6 +467,16 @@ serve's client: a SYN ACK and a FIN not acknowledged come again from the
 timer, 3 duplicate ACKs bring the lost segment at once and alone, and
 after a timeout (3 measured round trips) one segment comes again, not
 the window.
+Step 127
+([docs/127-pages-from-outside.md](../docs/127-pages-from-outside.md)):
+`net.py` adds `Outside`, a server that answers as servers on the
+Internet do (HTTP/1.1, redirections, chunks, Content-Length with the
+connection left open, lowercase headers), reached by a name from the
+image's `/hosts`; `get` follows it, puts the chunks together, stops at
+the length, says what it can't (https) and what went wrong (a loop, a
+page cut short). `screen.py`'s Page Viewer shows a page in UTF-8 with
+entities, accents taken off, and follows a relative link from a file on
+the disk.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

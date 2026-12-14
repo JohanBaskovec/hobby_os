@@ -1,0 +1,545 @@
+// http.hob - a page, with HTTP, from any web server (step 127)
+//
+//     import "std";
+//     import "dns";
+//     import "http";
+//
+//     h: Http;
+//     why: []const u8 = http_get(&h, "http://example.com/");
+//     if why.len > 0 {
+//         ...it failed: why says why ("no such name"...)
+//     }
+//     defer http_close(&h);
+//     ...h.status: 200, 404...; h.html; http_address(&h): where the page
+//     came from, after redirections
+//     buf: [4096]u8;
+//     while true {
+//         got: i64 = http_read(&h, buf[..]);  // The page, a piece at a time:
+//         if got <= 0 {                       // 0 at its end (h.cut: it
+//             break;                          // ended early), < 0: an error.
+//         }
+//         ...
+//     }
+//
+// Until step 127, get and view each had their own: a request, then all
+// that came until the server closed the connection, which was the page.
+// That's HTTP/1.0, as serve speaks it (step 42). Servers on the Internet
+// do more:
+//
+//   - They send you elsewhere: "301 Moved Permanently", and a header,
+//     "Location: https://www.example.com/", says where. http_get goes
+//     there (5 times at most).
+//   - We ask in HTTP/1.1 now, as everyone does: some servers won't answer
+//     1.0. Then the page may come in CHUNKS, when the server doesn't know
+//     its size in advance: "Transfer-Encoding: chunked", and each chunk
+//     has its size first, in hexadecimal, on a line of its own; a chunk
+//     of size 0 ends it.
+//
+//         HTTP/1.1 200 OK
+//         Transfer-Encoding: chunked
+//
+//         1a                                  26 bytes:
+//         <!doctype html><p>Hello, w          these
+//         5                                   then 5:
+//         orld                                these (with the \n)
+//         0                                   the end
+//
+//   - "Content-Length: 1256": the page's size. With "Connection: close"
+//     in our request the server closes the connection after it; we stop
+//     at it anyway, and notice a page that ends early.
+//   - Headers' names in any case: Content-Type, content-type.
+//   - https://: encrypted (TLS). hobby_os can't: we say so.
+// (docs/127-pages-from-outside.md)
+
+const HTTP_BUFFER: i64 = 4096;          // what came, not taken yet
+const HTTP_HEAD: i64 = 4096;            // the headers, at most
+const HTTP_ADDRESS: i64 = 400;          // an address, at most
+const HTTP_REDIRECTS: i64 = 5;          // "go elsewhere", followed
+
+struct Http {
+    fd: i64,                            // the connection, or -1
+    status: i64,                        // 200, 404...
+    html: bool,                         // Content-Type: text/html
+    length: i64,                        // the page's bytes still to come, or
+    chunked: bool,                      // -1: until the end; in chunks:
+    chunk: i64,                         // what's left of this one
+    done: bool,                         // the page is over
+    cut: bool,                          // it ended before it said it would
+    redirects: i64,                     // how many times we went elsewhere
+    head: [HTTP_HEAD]u8,                // the last answer's headers
+    head_len: i64,
+    buf: [HTTP_BUFFER]u8,               // what came: buf[start..end] is
+    start: i64,                         // still to be taken
+    end: i64,
+    url: [HTTP_ADDRESS]u8,              // where we asked (the last time)
+    url_len: i64,
+}
+
+// An address's parts: "http://example.com:8080/a/b.txt".
+struct Url {
+    host: []const u8,                   // example.com
+    port: i64,                          // 8080 (80 if it isn't said)
+    path: []const u8,                   // /a/b.txt ("/" if it isn't said)
+}
+
+// http_get: ask for the page at address, following redirections, and
+// read its headers -> "", or why not. Then http_read reads the page, and
+// http_close closes the connection (after an error too).
+fn http_get(h: *Http, address: []const u8) -> []const u8 {
+    h.fd = -1;
+    h.redirects = 0;
+    room: [HTTP_ADDRESS]u8;             // "example.com": "http://example.com"
+    full: Builder = builder(room[..]);
+    if !http_starts(address, "http://") && !http_starts(address, "https://") {
+        full.add("http://");
+    }
+    full.add(address);
+    http_set_address(h, full.text());
+    while true {
+        why: []const u8 = http_ask(h);
+        if why.len > 0 {
+            http_close(h);
+            return why;
+        }
+        location: []const u8 = http_header(h, "location");
+        if h.status < 300 || h.status > 308 || location.len == 0 {
+            return "";
+        }
+        if h.redirects == HTTP_REDIRECTS {
+            http_close(h);
+            return "sent elsewhere again and again";
+        }
+        h.redirects += 1;               // 301, 302, 303, 307, 308: there.
+        there: [HTTP_ADDRESS]u8;        // (location is in h.head: joined
+        to: Builder = builder(there[..]);   // before it goes.)
+        url_join(&to, http_address(h), location);
+        http_close(h);
+        http_set_address(h, to.text());
+    }
+    return "";
+}
+
+// http_address: where the page came from: the address asked for, or
+// where it sent us.
+fn http_address(h: *Http) -> []const u8 {
+    return h.url[0..h.url_len];
+}
+
+fn http_set_address(h: *Http, address: []const u8) {
+    h.url_len = min(address.len, HTTP_ADDRESS);
+    copy(h.url[..], address[0..h.url_len]);
+}
+
+// http_ask: connect, send the request for h's address, read the answer's
+// headers -> "", or why not.
+fn http_ask(h: *Http) -> []const u8 {
+    if http_starts(http_address(h), "https://") {
+        return "https: hobby_os can't (it would need TLS)";
+    }
+    url: Url;
+    if !parse_url(&url, http_address(h)) {
+        return "not an address";
+    }
+    ip: i64, why: []const u8 = dns_resolve(url.host);
+    if why.len > 0 {
+        return why;
+    }
+    fd: i64 = tcp_connect(ip, url.port);
+    if fd < 0 {
+        return error_text(fd);
+    }
+    h.fd = fd;
+    room: [HTTP_ADDRESS + 200]u8;
+    r: Builder = builder(room[..]);
+    r.add("GET ");
+    r.add(url.path);
+    r.add(" HTTP/1.1\r\nHost: ");       // Which site: a server has many.
+    r.add(url.host);
+    if url.port != 80 {
+        r.add(":");
+        r.add_int(url.port);
+    }
+    r.add("\r\nUser-Agent: hobby_os\r\nConnection: close\r\n\r\n");
+    sent: i64 = write(fd, r.text());
+    if sent < 0 {
+        return error_text(sent);
+    }
+    return http_head(h);
+}
+
+// http_head: the answer's headers, up to the empty line, into h.head;
+// what's after them stays in h.buf. -> "", or why not.
+//
+//     HTTP/1.1 200 OK
+//     Content-Type: text/html; charset=utf-8
+//     Content-Length: 1256
+//
+fn http_head(h: *Http) -> []const u8 {
+    h.head_len = 0;
+    h.start = 0;
+    h.end = 0;
+    matched: i64 = 0;                   // how much of "\r\n\r\n" we saw
+    while matched < 4 {
+        c: i64 = http_byte(h);
+        if c < 0 {
+            return "that's not an HTTP answer";
+        }
+        if h.head_len == HTTP_HEAD {
+            return "its headers are too long";
+        }
+        h.head[h.head_len] = c as u8;
+        h.head_len += 1;
+        if c == "\r\n\r\n"[matched] as i64 {
+            matched += 1;
+        } else if c == 13 {
+            matched = 1;
+        } else {
+            matched = 0;
+        }
+    }
+    // The status line: "HTTP/1.1 200 OK".
+    version: []const u8, rest: []const u8 = split_word(h.head[0..h.head_len]);
+    code: []const u8, _: []const u8 = split_word(rest);
+    status: i64, ok: bool = parse_int(code);
+    if !http_starts(version, "HTTP/") || !ok {
+        return "that's not an HTTP answer";
+    }
+    h.status = status;
+    h.html = http_has(http_header(h, "content-type"), "text/html");
+    h.chunked = http_has(http_header(h, "transfer-encoding"), "chunked");
+    h.chunk = 0;
+    h.length = -1;
+    size: i64, given: bool = parse_int(http_header(h, "content-length"));
+    if given && !h.chunked && size >= 0 {
+        h.length = size;
+    }
+    h.cut = false;
+    h.done = h.length == 0 || h.status == 204 || h.status == 304;
+    return "";
+}
+
+// http_read: the page's next bytes, into to -> how many; 0 at its end
+// (h.cut if it ended before it said it would), < 0: an error.
+fn http_read(h: *Http, to: []u8) -> i64 {
+    if h.done || to.len == 0 {
+        return 0;
+    }
+    if h.chunked && h.chunk == 0 {      // A chunk's size, first.
+        h.chunk = http_chunk_size(h);
+        if h.chunk <= 0 {               // 0: the last one.
+            h.cut = h.chunk < 0;
+            h.done = true;
+            return 0;
+        }
+    }
+    if h.start == h.end {
+        got: i64 = read(h.fd, h.buf[..]);
+        if got < 0 {
+            return got;
+        }
+        if got == 0 {                   // The server closed the connection:
+            h.cut = h.length > 0 || h.chunked;  // the end. Early?
+            h.done = true;
+            return 0;
+        }
+        h.start = 0;
+        h.end = got;
+    }
+    n: i64 = min(to.len, h.end - h.start);
+    if h.length >= 0 {
+        n = min(n, h.length);
+        h.length -= n;
+        h.done = h.length == 0;
+    }
+    if h.chunked {
+        n = min(n, h.chunk);
+        h.chunk -= n;
+    }
+    copy(to[0..n], h.buf[h.start..h.start + n]);
+    h.start += n;
+    return n;
+}
+
+// http_chunk_size: a chunk's size line: "1a\r\n" -> 26. (After the chunk
+// before it, its own "\r\n".) -> -1 if that's not one.
+fn http_chunk_size(h: *Http) -> i64 {
+    c: i64 = http_byte(h);
+    while c == 13 || c == 10 {          // \r\n: the chunk before's end.
+        c = http_byte(h);
+    }
+    size: i64 = 0;
+    digits: i64 = 0;
+    while digits < 8 {
+        d: i64 = http_hex(c);
+        if d < 0 {
+            break;
+        }
+        size = size * 16 + d;
+        digits += 1;
+        c = http_byte(h);
+    }
+    while c >= 0 && c != 10 {           // Up to the line's end. (";...":
+        c = http_byte(h);               // extensions, which we skip.)
+    }
+    if digits == 0 || c < 0 {
+        return -1;
+    }
+    return size;
+}
+
+fn http_hex(c: i64) -> i64 {
+    if c >= '0' as i64 && c <= '9' as i64 {
+        return c - '0' as i64;
+    }
+    if c >= 'a' as i64 && c <= 'f' as i64 {
+        return c - 'a' as i64 + 10;
+    }
+    if c >= 'A' as i64 && c <= 'F' as i64 {
+        return c - 'A' as i64 + 10;
+    }
+    return -1;
+}
+
+// http_byte: the next byte that came -> it, or -1: no more.
+fn http_byte(h: *Http) -> i64 {
+    if h.start == h.end {
+        got: i64 = read(h.fd, h.buf[..]);
+        if got <= 0 {
+            return -1;
+        }
+        h.start = 0;
+        h.end = got;
+    }
+    c: u8 = h.buf[h.start];
+    h.start += 1;
+    return c as i64;
+}
+
+fn http_close(h: *Http) {
+    if h.fd >= 0 {
+        _ = close(h.fd);
+    }
+    h.fd = -1;
+}
+
+// http_header: the value of the header called name ("content-type", in
+// any case), in the last answer, without the spaces around it. "" if
+// there's none.
+fn http_header(h: *Http, name: []const u8) -> []const u8 {
+    head: []const u8 = h.head[0..h.head_len];
+    at: i64 = 0;
+    while at < head.len {
+        end: i64 = at;
+        while end < head.len && head[end] != '\n' {
+            end += 1;
+        }
+        line: []const u8 = head[at..end];
+        at = end + 1;
+        if line.len > name.len && line[name.len] == ':' && http_same(line[0..name.len], name) {
+            value: []const u8 = line[name.len + 1..];
+            while value.len > 0 && (value[0] == ' ' || value[0] == '\t') {
+                value = value[1..];
+            }
+            while value.len > 0 && (value[value.len - 1] == '\r' || value[value.len - 1] == ' ') {
+                value = value[0..value.len - 1];
+            }
+            return value;
+        }
+    }
+    return "";
+}
+
+// parse_url: "http://example.com:8080/a/b.txt" -> host "example.com", port
+// 8080, path "/a/b.txt". "http://", the port (80) and the path ("/") may
+// be left out. (get's, until step 127.)
+fn parse_url(url: *Url, text: []const u8) -> bool {
+    if http_starts(text, "http://") {
+        text = text[7..];
+    }
+    end: i64 = 0;
+    while end < text.len && text[end] != ':' && text[end] != '/' && text[end] != '?' {
+        end += 1;
+    }
+    url.host = text[0..end];
+    url.port = 80;
+    url.path = "/";
+    if end < text.len && text[end] == ':' {
+        start: i64 = end + 1;
+        end = start;
+        while end < text.len && text[end] != '/' && text[end] != '?' {
+            end += 1;
+        }
+        port: i64, ok: bool = parse_int(text[start..end]);
+        if !ok || port == 0 || port > 65535 {
+            return false;
+        }
+        url.port = port;
+    }
+    if end < text.len && text[end] == '/' {
+        url.path = text[end..];
+    } else if end < text.len {          // "example.com?q=1": "/?q=1". (The
+        return false;                   // request needs the /.)
+    }
+    return url.host.len > 0 && url.path.len < HTTP_ADDRESS;
+}
+
+// url_join: where href, a link on the page at base, goes, into to.
+//
+//     http://b.example/x        as it is (https:// too: http_get says no)
+//     //b.example/x             base's scheme: http://b.example/x
+//     /x                        on base's server, from its root
+//     x, ../x, ./x              next to base's page: in its folder, or
+//                               the one above...
+//     ?q=1                      base's page, with another query
+//     #part                     base's page (a place in it)
+//
+// The #part goes: it's for the browser, not the server.
+fn url_join(to: *Builder, base: []const u8, href: []const u8) {
+    for i: i64 in 0..href.len {         // (#part: not sent.)
+        if href[i] == '#' {
+            href = href[0..i];
+            break;
+        }
+    }
+    for i: i64 in 0..base.len {
+        if base[i] == '#' {
+            base = base[0..i];
+            break;
+        }
+    }
+    if http_starts(href, "http://") || http_starts(href, "https://") {
+        to.add(href);
+        return;
+    }
+    if http_starts(href, "//") {
+        to.add("http:");
+        to.add(href);
+        return;
+    }
+    root: i64 = 0;                      // base[0..root]: "http://host:port"
+    if http_starts(base, "http://") {
+        root = 7;
+        while root < base.len && base[root] != '/' && base[root] != '?' {
+            root += 1;
+        }
+    }
+    path: []const u8 = base[root..];    // Its page, without its query.
+    for i: i64 in 0..path.len {
+        if path[i] == '?' {
+            path = path[0..i];
+            break;
+        }
+    }
+    if path.len == 0 {
+        path = "/";
+    }
+    to.add(base[0..root]);
+    if href.len == 0 {
+        to.add(base[root..]);
+    } else if href[0] == '?' {
+        to.add(path);
+        to.add(href);
+    } else if href[0] == '/' {
+        url_add_path(to, href);
+    } else {
+        folder: i64 = path.len;         // Up to its last /.
+        while folder > 0 && path[folder - 1] != '/' {
+            folder -= 1;
+        }
+        room: [HTTP_ADDRESS]u8;
+        both: Builder = builder(room[..]);
+        both.add(path[0..folder]);
+        both.add(href);
+        url_add_path(to, both.text());
+    }
+}
+
+// url_add_path: a path, which starts with /, with its "." and ".."
+// folded: "/a/b/../c/./d" -> "/a/c/d". (Above the root: the root.)
+fn url_add_path(to: *Builder, path: []const u8) {
+    query: i64 = 0;                     // (The query: as it is.)
+    while query < path.len && path[query] != '?' {
+        query += 1;
+    }
+    out: [HTTP_ADDRESS]u8;
+    n: i64 = 0;
+    at: i64 = 0;                        // At a /: the name after it.
+    while at < query {
+        next: i64 = at + 1;
+        while next < query && path[next] != '/' {
+            next += 1;
+        }
+        name: []const u8 = path[at + 1..next];
+        last: bool = next == query;
+        if equal(name, "..") {
+            while n > 0 && out[n - 1] != '/' {  // The folder before goes.
+                n -= 1;
+            }
+            if n > 0 {
+                n -= 1;
+            }
+        }
+        if !equal(name, ".") && !equal(name, "..") && n + 1 + name.len <= out.len {
+            out[n] = '/';
+            copy(out[n + 1..], name);
+            n += 1 + name.len;
+        } else if last && n < out.len {  // "/a/..": "/", a folder.
+            out[n] = '/';
+            n += 1;
+        }
+        at = next;
+    }
+    if n == 0 {
+        out[0] = '/';
+        n = 1;
+    }
+    to.add(out[0..n]);
+    to.add(path[query..]);
+}
+
+// http_server: an address's server: "http://example.com:8080/a" ->
+// "example.com" (https:// too), to say which failed.
+fn http_server(address: []const u8) -> []const u8 {
+    if http_starts(address, "https://") {
+        address = address[8..];
+    }
+    url: Url;
+    if !parse_url(&url, address) {
+        return address;
+    }
+    return url.host;
+}
+
+fn http_starts(text: []const u8, start: []const u8) -> bool {
+    return text.len >= start.len && equal(text[0..start.len], start);
+}
+
+fn http_lower(c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' {
+        return c + ('a' - 'A');
+    }
+    return c;
+}
+
+// http_same: a and b, the same but for letters' case?
+fn http_same(a: []const u8, b: []const u8) -> bool {
+    if a.len != b.len {
+        return false;
+    }
+    for i: i64 in 0..a.len {
+        if http_lower(a[i]) != http_lower(b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// http_has: is what in text, in any case?
+fn http_has(text: []const u8, what: []const u8) -> bool {
+    for i: i64 in 0..text.len - what.len + 1 {
+        if http_same(text[i..i + what.len], what) {
+            return true;
+        }
+    }
+    return false;
+}

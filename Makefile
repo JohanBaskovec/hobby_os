@@ -186,7 +186,7 @@ $(LOADER): $(LOADER_SRCS) $(BUILD)/user/asm user/user.ld | $(SEED_KERNEL)
 # copy the result out of its disk. (| $(SEED_KERNEL): the kernel must exist,
 # but changing it doesn't mean compiling the programs again.)
 $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
-	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/order.hob disk/calendar.hob disk/math.hob disk/calc.hob disk/text.hob disk/window.hob disk/widgets.hob,$^)
+	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/http.hob disk/order.hob disk/calendar.hob disk/math.hob disk/calc.hob disk/text.hob disk/window.hob disk/widgets.hob,$^)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
@@ -199,10 +199,11 @@ $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob
 $(BUILD)/user/terminal: disk/gfx.hob disk/window.hob
 $(BUILD)/user/files: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/talk: disk/gfx.hob disk/window.hob disk/widgets.hob
-$(BUILD)/user/view: disk/gfx.hob disk/window.hob disk/widgets.hob disk/dns.hob
+$(BUILD)/user/view: disk/gfx.hob disk/window.hob disk/widgets.hob disk/dns.hob disk/http.hob
 $(BUILD)/user/calculator: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calc.hob disk/math.hob
 $(BUILD)/user/date: disk/calendar.hob
 $(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc: disk/dns.hob
+$(BUILD)/user/get: disk/http.hob
 $(BUILD)/user/sort: disk/order.hob
 
 # A program in assembly: boot hobby_os, assemble it there with asm, which

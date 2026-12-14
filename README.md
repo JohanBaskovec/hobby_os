@@ -232,6 +232,7 @@ Each step has a lesson in `docs/`:
 | 124 | Make and Restart from the desktop: the Editor's Make (F7) runs `mk -C` in the file's folder, its errors listed like hobc's and the file they're in opened; "A new kernel: Restart to start it"; Start, Shut Down, Restart, and the boot loader starts the kernel hobby_os just made | [docs/124-make-and-restart.md](docs/124-make-and-restart.md) |
 | 125 | An address from DHCP: `dhcp`, a program, asks the network (DISCOVER, OFFER, REQUEST, ACK) from 0.0.0.0 to everyone; the kernel sends to 255.255.255.255, takes what reaches its card while it has no address, checks UDP against the packet's own destination; system call 41, `network`, reads and sets the address, mask, gateway and DNS server, which `host`, `get` and `view` now ask | [docs/125-dhcp.md](docs/125-dhcp.md) |
 | 126 | TCP when packets are lost: segments after a hole are kept, 3 duplicate ACKs bring a lost one at once (fast retransmit), the wait for an ACK comes from the measured round trip (RFC 6298, Karn), a timer sends a lost SYN ACK or FIN again, a 16 KiB window; two hobby_os through a relay that loses 1 frame in 10: 100 KB in 2 s, not 8 | [docs/126-tcp-loss.md](docs/126-tcp-loss.md) |
+| 127 | Pages from outside: `disk/http.hob`, shared by `get` and `view`: HTTP/1.1 with `Host` and `Connection: close`, redirections (301 to 308, 5 at most), Content-Length and chunked pages, headers in any case, relative addresses (`url_join`), https said impossible; `/hosts` names addresses without DNS; the Page Viewer reads UTF-8 and entities, accents taken off | [docs/127-pages-from-outside.md](docs/127-pages-from-outside.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -608,7 +609,7 @@ assembled.
 - [ ] 125-128. The network, further
   - [x] 125. An address from DHCP
   - [x] 126. TCP when packets are lost
-  - [ ] 127. Pages from outside
+  - [x] 127. Pages from outside
   - [ ] 128. Pictures: BMP, an image viewer, images in pages
 - [ ] 129-132. A friendlier desktop
   - [ ] 129. Icons on the desktop

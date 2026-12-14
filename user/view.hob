@@ -17,12 +17,18 @@
 // breaks, lists, links, bold, pre, the title; it skips the head, style
 // and script; &amp; and the other usual entities. Everything else: its
 // text. A page that isn't HTML: its text, as it is. (docs/117-page-viewer.md)
+//
+// Since step 127, pages from servers outside too (http.hob: redirections,
+// chunks), and their letters beyond ASCII (UTF-8, &#233;), as near as
+// our fonts' 95 characters come: "Café — déjà vu" is "Cafe - deja vu".
+// (docs/127-pages-from-outside.md)
 
 import "std";
 import "gfx";
 import "window";
 import "widgets";
 import "dns";
+import "http";
 
 const PAGE_MAX: i64 = 65536;            // a page, at most
 const ADDRESS_MAX: i64 = 200;           // an address, at most
@@ -188,8 +194,8 @@ fn back() {
 // fetch: the page at this address, into page -> true if it's HTML. What
 // happened, on the status bar ("" when all went well).
 fn fetch(to: []const u8) -> bool {
-    if !starts(to, "http://") {         // A file, from the disk.
-        data: []u8, err: i64 = read_file(to);
+    if !starts(to, "http://") && !starts(to, "https://") {  // A file, from
+        data: []u8, err: i64 = read_file(to);                // the disk.
         if err != 0 {
             say("Can't read ", to, ": ", error_text(err));
             return false;
@@ -199,72 +205,48 @@ fn fetch(to: []const u8) -> bool {
         done(page_len);
         return ends_with(to, ".html") || ends_with(to, ".htm");
     }
-    host: []const u8, port: i64, path: []const u8, ok: bool = split_url(to);
-    if !ok {
-        say("Not an address: ", to, "", "");
-        return false;
+    h: Http;                            // From a server (step 127:
+    why: []const u8 = http_get(&h, to); // http.hob).
+    defer http_close(&h);
+    if h.redirects > 0 {                // Sent elsewhere: that's the
+        there: []const u8 = http_address(&h);   // page's address, for its
+        n: i64 = min(there.len, ADDRESS_MAX);   // links.
+        copy(address[..], there[0..n]);
+        address_len = n;
+        copy(field[..], there[0..n]);
+        field_len = n;
     }
-    name: []const u8 = host;
-    if equal(host, "localhost") {
-        name = "127.0.0.1";
-    }
-    ip: i64, why: []const u8 = dns_resolve(name);
+    name: []const u8 = http_server(address[0..address_len]);
     if why.len > 0 {
-        say("Can't find ", host, ": ", why);
+        say("Can't get the page from ", name, ": ", why);
         return false;
     }
-    fd: i64 = tcp_connect(ip, port);
-    if fd < 0 {
-        say("Can't connect to ", host, ": ", error_text(fd));
-        return false;
-    }
-    defer _ = close(fd);
-    room: [ADDRESS_MAX + 100]u8;
-    request: Builder = builder(room[..]);
-    request.add("GET ");
-    request.add(path);
-    request.add(" HTTP/1.0\r\nHost: ");
-    request.add(host);
-    request.add("\r\nUser-Agent: hobby_os view\r\n\r\n");
-    if write(fd, request.text()) < 0 {
-        say("Can't send the request to ", host, "", "");
-        return false;
-    }
-    while page_len < PAGE_MAX {         // The answer, until the server
-        got: i64 = read(fd, page[page_len..]);  // closes the connection.
+    while page_len < PAGE_MAX {         // The page, as it comes.
+        got: i64 = http_read(&h, page[page_len..]);
         if got <= 0 {
             break;
         }
         page_len += got;
     }
-    // The headers, up to the empty line; then the page.
-    end: i64 = find(page[0..page_len], "\r\n\r\n");
-    if end < 0 {
-        say("Not an HTTP answer, from ", host, "", "");
-        page_len = 0;
-        return false;
-    }
-    head: []const u8 = page[0..end];
-    html: bool = find(head, "text/html") >= 0;
-    line_end: i64 = find(head, "\r\n");
-    if line_end < 0 {
-        line_end = head.len;
-    }
-    _: []const u8, answer: []const u8 = split_word(head[0..line_end]);
-    code: [40]u8;                       // (A copy: the page goes where
-    n: i64 = min(answer.len, code.len); // the headers were.)
-    copy(code[..], answer[0..n]);
-    body: i64 = end + 4;                // The page, moved to the start.
-    for i: i64 in body..page_len {
-        page[i - body] = page[i];
-    }
-    page_len -= body;
-    if n == 0 || code[0] != '2' {
-        say(host, " says: ", code[0..n], "");   // ("404 Not Found": its
-        return html;                            // page says it too.)
+    if h.status < 200 || h.status > 299 {   // "404 Not Found": its page
+        line: []const u8 = h.head[0..h.head_len];   // says it too.
+        version: []const u8 = "";
+        code: []const u8 = "";
+        version, code = split_word(line);
+        end: i64 = find(code, "\r\n");
+        if end >= 0 {
+            code = code[0..end];
+        }
+        say(name, " says: ", code, "");
+        return h.html;
     }
     done(page_len);
-    return html;
+    if page_len == PAGE_MAX {
+        said.add(" (its first ones: there's more)");
+    } else if h.cut {
+        said.add(" (cut short)");
+    }
+    return h.html;
 }
 
 fn done(size: i64) {
@@ -274,66 +256,16 @@ fn done(size: i64) {
     said.add(" bytes");
 }
 
-// split_url: "http://host:port/path" -> host, port (80), path ("/").
-fn split_url(to: []const u8) -> ([]const u8, i64, []const u8, bool) {
-    rest: []const u8 = to[7..];
-    end: i64 = 0;
-    while end < rest.len && rest[end] != ':' && rest[end] != '/' {
-        end += 1;
-    }
-    host: []const u8 = rest[0..end];
-    port: i64 = 80;
-    path: []const u8 = "/";
-    if end < rest.len && rest[end] == ':' {
-        start: i64 = end + 1;
-        end = start;
-        while end < rest.len && rest[end] != '/' {
-            end += 1;
-        }
-        p: i64, ok: bool = parse_int(rest[start..end]);
-        if !ok || p == 0 || p > 0xffff {
-            return host, 0, path, false;
-        }
-        port = p;
-    }
-    if end < rest.len {
-        path = rest[end..];
-    }
-    return host, port, path, host.len > 0;
-}
-
-// follow: a link: where it goes, from the page's address. "http://...":
-// as it is. "/a.html": on the same computer, from its root. "a.html":
-// next to the page.
+// follow: a link: where it goes, from the page's address (url_join, in
+// http.hob since step 127: "../a.html", "//host/a"...). "#part": a
+// place on this page; we stay.
 fn follow(href: []const u8) {
+    if href.len > 0 && href[0] == '#' {
+        return;
+    }
     room: [ADDRESS_MAX]u8;              // (Too long: cut.)
     to: Builder = builder(room[..]);
-    base: []const u8 = address[0..address_len];
-    if starts(href, "http://") {
-        to.add(href);
-    } else if starts(href, "/") {
-        keep: i64 = 0;                  // The scheme and host, if any.
-        if starts(base, "http://") {
-            keep = 7;
-            while keep < base.len && base[keep] != '/' {
-                keep += 1;
-            }
-        }
-        to.add(base[0..keep]);
-        to.add(href);
-    } else {
-        keep: i64 = base.len;           // Up to the last /.
-        while keep > 0 && base[keep - 1] != '/' {
-            keep -= 1;
-        }
-        if keep <= 7 && starts(base, "http://") {   // "http://host":
-            to.add(base);                           // its root.
-            to.add("/");
-        } else {
-            to.add(base[0..keep]);
-        }
-        to.add(href);
-    }
+    url_join(&to, address[0..address_len], href);
     go(to.text(), true);
 }
 
@@ -403,14 +335,14 @@ fn parse_html(text: []const u8) {
 
 // words_of_title: the <title>'s text: the window's title.
 fn words_of_title(text: []const u8) {
-    for c: u8 in text {
-        if title_len < title.len {
-            title[title_len] = c;
-            if c == '\n' || c == '\t' {
-                title[title_len] = ' ';
-            }
-            title_len += 1;
+    i: i64 = 0;
+    while i < text.len {
+        c: i64 = 0;
+        c, i = character(text, i);      // (Step 127: Unicode's.)
+        if c == '\n' as i64 || c == '\t' as i64 {
+            c = ' ' as i64;
         }
+        title_len = put(title[..], title_len, c);
     }
 }
 
@@ -541,24 +473,10 @@ fn word(text: []const u8) {
     }
     start: i64 = words_len;
     i: i64 = 0;
-    while i < text.len && words_len < PAGE_MAX {
-        c: u8 = text[i];
-        i += 1;
-        if c == '&' {
-            semi: i64 = i;
-            while semi < text.len && semi < i + 8 && text[semi] != ';' {
-                semi += 1;
-            }
-            if semi < text.len && text[semi] == ';' {
-                e: u8 = entity(text[i..semi]);
-                if e != 0 {
-                    c = e;
-                    i = semi + 1;
-                }
-            }
-        }
-        words[words_len] = c;
-        words_len += 1;
+    while i < text.len {
+        c: i64 = 0;
+        c, i = character(text, i);
+        words_len = put(words[..], words_len, c);
     }
     t: *Token = &tokens[token_count];
     t.kind = WORD;
@@ -571,19 +489,149 @@ fn word(text: []const u8) {
     spaced = false;
 }
 
-fn entity(name: []const u8) -> u8 {
+// character: the character at text[i] -> its number (Unicode's), and
+// where the next one starts. "&amp;", "&#233;": one character. Bytes
+// from 128 up: UTF-8 (step 127). A character is 1 to 4 bytes: the first
+// says how many, and gives the number's first bits; each other byte,
+// 10xxxxxx, gives 6 more:
+//
+//     0xxxxxxx                               ASCII, 0 to 127
+//     110xxxxx 10xxxxxx                      to 2047: é is c3 a9
+//     1110xxxx 10xxxxxx 10xxxxxx             to 65535: — is e2 80 94
+//     11110xxx 10xxxxxx 10xxxxxx 10xxxxxx    the rest
+fn character(text: []const u8, i: i64) -> (i64, i64) {
+    c: i64 = text[i] as i64;
+    if c == '&' as i64 {
+        semi: i64 = i + 1;
+        while semi < text.len && semi < i + 10 && text[semi] != ';' {
+            semi += 1;
+        }
+        if semi < text.len && text[semi] == ';' {
+            e: i64 = entity(text[i + 1..semi]);
+            if e != 0 {
+                return e, semi + 1;
+            }
+        }
+        return c, i + 1;
+    }
+    if c < 0x80 {
+        return c, i + 1;
+    }
+    more: i64 = 0;                      // The bytes after the first.
+    if c >= 0xf0 {
+        more = 3;
+        c = c & 0x07;
+    } else if c >= 0xe0 {
+        more = 2;
+        c = c & 0x0f;
+    } else if c >= 0xc0 {
+        more = 1;
+        c = c & 0x1f;
+    } else {
+        return 0xfffd, i + 1;           // (Not a first byte: "?".)
+    }
+    for k: i64 in 1..more + 1 {
+        if i + k >= text.len || text[i + k] & 0xc0 != 0x80 {
+            return 0xfffd, i + 1;
+        }
+        c = c << 6 | (text[i + k] & 0x3f) as i64;
+    }
+    return c, i + more + 1;
+}
+
+// put: the character c, at to[n] -> where the next one goes. Our fonts
+// have ASCII's 95, from ' ' to '~': others become the nearest we have.
+// (A real browser has fonts with thousands.)
+fn put(to: []u8, n: i64, c: i64) -> i64 {
+    if c < 0x80 {
+        if n < to.len {
+            to[n] = c as u8;
+            n += 1;
+        }
+        return n;
+    }
+    near: []const u8 = nearest(c);
+    for i: i64 in 0..near.len {
+        n = put(to, n, near[i] as i64);
+    }
+    return n;
+}
+
+// nearest: what our fonts can show for c: é is e, — is -, © is (c).
+fn nearest(c: i64) -> []const u8 {
+    if c >= 0xc0 && c <= 0xff {         // Latin-1's letters, from À: their
+        letters: []const u8 = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+        return letters[c - 0xc0..c - 0xc0 + 1];     // letters, accents off.
+    }
+    switch c {
+        case 0xa0 { return " "; }       // no-break space
+        case 0xa9 { return "(c)"; }
+        case 0xae { return "(R)"; }
+        case 0xab { return "<<"; }
+        case 0xbb { return ">>"; }
+        case 0xb0 { return " degrees"; }
+        case 0xb7 { return "."; }
+        case 0x2013, 0x2014 { return "-"; }     // dashes
+        case 0x2018, 0x2019 { return "'"; }     // quotes
+        case 0x201c, 0x201d { return "\""; }
+        case 0x2022 { return "*"; }     // a bullet
+        case 0x2026 { return "..."; }
+        case 0x20ac { return "EUR"; }
+        case 0x2122 { return "TM"; }
+        else { return "?"; }
+    }
+    return "?";
+}
+
+// entity: "amp" -> '&', "#233" -> 233, "#xe9" -> 233; 0 if we don't know
+// it. (HTML has 2,000 names: the usual ones.)
+fn entity(name: []const u8) -> i64 {
+    if name.len > 1 && name[0] == '#' {
+        n: i64 = 0;
+        base: i64 = 10;
+        digits: []const u8 = name[1..];
+        if digits[0] == 'x' || digits[0] == 'X' {
+            base = 16;
+            digits = digits[1..];
+        }
+        for c: u8 in digits {
+            d: i64 = http_hex(c as i64);
+            if d < 0 || d >= base {
+                return 0;
+            }
+            n = n * base + d;
+        }
+        if digits.len == 0 || n > 0x10ffff {
+            return 0;
+        }
+        return n;
+    }
     if equal(name, "amp") {
-        return '&';
+        return '&' as i64;
     } else if equal(name, "lt") {
-        return '<';
+        return '<' as i64;
     } else if equal(name, "gt") {
-        return '>';
+        return '>' as i64;
     } else if equal(name, "quot") {
-        return '"';
-    } else if equal(name, "#39") || equal(name, "apos") {
-        return '\'';
+        return '"' as i64;
+    } else if equal(name, "apos") {
+        return '\'' as i64;
     } else if equal(name, "nbsp") {
-        return ' ';
+        return 0xa0;
+    } else if equal(name, "copy") {
+        return 0xa9;
+    } else if equal(name, "mdash") {
+        return 0x2014;
+    } else if equal(name, "ndash") {
+        return 0x2013;
+    } else if equal(name, "hellip") {
+        return 0x2026;
+    } else if equal(name, "laquo") {
+        return 0xab;
+    } else if equal(name, "raquo") {
+        return 0xbb;
+    } else if equal(name, "eacute") {
+        return 0xe9;
     }
     return 0;
 }

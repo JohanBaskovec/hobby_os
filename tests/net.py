@@ -333,6 +333,7 @@ def user_network(image, www):
               out == "seq 1: can't send it (no answer to ARP)\n1 sent, 0 received\n", out)
         user_udp(m, forwarded)
         user_tcp(m, web, www)
+        user_outside(m)
         user_remote(m, login)
         user_nc(m, talk)
         user_chat(m, talk)
@@ -715,6 +716,107 @@ def receive(s, end, seconds=10):
     except socket.timeout:
         pass
     return got.decode(errors="replace")
+
+
+class Outside:
+    """Step 127: a web server as servers outside are: HTTP/1.1, redirections,
+    pages in chunks, Content-Length (and the connection left open after
+    it), headers' names in lowercase. On this computer: hobby_os reaches it
+    as 10.0.2.2, or www.outside.test (its /hosts)."""
+
+    def __init__(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+        self.requests = []
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            c, _ = self.sock.accept()
+            threading.Thread(target=self.answer, args=(c,), daemon=True).start()
+
+    def answer(self, c):
+        request = b""
+        while b"\r\n\r\n" not in request:
+            got = c.recv(4096)
+            if not got:
+                c.close()
+                return
+            request += got
+        self.requests.append(request)
+        path = request.split()[1].decode()
+        def send(status, headers, body=b"", stay=0.0):
+            c.sendall(f"HTTP/1.1 {status}\r\n".encode() + b"".join(
+                f"{k}: {v}\r\n".encode() for k, v in headers) + b"\r\n" + body)
+            time.sleep(stay)            # (Open: Content-Length says the end.)
+            c.close()
+        here = f"http://www.outside.test:{self.port}"
+        if path == "/new.txt":
+            body = b"the new place\n"
+            send("200 OK", [("Content-Type", "text/plain"), ("Content-Length", len(body))],
+                 body, stay=5)
+        elif path == "/old":
+            send("301 Moved Permanently", [("Location", "/new.txt"), ("Content-Length", 0)])
+        elif path == "/away":
+            send("302 Found", [("location", here + "/chunked"), ("content-length", 0)])
+        elif path == "/chunked":
+            pieces = [b"Hello, ", b"from chunks", b"!\n"]
+            body = b"".join(b"%x\r\n%s\r\n" % (len(p), p) for p in pieces[:2])
+            body += b"%x;a=b\r\n%s\r\n0\r\n\r\n" % (len(pieces[2]), pieces[2])
+            send("200 OK", [("content-type", "text/plain"), ("transfer-encoding", "chunked")],
+                 body, stay=5)
+        elif path == "/secure":
+            send("301 Moved Permanently", [("Location", "https://www.outside.test/")])
+        elif path == "/loop":
+            send("302 Found", [("Location", "/loop")])
+        elif path == "/short":
+            send("200 OK", [("Content-Type", "text/plain"), ("Content-Length", 100)],
+                 b"0123456789")
+        else:
+            send("404 Not Found", [("Content-Length", 10)], b"not here.\n")
+
+
+def user_outside(m):
+    """Step 127: get, from a server as servers outside are (Outside)."""
+    web = Outside()
+    at = f"10.0.2.2:{web.port}"
+    start = time.time()
+    out = m.command(f"get http://www.outside.test:{web.port}/new.txt")
+    took = time.time() - start
+    check("get http://www.outside.test:<port>/new.txt: a name from /hosts",
+          out == "the new place\n", out)
+    check("...Content-Length: the page's end, though the server doesn't close (5 s)",
+          took < 4, took)
+    check("...the request: HTTP/1.1, the Host with its port, Connection: close",
+          web.requests[-1:] == [f"GET /new.txt HTTP/1.1\r\nHost: www.outside.test:{web.port}\r\n"
+                                "User-Agent: hobby_os\r\nConnection: close\r\n\r\n".encode()],
+          web.requests[-1:])
+    out = m.command(f"get {at}/old")
+    check("get .../old: 301, Location: /new.txt: followed", out == "the new place\n", out)
+    out = m.command(f"get {at}/away")
+    check("get .../away: 302, to another name, then a page in chunks",
+          out == "Hello, from chunks!\n", out)
+    out = m.command(f"get -h {at}/chunked")
+    check("get -h .../chunked: lowercase headers, the chunks put together",
+          out == "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ntransfer-encoding: chunked"
+                 "\r\n\r\nHello, from chunks!\n", out)
+    out = m.command(f"get {at}/secure")
+    check("get .../secure: sent to https://: we say we can't",
+          out == "get: www.outside.test: https: hobby_os can't (it would need TLS)\n"
+                 "[exited with code 1]\n", out)
+    before = len(web.requests)
+    out = m.command(f"get {at}/loop")
+    check("get .../loop: sent to itself: 5 times, then we stop",
+          out == "get: 10.0.2.2: sent elsewhere again and again\n[exited with code 1]\n"
+          and len(web.requests) - before == 6, (out, len(web.requests) - before))
+    out = m.command(f"get {at}/short")
+    check("get .../short: Content-Length 100, 10 bytes: cut short",
+          out == "0123456789get: 10.0.2.2: the page was cut short\n[exited with code 1]\n", out)
+    out = m.command(f"get {at}/nothing")
+    check("get .../nothing: its page, and 404",
+          out == "not here.\nget: 10.0.2.2: 404 Not Found\n[exited with code 1]\n", out)
 
 
 def user_remote(m, port):
@@ -1121,7 +1223,8 @@ def our_tcp_client(m, net):
         send(1001, ours + len(request), ACK)
         if request.endswith(b"\r\n\r\n"):
             break
-    expected = b"GET /page HTTP/1.0\r\nHost: 10.0.2.8\r\nUser-Agent: hobby_os\r\n\r\n"
+    expected = (b"GET /page HTTP/1.1\r\nHost: 10.0.2.8\r\nUser-Agent: hobby_os\r\n"
+                b"Connection: close\r\n\r\n")     # (HTTP/1.1: step 127.)
     check("...the request, in segments of the window's 30 bytes",
           request == expected and all(len(t.data) <= 30 and t.ok and t.flags == ACK | PSH
                                       for t in segments), (request, segments[:3]))
@@ -1443,10 +1546,13 @@ def main():
             f.write("hello, over TCP\n")
         with open(os.path.join(www, "big.txt"), "w") as f:
             f.write("".join(f"line {i}: {'abcdefghij' * (i % 9)}\n" for i in range(2000)))
+        hosts = os.path.join(tmp, "hosts")     # Names, without DNS (step 127).
+        with open(hosts, "w") as f:
+            f.write("# address  names\n10.0.2.2   www.outside.test outside\n")
         lines = os.path.join(tmp, "lines.txt")
         with open(lines, "w") as f:
             f.write("hello\nudp\n")
-        subprocess.check_call([sys.executable, MKFS, "--new", image, HELLO_TXT, lines, INDEX_HTML,
+        subprocess.check_call([sys.executable, MKFS, "--new", image, HELLO_TXT, lines, INDEX_HTML, hosts,
                                os.path.join(www, "big.txt")] + PROGRAMS,
                               stdout=subprocess.DEVNULL)
         user_network(image, www)

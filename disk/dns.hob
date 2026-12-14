@@ -46,10 +46,14 @@ fn dns_server() -> i64 {
 }
 
 // dns_resolve: name's IP address, from the DNS server (or name itself,
-// if it's an address already, like "10.0.2.2") -> it, and ""; or 0 and
-// why not.
+// if it's an address already, like "10.0.2.2"; or the file /hosts, step
+// 127) -> it, and ""; or 0 and why not.
 fn dns_resolve(name: []const u8) -> (i64, []const u8) {
     ip: i64, ok: bool = parse_ip(name);
+    if ok {
+        return ip, "";
+    }
+    ip, ok = dns_hosts(name);
     if ok {
         return ip, "";
     }
@@ -68,6 +72,54 @@ fn dns_resolve(name: []const u8) -> (i64, []const u8) {
         at += 10 + dns_get16(a, at + 8);
     }
     return 0, "no address";
+}
+
+// dns_hosts: name's address, if the file /hosts has it (step 127), as
+// Unix's /etc/hosts: an address, then its names, on each line.
+//
+//     # A comment.
+//     10.0.2.2   www.example.test example.test
+//
+// Names the network's DNS server doesn't know, or that should go
+// elsewhere. And localhost, which is always 127.0.0.1, this computer
+// (step 116). -> the address, and true; or 0 and false.
+fn dns_hosts(name: []const u8) -> (i64, bool) {
+    if equal(name, "localhost") {
+        return 0x7f000001, true;
+    }
+    fd: i64 = open("/hosts", OPEN_READ);
+    if fd < 0 {
+        return 0, false;
+    }
+    text: [4096]u8;                     // (A longer file: its start.)
+    size: i64 = read(fd, text[..]);
+    _ = close(fd);
+    at: i64 = 0;
+    while at < size {
+        end: i64 = at;
+        while end < size && text[end] != '\n' {
+            end += 1;
+        }
+        line: []const u8 = text[at..end];
+        at = end + 1;
+        word: []const u8 = "";
+        rest: []const u8 = "";
+        word, rest = split_word(line);
+        ip: i64, ok: bool = parse_ip(word);
+        if !ok {
+            continue;                   // A comment, an empty line...
+        }
+        while rest.len > 0 {
+            word, rest = split_word(rest);
+            if word.len > 0 && word[0] == '#' {
+                break;
+            }
+            if equal(word, name) {
+                return ip, true;
+            }
+        }
+    }
+    return 0, false;
 }
 
 // dns_ask: ask server (at port) for name's address, into answer -> the

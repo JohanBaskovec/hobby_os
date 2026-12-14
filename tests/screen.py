@@ -1405,6 +1405,12 @@ def test_chat_window(m):
     leave_desk(m, start)
 
 
+ACCENTS_HTML = """<html><head><title>Caf&eacute; &mdash; menu</title></head>
+<body><h1>Caf\u00e9 \u2014 d\u00e9j\u00e0 vu</h1>
+<p>&laquo;Un caf&#233;&raquo; &amp; 2 &lt; 3, &#x2026; <a href="../hello.txt">Hello</a></p>
+</body></html>
+"""                                     # A page in UTF-8, with entities (step 127).
+
 D_HEADING, D_LINK = (0x90, 0x20, 0x20), (0, 0, 0xc0)      # view's colours
 VIEW_PAGE = (146, 115, 632, 376)        # its page, on the screen, where it opens
 
@@ -1473,6 +1479,20 @@ def test_page_viewer(m):
     check("page viewer: a file, from the disk",
           soon(lambda: view_line(m, bold, 0, "Hello from hobby_os!", D_HEADING)
                and view_status(m, sans, "Done: ")))
+    for _ in range(len("/index.html")):
+        m.press("backspace")
+    m.type_text("/accents.html")
+    m.press("ret")
+    check("page viewer: UTF-8 and entities, the accents taken off (step 127)",
+          soon(lambda: view_line(m, bold, 0, "Cafe - deja vu", D_HEADING)
+               and text_shown(m, bold, 147, 66, "Cafe - menu - Page Viewer", D_WHITE)))
+    check("page viewer: &laquo; &amp; &lt; &#233; &#x2026;",
+          view_line(m, sans, 27, "<<Un cafe>> & 2 < 3, ..."))
+    place = first_link(m)
+    if place:
+        m.click(place[0] + 4, place[1] + 3)
+    check("page viewer: a link, ../hello.txt, from /accents.html: /hello.txt",
+          soon(lambda: view_line(m, sans, 0, "Hello! This file was copied")))
     leave_desk(m, start)
     pid = re.search(r"^\s*(\d+)\s.*\bserve\b", m.command("ps") or "", re.M)
     if pid:                             # serve, still in the background:
@@ -1734,12 +1754,14 @@ def main():
         open(hang, "w").write(HANG_HOB)
         slow = os.path.join(tmp, "slow.hob")
         open(slow, "w").write(SLOW_HOB)
+        accents = os.path.join(tmp, "accents.html")     # (Step 127.)
+        open(accents, "w", encoding="utf-8").write(ACCENTS_HTML)
         numbers = os.path.join(tmp, "numbers.txt")
         open(numbers, "w").write("".join(f"line {i}\n" for i in range(1, 101)))
         mkfs(image, [HELLO_TXT, HOBC, STD, SPIN, EDIT, SKETCH, RALLY, CAT, GFX, SANS, SANS_BOLD,
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
-                     TALK, CHAT, VIEW, SERVE, INDEX_HTML, crash, hang, slow, numbers])
+                     TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers])
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]

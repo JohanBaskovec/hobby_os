@@ -142,7 +142,7 @@ host: host.hob std.hob dns.hob
 udp: udp.hob std.hob
     hobc udp.hob
 
-get: get.hob std.hob dns.hob
+get: get.hob std.hob dns.hob http.hob
     hobc get.hob
 
 serve: serve.hob std.hob
@@ -223,7 +223,7 @@ mv: mv.hob std.hob
 talk: talk.hob std.hob gfx.hob window.hob widgets.hob
     hobc talk.hob
 
-view: view.hob std.hob gfx.hob window.hob widgets.hob dns.hob
+view: view.hob std.hob gfx.hob window.hob widgets.hob dns.hob http.hob
     hobc view.hob
 
 mk: mk.hob std.hob
