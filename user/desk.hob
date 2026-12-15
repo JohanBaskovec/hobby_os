@@ -60,11 +60,17 @@
 // Since step 146, the keyboard: Alt-Tab goes through the windows, Alt-F4
 // closes the front one, the logo key opens the start menu, F10 a menu
 // bar; the arrows and Enter choose in menus. (docs/146-keys.md)
+//
+// Since step 147, a picture can be the desktop's (a BMP file): from
+// Pictures' right-click menu, or a .bmp dropped on the desktop; Settings,
+// No picture, takes it away. (docs/147-wallpaper.md)
 
 import "std";
 import "gfx";
 import "window";
 import "widgets";
+import "bmp";                           // (Step 147: a picture, the
+                                        // desktop's.)
 
 // The colours: a grey desktop of the late 1990s, its edges lit from the
 // top left.
@@ -158,17 +164,19 @@ const DO_START_THESE: i64 = 26;         // places, programs at the start,
 const DO_EDIT_SETTINGS: i64 = 27;       // and the file, in the Editor
 const PLACES: i64 = 12;                 // window places kept, at most
 const SETTINGS_SIZE: i64 = 4096;        // the file, at most
-const KEEP_ITEM: i64 = 4;               // Settings' item that says it
+const KEEP_ITEM: i64 = 5;               // Settings' item that says it
 const DO_BIG_TEXT: i64 = 31;            // Settings: Bigger text (step 131),
-const TEXT_ITEM: i64 = 8;               // its item
+const TEXT_ITEM: i64 = 9;               // its item
 const DO_SOUNDS: i64 = 33;              // Settings: sounds on, off (144),
-const SOUNDS_ITEM: i64 = 9;             // its item
+const SOUNDS_ITEM: i64 = 10;            // its item
 const DO_OPEN_ICON: i64 = 34;           // Right-click menus (step 145): an
 const DO_EMPTY_TRASH: i64 = 35;         // icon's, the Trash's,
 const DO_RESTORE: i64 = 36;             // a window's (its title, its
 const DO_MINIMIZE: i64 = 37;            // taskbar button)
 const DO_MAXIMIZE: i64 = 38;
 const DO_CLOSE: i64 = 39;
+const DO_NO_PICTURE: i64 = 40;          // Settings: the picture, gone (147)
+const WALL_MOST: i64 = 8 * 1024 * 1024; // a picture's file, at most (147)
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
 const ICON_SKETCH: i64 = 10;
@@ -362,6 +370,9 @@ icon_click: i64 = -10000;               // when an icon was last clicked
 icon_scale: i64 = 1;                    // draw_icon's: 1 in menus
 big_text: bool;                         // programs' text, bigger (131)
 quiet: bool;                            // desk's sounds, off (step 144)
+wall: Picture;                          // the desktop's picture (step 147):
+wall_path: [TEXT]u8;                    // w 0, none; its file
+wall_len: i64;
 about_harts: i64;                       // About (step 132): what it shows,
 about_busy: i64;                        // measured each second: the harts,
 about_was_busy: i64;                    // busy (%), from these sums at the
@@ -1126,6 +1137,18 @@ fn request(c: i64) {
         start_carrying(c, &m);
         return;
     }
+    if m.kind == REQUEST_WALLPAPER {    // A picture (step 147): its path,
+        n: i64 = 0;                     // up to the first zero.
+        while n < TEXT && m.text[n] != 0 {
+            n += 1;
+        }
+        path: [TEXT]u8;
+        for i: i64 in 0..n {
+            path[i] = m.text[i];
+        }
+        set_wallpaper(path[0..n]);
+        return;
+    }
     if m.kind == REQUEST_START {        // Another program (step 107): its
         n: i64 = 0;                     // command, up to the first zero.
         while n < TEXT && m.text[n] != 0 {
@@ -1255,7 +1278,16 @@ fn drop_carried() {
     i: i64 = window_at(mouse_x, mouse_y);
     if i < 0 {
         k: i64 = icon_at(mouse_x, mouse_y);
-        if k < 0 || mouse_y >= screen_height - TASKBAR_H {
+        if mouse_y >= screen_height - TASKBAR_H {
+            return;
+        }
+        if k < 0 {                      // The desktop (step 147): a
+            if first >= 4 && first <= TEXT && (equal(text[first - 4..first], ".bmp")
+                                              || equal(text[first - 4..first], ".BMP")) {
+                path: [TEXT]u8;         // picture, its own. (Ours: the
+                copy(path[..], text[0..first]);     // kernel reads no path
+                set_wallpaper(path[0..first]);      // in shared memory.)
+            }
             return;
         }
         a: i64 = desk_icons[k].action;
@@ -1532,6 +1564,76 @@ fn retitle_client(c: i64) {
             paint(windows[i].x, windows[i].y, windows[i].w, EDGE + TITLE_H);
         }
     }
+}
+
+// --- The desktop's picture (step 147) -----------------------------------------
+
+// set_wallpaper: the picture in this file (not in shared memory), all
+// over the desktop, and kept in /desk.txt. One that can't be read: the
+// one there stays.
+fn set_wallpaper(path: []const u8) {
+    if load_wallpaper(path) {
+        paint(0, 0, screen_width, screen_height);
+        save_settings();
+    }
+}
+
+// load_wallpaper: read a BMP file into wall -> whether it could. Its
+// pixels are as many as the picture has, taken from the heap; the old
+// picture's are given back.
+fn load_wallpaper(path: []const u8) -> bool {
+    size: i64 = file_size(path);
+    if size <= 0 || size > WALL_MOST || path.len > TEXT {
+        return false;
+    }
+    data: []u8, err: i64 = read_file(path);
+    if err != 0 {
+        return false;
+    }
+    defer free(data);
+    p: Picture;
+    none: [1]u32;
+    why: []const u8 = bmp_read(&p, data, none[0..0]);   // Its size, first.
+    if !equal(why, "too big") || p.w * p.h * 4 > WALL_MOST {
+        return false;
+    }
+    bytes: []u8 = try_alloc(p.w * p.h * 4);
+    if bytes.len < p.w * p.h * 4 {
+        return false;
+    }
+    why = bmp_read(&p, data, (bytes.ptr as i64 as *u32)[0..p.w * p.h]);
+    if why.len > 0 {
+        free(bytes);
+        return false;
+    }
+    drop_wallpaper();
+    wall = p;
+    copy(wall_path[..], path);
+    wall_len = path.len;
+    return true;
+}
+
+// drop_wallpaper: no picture: its pixels given back.
+fn drop_wallpaper() {
+    if wall.w > 0 {
+        free((wall.pixels.ptr as i64 as *u8)[0..wall.pixels.len * 4]);
+    }
+    wall.w = 0;
+    wall_len = 0;
+}
+
+// wall_place: where the picture goes: all over the desktop (the screen,
+// less the taskbar), its shape kept: what's too wide, or too tall, is
+// cut off at both sides.
+fn wall_place() -> (i64, i64, i64, i64) {
+    sw: i64 = screen_width;
+    sh: i64 = screen_height - TASKBAR_H;
+    if wall.w * sh > wall.h * sw {      // Wider than the desktop.
+        w: i64 = wall.w * sh / wall.h;
+        return (sw - w) / 2, 0, w, sh;
+    }
+    h: i64 = wall.h * sw / wall.w;
+    return 0, (sh - h) / 2, sw, h;
 }
 
 // --- desk's keys (step 146) ----------------------------------------------------
@@ -2016,7 +2118,12 @@ fn close_desk_window(program: i64) {
 fn paint(x: i64, y: i64, w: i64, h: i64) {
     gfx_pointer_hide();
     gfx_clip(x, y, w, h);
-    gfx_rect(x, y, w, h, desktop);
+    if wall.w > 0 {                     // (Step 147: a picture, all over.)
+        wx: i64, wy: i64, ww: i64, wh: i64 = wall_place();
+        bmp_draw(&wall, wx, wy, ww, wh);
+    } else {
+        gfx_rect(x, y, w, h, desktop);
+    }
     for k: i64 in 0..icon_count {       // (Step 129: under the windows.)
         d: *DeskIcon = &desk_icons[k];
         if overlaps(d.x, d.y, CELL_W, CELL_H, x, y, w, h) {
@@ -2301,6 +2408,7 @@ fn make_menus() {
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
+    add(SETTINGS_MENU, "No picture", ICON_PICTURE, -1, DO_NO_PICTURE);     // (147)
     add(SETTINGS_MENU, "", ICON_NONE, -1, DO_NOTHING);  // (Step 115.)
     add(SETTINGS_MENU, "Keep window places", ICON_WINDOW, -1, DO_KEEP_PLACES);
     add(SETTINGS_MENU, "Start these programs", ICON_WINDOW, -1, DO_START_THESE);
@@ -2570,6 +2678,10 @@ fn act(action: i64) {
     } else if action == DO_EDIT_SETTINGS {
         save_settings();                // (So that there's a file.)
         start_program("editor /desk.txt");
+    } else if action == DO_NO_PICTURE { // (Step 147.)
+        drop_wallpaper();
+        paint(0, 0, screen_width, screen_height);
+        save_settings();
     } else if action == DO_OPEN_ICON {  // (Step 145: right-click menus.)
         if context_icon >= 0 && context_icon < icon_count {
             act(desk_icons[context_icon].action);
@@ -3103,6 +3215,8 @@ fn setting(text: []const u8) {
         big_text = equal(after, "big");
     } else if equal(word, "sounds") {   // (Step 144.)
         quiet = equal(after, "off");
+    } else if equal(word, "wallpaper") { // (Step 147.)
+        _ = load_wallpaper(after);
     } else if equal(word, "icon") {     // "icon files 940 12" (step 129)
         name: []const u8, numbers: []const u8 = split_word(after);
         xs: []const u8, ys: []const u8 = split_word(numbers);
@@ -3207,6 +3321,11 @@ fn save_settings() {
     }
     if quiet {                          // (Step 144.)
         t.add("sounds off\n");
+    }
+    if wall.w > 0 {                     // (Step 147.)
+        t.add("wallpaper ");
+        t.add(wall_path[0..wall_len]);
+        t.add_char('\n');
     }
     for i: i64 in 0..place_count {
         p: *Place = &places[i];

@@ -252,8 +252,8 @@ fn bmp_save(name: []const u8, w: i64, h: i64, pixels: []const u32, stride: i64) 
     bmp_put32(head[..], 34, row_size * h);
     bmp_put32(head[..], 38, 2835);      // pixels per metre: 72 an inch
     bmp_put32(head[..], 42, 2835);
-    fd: i64 = open(name, OPEN_WRITE);
-    if fd < 0 {
+    fd: i64 = std.open(name, OPEN_WRITE);      // (std's: desk has an
+    if fd < 0 {                                 // open of its own.)
         return error_text(fd);
     }
     defer _ = close(fd);

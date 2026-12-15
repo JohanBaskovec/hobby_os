@@ -7,8 +7,9 @@
 // kept. Space: its real size, one of its pixels on one of the screen's;
 // then the arrows and the wheel move it, if it's bigger than the window.
 // Page Down and Page Up: the next picture in its folder, the one before
-// (by name); Home and End, the first and the last.
-// (docs/128-pictures.md)
+// (by name); Home and End, the first and the last. Since step 147, its
+// right-click menu has Set as Wallpaper: the picture, desk's.
+// (docs/128-pictures.md, docs/147-wallpaper.md)
 
 import "std";
 import "gfx";
@@ -77,6 +78,7 @@ fn main(args: []u8) -> i64 {
     }
     win = opened;
     window_smallest(win, 200, 120);
+    window_context_menu(win, "Set as Wallpaper");   // (Step 147.)
     retitle();
     while true {
         m: Message = window_next();
@@ -86,6 +88,12 @@ fn main(args: []u8) -> i64 {
             show();
         } else if m.kind == EVENT_KEY {
             key(m.args[0], m.args[1] as u8);
+        } else if m.kind == EVENT_MENU && m.args[0] == MENU_CONTEXT && why.len == 0 {
+            its: [PATH]u8;              // Set as Wallpaper (step 147): this
+            t: Builder = builder(its[..]);      // picture, desk's.
+            t.add(folder[0..folder_len]);
+            t.add(names[at][0..name_lens[at]]);
+            _ = window_wallpaper(t.text());     // (Too long: nothing.)
         } else if m.kind == EVENT_DROP {    // A picture, from Files (step
             find_pictures(window_dropped_one(&m));    // 130): its folder's
             whole = true;                       // are the ones shown now.

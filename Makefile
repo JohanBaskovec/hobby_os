@@ -204,7 +204,7 @@ $(BUILD)/user/tokens: user/hob/lexer.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/desk: disk/gfx.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally: disk/window.hob
 $(BUILD)/user/sketch: disk/bmp.hob
-$(BUILD)/user/desk: disk/window.hob disk/widgets.hob
+$(BUILD)/user/desk: disk/window.hob disk/widgets.hob disk/bmp.hob
 $(BUILD)/user/editor: disk/gfx.hob disk/window.hob disk/widgets.hob disk/text.hob
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob

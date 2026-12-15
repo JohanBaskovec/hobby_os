@@ -1306,7 +1306,8 @@ def settings_item(m, y):
     m.click(250, y)
 
 
-NIGHT_Y, KEEP_Y, START_THESE_Y, EDIT_SETTINGS_Y = 576, 628, 650, 672    # (Settings' items)
+NIGHT_Y, KEEP_Y, START_THESE_Y, EDIT_SETTINGS_Y = 554, 628, 650, 672    # (Settings' items)
+NO_PICTURE_Y = 598                      # (step 147: Night, 22 higher)
 BIG_TEXT_Y = 702                                                        # (step 131)
 SOUNDS_Y = 724                          # (step 144: the menu, 22 higher)
 D_NIGHT = (0x20, 0x28, 0x48)
@@ -1816,6 +1817,32 @@ def test_keys(m):
     check("keys: F10, Edit, Select All: what's typed replaces it",
           soon(lambda: editor_line(m, sans, 0, "x") and not editor_line(m, sans, 0, "xbc")))
     leave_desk(m, start)
+
+
+def test_wallpaper(m):
+    """A picture as the desktop's (step 147): read from /desk.txt's
+    wallpaper line; Settings, No picture; Pictures' right-click menu, Set
+    as Wallpaper, and it's kept."""
+    m.command("rm /desk.txt")
+    m.command("write /desk.txt wallpaper /a1.bmp")     # (Its 4 quadrants:
+    start = len(m.out)                  # red at the top left, white at the
+    m.type_text("desk")                 # bottom right.)
+    m.press("ret")
+    red, white = QUADRANTS[0], QUADRANTS[3]
+    check("wallpaper: /desk.txt's, all over the desktop",
+          until(lambda: pixel(m, 5, 5) == red and pixel(m, 700, 700) == white, 10))
+    settings_item(m, NO_PICTURE_Y)
+    check("wallpaper: No picture: the colour again", wait_pixel(m, 5, 5, D_DESKTOP))
+    open_program(m, "Pictures")         # The first one in / : a1.bmp.
+    time.sleep(2)
+    m.click(300, 150, "right")          # Its menu: Set as Wallpaper.
+    time.sleep(0.3)
+    m.click(340, 164)
+    check("wallpaper: Pictures, Set as Wallpaper", wait_pixel(m, 5, 5, red))
+    leave_desk(m, start)
+    out = m.command("cat /desk.txt") or ""
+    check("wallpaper: kept in /desk.txt", "wallpaper /a1.bmp\n" in out, out)
+    m.command("rm /desk.txt")
 
 
 def big_line(m, big, row, text):
@@ -2932,6 +2959,7 @@ def main():
         test_trash(m)
         test_right_click(m)
         test_keys(m)
+        test_wallpaper(m)
         test_bigger_text(m)
         test_about(m)
         test_big_file(m)

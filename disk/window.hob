@@ -139,6 +139,8 @@ const EVENT_CONTEXT: i64 = 13;          // the right button pressed in the
 const MENU_CONTEXT: i64 = 4;            // REQUEST_MENU's menu for that one,
                                         // its items only, no title; chosen:
                                         // EVENT_MENU, this menu (145)
+const REQUEST_WALLPAPER: i64 = 11;      // this picture (a BMP file's path),
+                                        // the desktop's (step 147)
 
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
@@ -348,6 +350,22 @@ fn window_start_program(command: []const u8) -> bool {
     m: Message = window_message(REQUEST_START, 0);
     for i: i64 in 0..command.len {
         m.text[i] = command[i];
+    }
+    send(&m);
+    return true;
+}
+
+// window_wallpaper: the picture in this BMP file, all over the desktop,
+// behind the windows and the icons (step 147). desk reads the file, and
+// keeps its path in its settings. -> false if the path is too long for a
+// message (TEXT bytes).
+fn window_wallpaper(path: []const u8) -> bool {
+    if path.len > TEXT {
+        return false;
+    }
+    m: Message = window_message(REQUEST_WALLPAPER, 0);
+    for i: i64 in 0..path.len {
+        m.text[i] = path[i];
     }
     send(&m);
     return true;

@@ -190,7 +190,7 @@ burn: burn.hob std.hob
 bench: bench.hob std.hob
     hobc bench.hob
 
-desk: desk.hob std.hob gfx.hob window.hob widgets.hob
+desk: desk.hob std.hob gfx.hob window.hob widgets.hob bmp.hob
     hobc desk.hob
 
 date: date.hob std.hob calendar.hob
