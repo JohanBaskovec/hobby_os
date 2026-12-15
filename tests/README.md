@@ -609,6 +609,9 @@ kept between 0 and 9, refused for a process that isn't ours), then
 spins twice as many children as harts, every other one at 9: those ran
 less than a third as long as the others, but not never. `shell.py` runs
 `nice 5 grep` and `nice -p` on a process that isn't ours.
+Step 150 ([docs/150-top.md](../docs/150-top.md)): `shell.py` starts
+`nice 4 spin &`, then `top`: spin's row first, NI 4, 90 to 100%; `s`,
+the kernel's shell (PID 0) first; `q`, the prompt again.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

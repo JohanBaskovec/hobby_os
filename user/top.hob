@@ -1,0 +1,217 @@
+// top: the processes, every second, the busiest first.
+//
+//     top
+//
+//     top: 6 processes, up 0:03:21, CPU 26%           q: quit, s: by PID
+//     harts:  0  12%   1  99%   2   3%   3   0%
+//
+//       PID  NI   CPU  MEMORY  STATE     NAME
+//         5   0   99%    20K  running   spin
+//         1   0    1%    32K  sleeping  sh
+//
+// What ps prints (step 45), and how busy each process was in the last
+// second: the time the kernel counted for it (step 148), over the
+// time. 100% is a whole hart. NI: how nice it is (step 149). And each
+// hart's own load (step 49).
+//
+// A full-screen program, as edit: at the console, or in a Terminal
+// window (keys at once, step 112). It draws the whole screen with
+// escape sequences each second, and waits for a key meanwhile: q quits,
+// s sorts by PID instead (and back). (docs/150-top.md)
+import "std";
+
+const KEPT: i64 = 32;                   // the table's slots
+const ROWS: i64 = 20;                   // processes shown, at most
+const HARTS_MOST: i64 = 8;
+
+table: [KEPT]Process;
+count: i64;
+busy: [KEPT]i64;                        // each one's CPU, %: -1 not known
+order: [KEPT]i64;                       // the rows, in the order shown
+was_pid: [KEPT]i64;                     // the last measure: each PID's
+was_cpu: [KEPT]i64;                     // time (microseconds)
+was_count: i64;
+hart_table: [HARTS_MOST]Hart;
+hart_was: [HARTS_MOST]Hart;
+hart_count: i64;
+measured: i64;                          // when (uptime, ms)
+by_pid: bool;                           // s: sorted by PID
+screen: [8192]u8;                       // a whole screen, written at once
+
+fn main() -> i64 {
+    keys_at_once(true);                 // (In a Terminal: each key at once.)
+    if getc_timeout(0) == -1 {          // In the background: no keyboard,
+        keys_at_once(false);            // and no screen of our own.
+        print_error("top: can't run in the background\n");
+        return 1;
+    }
+    print("\x1b[?25l\x1b[2J");          // No cursor; a clean screen.
+    measure();
+    next: i64 = uptime() + 1000;
+    draw();
+    while true {
+        c: i64 = getc_timeout(max(next - uptime(), 0));
+        if c == -1 || c == 'q' || c == 'Q' || c == 3 {
+            break;                      // (3: Ctrl-C, in a Terminal.)
+        }
+        if c == 's' || c == 'S' {
+            by_pid = !by_pid;
+        }
+        if uptime() >= next {
+            next = uptime() + 1000;
+            measure();
+        }
+        draw();
+    }
+    print("\x1b[2J\x1b[H\x1b[?25h");    // The shell's screen again.
+    keys_at_once(false);
+    return 0;
+}
+
+// measure: the processes and the harts now; each process's CPU, from the
+// time the kernel counted for it since the last measure.
+fn measure() {
+    now: i64 = uptime();
+    n: i64 = processes(table[..]);
+    count = min(n, KEPT);
+    elapsed: i64 = (now - measured) * 1000;     // (microseconds)
+    for i: i64 in 0..count {
+        busy[i] = -1;
+        for j: i64 in 0..was_count {
+            if was_pid[j] == table[i].pid && measured > 0 && elapsed > 0 {
+                busy[i] = clamp((table[i].cpu - was_cpu[j]) * 100 / elapsed, 0, 100);
+            }
+        }
+        was_pid[i] = table[i].pid;
+        was_cpu[i] = table[i].cpu;
+    }
+    was_count = count;
+    for k: i64 in 0..hart_count {
+        hart_was[k] = hart_table[k];
+    }
+    hart_count = min(harts(hart_table[..]), HARTS_MOST);
+    measured = now;
+}
+
+// hart_load: a hart's busy time over its time, since the last measure, %
+// (-1: not known yet).
+fn hart_load(k: i64) -> i64 {
+    up: i64 = hart_table[k].up - hart_was[k].up;
+    if hart_was[k].up == 0 || up <= 0 {
+        return -1;
+    }
+    return clamp((hart_table[k].busy - hart_was[k].busy) * 100 / up, 0, 100);
+}
+
+// sort: the rows' order: the busiest first (then by PID), or by PID.
+// (Insertion sort: 32 rows at most.)
+fn sort() {
+    for i: i64 in 0..count {
+        order[i] = i;
+    }
+    for i: i64 in 1..count {
+        j: i64 = i;
+        while j > 0 && before(order[j], order[j - 1]) {
+            t: i64 = order[j];
+            order[j] = order[j - 1];
+            order[j - 1] = t;
+            j -= 1;
+        }
+    }
+}
+
+// before: is row a shown before row b?
+fn before(a: i64, b: i64) -> bool {
+    if !by_pid && busy[a] != busy[b] {
+        return busy[a] > busy[b];
+    }
+    return table[a].pid < table[b].pid;
+}
+
+// right: n, right-aligned in width columns, then after. A percentage
+// not known yet (n < 0): "-", and a space instead of after.
+fn right(t: *Builder, n: i64, width: i64, after: []const u8) {
+    if n < 0 {
+        for i: i64 in 1..width {
+            t.add_char(' ');
+        }
+        t.add_char('-');
+        for i: i64 in 0..after.len {
+            t.add_char(' ');
+        }
+        return;
+    }
+    t.add_padded(n, width);
+    t.add(after);
+}
+
+// left: a word, then spaces up to width.
+fn left(t: *Builder, word: []const u8, width: i64) {
+    t.add(word);
+    for i: i64 in word.len..width {
+        t.add_char(' ');
+    }
+}
+
+// draw: the whole screen, from its top left corner, each line cleared to
+// its end (ESC [ K), what's below the last one too (ESC [ J).
+fn draw() {
+    sort();
+    t: Builder = builder(screen[..]);
+    t.add("\x1b[H");
+    total: i64 = 0;
+    for i: i64 in 0..count {
+        if busy[i] > 0 {
+            total += busy[i];
+        }
+    }
+    t.add("top: ");
+    t.add_int(count);
+    t.add(" processes, up ");
+    s: i64 = uptime() / 1000;
+    t.add_int(s / 3600);
+    t.add_char(':');
+    two(&t, s / 60 % 60);
+    t.add_char(':');
+    two(&t, s % 60);
+    t.add(", CPU ");
+    t.add_int(total / max(hart_count, 1));
+    t.add("%     q: quit, s: ");
+    if by_pid {
+        t.add("busiest first");
+    } else {
+        t.add("by PID");
+    }
+    t.add("\x1b[K\nharts:");
+    for k: i64 in 0..hart_count {
+        right(&t, hart_table[k].id, 3, "");
+        right(&t, hart_load(k), 5, "%");
+    }
+    t.add("\x1b[K\n\x1b[K\n\x1b[7m  PID  NI   CPU  MEMORY  STATE     NAME            \x1b[m\x1b[K\n");
+    for r: i64 in 0..min(count, ROWS) {
+        p: *Process = &table[order[r]];
+        right(&t, p.pid, 5, "");
+        right(&t, p.nice, 4, "");
+        right(&t, busy[order[r]], 5, "%");
+        right(&t, p.memory, 7, "K  ");
+        if p.state == RUNNING {
+            left(&t, "running", 10);
+        } else if p.state == SLEEPING {
+            left(&t, "sleeping", 10);
+        } else {
+            left(&t, "done", 10);
+        }
+        t.add(process_name(p));
+        t.add("\x1b[K\n");
+    }
+    t.add("\x1b[J");
+    print(t.text());
+}
+
+// two: n, in two digits.
+fn two(t: *Builder, n: i64) {
+    if n < 10 {
+        t.add_char('0');
+    }
+    t.add_int(n);
+}

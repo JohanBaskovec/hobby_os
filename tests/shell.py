@@ -37,7 +37,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice")]
+                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -546,6 +546,30 @@ def main():
             if re.fullmatch(alone, out or ""):
                 break
         check("...nothing left running", re.fullmatch(alone, out or ""), repr(out))
+
+        # Step 150: top, every second: spin, the busiest, first; s, by PID.
+        found = re.match(r"\[started in the background: pid (\d+)\]",
+                         m.command("nice 4 spin > spin.txt &") or "")
+        nice_pid = found.group(1) if found else "?"     # (Then spin, its child.)
+        m.send("top\r")
+        busiest = (rb"\[K\r\n\x1b\[7m  PID  NI   CPU  MEMORY  STATE     NAME +\x1b\[m\x1b\[K\r\n"
+                   rb" +(\d+)   4 +(?:9\d|100)% +\d+K  running   spin\x1b\[K\r\n")
+        out = m.expect(busiest)
+        check("top: spin, nice 4, the busiest: first", out is not None, repr(m.out[-600:]))
+        found = re.search(busiest, (out or "").encode(errors="replace"))
+        spin_pid = found.group(1).decode() if found else "?"
+        m.send("s")
+        out = m.expect(rb"\x1b\[m\x1b\[K\r\n +0   0 +\S+ +0K  \S+ +shell \(kernel\)\x1b\[K\r\n")
+        check("top: s, by PID: the kernel's shell first", out is not None, repr(m.out[-600:]))
+        m.send("q")
+        out = m.wait_prompt(0)
+        check("top: q, the shell again", out is not None, repr(out))
+        m.command(f"kill {spin_pid}")
+        m.command(f"kill {nice_pid}")
+        for _ in range(20):           # (Its "[exited with code 255]" may
+            time.sleep(0.2)           # come in the middle of an output.)
+            if re.fullmatch(alone, m.command("ps") or ""):
+                break
 
         # Step 98: shared memory, counted by mem, freed when nobody has it.
         def shared():

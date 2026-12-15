@@ -255,6 +255,7 @@ Each step has a lesson in `docs/`:
 | 147 | A picture as wallpaper: desk draws a BMP file all over the desktop (its shape kept), from Pictures' right-click menu Set as Wallpaper or a .bmp dropped on the desktop; Settings, No picture; kept in /desk.txt | [docs/147-wallpaper.md](docs/147-wallpaper.md) |
 | 148 | A task manager: the kernel counts each process's time on the harts (std's Process.cpu); Processes shows each one's CPU over the last second, chooses a row, and End Process asks desk to end it (REQUEST_END) | [docs/148-task-manager.md](docs/148-task-manager.md) |
 | 149 | Priorities: a process's niceness, 0 to 9 (it lets that many turns go by for each one it takes, when others are ready); the nice system call, inherited by spawn and fork; the nice program; Process.nice | [docs/149-nice.md](docs/149-nice.md) |
+| 150 | top: the processes every second in the Terminal or at the console, the busiest first (s: by PID), with NI, CPU and each hart's load; drawn over the last frame with ESC [ H, K and J | [docs/150-top.md](docs/150-top.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -683,7 +684,7 @@ assembled.
   - [x] 148. A task manager
 - [ ] 149-152. Processes and scheduling
   - [x] 149. Priorities: `nice`
-  - [ ] 150. `top` in the Terminal
+  - [x] 150. `top` in the Terminal
   - [ ] 151. Processes: sorted, a whole tree ended, a priority set
   - [ ] 152. A CPU graph for each hart
 - [ ] 153-156. Debugging inside hobby_os
