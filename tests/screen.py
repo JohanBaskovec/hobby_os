@@ -66,6 +66,7 @@ compares each cell with src/font.s's characters). It checks:
 """
 
 import calendar
+import datetime
 import os
 import re
 import subprocess
@@ -102,6 +103,7 @@ PICTURES = os.path.join(ROOT, "build", "user", "pictures")     # step 128
 NOTIFY = os.path.join(ROOT, "build", "user", "notify")         # step 159
 CLOCK_PROGRAM = os.path.join(ROOT, "build", "user", "clock")   # step 160
 ZONE = os.path.join(ROOT, "build", "user", "zone")              # step 167
+AGENDA = os.path.join(ROOT, "build", "user", "agenda")          # step 178
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
@@ -861,7 +863,7 @@ def test_terminal(m):
 # The Programs menu's items, in order (step 107): it sits on the taskbar,
 # so each one more moves the others up.
 PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files",
-            "Sketch", "Rally", "Chat", "Page Viewer", "Pictures", "Clock"]
+            "Sketch", "Rally", "Chat", "Page Viewer", "Pictures", "Clock", "Calendar"]
 
 
 def program_y(name):
@@ -1642,6 +1644,78 @@ def test_clock(m):
           (m.command("cat /alarms.txt") or "").strip() == "21:05")
     m.command("rm /alarms.txt")
     m.command("zone utc")
+
+
+AGENDA_AT = (604, 63)                   # the Calendar's inside (step 178)
+
+
+def test_calendar(m):
+    """The Calendar (step 178): an event in /events.txt at this minute,
+    and desk says so, from "Calendar". The window: this month, today
+    framed, its dot, its event; > and <; the 1st picked, two events
+    typed, in order; one's x; /events.txt, sorted."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    if time.gmtime().tm_sec > 40:       # (Not a minute about to end.)
+        time.sleep(62 - time.gmtime().tm_sec)
+    now = time.gmtime()
+    stamp = time.strftime("%Y-%m-%d %H:%M", now)
+    m.command(f"echo {stamp} Tea > /events.txt")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    check("calendar: an event at this minute: desk's notification",
+          until(lambda: toast_shows(m, sans, bold, 0, "Calendar", stamp[11:] + " Tea"), 10))
+    open_program(m, "Calendar")
+    x0, y0 = AGENDA_AT
+
+    def title(year, month):
+        text = f"{calendar.month_name[month]} {year}"
+        w = font_pixels(bold, 0, 0, text)[1]
+        return text_shown(m, bold, x0 + (332 - w) // 2, y0 + 15, text, D_BLACK)
+
+    def cell(day):
+        k = datetime.date(now.tm_year, now.tm_mon, 1).weekday() + day - 1
+        return x0 + 12 + k % 7 * 44, y0 + 66 + k // 7 * 30
+
+    def row(i, text, font=None):
+        return text_shown(m, font or bold, x0 + 24, y0 + 314 + i * 20 + 3, text, D_BLACK)
+
+    check("calendar: this month", soon(lambda: title(now.tm_year, now.tm_mon)))
+    cx, cy = cell(now.tm_mday)
+    check("...today framed", pixel(m, cx + 1, cy + 10) == (0x20, 0x60, 0xc0))
+    check("...with a dot: an event", pixel(m, cx + 21, cy + 24) == (0xc0, 0, 0))
+    check("...and under the grid, today's", row(0, stamp[11:]))
+    after = (now.tm_year + now.tm_mon // 12, now.tm_mon % 12 + 1)
+    before = (now.tm_year - (now.tm_mon == 1), (now.tm_mon - 2) % 12 + 1)
+    m.click(x0 + 332 - 12 - 16, y0 + 22)
+    check("calendar: >, the month after", title(*after))
+    m.click(x0 + 12 + 16, y0 + 22)
+    m.click(x0 + 12 + 16, y0 + 22)
+    check("calendar: <, <, the month before", title(*before))
+    m.click(x0 + 332 - 12 - 16, y0 + 22)
+    day = 1 if now.tm_mday != 1 else 2
+    px, py = cell(day)
+    m.click(px + 22, py + 15)
+    picked = datetime.date(now.tm_year, now.tm_mon, day).strftime("%a %Y-%m-%d")
+    check("calendar: a day picked: its date, nothing on it",
+          text_shown(m, bold, x0 + 16, y0 + 258 + 3, picked, D_BLACK)
+          and text_shown(m, sans, x0 + 24, y0 + 317, "(nothing)", (0x80, 0x80, 0x80)))
+    m.type_text("1800Late")             # (The ":" and the space come
+    m.press("ret")                      # themselves.)
+    m.type_text("0930Dentist")
+    m.press("ret")
+    check("calendar: two events typed, in order",
+          row(0, "09:30") and row(1, "18:00")
+          and text_shown(m, sans, x0 + 24 + font_pixels(bold, 0, 0, "09:30")[1] + 8, y0 + 317, "Dentist", D_BLACK))
+    check("...and the day's dot", pixel(m, px + 21, py + 24) == (0xc0, 0, 0))
+    m.click(x0 + 332 - 30, y0 + 314 + 20 + 10)
+    check("calendar: an event's x takes it away", soon(lambda: not row(1, "18:00")))
+    leave_desk(m, start)
+    first = f"{now.tm_year}-{now.tm_mon:02}-{day:02} 09:30 Dentist"
+    check("calendar: kept in /events.txt, sorted",
+          (m.command("cat /events.txt") or "").splitlines()[:2] == sorted([first, f"{stamp} Tea"]))
+    m.command("rm /events.txt")
 
 
 def settings_item(m, y):
@@ -3219,7 +3293,7 @@ def main():
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
                      TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers, big,
-                     PICTURES, pics, NOTIFY, CLOCK_PROGRAM, ZONE] + test_pictures_files(tmp))
+                     PICTURES, pics, NOTIFY, CLOCK_PROGRAM, ZONE, AGENDA] + test_pictures_files(tmp))
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -3466,6 +3540,7 @@ def main():
         test_print_screen(m)
         test_notifications(m)
         test_clock(m)
+        test_calendar(m)
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)

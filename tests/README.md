@@ -800,6 +800,12 @@ story.md)): `screen.py`'s notifications test: after they're gone, the
 badge says 6; a click on the clock opens the list, newest first; the
 badge goes; Clear, Close.
 
+Step 178 ([docs/178-calendar.md](../docs/178-calendar.md)):
+`screen.py`'s calendar test: an event at this minute in `/events.txt`,
+and desk's notification; this month, today framed with its dot; `>` and
+`<`; the 1st picked, two events typed, sorted, one's x; `/events.txt`
+sorted.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -192,6 +192,7 @@ const DO_CLOSE: i64 = 39;
 const DO_NO_PICTURE: i64 = 40;          // Settings: the picture, gone (147)
 const DO_CLOCK: i64 = 41;               // (step 160)
 const DO_HISTORY: i64 = 42;             // the notifications kept (177)
+const DO_CALENDAR: i64 = 43;            // (step 178)
 const WALL_MOST: i64 = 8 * 1024 * 1024; // a picture's file, at most (147)
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
@@ -548,6 +549,7 @@ fn frame() {
     if t / 60 != minute {
         minute = t / 60;
         local_zone = zone_load();       // (zone may have changed it.)
+        remind();                       // (And the Calendar's: step 178.)
         paint(screen_width - 100, screen_height - TASKBAR_H, 100, TASKBAR_H);
     }
     if !gfx_pointer_on {
@@ -2230,6 +2232,36 @@ fn zero_ended(bytes: []const u8) -> []const u8 {
     return bytes[0..n];
 }
 
+// remind: the Calendar's events (step 178) at this minute, here: each
+// a notification. /events.txt has them a line each, "2026-12-24 18:00
+// Dinner at Ana's"; this minute's start "2026-12-24 18:00 ".
+fn remind() {
+    if file_size("/events.txt") <= 0 {
+        return;
+    }
+    data: []u8, err: i64 = read_file("/events.txt");
+    if err != 0 {
+        return;
+    }
+    defer free(data);
+    d: Date = local_of(&local_zone, clock());
+    room: [32]u8;
+    _ = format_date(room[..], &d);      // "Thu 2026-12-24 18:00:07"
+    stamp: []const u8 = room[4..20];    // "2026-12-24 18:00"
+    rest: []const u8 = data;
+    while rest.len > 0 {
+        n: i64 = 0;
+        while n < rest.len && rest[n] != '\n' {
+            n += 1;
+        }
+        line: []const u8 = rest[0..n];
+        rest = rest[min(n + 1, rest.len)..];
+        if line.len > 17 && equal(line[0..16], stamp) && line[16] == ' ' {
+            toast("Calendar", line[11..]);      // "18:00 Dinner at Ana's"
+        }
+    }
+}
+
 // toast: a notification, shown: in a free place, or the oldest's.
 fn toast(from: []const u8, what: []const u8) {
     k: i64 = 0;
@@ -2736,6 +2768,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Page Viewer", ICON_PAGE, -1, DO_VIEW);
     add(PROGRAMS_MENU, "Pictures", ICON_PICTURE, -1, DO_PICTURES);
     add(PROGRAMS_MENU, "Clock", ICON_WINDOW, -1, DO_CLOCK);
+    add(PROGRAMS_MENU, "Calendar", ICON_WINDOW, -1, DO_CALENDAR);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -2960,6 +2993,8 @@ fn act(action: i64) {
         start_program("pictures");      // (step 128)
     } else if action == DO_CLOCK {
         start_program("clock");         // (step 160)
+    } else if action == DO_CALENDAR {
+        start_program("agenda");        // (step 178)
     } else if action == DO_CHAT {
         start_program("talk");          // (step 116)
     } else if action == DO_FILES {
