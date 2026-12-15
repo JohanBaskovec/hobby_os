@@ -433,6 +433,7 @@ that step's commit (`git checkout main` to come back):
 | 158 | `git checkout 85a8558` |
 | 159 | `git checkout daed546` |
 | 160 | `git checkout 357ffde` |
+| 161 | `git checkout dab17c9` |
 
 ## Design decisions (and why)
 
