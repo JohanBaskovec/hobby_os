@@ -276,6 +276,7 @@ Each step has a lesson in `docs/`:
 | 168 | Every key: the kernel follows key codes up to 511, the keypad types (at the shell and in programs, as the main keys), the Calculator key opens the Calculator, Home the Page Viewer, Print takes a screenshot | [docs/168-every-key.md](docs/168-every-key.md) |
 | 169 | String constants: `const NAME: []const u8 = "text";`, its bytes in the program once, used in expressions, globals' and tables' values; the Clock's alarms file is one | [docs/169-string-constants.md](docs/169-string-constants.md) |
 | 170 | return f(x) in a function giving several results: the call's results passed on as they are, in registers and past a7; errors that say how many results | [docs/170-return-call.md](docs/170-return-call.md) |
+| 171 | Programs may reuse std's names: a plain name looks first in the files the current file imports, so a library gets std's print and open whatever the program declares; calendar.hob imports std, and its std.open is plain open again | [docs/171-reuse-std-names.md](docs/171-reuse-std-names.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -751,7 +752,7 @@ assembled.
 - [ ] 169-172. Hob, smoother
   - [x] 169. String constants
   - [x] 170. return f() for several values
-  - [ ] 171. Programs may reuse std's names
+  - [x] 171. Programs may reuse std's names
   - [ ] 172. Clearer errors when a name is taken
 - [ ] 173-176. More machines
   - [ ] 173. Machines by name

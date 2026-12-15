@@ -30,6 +30,8 @@
 //     d: Date = local_of(&z, clock());    // the date and time here
 //     n: i64 = format_zone(text[..], &z, clock());    // "UTC+01:00"
 
+import "std";                           // (Its open, read, close: step 171.)
+
 struct Date {
     year: i64,
     month: i64,                         // 1 to 12
@@ -131,13 +133,13 @@ fn zone_load() -> Zone {
     z: Zone;
     z.offset = 0;
     z.summer = SUMMER_NONE;
-    fd: i64 = std.open("/zone.txt", OPEN_READ);    // (std's: desk has an
-    if fd < 0 {                                     // open of its own.)
-        return z;
+    fd: i64 = open("/zone.txt", OPEN_READ);    // (std's, though desk has an
+    if fd < 0 {                                 // open of its own: we import
+        return z;                               // std, not desk. Step 171.)
     }
     room: [64]u8;
-    n: i64 = std.read(fd, room[..]);
-    _ = std.close(fd);
+    n: i64 = read(fd, room[..]);
+    _ = close(fd);
     found: Zone;
     if n > 0 && zone_parse(room[0..n], &found) {
         return found;

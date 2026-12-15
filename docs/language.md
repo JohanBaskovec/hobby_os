@@ -170,7 +170,9 @@ fn add(a: i64, b: i64) -> i64 {  // a function
 - **Names** belong to their file (step 76). Two files can declare the
   same name; `io.print` is io.hob's (the file's name without its folder
   and `.hob`, as imported). A plain name is the current file's, or else
-  the only other file's that has it; if several have it, say which. A
+  that of the one file it imports that has it (step 171: a library that
+  imports std gets std's `print`, whatever the program has), or else the
+  only other file's that has it; if several have it, say which. A
   variable or a global of the same name as a file wins: `p.x` is a field
   even with a `p.hob`. A local (a parameter, a variable) can hide a global
   of *another* file: a library's `fn f(name: ...)` keeps working in a

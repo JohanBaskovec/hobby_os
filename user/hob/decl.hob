@@ -670,6 +670,7 @@ fn decl_import() {
     if target < 0 {
         target = lex_find_file(in_root);
     }
+    add_import(target);                     // (Its names first: step 171.)
     lex_next();                             // (the string)
     if tok.kind == T_AS {                   // import "lexer" as lx;
         lex_next();                         // (step 82)

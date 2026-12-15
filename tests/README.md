@@ -760,6 +760,12 @@ words (past a7, twice), a method's, a function value's, with `try` and
 the error passed on, and a `defer`; `errors/`: too many results ("gives
 3 results, not 2"), other types, a single value.
 
+Step 171
+([docs/171-reuse-std-names.md](../docs/171-reuse-std-names.md)):
+`programs/reuse_std.hob` has its own `print` and `min`, and imports
+`lib_std_names.hob`, which imports std alone: its `print` and `min` are
+std's.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -1,0 +1,25 @@
+// A program may have names std has too (step 171): its own print and min.
+// The library it imports, which imports std alone, still gets std's.
+import "std";
+import "lib_std_names";
+
+fn print(s: []const u8) {               // This file's print...
+    print_char('[');
+    std.print(s);                       // ...and std's, said so.
+    print_char(']');
+}
+
+fn min(a: i64, b: i64) -> i64 {         // Not a minimum at all.
+    return a * 100 + b;
+}
+
+fn main() -> i64 {
+    print("mine");                      // [mine]
+    print_char('\n');
+    lib_say("std's");                   // std's
+    print_int(min(3, 4));               // 304
+    print_char(' ');
+    print_int(lib_smallest(3, 4));      // 3
+    print_char('\n');
+    return 0;
+}

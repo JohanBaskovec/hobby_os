@@ -28,6 +28,8 @@
 // a name; each entry links to the one before it, of another file (same).
 // A plain name is the current file's, or else the only other file's that
 // has it; when several have it, the program must say which: io.print.
+// Since step 171 the files this one imports come first: a library that
+// imports std alone gets std's open, even in a program with its own.
 //
 // (Translated from the assembly compiler's symbols.s in step 18.)
 
@@ -284,6 +286,8 @@ fn find_global(name: []const u8) -> ?*Global {
     n: i64 = global_slots[text_slot_global(name)];
     other: ?*Global = null;
     others: i64 = 0;
+    near: ?*Global = null;          // (In a file this one imports.)
+    nears: i64 = 0;
     while n != 0 {                  // Each file's, newest first.
         g: *Global = &globals[n - 1];
         if g.file == lex_file || g.file == -1 {
@@ -292,13 +296,38 @@ fn find_global(name: []const u8) -> ?*Global {
         if !is_private(g.name) || sees_private(g.file) {
             other = g;
             others += 1;
+            if imports(lex_file, g.file) {
+                near = g;
+                nears += 1;
+            }
         }
         n = g.same;
     }
-    if others != 1 {
+    if nears == 1 {                 // The one of the files imported here
+        return near;                // (step 171)...
+    }
+    if nears > 1 || others != 1 {   // ...or else the only one.
         return null;
     }
     return other;
+}
+
+// --- Imports (step 171) ------------------------------------------------------
+//
+// Each file's imports, one bit per file: a plain name looks in them first.
+
+file_imports: [MAX_FILES]i64;
+
+// add_import: the current file imports that one.
+fn add_import(target: i64) {
+    if lex_file >= 0 {
+        file_imports[lex_file] |= 1 << target;
+    }
+}
+
+// imports: does file import file other (itself, with import "...")?
+fn imports(file: i64, other: i64) -> bool {
+    return file >= 0 && other >= 0 && (file_imports[file] >> other) & 1 != 0;
 }
 
 // find_in_file: -> the entry of that file's global of that name (-1: a
@@ -340,6 +369,13 @@ fn tok_global() -> ?*Global {
             private_error(first);
         }
         second: *Global = &globals[first.same - 1];
+        a: ?*Global = null;         // Two of those this file imports, if
+        b: ?*Global = null;         // they're the ones (step 171).
+        a, b = two_imported(n);
+        if a != null && b != null {
+            first = a;
+            second = b;
+        }
         msg_len = 0;                // "...declared in a.hob and in b.hob:
         append_text("this name is declared in ");   // say which: a.name
         append_text(lex_file_name(second.file));    // or b.name"
@@ -356,6 +392,23 @@ fn tok_global() -> ?*Global {
         tok_error(msg_text());
     }
     return g;
+}
+
+// two_imported: of the entries from n on, the first two in files the
+// current file imports (null: fewer)
+fn two_imported(n: i64) -> (?*Global, ?*Global) {
+    a: ?*Global = null;
+    while n != 0 {
+        g: *Global = &globals[n - 1];
+        if imports(lex_file, g.file) && (!is_private(g.name) || sees_private(g.file)) {
+            if a != null {
+                return a, g;
+            }
+            a = g;
+        }
+        n = g.same;
+    }
+    return a, null;
 }
 
 // --- Private names (step 82) -------------------------------------------------

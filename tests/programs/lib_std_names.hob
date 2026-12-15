@@ -1,0 +1,12 @@
+// For reuse_std.hob (step 171): a library that imports std alone. Its
+// plain names are std's, even in a program that has its own print, min.
+import "std";
+
+fn lib_smallest(a: i64, b: i64) -> i64 {
+    return min(a, b);                   // std's min
+}
+
+fn lib_say(s: []const u8) {
+    print(s);                           // std's print
+    print_char('\n');
+}
