@@ -37,7 +37,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top")]
+                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -570,6 +570,61 @@ def main():
             time.sleep(0.2)           # come in the middle of an output.)
             if re.fullmatch(alone, m.command("ps") or ""):
                 break
+
+        # Step 154: hobc -g, and dbg: a breakpoint, the next lines, a
+        # variable, the stack, a frame up, out, and on to the end.
+        out = m.command("hobc -g sums.hob") or ""
+        check("hobc -g: the program, and sums.dbg",
+              out.startswith("hobc: wrote sums (") and out.endswith("hobc: wrote sums.dbg\n"), out)
+        dbg_text = m.command("cat sums.dbg") or ""
+        check("...its files, functions, lines and variables",
+              re.search(r"^f 0 sums\.hob$", dbg_text, re.M) is not None
+              and re.search(r"^F \d+ \d+ 0 total$", dbg_text, re.M) is not None
+              and re.search(r"^L \d+ 0 8$", dbg_text, re.M) is not None
+              and re.search(r"^V \d+ \d+ -?\d+ \d+ \d+ i 8 sum i64$", dbg_text, re.M) is not None
+              and re.search(r"^G \d+ 0 i 8 calls i64$", dbg_text, re.M) is not None, dbg_text[:600])
+
+        def dbg(line, expected, name):
+            m.send(line + "\r")
+            out = m.expect(rb"\(dbg\) ")
+            got = (out or "").replace("\r\n", "\n")
+            if got.startswith(line + "\n"):
+                got = got[len(line) + 1:]
+            got = got[:-len("(dbg) ")] if got.endswith("(dbg) ") else got
+            check(name, got == expected, repr(got))
+
+        m.send("dbg sums\r")
+        out = m.expect(rb"\(dbg\) ")
+        check("dbg: sums, stopped at its start",
+              out is not None and "sums is stopped at its start" in out, repr(out))
+        dbg("b total", "breakpoint 1: total, sums.hob:8\n", "dbg: b total, its first line")
+        dbg("b 20", "breakpoint 2: main, sums.hob:20\n", "dbg: b 20, a line")
+        dbg("c", "breakpoint: total, sums.hob:8\n>    8      calls += 1;\n",
+            "dbg: c, to the breakpoint in total")
+        dbg("p n", "n = 3\n", "dbg: p n, a parameter")
+        dbg("p calls", "calls = 0\n", "dbg: p calls, a global")
+        dbg("n", "total, sums.hob:9\n>    9      sum: i64 = 0;\n", "dbg: n, the next line")
+        dbg("n", "total, sums.hob:10\n>   10      for i: i64 in 1..n + 1 {\n", "dbg: n again")
+        dbg("n", "total, sums.hob:11\n>   11          sum += i;\n", "dbg: n, into the loop")
+        dbg("n", "total, sums.hob:10\n>   10      for i: i64 in 1..n + 1 {\n", "dbg: n, around")
+        dbg("n", "total, sums.hob:11\n>   11          sum += i;\n", "dbg: n, and in again")
+        dbg("p sum", "sum = 1\n", "dbg: p sum, a local, changed")
+        dbg("p i", "i = 2\n", "dbg: p i, the loop's")
+        dbg("bt", "> #0  total, sums.hob:11\n  #1  main, sums.hob:18\n", "dbg: bt, the stack")
+        dbg("up", "#1  main, sums.hob:18\n>   18      first: i64 = total(3);\n", "dbg: up, to main")
+        dbg("p name", 'name = "sums"\n', "dbg: p name, main's, a string")
+        dbg("o", "main, sums.hob:18\n>   18      first: i64 = total(3);\n", "dbg: o, out of total")
+        dbg("n", "main, sums.hob:19\n>   19      second: i64 = total(first);\n", "dbg: n, the next line of main")
+        dbg("p first", "first = 6\n", "dbg: p first, total's result")
+        dbg("d 1", "", "dbg: d 1, the breakpoint in total goes")
+        dbg("c", "breakpoint: main, sums.hob:20\n>   20      print(name);\n",
+            "dbg: c, over the second call, to line 20")
+        dbg("p second", "second = 21\n", "dbg: p second")
+        m.send("c\r")
+        out = m.expect(rb"exit code 21\]\r\n")
+        check("dbg: c, to the end: sums prints, exits", out is not None and "sums\r\n" in out, repr(out))
+        out = m.wait_prompt(0)
+        check("dbg: then the shell again", out is not None, repr(out))
 
         # Step 98: shared memory, counted by mem, freed when nobody has it.
         def shared():

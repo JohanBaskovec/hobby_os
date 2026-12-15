@@ -259,6 +259,7 @@ Each step has a lesson in `docs/`:
 | 151 | Processes, further: sorted by a click on a column's title (again: as the kernel lists them), and a right-click menu: End Process, End Process Tree (it and everything it started), and its priority (normal, low, lowest: nice through desk) | [docs/151-processes-further.md](docs/151-processes-further.md) |
 | 152 | A CPU graph for each hart: Processes' Graphs button shows each hart's load over the last minute, a green bar a second; List, the table again | [docs/152-cpu-graphs.md](docs/152-cpu-graphs.md) |
 | 153 | Breakpoints: system call 46, `debug`; a program spawns another stopped, writes an `ebreak` into its code, reads and changes its registers and memory, and lets it go on; a fault stops it before it's killed | [docs/153-breakpoints.md](docs/153-breakpoints.md) |
+| 154 | A debugger, `dbg`: `hobc -g` writes what the compiler knew (lines, functions, variables) into `name.dbg`; dbg puts breakpoints on lines and functions, goes a line at a time, over calls or into them, prints variables, walks the stack | [docs/154-dbg.md](docs/154-dbg.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -696,7 +697,7 @@ assembled.
   - [x] 152. A CPU graph for each hart
 - [ ] 153-156. Debugging inside hobby_os
   - [x] 153. Breakpoints: one process stops and looks at another
-  - [ ] 154. A debugger, `dbg`: by Hob line, step, variables, the stack
+  - [x] 154. A debugger, `dbg`: by Hob line, step, variables, the stack
   - [ ] 155. A profiler, `prof`: where a program spends its time
   - [ ] 156. Debug from the Editor
 - [ ] 157-160. Shared tools for programs

@@ -1,0 +1,304 @@
+// dbg - a debugger (step 154)
+//
+//   hobc -g hello.hob          hello, and hello.dbg: its lines, its variables
+//   dbg hello [arguments]      hello runs, stopped at its start:
+//
+//   (dbg) b 12                 a breakpoint at line 12 (of hello.hob)
+//   (dbg) b std.hob:80         ...of another file
+//   (dbg) b total              ...at a function's first line
+//   (dbg) c                    run, to a breakpoint (or the end)
+//   (dbg) n                    the next line (over the calls)
+//   (dbg) s                    the next line, into a function it calls
+//   (dbg) o                    out of this function
+//   (dbg) p count              a variable's value: a local, or a global
+//   (dbg) v                    the locals' values
+//   (dbg) bt                   the stack: who called whom
+//   (dbg) up / down            a frame up (the caller) or down, for p
+//   (dbg) l                    the lines around the one it's at
+//   (dbg) i                    the breakpoints; d 2: number 2 goes
+//   (dbg) q                    quit (the program ends too)
+//
+// The work is in disk/debugger.hob, which the Editor uses too (step 156).
+// (docs/154-dbg.md)
+import "std";
+import "debugger";
+
+debugged: Debugger;
+text_room: [256]u8;
+chosen: i64 = 0;                        // the frame p looks in (up, down)
+
+fn main(args: []u8) -> i64 {
+    program: []const u8, _: []const u8 = split_word(args);
+    if program.len == 0 {
+        print("usage: dbg <program> [arguments]\n");
+        return 1;
+    }
+    if !debugger_load(&debugged, program) {
+        print("dbg: no ");
+        print(program);
+        print(".dbg: compile it with hobc -g\n");
+        return 1;
+    }
+    if !debugged.start(args) {
+        print("dbg: can't start ");
+        print(program);
+        print("\n");
+        return 1;
+    }
+    print("dbg: ");
+    print(program);
+    print(" is stopped at its start. b <line>, then c; h for help.\n");
+    input: Input;
+    _ = open_input(&input, "dbg", "");
+    line: [128]u8;
+    while debugged.pid != 0 {
+        print("(dbg) ");
+        n: i64 = read_line(&input, line[..]);
+        if n < 0 {
+            break;
+        }
+        while n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r') {
+            n -= 1;                     // (read_line keeps the \n.)
+        }
+        if !command(line[..n]) {
+            break;
+        }
+    }
+    debugged.stop();
+    return 0;
+}
+
+// command: one command -> false to quit.
+fn command(text: []const u8) -> bool {
+    word: []const u8, rest: []const u8 = split_word(text);
+    if word.len == 0 {
+        return true;
+    }
+    if equal(word, "q") || equal(word, "quit") {
+        return false;
+    } else if equal(word, "h") || equal(word, "help") {
+        help();
+    } else if equal(word, "b") || equal(word, "break") {
+        add_break(rest);
+    } else if equal(word, "d") || equal(word, "delete") {
+        number: i64, ok: bool = parse_int(rest);
+        if !ok || !debugged.delete_break(number) {
+            print("no such breakpoint (i: the list)\n");
+        }
+    } else if equal(word, "i") || equal(word, "info") {
+        list_breaks();
+    } else if equal(word, "c") || equal(word, "continue") {
+        run(Go.run);
+    } else if equal(word, "n") || equal(word, "next") {
+        run(Go.next);
+    } else if equal(word, "s") || equal(word, "step") {
+        run(Go.step);
+    } else if equal(word, "o") || equal(word, "out") {
+        run(Go.out);
+    } else if equal(word, "p") || equal(word, "print") {
+        show_value(rest);
+    } else if equal(word, "v") || equal(word, "vars") {
+        show_locals();
+    } else if equal(word, "bt") || equal(word, "where") {
+        backtrace();
+    } else if equal(word, "up") {
+        move_frame(1);
+    } else if equal(word, "down") {
+        move_frame(-1);
+    } else if equal(word, "l") || equal(word, "list") {
+        list_lines();
+    } else {
+        print("what? (h: help)\n");
+    }
+    return true;
+}
+
+fn help() {
+    print("b <line>, b <file>:<line>, b <function>   a breakpoint\n");
+    print("i   the breakpoints     d <n>   delete one\n");
+    print("c   continue            n   next line      s   step into\n");
+    print("o   out of the function\n");
+    print("p <name>   a variable   v   the locals     bt  the stack\n");
+    print("up, down   another frame, for p and v\n");
+    print("l   the lines around    q   quit\n");
+}
+
+fn add_break(where: []const u8) {
+    number: i64 = 0;
+    colon: i64 = -1;
+    for i: i64 in 0..where.len {
+        if where[i] == ':' {
+            colon = i;
+        }
+    }
+    if where.len > 0 && where[0] >= '0' && where[0] <= '9' {
+        line_number: i64, _: bool = parse_int(where);
+        number = debugged.break_line(0, line_number);
+    } else if colon > 0 {
+        file: i64 = debugged.file_number(where[..colon]);
+        at_line: i64, ok: bool = parse_int(where[colon + 1..]);
+        if file >= 0 && ok {
+            number = debugged.break_line(file, at_line);
+        }
+    } else if where.len > 0 {
+        number = debugged.break_function(where);
+    }
+    if number == 0 {
+        print("no code there\n");
+        return;
+    }
+    b: Builder = builder(text_room[..]);
+    b.add("breakpoint ");
+    b.add_int(number);
+    b.add(": ");
+    _ = debugged.add_place(&b, debugged.breaks[number - 1]);
+    b.add("\n");
+    print(b.text());
+}
+
+fn list_breaks() {
+    if debugged.breaks_count == 0 {
+        print("no breakpoints\n");
+    }
+    for i: i64 in 0..debugged.breaks_count {
+        b: Builder = builder(text_room[..]);
+        b.add_int(i + 1);
+        b.add("  ");
+        _ = debugged.add_place(&b, debugged.breaks[i]);
+        b.add("\n");
+        print(b.text());
+    }
+}
+
+// run: go on, and say where it stopped.
+fn run(how: Go) {
+    why: i64 = debugged.go(how);
+    chosen = 0;
+    if why == 0 {
+        b: Builder = builder(text_room[..]);
+        b.add("[");
+        b.add("the program ended, exit code ");
+        b.add_int(debugged.exit_code);
+        b.add("]\n");
+        print(b.text());
+        return;
+    }
+    b2: Builder = builder(text_room[..]);
+    if why == STOP_FAULT {
+        b2.add("a fault! ");
+    } else if debugged.is_break(debugged.regs.pc) {
+        b2.add("breakpoint: ");
+    }
+    _ = debugged.add_place(&b2, debugged.regs.pc);
+    b2.add("\n");
+    print(b2.text());
+    show_line(debugged.regs.pc);
+}
+
+// show_line: the source line an address is on: "  12  x = 1;"
+fn show_line(address: i64) {
+    k: i64 = debugged.line_at(address);
+    if k < 0 {
+        return;
+    }
+    print_line(debugged.lines[k].file, debugged.lines[k].line, true);
+}
+
+fn print_line(file: i64, number: i64, here: bool) {
+    b: Builder = builder(text_room[..]);
+    if here {
+        b.add("> ");
+    } else {
+        b.add("  ");
+    }
+    b.add_padded(number, 4);
+    b.add("  ");
+    b.add(debugged.source_line(file, number));
+    b.add("\n");
+    print(b.text());
+}
+
+fn list_lines() {
+    k: i64 = debugged.line_at(frame_pc());
+    if k < 0 {
+        print("not in the program's code\n");
+        return;
+    }
+    file: i64 = debugged.lines[k].file;
+    at: i64 = debugged.lines[k].line;
+    for n: i64 in max(at - 4, 1)..at + 5 {
+        print_line(file, n, n == at);
+    }
+}
+
+// frame_pc: where the frame p looks in is.
+fn frame_pc() -> i64 {
+    pcs: [20]i64;
+    s0s: [20]i64;
+    n: i64 = debugged.frames(pcs[..], s0s[..]);
+    if chosen < n {
+        return pcs[chosen];
+    }
+    return debugged.regs.pc;
+}
+
+fn show_value(name: []const u8) {
+    b: Builder = builder(text_room[..]);
+    if !debugged.value(name, chosen, &b) {
+        print("no variable ");
+        print(name);
+        print(" here\n");
+        return;
+    }
+    b.add("\n");
+    print(b.text());
+}
+
+fn show_locals() {
+    names: [64][]const u8;
+    n: i64 = debugged.locals(frame_pc(), names[..]);
+    if n == 0 {
+        print("no locals here\n");
+    }
+    for i: i64 in 0..n {
+        show_value(names[i]);
+    }
+}
+
+fn backtrace() {
+    pcs: [20]i64;
+    s0s: [20]i64;
+    n: i64 = debugged.frames(pcs[..], s0s[..]);
+    for i: i64 in 0..n {
+        b: Builder = builder(text_room[..]);
+        if i == chosen {
+            b.add("> #");
+        } else {
+            b.add("  #");
+        }
+        b.add_int(i);
+        b.add("  ");
+        _ = debugged.add_place(&b, pcs[i]);
+        b.add("\n");
+        print(b.text());
+    }
+}
+
+fn move_frame(by: i64) {
+    pcs: [20]i64;
+    s0s: [20]i64;
+    n: i64 = debugged.frames(pcs[..], s0s[..]);
+    if chosen + by < 0 || chosen + by >= n {
+        print("no frame there\n");
+        return;
+    }
+    chosen += by;
+    b: Builder = builder(text_room[..]);
+    b.add("#");
+    b.add_int(chosen);
+    b.add("  ");
+    _ = debugged.add_place(&b, pcs[chosen]);
+    b.add("\n");
+    print(b.text());
+    show_line(pcs[chosen]);
+}

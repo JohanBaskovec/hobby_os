@@ -1,0 +1,23 @@
+import "std";
+// sums - a program for dbg (step 154): tests/shell.py compiles it with
+// hobc -g, and debugs it.
+
+calls: i64 = 0;
+
+fn total(n: i64) -> i64 {
+    calls += 1;
+    sum: i64 = 0;
+    for i: i64 in 1..n + 1 {
+        sum += i;
+    }
+    return sum;
+}
+
+fn main() -> i64 {
+    name: []const u8 = "sums";
+    first: i64 = total(3);
+    second: i64 = total(first);
+    print(name);
+    print("\n");
+    return second;
+}

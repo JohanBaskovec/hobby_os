@@ -635,6 +635,16 @@ variable (7) are read; 100 written into the variable makes `target` give
 before the kernel kills it (exit code 255). Someone else's program gets
 -21, and `debug_wait` on one that ended says 0.
 
+Step 154 ([docs/154-dbg.md](../docs/154-dbg.md)): `tests/shell.py`
+compiles `tests/shell/sums.hob` with `hobc -g` and checks `sums.dbg`'s
+notes (its file, `total`, a line, the local `sum`, the global `calls`);
+then debugs it with `dbg`: a breakpoint on `total` and one on line 20,
+`c` to the first, `p` of a parameter and a global, `n` line by line
+through the loop (its line 10 once, then again as the loop comes back),
+`p` of the local and the loop's `i`, `bt`, `up` to main and its string,
+`o` out of `total`, `d 1`, `c` past the second call to line 20, and `c`
+to the end, exit code 21.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

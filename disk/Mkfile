@@ -74,16 +74,16 @@ boot: boot.args boot.ld boot.s
 
 compiler: hobc3
 
-hobc2: hobc.hob std.hob lexer.hob emit.hob runtime.hob symbols.hob types.hob expr.hob data.hob decl.hob stmt.hob
+hobc2: hobc.hob std.hob lexer.hob emit.hob runtime.hob symbols.hob types.hob expr.hob data.hob decl.hob stmt.hob dbginfo.hob
     hobc -o hobc2 hobc.hob
 
-hobc3: hobc2 hobc.hob std.hob lexer.hob emit.hob runtime.hob symbols.hob types.hob expr.hob data.hob decl.hob stmt.hob
+hobc3: hobc2 hobc.hob std.hob lexer.hob emit.hob runtime.hob symbols.hob types.hob expr.hob data.hob decl.hob stmt.hob dbginfo.hob
     hobc2 -o hobc3 hobc.hob
     cmp hobc2 hobc3
 
 # --- The programs -----------------------------------------------------
 
-programs: hello upper wc cp cmp spin ticker edit tokens asm sketch rally cat grep head sort uniq tee host udp get serve nc chat time ls mkdir rm echo pwd sh ps remote login burn bench desk date greeter calculator editor processes terminal clear files mv talk view mk dhcp pictures wave beep play nice top evil fregs
+programs: hello upper wc cp cmp spin ticker edit tokens asm sketch rally cat grep head sort uniq tee host udp get serve nc chat time ls mkdir rm echo pwd sh ps remote login burn bench desk date greeter calculator editor processes terminal clear files mv talk view mk dhcp pictures wave beep play nice top dbg evil fregs
 
 hello: hello.hob std.hob
     hobc hello.hob
@@ -252,6 +252,9 @@ nice: nice.hob std.hob
 
 top: top.hob std.hob
     hobc top.hob
+
+dbg: dbg.hob std.hob debugger.hob math.hob
+    hobc dbg.hob
 
 evil: lib.s evil.s user.ld
     asm evil lib.s evil.s

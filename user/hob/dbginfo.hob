@@ -1,0 +1,311 @@
+// dbginfo.hob - hobc -g: what a debugger needs to know (step 154)
+//
+// The program, as hobc writes it, is machine code: no names, no lines.
+// A debugger (dbg, step 154) needs to know where each line's code
+// starts, where each function is, and where each variable is: in the
+// frame (s0 + an offset), in a register, in the data, in the bss. Only
+// the compiler knew. With -g, it writes it down, in a text file next to
+// the program: hello.hob -> hello, and hello.dbg.
+//
+//   f 0 hello.hob                  the files: number, name
+//   F 256 412 0 main               a function: its code, from 256 to 412
+//                                  (from the program's start), its file
+//   L 280 0 12                     a statement starts at 280: file 0,
+//                                  line 12
+//   V 300 412 -24 0 0 i 8 count i64
+//                                  a local: there from 300 to 412, at
+//                                  s0 - 24 (or in a register: 9 is s1,
+//                                  32 + 9 is fs1; 0, none; and a slice's
+//                                  length's: 0, none), an integer (i),
+//                                  8 bytes, its name, its type
+//   G 16 0 i 8 total i64           a global: in the data at 16 (from the
+//                                  start; or 1: the bss, gp + 16)
+//   R 256 9 -24                    the function at 256 saves s1 (9) at
+//                                  s0 - 24: its caller's value of s1
+//                                  (a caller's local, in a register)
+//
+// The kinds: i an integer (signed), u (unsigned), b a bool, p a pointer
+// (or a function), s a []u8 (a string), S another slice, d an f64, e an
+// f32, x anything else (an array, a structure: its address).
+//
+// It's what C compilers do with -g: DWARF, in the program's file, much
+// bigger, binary, and able to say much more (types' fields, inlined
+// code...). Ours is text: anyone can read it, and dbg reads it as easily.
+//
+// The notes are kept in tables while hobc compiles: a function compiled
+// twice (long branches), or dropped (unused), drops its notes too, as
+// sites_count does for the trace (step 68).
+
+const MAX_LINES: i64 = 16384;           // statements, in all
+const MAX_VARS: i64 = 4096;             // locals, in all
+const MAX_FUNCS: i64 = 2048;            // functions compiled
+
+debug_mode: bool;                       // hobc -g
+
+lines_at: []i64;                        // a statement's position...
+lines_info: []i64;                      // ...its file << 32 | its line
+lines_count: i64;
+
+vars_from: []i64;                       // a local: from (its declaration)
+vars_to: []i64;                         // to the end of its block (0: the
+                                        // end of its function)
+vars_local: []i64;                      // its Local (to see its end)
+vars_where: []i64;                      // offset from s0
+vars_regs: []i64;                       // reg | reg2 << 8
+vars_type: []i64;
+vars_name: []i64;                       // its name: address, length
+vars_name_len: []i64;
+vars_count: i64;
+vars_first: i64;                        // the function's first
+
+funcs_start: []i64;                     // a function's code: its start,
+funcs_end: []i64;                       // its end
+funcs_global: []i64;                    // its entry (*Global)
+funcs_count: i64;
+
+saves_func: []i64;                      // a function's start: it saves
+saves_reg: []i64;                       // this register
+saves_at: []i64;                        // there (s0 + at)
+saves_count: i64;
+
+// debug_init: hobc -g: the tables.
+fn debug_init() {
+    debug_mode = true;
+    lines_at = slot_table(MAX_LINES);
+    lines_info = slot_table(MAX_LINES);
+    vars_from = slot_table(MAX_VARS);
+    vars_to = slot_table(MAX_VARS);
+    vars_local = slot_table(MAX_VARS);
+    vars_where = slot_table(MAX_VARS);
+    vars_regs = slot_table(MAX_VARS);
+    vars_type = slot_table(MAX_VARS);
+    vars_name = slot_table(MAX_VARS);
+    vars_name_len = slot_table(MAX_VARS);
+    funcs_start = slot_table(MAX_FUNCS);
+    funcs_end = slot_table(MAX_FUNCS);
+    funcs_global = slot_table(MAX_FUNCS);
+    saves_func = slot_table(MAX_FUNCS * 4);
+    saves_reg = slot_table(MAX_FUNCS * 4);
+    saves_at = slot_table(MAX_FUNCS * 4);
+}
+
+// debug_mark: -> what debug_back needs to forget a function's notes.
+fn debug_mark() -> (i64, i64, i64, i64) {
+    return lines_count, vars_count, funcs_count, saves_count;
+}
+
+fn debug_back(lines: i64, vars: i64, funcs: i64, saves: i64) {
+    lines_count = lines;
+    vars_count = vars;
+    funcs_count = funcs;
+    saves_count = saves;
+}
+
+// debug_function_start: a function's code starts: its locals are the
+// ones from here on.
+fn debug_function_start() {
+    vars_first = vars_count;
+}
+
+// debug_line: a statement starts here, on that line of the file being
+// compiled. One that adds no code ({, a declaration without a value)
+// starts where the next one does: that one's line wins.
+fn debug_line(line: i64) {
+    if !debug_mode || kernel_part {
+        return;
+    }
+    while lines_count > 0 && lines_at[lines_count - 1] >= code_pos {
+        lines_count -= 1;
+    }
+    if lines_count >= MAX_LINES {
+        return;
+    }
+    lines_at[lines_count] = code_pos;
+    lines_info[lines_count] = lex_file << 32 | line;
+    lines_count += 1;
+}
+
+// debug_local: a local was just declared: there from here on.
+// (Not the ones hobc makes for itself, a for's end: their names aren't
+// names.)
+fn debug_local(l: *Local) {
+    if !debug_mode || kernel_part || vars_count >= MAX_VARS || l.name.len == 0
+            || !(is_letter(l.name[0]) || l.name[0] == '_') {
+        return;
+    }
+    k: i64 = vars_count;
+    vars_count += 1;
+    vars_from[k] = code_pos;
+    vars_to[k] = 0;
+    vars_local[k] = l as i64;
+    vars_where[k] = l.offset;
+    reg: i64 = l.reg;
+    if l.freg {                             // fs1...: 32 + its number
+        reg += 32;
+    }
+    vars_regs[k] = reg | l.reg2 << 8;
+    vars_type[k] = l.wide;
+    vars_name[k] = l.name.ptr as i64;
+    vars_name_len[k] = l.name.len;
+}
+
+// debug_scope_end: a block ends: its locals (from that one in the table
+// of locals on) aren't there any more.
+// (The table of locals is the same for every block: a block's are the
+// last ones in it.)
+fn debug_scope_end(first: *Local) {
+    if !debug_mode || kernel_part {
+        return;
+    }
+    for k: i64 in vars_first..vars_count {
+        if vars_to[k] == 0 && vars_local[k] >= first as i64 {
+            vars_to[k] = code_pos;
+        }
+    }
+}
+
+// debug_function_end: the function g's code ends here: so do its locals
+// still there.
+fn debug_function_end(g: *Global) {
+    if !debug_mode || kernel_part {
+        return;
+    }
+    for k: i64 in vars_first..vars_count {
+        if vars_to[k] == 0 {
+            vars_to[k] = code_pos;
+        }
+    }
+    if funcs_count < MAX_FUNCS {
+        funcs_start[funcs_count] = g.value;
+        funcs_end[funcs_count] = code_pos;
+        funcs_global[funcs_count] = g as i64;
+        funcs_count += 1;
+    }
+    for k: i64 in 0..reg_used {             // The s registers its prologue
+        if !reg_k_float[k] && saves_count < saves_reg.len {     // saves.
+            saves_func[saves_count] = g.value;
+            saves_reg[saves_count] = reg_number(k);
+            saves_at[saves_count] = saved_slots[k];
+            saves_count += 1;
+        }
+    }
+}
+
+// debug_kind: the letter for a type (see the top).
+fn debug_kind(t: i64) -> u8 {
+    t = storage_type(t);                    // (An enumeration: its integer.)
+    if is_signed(t) {
+        return 'i';
+    } else if is_int(t) {
+        return 'u';
+    } else if t == TY_BOOL {
+        return 'b';
+    } else if t == TY_F64 {
+        return 'd';
+    } else if t == TY_F32 {
+        return 'e';
+    } else if is_slice(t) {
+        if elem_type(t) == TY_U8 {
+            return 's';
+        }
+        return 'S';
+    } else if is_nullable(t) {
+        return 'p';
+    }
+    return 'x';
+}
+
+// debug_save: the notes, into name.dbg -> false if it can't be written.
+fn debug_save(program: []const u8) -> bool {
+    size: i64 = 64 * (lines_count + vars_count + funcs_count + saves_count + globals_count
+                      + files_count) + 4096;
+    b: Builder = builder(alloc(size));
+    for i: i64 in 0..files_count {
+        b.add("f ");
+        b.add_int(i);
+        b.add(" ");
+        b.add(lex_file_name(i));
+        b.add("\n");
+    }
+    for i: i64 in 0..funcs_count {
+        f: *Global = funcs_global[i] as *Global;
+        b.add("F ");
+        b.add_int(funcs_start[i]);
+        b.add(" ");
+        b.add_int(funcs_end[i]);
+        b.add(" ");
+        b.add_int(f.file);
+        b.add(" ");
+        b.add(f.name);
+        b.add("\n");
+    }
+    for i: i64 in 0..globals_count {
+        g: *Global = &globals[i];
+        if g.kind == Sym.global && g.file >= 0 {
+            b.add("G ");
+            b.add_int(g.value);
+            b.add(" ");
+            b.add_int(g.bss as i64);
+            add_type(&b, g.type);
+            b.add(" ");
+            b.add(g.name);
+            add_type_name(&b, g.type);
+            b.add("\n");
+        }
+    }
+    for i: i64 in 0..saves_count {
+        b.add("R ");
+        b.add_int(saves_func[i]);
+        b.add(" ");
+        b.add_int(saves_reg[i]);
+        b.add(" ");
+        b.add_int(saves_at[i]);
+        b.add("\n");
+    }
+    for i: i64 in 0..lines_count {
+        b.add("L ");
+        b.add_int(lines_at[i]);
+        b.add(" ");
+        b.add_int(lines_info[i] >> 32);
+        b.add(" ");
+        b.add_int(lines_info[i] & 0xffffffff);
+        b.add("\n");
+    }
+    for k: i64 in 0..vars_count {
+        b.add("V ");
+        b.add_int(vars_from[k]);
+        b.add(" ");
+        b.add_int(vars_to[k]);
+        b.add(" ");
+        b.add_int(vars_where[k]);
+        b.add(" ");
+        b.add_int(vars_regs[k] & 0xff);
+        b.add(" ");
+        b.add_int(vars_regs[k] >> 8);
+        add_type(&b, vars_type[k]);
+        b.add(" ");
+        b.add((vars_name[k] as *u8)[0..vars_name_len[k]]);
+        add_type_name(&b, vars_type[k]);
+        b.add("\n");
+    }
+    name: []u8 = alloc(program.len + 4);
+    copy(name, program);
+    copy(name[program.len..], ".dbg");
+    return !b.cut && write_file(name, b.text()) >= 0;
+}
+
+// add_type: " i 8": the kind, the size.
+fn add_type(b: *Builder, t: i64) {
+    b.add(" ");
+    b.add_char(debug_kind(t));
+    b.add(" ");
+    b.add_int(type_size(t));
+}
+
+// add_type_name: " i64", as the source writes it.
+fn add_type_name(b: *Builder, t: i64) {
+    msg_len = 0;
+    append_type(t);
+    b.add(" ");
+    b.add(msg_text());
+}

@@ -1,0 +1,911 @@
+// debugger.hob - debugging a Hob program, by its lines (step 154)
+//
+//     import "debugger";
+//
+//     d: Debugger;
+//     if !debugger_load(&d, "hello") { ... }      // hello.dbg (hobc -g)
+//     if !d.start("hello") { ... }                // stopped at its start
+//     _ = d.break_line(0, 12);                    // hello.hob, line 12
+//     why: i64 = d.go(Go.run);                    // until it gets there
+//     b: Builder = builder(room[..]);
+//     _ = d.value("count", &b);                   // "count = 3"
+//
+// dbg (user/dbg.hob) is a command line over it; the Editor (step 156) a
+// window. The kernel's part is step 153's: debug_next, debug_wait,
+// debug_regs, debug_read, debug_write, debug_continue. This adds what
+// hobc -g says (dbginfo.hob): which instructions are which lines, where
+// the functions and the variables are.
+//
+// Breakpoints are ebreaks in the program's code (step 153). Going on from
+// one, or a line at a time, uses more: TEMPORARY breakpoints, on every
+// line where the program may stop next, taken back out as soon as it
+// stops. "next" puts them on every line of the function it's in, and
+// where that function returns to; "step", on the first line of every
+// function too; "out", only where it returns to. A breakpoint where the
+// program is now must go: it would stop at once. It's taken out, the
+// program goes to the next line (temporary breakpoints), and it's put
+// back.
+//
+// A recursive function: "next" over its call to itself would stop at
+// its own lines, one frame deeper. The frame tells: s0 is lower there
+// (the stack grows down). So "next" stops only where s0 is the same or
+// higher, "out" only where it's higher.
+import "std";
+import "math";
+
+const PROGRAM_BASE: i64 = 0x40000000;           // where programs are (hobc)
+const DBG_FILES: i64 = 16;
+const DBG_MARKS: i64 = 4096;            // ebreaks in the code at once
+const DBG_BREAKS: i64 = 32;             // breakpoints asked for
+const DBG_FRAMES: i64 = 20;
+const REG_S0: i64 = 8;
+const REG_RA: i64 = 1;
+const REG_GP: i64 = 3;
+
+enum Go { run, next, step, out }
+
+struct DebugFunction {
+    start: i64,                         // its code, from the program's start
+    end: i64,
+    file: i64,
+    name: []const u8,
+    first_line: i64,                    // its first statement's, or -1
+}
+
+struct DebugLine {
+    at: i64,                            // a statement's first instruction
+    file: i64,
+    line: i64,
+}
+
+struct DebugVar {
+    from: i64,                          // a local: where it's there
+    to: i64,
+    where: i64,                         // s0 + where; a global: its position
+    reg: i64,                           // in a register (9: s1; 32 + n: fs)
+    reg2: i64,                          // a slice's length's register
+    kind: u8,                           // i u b p s S d e x (dbginfo.hob)
+    size: i64,
+    name: []const u8,
+    type: []const u8,
+    global: bool,
+    bss: bool,                          // a global: at gp + where
+}
+
+struct DebugSave {                      // a function's prologue saves
+    function: i64,                      // (its start) this register,
+    reg: i64,                           // the caller's value, at s0 + at
+    at: i64,
+}
+
+struct Mark {                           // an ebreak in the code
+    address: i64,
+    original: i64,                      // the instruction it replaced
+    temporary: bool,
+}
+
+struct Debugger {
+    pid: i64,                           // 0: not running
+    exit_code: i64,
+    files: [DBG_FILES][]const u8,
+    sources: [DBG_FILES][]u8,           // read when first shown
+    files_count: i64,
+    functions: []DebugFunction,
+    lines: []DebugLine,
+    vars: []DebugVar,
+    saves: []DebugSave,
+    breaks: [DBG_BREAKS]i64,            // the breakpoints: their addresses
+    breaks_count: i64,
+    marks: []Mark,
+    marks_count: i64,
+    regs: Registers,                    // the program's, stopped
+    why: i64,                           // STOP_..., or 0: it ended
+    going: Go,                          // resume: how it goes on...
+    frame: i64,                         // ...from which frame (its s0)
+    from: i64,                          // ...and which pc
+}
+
+const GOING_ON: i64 = -15;              // check: it hasn't stopped yet
+
+// num: a number, maybe negative.
+fn num(digits_text: []const u8) -> i64 {
+    if digits_text.len > 0 && digits_text[0] == '-' {
+        n: i64, _: bool = parse_int(digits_text[1..]);
+        return -n;
+    }
+    m: i64, _: bool = parse_int(digits_text);
+    return m;
+}
+
+// count_lines: how many lines start with that letter.
+fn count_lines(contents: []const u8, letter: u8) -> i64 {
+    count: i64 = 0;
+    at_start: bool = true;
+    for c: u8 in contents {
+        if at_start && c == letter {
+            count += 1;
+        }
+        at_start = c == '\n';
+    }
+    return count;
+}
+
+// debugger_load: read program.dbg -> false if there's none.
+fn debugger_load(d: *Debugger, program: []const u8) -> bool {
+    d.pid = 0;
+    d.files_count = 0;
+    d.breaks_count = 0;
+    d.marks_count = 0;
+    name: []u8 = alloc(program.len + 4);
+    copy(name, program);
+    copy(name[program.len..], ".dbg");
+    contents: []u8, err: i64 = read_file(name);
+    if err < 0 {
+        return false;
+    }
+    nf: i64 = count_lines(contents, 'F');
+    nl: i64 = count_lines(contents, 'L');
+    nv: i64 = count_lines(contents, 'V') + count_lines(contents, 'G');
+    ns: i64 = count_lines(contents, 'R');
+    d.functions = (alloc(nf * size_of(DebugFunction) + 8).ptr as *DebugFunction)[0..0];
+    d.lines = (alloc(nl * size_of(DebugLine) + 8).ptr as *DebugLine)[0..0];
+    d.vars = (alloc(nv * size_of(DebugVar) + 8).ptr as *DebugVar)[0..0];
+    d.saves = (alloc(ns * size_of(DebugSave) + 8).ptr as *DebugSave)[0..0];
+    d.marks = (alloc(DBG_MARKS * size_of(Mark)).ptr as *Mark)[0..DBG_MARKS];
+    start: i64 = 0;
+    while start < contents.len {
+        end: i64 = start;
+        while end < contents.len && contents[end] != '\n' {
+            end += 1;
+        }
+        load_record(d, contents[start..end]);
+        start = end + 1;
+    }
+    for i: i64 in 0..d.functions.len {  // Each function's first line.
+        f: *DebugFunction = &d.functions[i];
+        f.first_line = -1;
+        for k: i64 in 0..d.lines.len {
+            at: i64 = d.lines[k].at;
+            if at >= f.start && at < f.end
+                    && (f.first_line < 0 || at < d.lines[f.first_line].at) {
+                f.first_line = k;
+            }
+        }
+    }
+    return true;
+}
+
+// load_record: one line of the .dbg file.
+fn load_record(d: *Debugger, record: []const u8) {
+    fields: [12][]const u8;
+    n: i64 = 0;
+    rest: []const u8 = record;
+    while n < 12 && rest.len > 0 {
+        word: []const u8 = "";
+        word, rest = split_word(rest);
+        if word.len == 0 {
+            break;
+        }
+        fields[n] = word;
+        n += 1;
+    }
+    if n == 0 {
+        return;
+    }
+    if equal(fields[0], "f") && n >= 3 && d.files_count < DBG_FILES {
+        d.files[d.files_count] = fields[2];
+        d.sources[d.files_count] = no_source;
+        d.files_count += 1;
+    } else if equal(fields[0], "F") && n >= 5 {
+        k: i64 = d.functions.len;
+        d.functions = d.functions.ptr[0..k + 1];
+        d.functions[k].start = num(fields[1]);
+        d.functions[k].end = num(fields[2]);
+        d.functions[k].file = num(fields[3]);
+        d.functions[k].name = fields[4];
+    } else if equal(fields[0], "R") && n >= 4 {
+        k: i64 = d.saves.len;
+        d.saves = d.saves.ptr[0..k + 1];
+        d.saves[k].function = num(fields[1]);
+        d.saves[k].reg = num(fields[2]);
+        d.saves[k].at = num(fields[3]);
+    } else if equal(fields[0], "L") && n >= 4 {
+        k: i64 = d.lines.len;
+        d.lines = d.lines.ptr[0..k + 1];
+        d.lines[k].at = num(fields[1]);
+        d.lines[k].file = num(fields[2]);
+        d.lines[k].line = num(fields[3]);
+    } else if equal(fields[0], "V") && n >= 10 {
+        v: *DebugVar = new_var(d);
+        v.from = num(fields[1]);
+        v.to = num(fields[2]);
+        v.where = num(fields[3]);
+        v.reg = num(fields[4]);
+        v.reg2 = num(fields[5]);
+        v.kind = fields[6][0];
+        v.size = num(fields[7]);
+        v.name = fields[8];
+        v.type = type_text(record, fields[9]);
+    } else if equal(fields[0], "G") && n >= 7 {
+        g: *DebugVar = new_var(d);
+        g.global = true;
+        g.where = num(fields[1]);
+        g.bss = equal(fields[2], "1");
+        g.kind = fields[3][0];
+        g.size = num(fields[4]);
+        g.name = fields[5];
+        g.type = type_text(record, fields[6]);
+    }
+}
+
+fn new_var(d: *Debugger) -> *DebugVar {
+    k: i64 = d.vars.len;
+    d.vars = d.vars.ptr[0..k + 1];
+    v: *DebugVar = &d.vars[k];
+    v.from = 0;
+    v.to = 0;
+    v.where = 0;
+    v.reg = 0;
+    v.reg2 = 0;
+    v.global = false;
+    v.bss = false;
+    return v;
+}
+
+// type_text: the type, from its first word to the record's end (it may
+// have spaces: []const u8).
+fn type_text(record: []const u8, first: []const u8) -> []const u8 {
+    at: i64 = first.ptr as i64 - record.ptr as i64;
+    return record[at..];
+}
+
+// --- Running it -----------------------------------------------------------------
+
+// start: run the command (the program, its arguments), stopped before
+// its first instruction -> false if it can't start.
+fn Debugger.start(d: *Debugger, command: []const u8) -> bool {
+    return d.start_with(command, STDIN, STDOUT);
+}
+
+// start_with: the same, with its standard input and output (and errors)
+// those descriptors of ours.
+fn Debugger.start_with(d: *Debugger, command: []const u8, input: i64, output: i64) -> bool {
+    debug_next();
+    pid: i64 = spawn_job(command, input, output, output, 0, false, true);
+    if pid < 0 {
+        return false;
+    }
+    d.pid = pid;
+    d.why = debug_wait(pid, -1);
+    if d.why <= 0 {
+        d.exit_code = wait(pid);
+        d.pid = 0;
+        return false;
+    }
+    _ = debug_regs(pid, &d.regs);
+    return true;
+}
+
+// stop: the program ends (killed), if it runs.
+fn Debugger.stop(d: *Debugger) {
+    if d.pid != 0 {
+        _ = kill(d.pid);
+        _ = debug_continue(d.pid);
+        d.exit_code = wait(d.pid);
+        d.pid = 0;
+    }
+}
+
+// read: the 8 bytes at an address of the program (any address) -> them,
+// and false if it can't be read.
+no_source: []u8;                        // (a file not read yet)
+
+fn Debugger.read(d: *Debugger, address: i64) -> (i64, bool) {
+    low: i64 = 0;
+    if debug_read(d.pid, address & ~7, &low) < 0 {
+        return 0, false;
+    }
+    shift: i64 = (address & 7) * 8;
+    if shift == 0 {
+        return low, true;
+    }
+    high: i64 = 0;
+    if debug_read(d.pid, (address & ~7) + 8, &high) < 0 {
+        return 0, false;
+    }
+    return (low >> shift & ((1 << (64 - shift)) - 1)) | high << (64 - shift), true;
+}
+
+// put: 4 bytes (an instruction) at a multiple of 4 -> the 4 that were there.
+fn Debugger.put(d: *Debugger, address: i64, instruction: i64) -> i64 {
+    word: i64 = 0;
+    _ = debug_read(d.pid, address & ~7, &word);
+    shift: i64 = (address & 7) * 8;
+    mask: i64 = 0xffffffff << shift;
+    _ = debug_write(d.pid, address & ~7, (word & ~mask) | (instruction & 0xffffffff) << shift);
+    return (word >> shift) & 0xffffffff;
+}
+
+// mark: an ebreak at that address (if there isn't one).
+fn Debugger.mark(d: *Debugger, address: i64, temporary: bool) {
+    for i: i64 in 0..d.marks_count {
+        if d.marks[i].address == address {
+            return;
+        }
+    }
+    if d.marks_count >= DBG_MARKS {
+        return;
+    }
+    m: *Mark = &d.marks[d.marks_count];
+    d.marks_count += 1;
+    m.address = address;
+    m.temporary = temporary;
+    m.original = d.put(address, EBREAK);
+}
+
+// unmark: the instructions back, where the marks are (only the
+// temporary ones, or all of them).
+fn Debugger.unmark(d: *Debugger, all: bool) {
+    kept: i64 = 0;
+    for i: i64 in 0..d.marks_count {
+        m: Mark = d.marks[i];
+        if all || m.temporary {
+            _ = d.put(m.address, m.original);
+        } else {
+            d.marks[kept] = m;
+            kept += 1;
+        }
+    }
+    d.marks_count = kept;
+}
+
+// is_break: is there a breakpoint at that address?
+fn Debugger.is_break(d: *Debugger, address: i64) -> bool {
+    for i: i64 in 0..d.breaks_count {
+        if d.breaks[i] == address {
+            return true;
+        }
+    }
+    return false;
+}
+
+// add_break: a breakpoint at that address -> its number (from 1), or 0.
+fn Debugger.add_break(d: *Debugger, address: i64) -> i64 {
+    for i: i64 in 0..d.breaks_count {
+        if d.breaks[i] == address {
+            return i + 1;
+        }
+    }
+    if d.breaks_count >= DBG_BREAKS {
+        return 0;
+    }
+    d.breaks[d.breaks_count] = address;
+    d.breaks_count += 1;
+    return d.breaks_count;
+}
+
+// break_line: a breakpoint at the first statement of that line (or, if
+// it has none, of the next line that has one) -> its number, or 0.
+fn Debugger.break_line(d: *Debugger, file: i64, line: i64) -> i64 {
+    best: i64 = -1;
+    for k: i64 in 0..d.lines.len {
+        l: *DebugLine = &d.lines[k];
+        if l.file == file && l.line >= line {
+            if best < 0 || l.line < d.lines[best].line
+                    || (l.line == d.lines[best].line && l.at < d.lines[best].at) {
+                best = k;
+            }
+        }
+    }
+    if best < 0 {
+        return 0;
+    }
+    return d.add_break(PROGRAM_BASE + d.lines[best].at);
+}
+
+// break_function: a breakpoint at its first statement -> its number, or 0.
+fn Debugger.break_function(d: *Debugger, name: []const u8) -> i64 {
+    for i: i64 in 0..d.functions.len {
+        f: *DebugFunction = &d.functions[i];
+        if equal(f.name, name) && f.first_line >= 0 {
+            return d.add_break(PROGRAM_BASE + d.lines[f.first_line].at);
+        }
+    }
+    return 0;
+}
+
+// delete_break: breakpoint number n (from 1) goes -> false if there's none.
+fn Debugger.delete_break(d: *Debugger, n: i64) -> bool {
+    if n < 1 || n > d.breaks_count {
+        return false;
+    }
+    for i: i64 in n - 1..d.breaks_count - 1 {
+        d.breaks[i] = d.breaks[i + 1];
+    }
+    d.breaks_count -= 1;
+    d.breaks[d.breaks_count] = 0;       // (Its number isn't used again.)
+    return true;
+}
+
+// function_at: the function an address is in (from PROGRAM_BASE) -> its index,
+// or -1.
+fn Debugger.function_at(d: *Debugger, address: i64) -> i64 {
+    at: i64 = address - PROGRAM_BASE;
+    for i: i64 in 0..d.functions.len {
+        if at >= d.functions[i].start && at < d.functions[i].end {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// line_at: the statement an address is in -> its index in lines, or -1.
+fn Debugger.line_at(d: *Debugger, address: i64) -> i64 {
+    f: i64 = d.function_at(address);
+    if f < 0 {
+        return -1;
+    }
+    at: i64 = address - PROGRAM_BASE;
+    best: i64 = -1;
+    for k: i64 in 0..d.lines.len {
+        l: *DebugLine = &d.lines[k];
+        if l.at <= at && l.at >= d.functions[f].start
+                && (best < 0 || l.at > d.lines[best].at) {
+            best = k;
+        }
+    }
+    return best;
+}
+
+// go: let it run: to a breakpoint (Go.run), the next line (Go.next, over
+// calls), the next line even in a function it calls (Go.step), or out of
+// the function it's in (Go.out) -> why it stopped (STOP_...), or 0: it
+// ended (exit_code).
+fn Debugger.go(d: *Debugger, how: Go) -> i64 {
+    d.resume(how);
+    while true {
+        why: i64 = d.check(-1);
+        if why != GOING_ON {
+            return why;
+        }
+    }
+    return 0;
+}
+
+// resume: the same, but it returns at once: check says when it stops. (A
+// window can't wait: desk's messages keep coming. The Editor, step 156.)
+fn Debugger.resume(d: *Debugger, how: Go) {
+    d.going = how;
+    d.frame = register(&d.regs, REG_S0);
+    d.from = d.regs.pc;
+    d.go_on();
+}
+
+// go_on: its breakpoints in, but the one it's at; temporary ones where
+// it may stop next, if it's going a line at a time, or from a
+// breakpoint; and it goes on.
+fn Debugger.go_on(d: *Debugger) {
+    pc: i64 = d.regs.pc;
+    for i: i64 in 0..d.breaks_count {
+        if d.breaks[i] != pc {
+            d.mark(d.breaks[i], false);
+        }
+    }
+    if d.going != Go.run || d.is_break(pc) {
+        d.mark_next(d.going, pc);
+    }
+    _ = debug_continue(d.pid);
+}
+
+// check: has it stopped, waiting up to ms (-1: as long as it takes)? ->
+// GOING_ON: not yet; why it stopped (STOP_...), or 0: it ended.
+fn Debugger.check(d: *Debugger, ms: i64) -> i64 {
+    if d.pid == 0 {
+        return 0;
+    }
+    d.why = debug_wait(d.pid, ms);
+    if d.why == GOING_ON {
+        return GOING_ON;
+    }
+    d.unmark(true);                     // (All out: the code as it is.)
+    if d.why <= 0 {
+        d.exit_code = wait(d.pid);
+        d.pid = 0;
+        return 0;
+    }
+    _ = debug_regs(d.pid, &d.regs);
+    now: i64 = register(&d.regs, REG_S0);
+    how: Go = d.going;
+    if d.why != STOP_BREAKPOINT || d.is_break(d.regs.pc) {
+        return d.why;                   // A fault, or a breakpoint.
+    }
+    if (how == Go.step || how == Go.next) && now == d.frame
+            && d.regs.pc > d.from && d.same_line(d.regs.pc, d.from) {
+        d.go_on();                      // Further on the same line (a for's
+        return GOING_ON;                // start, then its test): on.
+    }
+    if how == Go.step || (how == Go.next && now >= d.frame)
+            || (how == Go.out && now > d.frame) {
+        return d.why;                   // The line it was going to.
+    }
+    d.go_on();                          // A temporary one only (deeper,
+    return GOING_ON;                    // or past a breakpoint): on.
+}
+
+// same_line: are two addresses on the same line of the same file?
+fn Debugger.same_line(d: *Debugger, a: i64, b: i64) -> bool {
+    i: i64 = d.line_at(a);
+    k: i64 = d.line_at(b);
+    return i >= 0 && k >= 0 && d.lines[i].file == d.lines[k].file
+        && d.lines[i].line == d.lines[k].line;
+}
+
+// mark_next: temporary breakpoints where it may stop next, from pc.
+fn Debugger.mark_next(d: *Debugger, how: Go, pc: i64) {
+    f: i64 = d.function_at(pc);
+    if f < 0 {                          // Not in a function of the program
+        for i: i64 in 0..d.functions.len {  // (at its start): main's first
+            if equal(d.functions[i].name, "main") && d.functions[i].first_line >= 0 {
+                d.mark(PROGRAM_BASE + d.lines[d.functions[i].first_line].at, true);
+            }
+        }
+        return;
+    }
+    if how != Go.out {                  // Its lines.
+        for k: i64 in 0..d.lines.len {
+            at: i64 = PROGRAM_BASE + d.lines[k].at;
+            if at != pc && at >= PROGRAM_BASE + d.functions[f].start && at < PROGRAM_BASE + d.functions[f].end {
+                d.mark(at, true);
+            }
+        }
+    }
+    if how == Go.step {                 // Every function's first line.
+        for i: i64 in 0..d.functions.len {
+            if d.functions[i].first_line >= 0 {
+                at: i64 = PROGRAM_BASE + d.lines[d.functions[i].first_line].at;
+                if at != pc {
+                    d.mark(at, true);
+                }
+            }
+        }
+    }
+    back: i64, ok: bool = d.return_address(pc);
+    if ok && d.function_at(back) >= 0 {     // Where it returns to.
+        d.mark(back, true);
+    }
+}
+
+// return_address: where the function it's in returns to. At a statement,
+// its frame is made: it's at s0 + 8. (In the prologue: still in ra.)
+fn Debugger.return_address(d: *Debugger, pc: i64) -> (i64, bool) {
+    f: i64 = d.function_at(pc);
+    if f >= 0 && d.functions[f].first_line >= 0
+            && pc - PROGRAM_BASE < d.lines[d.functions[f].first_line].at {
+        return register(&d.regs, REG_RA), true;
+    }
+    address: i64 = 0;
+    ok: bool = false;
+    address, ok = d.read(register(&d.regs, REG_S0) + 8);
+    return address, ok;
+}
+
+// --- Where it is ---------------------------------------------------------------
+
+// add_place: "main, hello.hob:12" for an address -> false if it's in no
+// function of the program.
+fn Debugger.add_place(d: *Debugger, b: *Builder, address: i64) -> bool {
+    f: i64 = d.function_at(address);
+    if f < 0 {
+        b.add("0x");
+        add_hex(b, address);
+        return false;
+    }
+    b.add(d.functions[f].name);
+    k: i64 = d.line_at(address);
+    if k >= 0 {
+        b.add(", ");
+        b.add(d.file_name(d.lines[k].file));
+        b.add(":");
+        b.add_int(d.lines[k].line);
+    }
+    return true;
+}
+
+fn Debugger.file_name(d: *Debugger, file: i64) -> []const u8 {
+    if file < 0 || file >= d.files_count {
+        return "?";
+    }
+    return d.files[file];
+}
+
+// file_number: a file's number, from its name -> -1 if none.
+fn Debugger.file_number(d: *Debugger, name: []const u8) -> i64 {
+    for i: i64 in 0..d.files_count {
+        if equal(d.files[i], name) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// source_line: the text of a line of a file ("" if there's none).
+fn Debugger.source_line(d: *Debugger, file: i64, line: i64) -> []const u8 {
+    if file < 0 || file >= d.files_count {
+        return "";
+    }
+    if d.sources[file].len == 0 {
+        source: []u8, err: i64 = read_file(d.files[file]);
+        if err < 0 {
+            return "";
+        }
+        d.sources[file] = source;
+    }
+    src: []u8 = d.sources[file];
+    n: i64 = 1;
+    start: i64 = 0;
+    while start < src.len && n < line {
+        if src[start] == '\n' {
+            n += 1;
+        }
+        start += 1;
+    }
+    if n != line {
+        return "";
+    }
+    end: i64 = start;
+    while end < src.len && src[end] != '\n' {
+        end += 1;
+    }
+    return src[start..end];
+}
+
+// frames: the stack: each frame's pc and s0, the innermost first ->
+// how many. Through the frame pointers, as a panic's trace (step 68).
+fn Debugger.frames(d: *Debugger, pcs: []i64, s0s: []i64) -> i64 {
+    pc: i64 = d.regs.pc;
+    s0: i64 = register(&d.regs, REG_S0);
+    n: i64 = 0;
+    while n < pcs.len && d.function_at(pc) >= 0 {
+        pcs[n] = pc;
+        s0s[n] = s0;
+        n += 1;
+        back: i64 = 0;
+        ok: bool = false;
+        if n == 1 {
+            back, ok = d.return_address(pc);
+            f: i64 = d.function_at(pc);
+            if d.functions[f].first_line >= 0
+                    && pc - PROGRAM_BASE < d.lines[d.functions[f].first_line].at {
+                pc = back - 4;          // (In the prologue: s0 is still
+                continue;               // the caller's.)
+            }
+        } else {
+            back, ok = d.read(s0 + 8);
+        }
+        caller: i64, ok2: bool = d.read(s0);
+        if !ok || !ok2 || caller == 0 {
+            break;
+        }
+        pc = back - 4;                  // (In the call: its line.)
+        s0 = caller;
+    }
+    return n;
+}
+
+// --- Variables -----------------------------------------------------------------
+
+// find_var: a variable, by its name, as seen at pc: a local of its
+// function there (declared, and its block not ended), or a global.
+fn Debugger.find_var(d: *Debugger, name: []const u8, pc: i64) -> ?*DebugVar {
+    f: i64 = d.function_at(pc);
+    at: i64 = pc - PROGRAM_BASE;
+    if f >= 0 {
+        found: ?*DebugVar = null;
+        for i: i64 in 0..d.vars.len {
+            v: *DebugVar = &d.vars[i];
+            if !v.global && equal(v.name, name) && v.from <= at && at < v.to
+                    && v.from >= d.functions[f].start {
+                found = v;
+            }
+        }
+        if found != null {
+            return found;
+        }
+    }
+    for i: i64 in 0..d.vars.len {
+        g: *DebugVar = &d.vars[i];
+        if g.global && equal(g.name, name) {
+            return g;
+        }
+    }
+    return null;
+}
+
+// locals: the names of the locals there at pc, into names -> how many.
+fn Debugger.locals(d: *Debugger, pc: i64, names: [][]const u8) -> i64 {
+    f: i64 = d.function_at(pc);
+    at: i64 = pc - PROGRAM_BASE;
+    n: i64 = 0;
+    if f < 0 {
+        return 0;
+    }
+    for i: i64 in 0..d.vars.len {
+        v: *DebugVar = &d.vars[i];
+        if !v.global && v.from <= at && at < v.to && v.from >= d.functions[f].start
+                && n < names.len {
+            names[n] = v.name;
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// value: "count = 3" (or why not), for the variable with that name, in
+// frame number frame (0: where it's stopped; see frames) -> false if
+// there's no such variable.
+fn Debugger.value(d: *Debugger, name: []const u8, frame: i64, b: *Builder) -> bool {
+    pcs: [DBG_FRAMES]i64;
+    s0s: [DBG_FRAMES]i64;
+    n: i64 = d.frames(pcs[..], s0s[..]);
+    pc: i64 = d.regs.pc;
+    s0: i64 = register(&d.regs, REG_S0);
+    which: i64 = 0;
+    if frame > 0 && frame < n {
+        which = frame;
+        pc = pcs[frame];
+        s0 = s0s[frame];
+    }
+    found: ?*DebugVar = d.find_var(name, pc);
+    if found == null {
+        return false;
+    }
+    v: *DebugVar = found as *DebugVar;
+    b.add(name);
+    b.add(" = ");
+    first: i64 = 0;
+    second: i64 = 0;
+    address: i64 = 0;
+    if v.global {
+        address = PROGRAM_BASE + v.where;
+        if v.bss {
+            address = register(&d.regs, REG_GP) + v.where;
+        }
+    } else if v.reg != 0 {
+        if v.reg >= 32 {
+            b.add("(in a float register) ");
+            b.add(v.type);
+            return true;
+        }
+        first = d.register_in(v.reg, which, pcs[..], s0s[..]);
+        second = d.register_in(v.reg2, which, pcs[..], s0s[..]);
+    } else {
+        address = s0 + v.where;
+    }
+    if address != 0 {
+        if v.kind == 'x' {              // An array, a structure: where.
+            b.add("(");
+            b.add(v.type);
+            b.add(" at 0x");
+            add_hex(b, address);
+            b.add(")");
+            return true;
+        }
+        ok: bool = false;
+        first, ok = d.read(address);
+        if !ok {
+            b.add("(can't be read)");
+            return true;
+        }
+        if v.kind == 's' || v.kind == 'S' {
+            second, ok = d.read(address + 8);
+        }
+    }
+    d.add_value(b, v, first, second);
+    return true;
+}
+
+// register_in: register reg's value in frame number frame: in the
+// registers, unless a function it called (the frames below it) saved it
+// and changed it. The first of them to save it has its value.
+fn Debugger.register_in(d: *Debugger, reg: i64, frame: i64, pcs: []i64, s0s: []i64) -> i64 {
+    i: i64 = frame - 1;
+    while i >= 0 {
+        f: i64 = d.function_at(pcs[i]);
+        for k: i64 in 0..d.saves.len {
+            if f >= 0 && d.saves[k].function == d.functions[f].start && d.saves[k].reg == reg {
+                value: i64, _: bool = d.read(s0s[i] + d.saves[k].at);
+                return value;
+            }
+        }
+        i -= 1;
+    }
+    return register(&d.regs, reg);
+}
+
+// add_value: a value, as its kind says.
+fn Debugger.add_value(d: *Debugger, b: *Builder, v: *DebugVar, first: i64, second: i64) {
+    bits: i64 = v.size * 8;
+    if v.kind == 'i' || v.kind == 'u' {
+        n: i64 = first;
+        if bits < 64 {
+            n = first & ((1 << bits) - 1);
+            if v.kind == 'i' && (n >> (bits - 1)) & 1 != 0 {
+                n = n - (1 << bits);
+            }
+        }
+        b.add_int(n);
+        if v.type.len > 0 && (v.type[0] < 'a' || v.type[0] > 'z') {
+            return;                     // (An enumeration: its number.)
+        }
+    } else if v.kind == 'b' {
+        if first & 0xff != 0 {
+            b.add("true");
+        } else {
+            b.add("false");
+        }
+    } else if v.kind == 'p' {
+        if first == 0 {
+            b.add("null");
+        } else {
+            b.add("0x");
+            add_hex(b, first);
+        }
+    } else if v.kind == 's' {
+        d.add_string(b, first, second);
+    } else if v.kind == 'S' {
+        b.add("(");
+        b.add_int(second);
+        b.add(" at 0x");
+        add_hex(b, first);
+        b.add(")");
+    } else if v.kind == 'd' || v.kind == 'e' {
+        x: f64 = 0.0;
+        if v.kind == 'd' {
+            x = *(&first as *f64);
+        } else {
+            low: i32 = first as i32;
+            x = *(&low as *f32) as f64;
+        }
+        room: [40]u8;
+        b.add(room[..format_float(room[..], x, 6)]);
+    }
+}
+
+// add_string: "hello\n", 40 bytes at most, from the program's memory.
+fn Debugger.add_string(d: *Debugger, b: *Builder, address: i64, length: i64) {
+    b.add("\"");
+    for i: i64 in 0..min(length, 40) {
+        word: i64, ok: bool = d.read(address + i);
+        if !ok {
+            break;
+        }
+        c: u8 = (word & 0xff) as u8;
+        if c == '\n' {
+            b.add("\\n");
+        } else if c == '"' || c == '\\' {
+            b.add_char('\\');
+            b.add_char(c);
+        } else if c < 32 || c > 126 {
+            b.add("?");
+        } else {
+            b.add_char(c);
+        }
+    }
+    b.add("\"");
+    if length > 40 {
+        b.add("...");
+    }
+}
+
+// add_hex: n, in hexadecimal (no 0x).
+fn add_hex(b: *Builder, n: i64) {
+    digits: []const u8 = "0123456789abcdef";
+    started: bool = false;
+    for i: i64 in 0..16 {
+        digit: i64 = (n >> (60 - 4 * i)) & 15;
+        if digit != 0 || started || i == 15 {
+            b.add_char(digits[digit]);
+            started = true;
+        }
+    }
+}

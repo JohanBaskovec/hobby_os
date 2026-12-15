@@ -661,23 +661,27 @@ fn local_add(name: []const u8, type: i64) -> *Local {
                     if is_float(type) {     // only (step 84).
                         l.reg = reg_first[i];
                         l.freg = true;
+                        debug_local(l);     // (hobc -g: step 154.)
                         return l;
                     }
                     break;                  // (Anything else: in the frame.)
                 }
                 if !is_slice(type) {        // One word: the first register.
                     l.reg = reg_first[i];
+                    debug_local(l);
                     return l;
                 }
                 if reg_second[i] != 0 {     // A slice: two.
                     l.reg = reg_first[i];
                     l.reg2 = reg_second[i];
+                    debug_local(l);
                     return l;
                 }
             }
         }
     }
     l.offset = slot_alloc(type_size(type));
+    debug_local(l);
     return l;
 }
 
@@ -703,6 +707,9 @@ fn scope_enter() -> (i64, i64) {
 }
 
 fn scope_leave(count: i64, used: i64) {
+    if count < locals_count {               // (hobc -g: they end here.
+        debug_scope_end(&locals[count]);    // Step 154.)
+    }
     locals_count = count;
     frame_used = used;
 }

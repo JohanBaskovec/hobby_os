@@ -158,6 +158,11 @@ fn compile_function_twice() {
     pool: i64 = pool_size;
     calls: i64 = calls_count;
     sites: i64 = sites_count;
+    lines: i64 = 0;                         // (hobc -g's notes: step 154.)
+    vars: i64 = 0;
+    funcs: i64 = 0;
+    saves: i64 = 0;
+    lines, vars, funcs, saves = debug_mark();
     long_branches = false;
     far_branch = false;
     just_compiled = null;
@@ -170,6 +175,7 @@ fn compile_function_twice() {
         pool_size = pool;
         calls_count = calls;
         sites_count = sites;
+        debug_back(lines, vars, funcs, saves);
         long_branches = true;
         compile_function();
         long_branches = false;
@@ -182,6 +188,7 @@ fn compile_function_twice() {
         pool_size = pool;
         calls_count = calls;
         sites_count = sites;
+        debug_back(lines, vars, funcs, saves);
         f.value = -1;
     }
 }
@@ -255,6 +262,7 @@ fn compile_function() {
         return;
     }
     g.value = code_pos;                     // The function starts here.
+    debug_function_start();                 // (hobc -g: step 154.)
     cur_func = g;
     just_compiled = g;
     tmp_depth = 0;                          // (No temporaries yet.)
@@ -377,6 +385,7 @@ fn compile_function() {
         emit_r(SUB, SP, SP, T0);            // rounded up to 4096.
     }
     code_pos = end;
+    debug_function_end(g);                  // (hobc -g: step 154.)
 }
 
 // param_from_memory: a parameter that doesn't fit in a0-a7 (it starts at
@@ -468,6 +477,7 @@ fn compile_statements() {
 // compile_statement: one statement (see the list at the top)
 fn compile_statement() {
     check_stack();                          // (Blocks in blocks in blocks...)
+    debug_line(tok.line);                   // (hobc -g: step 154.)
     switch tok.kind {
         case T_NAME { compile_name_statement(); }
         case T_IF { compile_if(); }
@@ -597,6 +607,7 @@ fn compile_while() {
 //   addi s1, s1, 1
 //   jal zero, top
 fn compile_for() {
+    loop_line: i64 = tok.line;              // (For hobc -g: step 154.)
     lex_next();                             // (for)
     unnarrow_in_loop();                     // (Step 66.)
     count: i64 = 0;                         // i and the end exist only in the
@@ -651,6 +662,8 @@ fn compile_for() {
     }
 
     top: i64 = code_pos;                    // top:
+    debug_line(loop_line);                  // (hobc -g: the loop comes back
+                                            // here, to its line. Step 154.)
     end_reg: i64 = T0;                      // (where the end is)
     if end != null {
         _ = emit_load_var(end, null);
@@ -758,6 +771,7 @@ fn compile_for_each(name: []const u8, type: i64, tline: i64, tcol: i64, stype: i
     x: *Local = local_add(name, type);      // (x exists after s.)
 
     top: i64 = code_pos;                    // top:
+    debug_line(line);                       // (hobc -g: step 154.)
     _ = emit_load_var(end, null);
     end_reg: i64 = a0_source();             // In a register: there. In the
     if end_reg == A0 {                      // frame: loaded into t0.
