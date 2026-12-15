@@ -9,6 +9,11 @@
 //     sh:/work> exit
 //     hobby>
 //
+// When a person types (at the console, or in a Terminal window), sh edits
+// the line itself, key by key (step 181): Left and Right, Home and End,
+// Backspace and Delete, and Up and Down for the lines typed before, which
+// it keeps (history lists them).
+//
 // It does what the kernel's shell does with a line (src/cmdline.hob), but
 // with system calls, as any program could: it opens the files of < and >
 // (open), makes the pipes (pipe), starts the programs (spawn_job) and
@@ -25,8 +30,19 @@ import "std";
 const COMMANDS: i64 = 6;                // in a pipe: as many programs as can
                                         // run besides the shell
 const TEXT: i64 = 128;
+const LINE: i64 = 256;                  // a line typed, at most
+const HISTORY: i64 = 32;                // lines kept, for Up (step 181)
 
 terminal: bool;                         // our output: a Terminal window's
+typing: bool;                           // a person types: we edit the line
+
+struct Kept {                           // a line typed before
+    text: [LINE]u8,
+    len: i64,
+}
+
+kept: [HISTORY]Kept;                    // the last HISTORY lines, by their
+kept_count: i64;                        // number: line k is kept[k % HISTORY]
 
 struct Command {
     words: [TEXT]u8,                    // "grep -v x": the name and the
@@ -47,6 +63,7 @@ struct Line {
 fn main(args: []u8) -> i64 {
     catch_ctrl_c(true);                 // Ctrl-C stops our programs, not us.
     terminal = is_terminal(STDOUT);
+    typing = terminal || is_console(STDIN);
     l: Line;
     if args.len >= 3 && equal(args[0..3], "-c ") {      // sh -c "ls | wc":
         err: []const u8 = parse(&l, args[3..]);         // one line, and
@@ -60,24 +77,38 @@ fn main(args: []u8) -> i64 {
     }
     input: Input;
     _ = open_input(&input, "sh", "");   // (The standard input.)
-    text: [256]u8;
+    text: [LINE]u8;
     while true {
         prompt();
-        n: i64 = read_line(&input, text[..]);
-        if n <= 0 {                     // Ctrl-D, or the end of the input.
-            print("\n");
-            return 0;
-        }
-        if text[n - 1] != '\n' && n == text.len {
-            while n == text.len && text[n - 1] != '\n' {    // The rest of it.
-                n = read_line(&input, text[..]);
+        line: []const u8 = "";
+        if typing {                     // Key by key (step 181).
+            got: i64 = edit_line(text[..]);
+            if got < 0 {                // Ctrl-D, or the end of the input.
+                print("\n");
+                return 0;
             }
-            print_error("sh: that line is too long\n");
-            continue;
-        }
-        line: []const u8 = text[0..n];
-        while line.len > 0 && (line[line.len - 1] == '\n' || line[line.len - 1] == '\r') {
-            line = line[0..line.len - 1];   // (From the network: "\r\n".)
+            line = text[0..got];
+            remember(line);
+            if terminal {               // Our programs read lines.
+                print("\x1b[?60l");
+            }
+        } else {                        // A line at a time: from a file, a
+            n: i64 = read_line(&input, text[..]);   // pipe, the network.
+            if n <= 0 {                 // Ctrl-D, or the end of the input.
+                print("\n");
+                return 0;
+            }
+            if text[n - 1] != '\n' && n == text.len {
+                while n == text.len && text[n - 1] != '\n' {    // The rest
+                    n = read_line(&input, text[..]);            // of it.
+                }
+                print_error("sh: that line is too long\n");
+                continue;
+            }
+            line = text[0..n];
+            while line.len > 0 && (line[line.len - 1] == '\n' || line[line.len - 1] == '\r') {
+                line = line[0..line.len - 1];   // (From the network: "\r\n".)
+            }
         }
         err: []const u8 = parse(&l, line);
         if err.len > 0 {
@@ -92,11 +123,12 @@ fn main(args: []u8) -> i64 {
 }
 
 // prompt: "sh> " in the root folder, else "sh:/work> ". In a Terminal
-// window, first: back to lines, and the cursor shown (step 112), even if
-// a full-screen program that changed them ended without saying so.
+// window, first: the cursor shown (step 112), even if a full-screen
+// program that hid it ended without saying so; and the keys at once,
+// since step 181: we edit the line ourselves (until then: lines).
 fn prompt() {
     if terminal {
-        print("\x1b[?60l\x1b[?25h");
+        print("\x1b[?60h\x1b[?25h");
     }
     folder: [TEXT]u8;
     n: i64 = getcwd(folder[..]);
@@ -106,6 +138,214 @@ fn prompt() {
         print(folder[0..n]);
     }
     print("> ");
+}
+
+// --- Editing a line (step 181) ------------------------------------------------------
+//
+// The console and the Terminal send each key as it's typed: a character,
+// or for the special keys an escape sequence (Up: ESC [ A). Nobody shows
+// what's typed: we do. The cursor is at `at` in the line, buf[0..n]; a
+// change in the middle writes the line again from there, clears what's
+// left of the old one (ESC [ K), and moves the cursor back (ESC [ n D).
+
+const CTRL_A: i64 = 1;                  // Home
+const CTRL_C: i64 = 3;                  // drop the line
+const CTRL_D: i64 = 4;                  // the end (on an empty line)
+const CTRL_E: i64 = 5;                  // End
+const ESC: i64 = 27;
+const BACKSPACE: i64 = 127;
+const DELETE: i64 = 1003;               // (ESC [ 3 ~)
+
+// edit_line: a line typed, into buf -> its length, or -1 at the end of
+// the input (Ctrl-D on an empty line).
+fn edit_line(buf: []u8) -> i64 {
+    n: i64 = 0;                         // the line: buf[0..n]
+    at: i64 = 0;                        // the cursor: before buf[at]
+    back: i64 = kept_count;             // which line Up and Down show:
+    draft: [LINE]u8;                    // kept_count for the one being
+    draft_len: i64 = 0;                 // typed, saved in draft meanwhile
+    while true {
+        c: i64 = getc();
+        if c == ESC {
+            c = escape_key();
+        }
+        if c < 0 {                      // The end of the input.
+            return -1;
+        } else if c == '\r' || c == '\n' {
+            print("\n");
+            return n;
+        } else if c == CTRL_C {
+            print("^C\n");
+            return 0;
+        } else if c == CTRL_D {
+            if n == 0 {
+                return -1;
+            }
+        } else if c == BACKSPACE || c == 8 {
+            if at > 0 {
+                copy(buf[at - 1..n - 1], buf[at..n]);
+                n -= 1;
+                at -= 1;
+                if at == n {            // At the end: as the console did.
+                    print("\x08 \x08");
+                } else {
+                    print("\x08");
+                    show_from(buf, at, n, at);
+                }
+            }
+        } else if c == DELETE {
+            if at < n {
+                copy(buf[at..n - 1], buf[at + 1..n]);
+                n -= 1;
+                show_from(buf, at, n, at);
+            }
+        } else if c == 'D' + 1000 {     // Left
+            if at > 0 {
+                at -= 1;
+                print("\x08");
+            }
+        } else if c == 'C' + 1000 {     // Right
+            if at < n {
+                print(buf[at..at + 1]);
+                at += 1;
+            }
+        } else if c == 'H' + 1000 || c == CTRL_A {      // Home
+            left(at);
+            at = 0;
+        } else if c == 'F' + 1000 || c == CTRL_E {      // End
+            print(buf[at..n]);
+            at = n;
+        } else if c == 'A' + 1000 || c == 'B' + 1000 {  // Up, Down
+            oldest: i64 = max(kept_count - HISTORY, 0);
+            to: i64 = back - 1;
+            if c == 'B' + 1000 {
+                to = back + 1;
+            }
+            if to >= oldest && to <= kept_count {
+                if back == kept_count {             // Leaving the line
+                    copy(draft[..], buf[0..n]);     // being typed: saved.
+                    draft_len = n;
+                }
+                back = to;
+                left(at);
+                if back == kept_count {
+                    n = draft_len;
+                    copy(buf[..], draft[0..n]);
+                } else {
+                    k: *Kept = &kept[back % HISTORY];
+                    n = min(k.len, buf.len - 1);
+                    copy(buf[..], k.text[0..n]);
+                }
+                at = n;
+                show_from(buf, 0, n, n);
+            }
+        } else if c >= ' ' && c <= '~' && n < buf.len - 1 {
+            i: i64 = n;                 // To the right, from the end:
+            while i > at {              // copy would go from the start,
+                buf[i] = buf[i - 1];    // over what it hasn't copied.
+                i -= 1;
+            }
+            buf[at] = c as u8;
+            n += 1;
+            at += 1;
+            if at == n {
+                print(buf[at - 1..at]);
+            } else {
+                show_from(buf, at - 1, n, at);
+            }
+        }                               // (Other keys: nothing.)
+    }
+    return 0;
+}
+
+// escape_key: the rest of an escape sequence, after ESC -> 1000 and its
+// letter for ESC [ A (Up), B, C, D, H, F; DELETE for ESC [ 3 ~; 0 for one
+// we don't know, or ESC alone.
+fn escape_key() -> i64 {
+    c: i64 = getc_timeout(100);
+    if c != '[' {
+        return 0;
+    }
+    number: i64 = 0;
+    while true {
+        d: i64 = getc_timeout(100);
+        if d >= '0' && d <= '9' {
+            number = number * 10 + d - '0';
+        } else if d == '~' {
+            if number == 3 {
+                return DELETE;
+            } else if number == 1 {     // (Home and End, as some terminals
+                return 'H' + 1000;      // send them.)
+            } else if number == 4 {
+                return 'F' + 1000;
+            }
+            return 0;
+        } else if d < 0 {
+            return 0;
+        } else {
+            return d + 1000;
+        }
+    }
+    return 0;
+}
+
+// show_from: write the line again from buf[from] (the cursor is there),
+// clear what's left of the old one, and put the cursor at `at`.
+fn show_from(buf: []const u8, from: i64, n: i64, at: i64) {
+    print(buf[from..n]);
+    print("\x1b[K");
+    left(n - at);
+}
+
+// left: the cursor, k columns to the left: ESC [ k D.
+fn left(k: i64) {
+    if k <= 0 {
+        return;
+    }
+    room: [16]u8;
+    b: Builder = builder(room[..]);
+    b.add("\x1b[");
+    b.add_int(k);
+    b.add("D");
+    print(b.text());
+}
+
+// remember: a line typed, kept for Up and history. Not an empty one, nor
+// the same as the last.
+fn remember(line: []const u8) {
+    i: i64 = 0;
+    while i < line.len && line[i] == ' ' {
+        i += 1;
+    }
+    if i == line.len || line.len > LINE {
+        return;
+    }
+    if kept_count > 0 {
+        last: *Kept = &kept[(kept_count - 1) % HISTORY];
+        if equal(last.text[0..last.len], line) {
+            return;
+        }
+    }
+    k: *Kept = &kept[kept_count % HISTORY];
+    copy(k.text[..], line);
+    k.len = line.len;
+    kept_count += 1;
+}
+
+// show_history: history: the lines kept, numbered from the first typed.
+fn show_history(rest: []const u8) -> i64 {
+    oldest: i64 = max(kept_count - HISTORY, 0);
+    for number: i64 in oldest..kept_count {
+        k: *Kept = &kept[number % HISTORY];
+        room: [LINE + 16]u8;
+        b: Builder = builder(room[..]);
+        b.add_padded(number + 1, 5);
+        b.add("  ");
+        b.add(k.text[0..k.len]);
+        b.add("\n");
+        print(b.text());
+    }
+    return 0;
 }
 
 // --- Reading a line --------------------------------------------------------------
@@ -390,6 +630,7 @@ builtins: [_]Builtin = {
     { "cd", cd },
     { "exit", exit_shell },
     { "kill", kill_all },
+    { "history", show_history },
 };
 
 // exit_shell: exit [code]

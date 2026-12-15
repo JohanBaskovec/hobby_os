@@ -799,6 +799,12 @@ def test_terminal(m):
     check("terminal: what sh writes; a line typed, Backspace",
           term_shows(m, ["sh> echo hello", "hello", "sh> echo typo", "typo", "sh>"]),
           "\n".join(term_text(m)))
+    m.press("up")                       # Step 181: sh keeps the lines
+    m.press("up")                       # typed. Up, Up: the one before the
+    m.press("ret")                      # last, run again.
+    check("terminal: Up, Up: an earlier line, again",
+          term_shows(m, ["sh> echo hello", "hello", "sh> echo typo", "typo",
+                         "sh> echo hello", "hello", "sh>"]), "\n".join(term_text(m)))
     m.type_text("clear")
     m.press("ret")
     term_shows(m, ["sh>", ""])          # (Cleared first: then typed.)

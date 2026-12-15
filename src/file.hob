@@ -677,10 +677,15 @@ fn file_getc(t: *Files, fds: i64, ms: i64) -> i64 {
 // is one (mark: 0), before it writes ESC [ 34 m. The mark is on the File:
 // every descriptor that shares it (sh's, its programs') sees it; a pipe
 // sh makes for "ls | wc", or a file, doesn't. -> 1 (it is), 0, or -error.
+// Since step 181: 2 for the console, where a person types too (sh edits
+// its line itself there).
 fn file_terminal(t: *Files, fds: i64, fd: i64, mark: i64) -> i64 {
     f: ?*File = file_get(fds, fd);
     if f == null {
         return -ERR_BAD_FD;
+    }
+    if f.kind == KIND_CONSOLE && mark == 0 {
+        return 2;
     }
     if mark != 0 {
         if f.kind != KIND_PIPE_WRITE {

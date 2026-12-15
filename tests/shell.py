@@ -507,6 +507,26 @@ def main():
         check("sh: Ctrl-C at the prompt", out == b"hel^C\r\n" and m.prompt == "sh> ", repr(out))
         tool("hello", "Hello from Hob!\n", "...and sh goes on")
 
+        # Step 181: sh edits the line itself, and keeps the lines typed.
+        UP, DOWN, LEFT, HOME, END, DELETE = ("\x1b[A", "\x1b[B", "\x1b[D", "\x1b[H", "\x1b[F",
+                                             "\x1b[3~")
+        tool("echo first", "first\n", "sh: (a line, kept)")
+        tool("echo second", "second\n", "sh: (another)")
+        tool(UP + UP, "first\n", "sh: Up, Up: the line before the last, again")
+        tool(UP + LEFT * 5 + "X", "Xfirst\n", "sh: Up, Left, a letter typed in the middle")
+        tool("echo " + HOME + DELETE * 5 + "hello" + END, "Hello from Hob!\n",
+             "sh: Home, Delete, End")
+        tool("echo draft" + UP + UP + DOWN + DOWN, "draft\n",
+             "sh: Up, then Down: back to the line being typed")
+        tool("echo hxllo" + LEFT * 3 + "\x7f" + "e", "hello\n", "sh: Backspace in the middle")
+        tool("   ", "", "sh: (an empty line: not kept)")
+        out = m.command("history")
+        check("sh: history, the lines kept, numbered",
+              out is not None and out.endswith("  echo first\n" + "".join(
+                  f"{n:5}  {l}\n" for n, l in enumerate(
+                      ["echo Xfirst", "hello", "echo draft", "echo hello", "history"],
+                      start=int(out.split("\n")[-7].split()[0]) + 1))), repr(out))
+
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")
         check("sh: in the background", found, repr(out))

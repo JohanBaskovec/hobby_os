@@ -286,6 +286,7 @@ Each step has a lesson in `docs/`:
 | 178 | A calendar: Start, Programs, Calendar (user/agenda.hob): a month's grid, today framed, events typed on a day, kept in /events.txt; desk turns them into notifications at their minute | [docs/178-calendar.md](docs/178-calendar.md) |
 | 179 | Several desktops: four, each with its windows; Ctrl-Alt-Left and -Right go from one to the next (with Shift, the window in front comes along), a pager on the taskbar, Alt-Tab goes to a window's desktop | [docs/179-desktops.md](docs/179-desktops.md) |
 | 180 | Themes: Settings' first item goes through Classic, Forest, Plum and Slate, which colour the window titles and the start button's mark; kept in /desk.txt | [docs/180-themes.md](docs/180-themes.md) |
+| 181 | History, and the line edited: sh reads each key itself, at the console and in a Terminal; Up and Down for the lines typed before, Left, Right, Home, End, Delete; history | [docs/181-history.md](docs/181-history.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -783,6 +784,26 @@ assembled.
   - [x] 178. A calendar
   - [x] 179. Several desktops
   - [x] 180. Themes
+- [ ] 181-184. The shell, grown up
+  - [x] 181. History, and the line edited
+  - [ ] 182. Tab completion
+  - [ ] 183. Wildcards
+  - [ ] 184. Variables, $?, && and ||
+- [ ] 185-188. Hob's standard library
+  - [ ] 185. A generic map
+  - [ ] 186. Formatted strings
+  - [ ] 187. A list that grows
+  - [ ] 188. Enumerations by name
+- [ ] 189-192. Files, further
+  - [ ] 189. Symbolic links
+  - [ ] 190. find
+  - [ ] 191. df and du
+  - [ ] 192. Search in Files
+- [ ] 193-196. Things to make and play with
+  - [ ] 193. Shapes and fill in Sketch
+  - [ ] 194. A puzzle of our own
+  - [ ] 195. A tune editor
+  - [ ] 196. A screensaver
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

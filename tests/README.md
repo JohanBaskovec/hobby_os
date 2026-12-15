@@ -819,6 +819,13 @@ mark turns gold with Forest; the theme is kept in /desk.txt and read
 again when desk starts, and Classic, the one desk starts with, isn't
 written down.
 
+Step 181 ([docs/181-history.md](../docs/181-history.md)): tests/shell.py
+types into sh at the console: Up, Up brings back an earlier line; Left
+and a letter types in the middle; Home, Delete, End; Up then Down comes
+back to the line being typed; Backspace in the middle; history lists the
+lines kept, numbered, without the empty one. tests/screen.py presses Up,
+Up and Enter in a Terminal window.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

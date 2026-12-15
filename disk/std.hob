@@ -1215,6 +1215,12 @@ fn is_terminal(fd: i64) -> bool {
     return syscall(SYS_TERMINAL, fd, 0, 0, 0) == 1;
 }
 
+// is_console: is fd the console (step 181)? Its keys come from a person,
+// one by one with getc: sh edits its line itself there.
+fn is_console(fd: i64) -> bool {
+    return syscall(SYS_TERMINAL, fd, 0, 0, 0) == 2;
+}
+
 // keys_at_once: a full-screen program, as edit, wants each key as it's
 // typed, not a line once Enter is pressed (step 112). At the console, getc
 // gives them so. In a Terminal window, the Terminal has to be told: ESC [ ?

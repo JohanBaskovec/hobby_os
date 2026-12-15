@@ -124,11 +124,9 @@ fn main(args: []u8) -> i64 {
                 _ = wait(sh);
                 return 0;
             }
-            if first.len > 0 {
-                for c: u8 in first {
-                    typed(c);
-                }
-                typed('\r');
+            if first.len > 0 {          // (As keys, or a line: whichever
+                type_in(first);         // sh wants, step 181.)
+                type_in("\r");
                 first = "";
             }
         }
@@ -398,14 +396,21 @@ fn typed(c: u8) {
 }
 
 // interrupt: Ctrl-C. What sh runs stops; at sh's prompt, the line typed
-// is dropped, and sh shows its prompt again (an empty line).
+// is dropped, and sh shows its prompt again (an empty line). Since step
+// 181, sh's prompt takes keys: Ctrl-C is sent to it as one (3), and sh
+// drops its line, and says ^C, itself.
 fn interrupt() {
     line_len = 0;
+    stopped: bool = stop_programs();
+    if !stopped && at_once {
+        _ = write(to_sh, "\x03");
+        return;
+    }
     put('^');
     put('C');
     put('\r');
     put('\n');
-    if !stop_programs() {
+    if !stopped {
         _ = write(to_sh, "\n");
     }
 }
@@ -509,14 +514,34 @@ fn put(c: u8) {
     }
 }
 
+// ahead: keys typed while a program ran, and the Terminal was in lines:
+// shown, and waiting in line[]. Now sh's prompt wants keys (step 181:
+// sh edits its line itself): they're sent to it as keys, and taken off
+// the screen, where sh shows them again, after its prompt.
+fn ahead() {
+    if line_len == 0 {
+        return;
+    }
+    _ = write(to_sh, line[0..line_len]);
+    for i: i64 in 0..line_len {
+        if x > 0 {
+            x -= 1;
+            set(x, y, ' ');
+        }
+    }
+}
+
 // sequence: ESC [ params letter, the letter being c.
 fn sequence(c: u8) {
     p0: i64 = params[0];
     if private {                        // ESC [ ? n h (on) or l (off),
         if c == 'h' || c == 'l' {       // step 112.
-            if p0 == 60 && at_once != (c == 'h') {  // (A line typed
-                at_once = c == 'h';     // ahead of sh's prompt stays: sh
-                line_len = 0;           // says "lines" before each.)
+            if p0 == 60 && at_once != (c == 'h') {
+                at_once = c == 'h';
+                if at_once {            // A line typed ahead of sh's
+                    ahead();            // prompt: sh takes it (181).
+                }
+                line_len = 0;
             } else if p0 == 25 {
                 hidden = c == 'l';
                 dirty(y, y);
