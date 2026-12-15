@@ -674,6 +674,12 @@ and Alt-Print Screen with the Calculator in front, checks the two files'
 sizes with the shell's `ls`, opens the second in Pictures, then removes
 both (the disk has room for little more).
 
+Step 159 ([docs/159-notifications.md](../docs/159-notifications.md)):
+`screen.py`'s `test_notifications` runs `notify` in the Terminal: its
+box at the bottom right, from whom, on two lines; a click puts it away;
+four more, the fourth in the oldest's place; Print Screen's box with the
+picture's name; after 5 seconds, none. `notify` is on the test disk.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

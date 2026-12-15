@@ -145,6 +145,12 @@ const REQUEST_END: i64 = 12;            // end this process: its PID (148)
 const REQUEST_NICE: i64 = 13;           // make it this nice: its PID, the
                                         // value (step 151)
 
+const NOTES_KEY: i64 = 0x6e6f7465;      // "note": notifications (step
+const NOTES_SIZE: i64 = 4096;           // 159), in memory desk shares: how
+const NOTES: i64 = 16;                  // many were written (8 bytes), then
+const NOTE_SIZE: i64 = 128;             // a ring of 16, from byte 128: each
+const NOTE_FROM: i64 = 24;              // its number + 1 (8 bytes), who
+const NOTE_TEXT: i64 = 96;              // from (24), what (96), zeros after
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
 
@@ -341,6 +347,35 @@ fn window_copy(text: []const u8) {
             return;
         }
     }
+}
+
+// notify: a notification (step 159): desk shows it for a few seconds,
+// at the bottom right, over the windows: from whom (a program's name),
+// and what (95 characters at most; a "\n" starts a second line). Any
+// program can, with a window or not: it's written in memory desk
+// shares (NOTES_KEY), and desk looks there at each frame. -> false if
+// it couldn't be written. (No desk: nobody sees it.)
+fn notify(from: []const u8, what: []const u8) -> bool {
+    memory: []u8, err: i64 = std.share(NOTES_KEY, NOTES_SIZE);
+    if err != 0 {
+        return false;
+    }
+    written: *i64 = memory.ptr as *i64;
+    n: i64 = *written;
+    at: i64 = NOTE_SIZE + n % NOTES * NOTE_SIZE;
+    for i: i64 in 8..NOTE_SIZE {
+        memory[at + i] = 0;
+    }
+    for i: i64 in 0..gfx_min(from.len, NOTE_FROM - 1) {
+        memory[at + 8 + i] = from[i];
+    }
+    for i: i64 in 0..gfx_min(what.len, NOTE_TEXT - 1) {
+        memory[at + 8 + NOTE_FROM + i] = what[i];
+    }
+    *((memory.ptr as i64 + at) as *i64) = n + 1;    // Its number last: then
+    *written = n + 1;                   // it's whole when desk sees it.
+    _ = unshare(memory);
+    return true;
 }
 
 // window_start_program: desk starts a program, as if from its menu:

@@ -1,0 +1,46 @@
+// notify - a notification, from the shell (step 159)
+//
+//   notify The build is done
+//   notify -from backup Copied 12 files
+//
+// desk shows it at the bottom right of the screen for a few seconds:
+// from whom ("notify", or -from's), and the text (95 characters at most;
+// "\n", written so, starts a second line). It's window.hob's notify:
+// any program can, a window of its own or not.
+
+import "std";
+import "gfx";
+import "window";
+
+fn main(args: []u8) -> i64 {
+    from: []const u8 = "notify";
+    rest: []const u8 = args;
+    first: []const u8, after: []const u8 = split_word(rest);
+    if equal(first, "-from") {
+        name: []const u8, more: []const u8 = split_word(after);
+        from = name;
+        rest = more;
+    }
+    if rest.len == 0 {
+        print("usage: notify [-from name] text\n");
+        return 1;
+    }
+    room: [NOTE_TEXT]u8;                // "\n", two characters: a new line.
+    n: i64 = 0;
+    i: i64 = 0;
+    while i < rest.len && n < NOTE_TEXT - 1 {
+        if rest[i] == '\\' && i + 1 < rest.len && rest[i + 1] == 'n' {
+            room[n] = '\n';
+            i += 2;
+        } else {
+            room[n] = rest[i];
+            i += 1;
+        }
+        n += 1;
+    }
+    if !notify(from, room[0..n]) {
+        print("notify: no memory to write it in\n");
+        return 1;
+    }
+    return 0;
+}

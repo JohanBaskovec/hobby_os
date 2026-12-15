@@ -99,6 +99,7 @@ CAT = os.path.join(ROOT, "build", "user", "cat")     # a program since step 38
 TALK, CHAT = (os.path.join(ROOT, "build", "user", p) for p in ("talk", "chat"))     # step 116
 VIEW, SERVE = (os.path.join(ROOT, "build", "user", p) for p in ("view", "serve"))  # step 117
 PICTURES = os.path.join(ROOT, "build", "user", "pictures")     # step 128
+NOTIFY = os.path.join(ROOT, "build", "user", "notify")         # step 159
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
@@ -1239,6 +1240,7 @@ FD_ROW = (248, 207)                     # its first row's name
 FD_UP, FD_OK = (548, 183), (449, 455)   # its buttons
 PIC_FD_TITLE = (117, 116)               # Pictures' dialog: its title, its
 PIC_FD_FIELD = (202, 399)               # file name
+TOAST_BACK = (0xff, 0xff, 0xf0)          # a notification (step 159)
 SHOT_CALC = (260, 250)                  # the Calculator's frame (step 158)
 
 
@@ -1498,6 +1500,57 @@ def test_print_screen(m):
     leave_desk(m, start)
     m.command("rm /screenshots/screen1.bmp")    # (2.3 MB: the disk's room,
     m.command("rm /screenshots/screen2.bmp")    # for the tests after.)
+
+
+def toast_shows(m, sans, bold, k, who, what, more=None):
+    """desk's notification k (step 159), the first at the bottom right:
+    from whom, in bold, its text, its second line."""
+    x, y = 1024 - 300 - 8 + 14, 768 - 30 - (k + 1) * (58 + 6)
+    return (text_shown(m, bold, x, y + 8, who, D_BLACK)
+            and text_shown(m, sans, x, y + 26, what, D_BLACK)
+            and (more is None or text_shown(m, sans, x, y + 41, more, D_BLACK)))
+
+
+def toast_gone(m, k):
+    return pixel(m, 1024 - 300 - 8 + 100, 768 - 30 - (k + 1) * (58 + 6) + 4) != TOAST_BACK
+
+
+def test_notifications(m):
+    """Notifications (step 159): notify, from the Terminal: a box at the
+    bottom right, from whom, two lines; a click puts it away. Three at
+    once; a fourth takes the oldest's place; Print Screen says where its
+    picture went; after 5 seconds they're gone."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Terminal")
+    term_shows(m, ["sh>"])
+    m.type_text("notify -from backup Copied 12 files\\nnothing left out")
+    m.press("ret")
+    check("notify: its box, from whom, two lines",
+          toast_shows(m, sans, bold, 0, "backup", "Copied 12 files", "nothing left out"))
+    m.click(1024 - 150, 768 - 30 - 64 + 30)
+    check("notify: a click puts it away", soon(lambda: toast_gone(m, 0)))
+    for word in ["one", "two", "three", "four"]:
+        m.type_text("notify " + word)
+        m.press("ret")
+        time.sleep(0.5)
+    check("notify: three at once, the fourth in the oldest's place",
+          toast_shows(m, sans, bold, 0, "notify", "four")
+          and toast_shows(m, sans, bold, 1, "notify", "two")
+          and toast_shows(m, sans, bold, 2, "notify", "three"))
+    m.press("sysrq")                    # (2.3 MB to write first: in the
+    check("notify: Print Screen says where its picture went",    # oldest's
+          until(lambda: any(toast_shows(m, sans, bold, k, "Print Screen",   # place,
+                                        "/screenshots/screen1.bmp")         # or a
+                            for k in range(3)), 20))                        # free one.)
+    time.sleep(5.5)
+    check("notify: after 5 seconds, gone",
+          soon(lambda: all(toast_gone(m, k) for k in range(3))))
+    leave_desk(m, start)
+    m.command("rm /screenshots/screen1.bmp")
 
 
 def settings_item(m, y):
@@ -2853,11 +2906,11 @@ def test_many(m):
           and "editor" in out and "processes" in out, out)
     for _ in range(50):                 # (Each opens its window; and the
         out = m.command("mem") or ""    # clipboard, step 106; and what a
-        if "Shared       13 regions" in out:    # drag carries, step 139.)
-            break
+        if "Shared       14 regions" in out:    # drag carries, step 139; and
+            break                       # the notifications, step 159.)
         time.sleep(0.1)
-    check("their windows, the clipboard and a drag's: 13 regions of memory shared",
-          "Shared       13 regions" in out, out)
+    check("their windows, the clipboard, a drag's, the notifications: 14 regions of memory shared",
+          "Shared       14 regions" in out, out)
     m.command("kill " + (pid.group(1) if pid else "?"))
     for _ in range(50):                 # (Each ends when it reads its
         out = m.command("ps") or ""     # events' end.)
@@ -3026,7 +3079,7 @@ def main():
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
                      TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers, big,
-                     PICTURES, pics] + test_pictures_files(tmp))
+                     PICTURES, pics, NOTIFY] + test_pictures_files(tmp))
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -3271,6 +3324,7 @@ def main():
         test_editor_debug(m)
         test_file_dialogs(m)
         test_print_screen(m)
+        test_notifications(m)
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)

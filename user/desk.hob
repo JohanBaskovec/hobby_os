@@ -73,6 +73,10 @@
 // Since step 158, Print Screen saves the screen in a picture,
 // /screenshots/screen1.bmp, then screen2.bmp...; Alt-Print Screen, the
 // window in front only. (docs/158-print-screen.md)
+//
+// Since step 159, notifications: any program can say something (notify,
+// window.hob), and desk shows it at the bottom right for a few seconds,
+// over the windows; a click puts it away. (docs/159-notifications.md)
 
 import "std";
 import "gfx";
@@ -381,6 +385,11 @@ big_text: bool;                         // programs' text, bigger (131)
 quiet: bool;                            // desk's sounds, off (step 144)
 shot_room: [40]u8;                      // the last screenshot (step 158)
 shot: []const u8;
+notes: []u8;                            // notifications (step 159): the
+notes_seen: i64;                        // memory programs write them in
+toast_from: [TOASTS][24]u8;             // shown: from, what, and until
+toast_what: [TOASTS][96]u8;             // when (uptime's ms); 0: none
+toast_until: [TOASTS]i64;
 wall: Picture;                          // the desktop's picture (step 147):
 wall_path: [TEXT]u8;                    // w 0, none; its file
 wall_len: i64;
@@ -421,6 +430,11 @@ fn main(args: []u8) -> i64 {
     memory, err = std.share(DRAG_KEY, DRAG_SIZE);
     if err == 0 {                       // And what a drag carries (139).
         dragged = memory;
+    }
+    memory, err = std.share(NOTES_KEY, NOTES_SIZE);
+    if err == 0 {                       // Notifications (step 159).
+        notes = memory;
+        notes_seen = *(notes.ptr as *i64);
     }
     load_settings();                    // (Step 115: the desktop's colour,
     for i: i64 in 0..start_count {      // window places, and which
@@ -519,6 +533,7 @@ fn frame() {
         about_again();                  // (And About's numbers: step 132.)
         check_trash();                  // (And the Trash: step 140.)
     }
+    look_at_notes();                    // (Step 159.)
     t: i64 = clock();                   // Once a minute, the clock.
     if t / 60 != minute {
         minute = t / 60;
@@ -560,6 +575,14 @@ fn press() {
     if depth > 0 {                      // A menu is open: the click is its.
         menu_press();
         return;
+    }
+    for k: i64 in 0..TOASTS {           // A notification: put away (159).
+        tx: i64, ty: i64, tw: i64, th: i64 = toast_place(k);
+        if toast_until[k] != 0 && inside(mouse_x, mouse_y, tx, ty, tw, th) {
+            toast_until[k] = 0;
+            paint(tx, ty, tw, th);
+            return;
+        }
     }
     if mouse_y >= screen_height - TASKBAR_H {
         press_taskbar();
@@ -2127,9 +2150,114 @@ fn print_screen(window_only: bool) {
         _ = remove(shot);               // (Half a picture: not kept.)
         shot = "";
         play(220, 200);                 // Low: it didn't work.
+        said: [64]u8;                   // (Step 159: and why.)
+        b: Builder = builder(said[..]);
+        b.add("Not saved: ");
+        b.add(why);
+        toast("Print Screen", b.text());
         return;
     }
     play(1760, 30);                     // A camera's click.
+    toast("Print Screen", shot);        // (Step 159: and where it went.)
+}
+
+// --- Notifications (step 159) ------------------------------------------------
+
+const TOASTS: i64 = 3;                  // shown at once, at most
+const TOAST_W: i64 = 300;
+const TOAST_H: i64 = 58;
+const TOAST_MS: i64 = 5000;             // shown this long
+const TOAST_BACK: u32 = 0xfffff0;
+const TOAST_EDGE: u32 = 0x404040;
+
+// look_at_notes: new notifications, written by programs (notify)? Each
+// is shown. Those that are over go.
+fn look_at_notes() {
+    now: i64 = uptime();
+    for k: i64 in 0..TOASTS {
+        if toast_until[k] != 0 && now >= toast_until[k] {
+            toast_until[k] = 0;
+            tx: i64, ty: i64, tw: i64, th: i64 = toast_place(k);
+            paint(tx, ty, tw, th);
+        }
+    }
+    if notes.len == 0 {
+        return;
+    }
+    written: i64 = *(notes.ptr as *i64);
+    if written - notes_seen > NOTES {   // (Too many at once: the last.)
+        notes_seen = written - NOTES;
+    }
+    while notes_seen < written {
+        at: i64 = NOTE_SIZE + notes_seen % NOTES * NOTE_SIZE;
+        notes_seen += 1;
+        if *((notes.ptr as i64 + at) as *i64) != notes_seen {
+            continue;                   // (Half written, or written over.)
+        }
+        toast(zero_ended(notes[at + 8..at + 8 + NOTE_FROM]),
+              zero_ended(notes[at + 8 + NOTE_FROM..at + NOTE_SIZE]));
+    }
+}
+
+fn zero_ended(bytes: []const u8) -> []const u8 {
+    n: i64 = 0;
+    while n < bytes.len && bytes[n] != 0 {
+        n += 1;
+    }
+    return bytes[0..n];
+}
+
+// toast: a notification, shown: in a free place, or the oldest's.
+fn toast(from: []const u8, what: []const u8) {
+    k: i64 = 0;
+    for j: i64 in 0..TOASTS {
+        if toast_until[j] == 0 {
+            k = j;
+            break;
+        }
+        if toast_until[j] < toast_until[k] {
+            k = j;
+        }
+    }
+    for i: i64 in 0..24 {
+        toast_from[k][i] = 0;
+    }
+    for i: i64 in 0..96 {
+        toast_what[k][i] = 0;
+    }
+    copy(toast_from[k][0..23], from[0..min(from.len, 23)]);
+    copy(toast_what[k][0..95], what[0..min(what.len, 95)]);
+    toast_until[k] = uptime() + TOAST_MS;
+    tx: i64, ty: i64, tw: i64, th: i64 = toast_place(k);
+    paint(tx, ty, tw, th);
+    play(1319, 60);                     // E, then A: softer than a ding.
+    play(1760, 90);
+}
+
+// toast_place: where notification k is: at the bottom right, over the
+// taskbar, the first at the bottom.
+fn toast_place(k: i64) -> (i64, i64, i64, i64) {
+    return screen_width - TOAST_W - 8, screen_height - TASKBAR_H - (k + 1) * (TOAST_H + 6),
+           TOAST_W, TOAST_H;
+}
+
+fn draw_toast(k: i64) {
+    x: i64, y: i64, w: i64, h: i64 = toast_place(k);
+    gfx_rect(x, y, w, h, TOAST_EDGE);
+    gfx_rect(x + 1, y + 1, w - 2, h - 2, TOAST_BACK);
+    gfx_rect(x + 1, y + 1, 4, h - 2, 0x2060c0);     // A blue edge.
+    _ = bold.draw(x + 14, y + 8, zero_ended(toast_from[k][..]), BLACK);
+    what: []const u8 = zero_ended(toast_what[k][..]);
+    rest: []const u8 = "";              // A "\n": a second line.
+    for i: i64 in 0..what.len {
+        if what[i] == '\n' {
+            rest = what[i + 1..];
+            what = what[0..i];
+            break;
+        }
+    }
+    _ = sans.draw(x + 14, y + 26, what, BLACK);
+    _ = sans.draw(x + 14, y + 41, rest, BLACK);
 }
 
 // --- desk's sounds (step 144) -----------------------------------------------
@@ -2210,6 +2338,12 @@ fn paint(x: i64, y: i64, w: i64, h: i64) {
     }
     if y + h > screen_height - TASKBAR_H {
         draw_taskbar();
+    }
+    for k: i64 in 0..TOASTS {           // Notifications (step 159).
+        tx: i64, ty: i64, tw: i64, th: i64 = toast_place(k);
+        if toast_until[k] != 0 && overlaps(tx, ty, tw, th, x, y, w, h) {
+            draw_toast(k);
+        }
     }
     for level: i64 in 0..depth {        // The menus, over everything.
         m: *Menu = &menus[open[level]];
