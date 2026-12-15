@@ -598,6 +598,11 @@ desk reads `wallpaper /a1.bmp` from `/desk.txt` (step 128's picture,
 four quadrants): the desktop is red at its top left, white at its
 bottom right; No picture, teal; Pictures' right-click menu, Set as
 Wallpaper, red again and kept. Settings' items above No picture are 22 pixels higher.
+Step 148 ([docs/148-task-manager.md](../docs/148-task-manager.md)):
+`screen.py` starts `desk hang`: Processes has a row for `hang`; a click
+in its window makes it spin, and its CPU is 50 to 100%; its row,
+chosen, then End Process: "Ended hang", the row gone, and desk leaves
+with no notice.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

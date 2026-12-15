@@ -253,6 +253,7 @@ Each step has a lesson in `docs/`:
 | 145 | Right-click menus: on the desktop, an icon, a window's title or taskbar button, and programs' own (Files: Open, Cut, Copy, Paste, Rename, Delete, New Folder; the Editor: Undo, Cut, Copy, Paste, Select All); the Trash's Empty Trash | [docs/145-right-click-menus.md](docs/145-right-click-menus.md) |
 | 146 | Alt-Tab, and keys for windows: Alt-Tab's list of windows (Shift goes back), Alt-F4, the logo key or Ctrl-Esc for Start, F10 for a menu bar; the arrows and Enter in menus | [docs/146-keys.md](docs/146-keys.md) |
 | 147 | A picture as wallpaper: desk draws a BMP file all over the desktop (its shape kept), from Pictures' right-click menu Set as Wallpaper or a .bmp dropped on the desktop; Settings, No picture; kept in /desk.txt | [docs/147-wallpaper.md](docs/147-wallpaper.md) |
+| 148 | A task manager: the kernel counts each process's time on the harts (std's Process.cpu); Processes shows each one's CPU over the last second, chooses a row, and End Process asks desk to end it (REQUEST_END) | [docs/148-task-manager.md](docs/148-task-manager.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -672,11 +673,11 @@ assembled.
   - [x] 142. Tones: a system call, and the first beep
   - [x] 143. A WAV player
   - [x] 144. Sounds in Rally and desk
-- [ ] 145-148. The desktop, by keyboard and right click
+- [x] 145-148. The desktop, by keyboard and right click
   - [x] 145. Right-click menus
   - [x] 146. Alt-Tab, and keys for windows
   - [x] 147. A picture as wallpaper
-  - [ ] 148. A task manager
+  - [x] 148. A task manager
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

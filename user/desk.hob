@@ -64,6 +64,9 @@
 // Since step 147, a picture can be the desktop's (a BMP file): from
 // Pictures' right-click menu, or a .bmp dropped on the desktop; Settings,
 // No picture, takes it away. (docs/147-wallpaper.md)
+//
+// Since step 148, Processes can ask desk to end a process
+// (REQUEST_END): desk started it, or its parent. (docs/148-task-manager.md)
 
 import "std";
 import "gfx";
@@ -1136,6 +1139,15 @@ fn request(c: i64) {
     if m.kind == REQUEST_DRAG {         // Carry this (step 130).
         start_carrying(c, &m);
         return;
+    }
+    if m.kind == REQUEST_END {          // End it (step 148: Processes asks).
+        for k: i64 in 0..CLIENTS {      // One of ours: no notice when its
+            if clients[k].pid == m.args[0] {    // requests end.
+                clients[k].ended_by_us = true;
+            }
+        }
+        _ = kill(m.args[0]);            // (Ours, or theirs: the kernel
+        return;                         // says no to the others.)
     }
     if m.kind == REQUEST_WALLPAPER {    // A picture (step 147): its path,
         n: i64 = 0;                     // up to the first zero.

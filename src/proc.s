@@ -112,7 +112,9 @@
                                 # the address of an open File, or 0
 .equ P_HEAP,        968         # Where its heap starts (step 135: sbrk
                                 # gives back down to there, no further)
-.equ PROC_SIZE,     976
+.equ P_CPU,         976         # Its time on the harts, in all (step
+                                # 148): time counter's units
+.equ PROC_SIZE,     984
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -321,6 +323,7 @@ locked_spawn:
     sd      zero, P_KILLED(s3)
     sd      zero, P_CHAN(s3)
     sd      zero, P_EXIT(s3)
+    sd      zero, P_CPU(s3)     # (step 148)
     sd      s2, P_DETACHED(s3)
     ld      t0, H_PROC(tp)      # Its parent: whoever starts it (the shell,
                                 # or a program: step 43).
@@ -568,6 +571,7 @@ locked_fork:
     sd      zero, P_CHAN(s1)
     sd      zero, P_WAKE(s1)
     sd      zero, P_EXIT(s1)
+    sd      zero, P_CPU(s1)     # (step 148)
     sd      zero, P_DETACHED(s1)    # The parent waits for it (or ends).
     ld      t0, P_PID(s0)
     sd      t0, P_PARENT(s1)
@@ -834,6 +838,9 @@ hart_scheduler:
     rdtime  t0                  # Count the time it had us.
     ld      t1, H_START(tp)
     sub     t0, t0, t1
+    ld      t1, P_CPU(s0)       # (Step 148: the process's time too.)
+    add     t1, t1, t0
+    sd      t1, P_CPU(s0)
     ld      t1, H_BUSY(tp)
     add     t1, t1, t0
     sd      t1, H_BUSY(tp)
@@ -1749,9 +1756,11 @@ proc_list:
 # A copied entry is std.hob's Process: PID, parent, state (READY,
 # SLEEPING or ZOMBIE), 64 bits each; the name, 24 bytes, zeros after it;
 # then 1 if it's in the background (nobody waits for it), 64 bits; then
-# (step 73) its memory, in KiB, 64 bits.
+# (step 73) its memory, in KiB, 64 bits; then (step 148) its time on the
+# harts, in microseconds, the turn going on counted.
 # -----------------------------------------------------------------------------
-.equ PS_SIZE,       64
+.equ PS_SIZE,       72
+.equ PS_COUNTS_PER_US, 10       # The time counter: 10 MHz (timer.s)
 
 proc_entries:
     addi    sp, sp, -48
@@ -1795,6 +1804,16 @@ proc_entries:
     ld      a0, P_PAGETABLE(s3) # Its memory, in KiB (step 73).
     call    user_memory
     sd      a0, 56(s0)
+    ld      t3, P_CPU(s3)       # Its time (step 148), and its turn if a
+    ld      t4, P_HART(s3)      # hart runs it now (us, at least).
+    beqz    t4, 5f
+    rdtime  t5
+    ld      t6, H_START(t4)
+    sub     t5, t5, t6
+    add     t3, t3, t5
+5:  li      t4, PS_COUNTS_PER_US
+    divu    t3, t3, t4
+    sd      t3, 64(s0)
     addi    s0, s0, PS_SIZE
     addi    s1, s1, -1
 4:  addi    s3, s3, PROC_SIZE

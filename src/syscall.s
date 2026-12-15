@@ -77,8 +77,8 @@
 #                   caller started, or one it
 #                   started, and so on: 105)
 #   28  processes   a0 = buffer, a1 = how many   how many processes there
-#                   entries fit there (64 bytes  are (only what fits is
-#                   each)                        copied: proc_entries)
+#                   entries fit there (72 bytes  are (only what fits is
+#                   each: 148)                   copied: proc_entries)
 #   29  harts       a0 = buffer, a1 = how many   how many harts there are
 #                   entries fit there (48 bytes  (only what fits is copied:
 #                   each)                        hart_entries, step 49)
@@ -155,7 +155,7 @@
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         72      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
-.equ PS_SIZE,           64      # std.hob's Process (proc_entries)
+.equ PS_SIZE,           72      # std.hob's Process (proc_entries)
 .equ PS_MAX,            1024    # More than the process table holds
 .equ HS_SIZE,           48      # std.hob's Hart (hart_entries)
 .equ HS_MAX,            1024    # More than there are harts

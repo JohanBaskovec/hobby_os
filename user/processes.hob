@@ -7,15 +7,44 @@
 // its own, it waits for desk's events a second at most (window_wait),
 // and draws again when the time is up: the programs desk started are in
 // the table too, itself among them. (docs/102-editor-and-processes.md)
+//
+// Since step 148, a task manager: the CPU column says how much of a hart
+// each process had in the last second (the kernel counts each one's
+// time, as it counts each hart's). A click chooses a row (the arrows
+// too); End Process, or Delete, asks desk to end it: desk started the
+// programs in windows, and a program can only end the ones it started,
+// and theirs. (docs/148-task-manager.md)
 
 import "std";
 import "gfx";
 import "window";
 import "widgets";
 
+const KEPT: i64 = 32;                   // processes shown, at most
+const TOP: i64 = 28;                    // the first row
+const ROW_H: i64 = 16;
+const BOTTOM_H: i64 = 34;               // the status and End Process
+const PICKED: u32 = 0x000080;           // a row chosen
+
 win: *Win;
 sans: *Font;
 bold: *Font;
+table: [KEPT]Process;                   // the processes, now
+count: i64;
+busy: [KEPT]i64;                        // each one's CPU, %: -1 not known
+was_pid: [KEPT]i64;                     // the last measure's: PIDs, and
+was_cpu: [KEPT]i64;                     // their time (microseconds)
+was_count: i64;
+measured: i64;                          // when (uptime)
+harts_count: i64 = 1;
+chosen: i64 = -1;                       // the row chosen: its PID
+ending: i64;                            // a PID desk was asked to end,
+ending_name: [24]u8;                    // its name,
+ending_len: i64;
+ending_waits: i64;                      // measures since
+message: [64]u8;                        // the status, if not the totals
+message_len: i64;
+buttons: [1]Button;                     // End Process
 
 fn main() -> i64 {
     if !window_start() {
@@ -29,11 +58,16 @@ fn main() -> i64 {
     }
     sans = s;
     bold = b;
+    widget_font = sans;
     w: ?*Win = window_open("Processes", 500, 120, 352, 273, true);
     if w == null {
         return 1;
     }
     win = w;
+    window_smallest(win, 300, 150);
+    none: [1]Hart;
+    harts_count = max(harts(none[0..0]), 1);
+    measure();
     shown: bool = false;                // (Not before its first size.)
     next: i64 = uptime() + 1000;
     while true {
@@ -44,43 +78,179 @@ fn main() -> i64 {
         if m.kind == EVENT_SIZE {
             shown = true;
         }
-        if m.kind == EVENT_SIZE || (m.kind == EVENT_NONE && shown) {
-            draw();
-            window_show(win, 0, 0, win.w, win.h);
-        }
         if uptime() >= next {
             next = uptime() + 1000;
+            measure();
+        }
+        if m.kind == EVENT_PRESS || m.kind == EVENT_MOVE || m.kind == EVENT_RELEASE {
+            press(&m);
+        } else if m.kind == EVENT_KEY {
+            key(m.args[0]);
+        }
+        if shown && m.kind != EVENT_PING {
+            draw();
+            window_show(win, 0, 0, win.w, win.h);
         }
     }
     return 0;
 }
 
-// draw: the table, from the kernel's (processes), as ps shows it.
+// measure: the processes now; each one's CPU, from the time the kernel
+// counted for it since the last measure.
+fn measure() {
+    now: i64 = uptime();
+    n: i64 = processes(table[..]);
+    count = min(n, KEPT);
+    elapsed: i64 = (now - measured) * 1000;     // (microseconds)
+    for i: i64 in 0..count {
+        busy[i] = -1;
+        for j: i64 in 0..was_count {
+            if was_pid[j] == table[i].pid && elapsed > 0 {
+                busy[i] = clamp((table[i].cpu - was_cpu[j]) * 100 / elapsed, 0, 100);
+            }
+        }
+    }
+    for i: i64 in 0..count {
+        was_pid[i] = table[i].pid;
+        was_cpu[i] = table[i].cpu;
+    }
+    was_count = count;
+    measured = now;
+    if ending == 0 {
+        return;
+    }
+    ending_waits += 1;
+    if find(ending) < 0 {               // It's gone.
+        say("Ended ", ending_name[0..ending_len], "");
+        ending = 0;
+    } else if ending_waits >= 3 {
+        say("", ending_name[0..ending_len], " can't be ended from here");
+        ending = 0;
+    }
+}
+
+// find: the row of this PID, or -1.
+fn find(pid: i64) -> i64 {
+    for i: i64 in 0..count {
+        if table[i].pid == pid {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn say(a: []const u8, b: []const u8, c: []const u8) {
+    t: Builder = builder(message[..]);
+    t.add(a);
+    t.add(b);
+    t.add(c);
+    message_len = t.text().len;
+}
+
+// press: a click on a row chooses it; End Process is a button.
+fn press(m: *Message) {
+    acted: i64, _: i64 = button_event(0, buttons[..], m.kind, m.args[0], m.args[1]);
+    if acted == 0 {
+        end_chosen();
+        return;
+    }
+    if m.kind != EVENT_PRESS || button_at(buttons[..], m.args[0], m.args[1]) >= 0 {
+        return;
+    }
+    i: i64 = (m.args[1] - TOP) / ROW_H;
+    if m.args[1] >= TOP && i < count && m.args[1] < win.h - BOTTOM_H {
+        chosen = table[i].pid;
+    }
+}
+
+// key: the arrows choose the row above, below; Delete ends it.
+fn key(code: i64) {
+    i: i64 = find(chosen);
+    if code == KEY_DOWN && count > 0 {
+        chosen = table[min(i + 1, count - 1)].pid;
+    } else if code == KEY_UP && count > 0 {
+        chosen = table[max(i - 1, 0)].pid;
+    } else if code == KEY_DELETE {
+        end_chosen();
+    }
+}
+
+// end_chosen: desk is asked to end the process chosen (it kills it if
+// it's one it started, or one of theirs). The next measures say if it's
+// gone.
+fn end_chosen() {
+    i: i64 = find(chosen);
+    if i < 0 {
+        say("Choose a process first", "", "");
+        return;
+    }
+    name: []const u8 = process_name(&table[i]);
+    ending = chosen;
+    copy(ending_name[..], name);
+    ending_len = name.len;
+    ending_waits = 0;
+    window_end_process(chosen);
+    say("Ending ", name, "...");
+}
+
+// draw: the table, from the kernel's (processes), as ps shows it, with
+// each one's CPU; under it, the status and End Process.
 fn draw() {
     window_draw_on(win);
     width: i64 = win.w;
+    height: i64 = win.h;
     gfx_clear(WHITE);
     _ = bold.draw(8, 6, "PID", BLACK);
     _ = bold.draw(50, 6, "Name", BLACK);
-    _ = bold.draw(170, 6, "State", BLACK);
-    _ = bold.draw(260, 6, "Memory", BLACK);
+    _ = bold.draw(150, 6, "State", BLACK);
+    _ = bold.draw(220, 6, "CPU", BLACK);
+    _ = bold.draw(270, 6, "Memory", BLACK);
     gfx_rect(4, 22, width - 8, 1, SHADOW);
-    table: [32]Process;
-    n: i64 = processes(table[..]);
     buffer: [24]u8;
-    for i: i64 in 0..min(n, table.len) {
+    gfx_push_clip(0, 0, width, height - BOTTOM_H);
+    total: i64 = 0;
+    for i: i64 in 0..count {
         p: *Process = &table[i];
-        row: i64 = 28 + i * 16;
-        _ = sans.draw(8, row, buffer[0..format_int(buffer[..], p.pid)], BLACK);
-        _ = sans.draw(50, row, process_name(p), BLACK);
+        row: i64 = TOP + i * ROW_H;
+        color: u32 = BLACK;
+        if p.pid == chosen {
+            gfx_rect(4, row - 1, width - 8, ROW_H, PICKED);
+            color = WHITE;
+        }
+        _ = sans.draw(8, row, buffer[0..format_int(buffer[..], p.pid)], color);
+        _ = sans.draw(50, row, process_name(p), color);
         state: []const u8 = "running";
         if p.state == SLEEPING {
             state = "sleeping";
         } else if p.state == ZOMBIE {
             state = "done";
         }
-        _ = sans.draw(170, row, state, BLACK);
-        e: i64 = sans.draw(260, row, buffer[0..format_int(buffer[..], p.memory)], BLACK);
-        _ = sans.draw(e, row, " KiB", BLACK);
+        _ = sans.draw(150, row, state, color);
+        if busy[i] >= 0 {
+            pe: i64 = sans.draw(220, row, buffer[0..format_int(buffer[..], busy[i])], color);
+            _ = sans.draw(pe, row, "%", color);
+            total += busy[i];
+        }
+        e: i64 = sans.draw(270, row, buffer[0..format_int(buffer[..], p.memory)], color);
+        _ = sans.draw(e, row, " KiB", color);
     }
+    gfx_pop_clip();
+    y: i64 = height - BOTTOM_H;         // The status, the button.
+    gfx_rect(0, y, width, BOTTOM_H, FACE);
+    gfx_rect(0, y, width, 1, WHITE);
+    status: [64]u8;
+    t: Builder = builder(status[..]);
+    if message_len > 0 {
+        t.add(message[0..message_len]);
+    } else {
+        t.add_int(count);
+        t.add(" processes, CPU ");
+        t.add_int(total / harts_count);
+        t.add("%");
+    }
+    gfx_push_clip(0, y, width - 120, BOTTOM_H);
+    _ = sans.draw(8, y + 10, t.text(), BLACK);
+    gfx_pop_clip();
+    buttons[0] = Button { x: width - 112, y: y + 4, w: 104, h: 26, label: "End Process", key: 0, color: BLACK };
+    draw_buttons(0, buttons[..], 0, 0);
 }

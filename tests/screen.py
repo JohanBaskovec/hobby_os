@@ -1845,6 +1845,37 @@ def test_wallpaper(m):
     m.command("rm /desk.txt")
 
 
+PROC_INSIDE = (504, 143, 352, 273)      # Processes' inside, where it opens
+
+
+def test_task_manager(m):
+    """Processes as a task manager (step 148): hang, clicked, spins: its
+    CPU, most of a hart; its row chosen, End Process: desk ends it."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    x, y, w, h = PROC_INSIDE
+    m.command("rm /desk.txt")
+    start = len(m.out)
+    m.type_text("desk hang")            # (Rows: sh, desk, processes, hang.)
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    check("task manager: hang, a row", until(lambda: text_shown(m, sans, x + 50, y + 28 + 48,
+                                                              "hang", D_BLACK), 8))
+    m.click(440, 500)                   # hang: it spins.
+    busy = lambda: any(shown_now(m, sans, x + 220, y + 28 + 48, f"{v}%", D_BLACK)
+                       for v in range(50, 101))
+    check("task manager: its CPU, most of a hart", until(busy, 8))
+    m.click(x + 60, y + 28 + 48 + 6)    # Its row, chosen; End Process.
+    check("task manager: its row, chosen",  # (Its state: "hang", under the
+          text_shown(m, sans, x + 150, y + 28 + 48, "running", D_WHITE))    # pointer.)
+    m.click(x + w - 60, y + h - 34 + 17)
+    check("task manager: End Process: desk ended it",       # (Its row:
+          until(lambda: text_shown(m, sans, x + 8, y + h - 34 + 10, "Ended hang", D_BLACK), 8)
+          and not shown_now(m, sans, x + 50, y + 28 + 48, "hang", D_BLACK)
+          and pixel(m, x + 300, y + 28 + 48 + 4) == D_WHITE)    # empty.)
+    out = leave_desk(m, start)
+    check("task manager: no notice, desk left as usual", "exited" not in out, out)
+
+
 def big_line(m, big, row, text):
     """The Editor, with Bigger text: row's text, its lines 19 pixels apart."""
     return text_shown(m, big, 130, 128 + row * 19, text, D_BLACK)
@@ -2960,6 +2991,7 @@ def main():
         test_right_click(m)
         test_keys(m)
         test_wallpaper(m)
+        test_task_manager(m)
         test_bigger_text(m)
         test_about(m)
         test_big_file(m)

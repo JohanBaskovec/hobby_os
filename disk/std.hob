@@ -888,7 +888,8 @@ struct Process {                        // What processes gives, for each
     name: [24]u8,                       // its name, then zeros
     background: bool,                   // nobody waits for it
     memory: i64,                        // (step 73) its pages, in KiB
-}
+    cpu: i64,                           // (step 148) its time on the
+}                                       // harts, in all: microseconds
 
 const RUNNING: i64 = 1;                 // (or ready to: its turn will come)
 const SLEEPING: i64 = 2;                // waiting: for a key, a pipe, time...

@@ -141,6 +141,7 @@ const MENU_CONTEXT: i64 = 4;            // REQUEST_MENU's menu for that one,
                                         // EVENT_MENU, this menu (145)
 const REQUEST_WALLPAPER: i64 = 11;      // this picture (a BMP file's path),
                                         // the desktop's (step 147)
+const REQUEST_END: i64 = 12;            // end this process: its PID (148)
 
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
@@ -369,6 +370,16 @@ fn window_wallpaper(path: []const u8) -> bool {
     }
     send(&m);
     return true;
+}
+
+// window_end_process: desk is asked to end a process (step 148): one
+// it started, or one of theirs; the kernel lets a program end only
+// those (kill). Processes, the task manager, asks: desk started it and
+// the others, side by side.
+fn window_end_process(pid: i64) {
+    m: Message = window_message(REQUEST_END, 0);
+    m.args[0] = pid;
+    send(&m);
 }
 
 // window_drag: while the button is held in our window, desk carries
