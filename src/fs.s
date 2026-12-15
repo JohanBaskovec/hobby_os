@@ -9,7 +9,7 @@
 #                        0      = free
 #                        0xFFFF = last block of a file (or reserved)
 #                        n      = the file continues in block n
-#   blocks 65-96     the root folder: 256 entries of 64 bytes (step 137)
+#   blocks 65-128    the root folder: 512 entries of 64 bytes (step 162)
 #                        name (48 bytes, zero-terminated; "" = a free entry)
 #                        first block (16 bits, 0 if the file is empty)
 #                        type (8 bits): 0 = a file, 1 = a folder
@@ -17,7 +17,7 @@
 #                        size in bytes (32 bits; 0 for a folder)
 #                        when it was changed (64 bits, step 138): seconds
 #                        since 1970 (UTC), 0 if it isn't known
-#   blocks 97-16383  file contents, and the other folders (since step 54:
+#   blocks 129-16383 file contents, and the other folders (since step 54:
 #                    the journal first, see below)
 #
 # A file is a CHAIN of blocks: its entry gives the first one, and the FAT
@@ -28,15 +28,16 @@
 #
 # A FOLDER (step 29) is a chain of blocks too, holding entries like the
 # root's: 8 per block. It starts with one block, and gets one more when
-# it's full. Only the root has a fixed size, and fixed blocks (65-96, not a
+# it's full. Only the root has a fixed size, and fixed blocks (65-128, not a
 # chain). A folder is known by its first block: the root's is 65.
 #
 # Before step 137 an entry was 32 bytes, with names of 23 characters at
 # most, and the magic was "HOBBYFS" and a zero byte. That older disk is
 # refused with a message: tools/mkfs.py makes it again, keeping its files.
 #
-# Those are the numbers of tools/mkfs.py's disks since step 137: 8 MiB,
-# and a root of 32 blocks. (Steps 122-136: the root at 65-80. Steps 44 to 121: 4 MiB, a FAT of 32 blocks, the root at 33-48. Until
+# Those are the numbers of tools/mkfs.py's disks since step 162: 8 MiB,
+# and a root of 64 blocks. (Steps 137-161: a root of 32 blocks, 256
+# entries. Steps 122-136: the root at 65-80. Steps 44 to 121: 4 MiB, a FAT of 32 blocks, the root at 33-48. Until
 # then: 2 MiB, a FAT of 16 blocks, a root of 8: 128 entries.) The kernel
 # reads them in the superblock, so it reads any of them.
 #

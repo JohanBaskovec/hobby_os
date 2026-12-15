@@ -699,6 +699,16 @@ can open first and take the third button's place; and it finds the
 Terminal's and sh's rows in the list instead of counting on rows 4 and
 5.
 
+Step 162 ([docs/162-files-between-machines.md](../docs/162-files-
+between-machines.md)): `two.py` runs `fileserve &` on beta; alpha sends
+hello.txt, and `cmp` on beta finds it in `/public`; alpha lists beta's
+`/public` and fetches the file back under another name, the same bytes;
+a file that isn't there, a path that goes up (`..`) and a machine that
+isn't there are each said. `fs.py`'s full root is 512 entries now, and a
+disk of steps 137 to 161 (a root of 256) is read, then upgraded by
+mkfs.py; `crash.py`'s "write hello.txt bye" touches two FAT blocks now
+(9 writes): the contents start at 210.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

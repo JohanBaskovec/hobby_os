@@ -173,9 +173,12 @@ CHANGES = [
     # Nothing to write first: the entry's block and the FAT's, 2.
     ("rm hobbyfs.txt", 6, 3, 2,
      lambda made: (set(), {"hobbyfs.txt"}) if made else ({"hobbyfs.txt"}, set())),
-    # The old one deleted, the new one written: the same folder block and
-    # the same FAT, twice each, once each in the journal.
-    ("write hello.txt bye", 7, 4, 2,
+    # The old one deleted, the new one written: the same folder block,
+    # and two blocks of the FAT, the old block's and the new one's (since
+    # step 162 the contents start at 210: the first free block, after
+    # these few files, is past 255, in the FAT's second block): each
+    # twice, once in the journal.
+    ("write hello.txt bye", 9, 5, 3,
      lambda made: ({"hello.txt"}, set())),
     # A program, mv (step 110): the old entry cleared, the new one
     # written, in the same folder block: 1 into the journal.
@@ -490,7 +493,7 @@ def main():
             check("  ...a file written: 93 to go", out == "powercut: after 93 more disk writes\n", out)
             out = m.command("journal")
             check("  journal: where it is, a change of 2 blocks",
-                  out == "Journal: blocks 97 to 177, room for a change of 80 blocks\n"
+                  out == "Journal: blocks 129 to 209, room for a change of 80 blocks\n"
                          "Changes: 1 since the boot, 2 blocks; the last one, 2 blocks\n", out)
         finally:
             m.stop()

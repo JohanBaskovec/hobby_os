@@ -1,0 +1,191 @@
+// fileserve - share /public with the other machines (step 162)
+//
+//     hobby> fileserve &
+//
+// It listens on TCP port 7778; each connection is answered by a copy of
+// it ("fileserve -c", as serve does since step 43), one request each:
+// LIST a folder, GET a file, PUT one (netfiles.hob says how). Only what's
+// in /public: a path is from there, and can't go up (".."). It makes
+// /public if there isn't one. fetch and send are its clients, and Files
+// (step 163). Each request is said on the error output:
+//
+//     GET /notes.txt: 412 bytes
+//
+// (docs/162-files-between-machines.md)
+
+import "std";
+import "netfiles";
+
+shared: []const u8 = "/public";           // what it shares
+
+fn main(args: []u8) -> i64 {
+    word: []const u8, _: []const u8 = split_word(args);
+    if equal(word, "-c") {
+        serve_one(STDIN);               // One connection: 0 and 1 are it.
+        return 0;
+    }
+    _ = mkdir(shared);                  // (There already: fine.)
+    server: i64 = tcp_listen(FILES_PORT);
+    if server < 0 {
+        print_error("fileserve: ");
+        print_error(error_text(server));
+        print_error("\n");
+        return 1;
+    }
+    print("fileserve: sharing /public on port 7778\n");
+    while true {
+        fd: i64 = accept(server);
+        if fd >= 0 {
+            if spawn_detached("fileserve -c", fd, fd) < 0 {
+                serve_one(fd);          // (No room for a copy: ourselves.)
+            }
+            _ = close(fd);
+        }
+    }
+    return 0;
+}
+
+// serve_one: a request, from the connection fd, and its answer.
+fn serve_one(fd: i64) {
+    r: Reader = reader(fd);
+    room: [NF_LINE]u8;
+    n: i64 = r.line(room[..]);
+    if n < 0 {
+        return;
+    }
+    verb: []const u8, rest: []const u8 = split_word(room[0..n]);
+    path: []const u8, more: []const u8 = split_word(rest);
+    print_error(verb);
+    print_error(" ");
+    print_error(path);
+    print_error(": ");
+    if !safe_path(path) {
+        refuse(fd, "not a path from /, or it goes up");
+        return;
+    }
+    whole: [160]u8;
+    t: Builder = builder(whole[..]);
+    t.add(shared);
+    if path.len > 1 {
+        t.add(path);
+    }
+    local: []const u8 = t.text();
+    if equal(verb, "LIST") {
+        list_folder(fd, local);
+    } else if equal(verb, "GET") {
+        send_file(fd, local);
+    } else if equal(verb, "PUT") {
+        size_text: []const u8, _: []const u8 = split_word(more);
+        size: i64, ok: bool = parse_int(size_text);
+        if !ok {
+            refuse(fd, "PUT path size");
+            return;
+        }
+        take_file(fd, &r, local, size);
+    } else {
+        refuse(fd, "LIST, GET or PUT");
+    }
+}
+
+fn refuse(fd: i64, why: []const u8) {
+    print_error(why);
+    print_error("\n");
+    _ = write(fd, "ERR ");
+    _ = write(fd, why);
+    _ = write(fd, "\n");
+}
+
+fn list_folder(fd: i64, local: []const u8) {
+    entries: [64]Entry;
+    n: i64 = list(local, entries[..]);
+    if n < 0 {
+        refuse(fd, error_text(n));
+        return;
+    }
+    _ = write(fd, "OK\n");
+    room: [96]u8;
+    for i: i64 in 0..min(n, entries.len) {
+        e: *Entry = &entries[i];
+        t: Builder = builder(room[..]);
+        if e.folder {
+            t.add("d ");
+        } else {
+            t.add("f ");
+            t.add_int(e.size);
+            t.add(" ");
+        }
+        t.add(entry_name(e));
+        t.add("\n");
+        _ = write(fd, t.text());
+    }
+    print_int_error(n);
+    print_error(" things\n");
+}
+
+fn send_file(fd: i64, local: []const u8) {
+    size: i64 = file_size(local);
+    file: i64 = open(local, OPEN_READ);
+    if size < 0 || file < 0 {
+        refuse(fd, "no such file");
+        return;
+    }
+    defer _ = close(file);
+    room: [32]u8;
+    t: Builder = builder(room[..]);
+    t.add("OK ");
+    t.add_int(size);
+    t.add("\n");
+    _ = write(fd, t.text());
+    buffer: [4096]u8;
+    sent: i64 = 0;
+    while true {
+        got: i64 = read(file, buffer[..]);
+        if got <= 0 {
+            break;
+        }
+        if write(fd, buffer[0..got]) != got {
+            break;
+        }
+        sent += got;
+    }
+    print_int_error(sent);
+    print_error(" bytes\n");
+}
+
+// take_file: PUT: size bytes, after the request's line, into the file.
+fn take_file(fd: i64, r: *Reader, local: []const u8, size: i64) {
+    file: i64 = open(local, OPEN_WRITE);
+    if file < 0 {
+        refuse(fd, error_text(file));
+        return;
+    }
+    buffer: [4096]u8;
+    left: i64 = size;
+    while left > 0 {
+        got: i64 = r.bytes(buffer[0..min(left, buffer.len)]);
+        if got <= 0 {
+            break;
+        }
+        if write(file, buffer[0..got]) != got {
+            _ = close(file);
+            _ = remove(local);
+            refuse(fd, "the disk is full");
+            return;
+        }
+        left -= got;
+    }
+    _ = close(file);
+    if left > 0 {
+        _ = remove(local);              // (Half a file: not kept.)
+        refuse(fd, "it didn't all come");
+        return;
+    }
+    _ = write(fd, "OK\n");
+    print_int_error(size);
+    print_error(" bytes\n");
+}
+
+fn print_int_error(n: i64) {
+    room: [24]u8;
+    print_error(room[0..format_int(room[..], n)]);
+}

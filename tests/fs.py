@@ -227,17 +227,17 @@ def main():
                 data, f"progs/paths.hob={paths}", f"progs/far.s={far}"])
         session(image)
 
-        # A full root: 256 entries.
-        files = [HELLO_TXT] + [f"r{i}={HELLO_TXT}" for i in range(254)]
+        # A full root: 512 entries (256 until step 162).
+        files = [HELLO_TXT] + [f"r{i}={HELLO_TXT}" for i in range(510)]
         mkfs(image, files)
         m = Machine(image)
-        check("the 256th entry", m.command("mkdir d"), "")
+        check("the 512th entry", m.command("mkdir d"), "")
         check("a full root", m.command("write x y"), "The root folder is full.\n")
         check("a folder isn't limited", m.command("write d/x y"), "Wrote 2 bytes to d/x\n")
         m.stop()
 
-        # A full disk: one block left. (Contents from tool.DATA_START: 162
-        # since step 122, after the journal.)
+        # A full disk: one block left. (Contents from tool.DATA_START: 210
+        # since step 162, after the journal.)
         big = os.path.join(tmp, "big")
         open(big, "wb").write(b"x" * (tool.BLOCK_COUNT - tool.DATA_START - 1) * 512)
         mkfs(image, [big])
@@ -375,6 +375,27 @@ def main():
         m.stop()
         check("upgraded: a/b/f.txt changed when it was (step 138)",
               tool.Disk(image).lookup("a/b/f.txt")[6], 1797157327)
+
+        # A disk of steps 137 to 161: a root of 32 blocks, 256 entries. The
+        # kernel reads it (the layout is in its superblock); mkfs.py makes
+        # it today's, with a root of 512.
+        step137 = tool.Disk(layout=(16384, 1, 64, 65, 32, 178, 97, 81))
+        step137.add("hello.txt", open(HELLO_TXT, "rb").read())
+        step137.add("cat", open(os.path.join(BUILD, "cat"), "rb").read())
+        step137.add("a/b/f.txt", b"deep\n")
+        step137.save(image)
+        m = Machine(image)
+        check("a disk of steps 137-161: read", m.command("cat a/b/f.txt"), "deep\n")
+        check("...its journal where it is", m.command("journal").splitlines()[0],
+              "Journal: blocks 97 to 177, room for a change of 80 blocks")
+        m.stop()
+        upgrade = subprocess.run([sys.executable, MKFS, image], capture_output=True, text=True)
+        check("mkfs.py makes it a root of 512 entries", upgrade.stdout.splitlines()[0],
+              f"{image}: an older layout: copying its files to a new one")
+        check("...its layout today's", tool.Disk(image).layout, tool.LAYOUT)
+        m = Machine(image)
+        check("...with its files", m.command("cat hello.txt"), open(HELLO_TXT).read())
+        m.stop()
     finally:
         shutil.rmtree(tmp)
 

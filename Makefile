@@ -83,7 +83,8 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               ls mkdir rm echo pwd sh ps \
               remote login burn bench desk date greeter calculator editor \
               processes terminal clear files mv talk view mk dhcp pictures wave beep \
-              play nice top dbg prof notify clock machines hostname
+              play nice top dbg prof notify clock machines hostname fileserve \
+              fetch send
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -197,7 +198,7 @@ $(LOADER): $(LOADER_SRCS) $(BUILD)/user/asm user/user.ld | $(SEED_KERNEL)
 # copy the result out of its disk. (| $(SEED_KERNEL): the kernel must exist,
 # but changing it doesn't mean compiling the programs again.)
 $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
-	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/http.hob disk/bmp.hob disk/order.hob disk/calendar.hob disk/math.hob disk/calc.hob disk/text.hob disk/window.hob disk/widgets.hob disk/debugger.hob disk/filedialog.hob,$^)
+	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/http.hob disk/bmp.hob disk/order.hob disk/calendar.hob disk/math.hob disk/calc.hob disk/text.hob disk/window.hob disk/widgets.hob disk/debugger.hob disk/filedialog.hob disk/netfiles.hob,$^)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
@@ -210,6 +211,7 @@ $(BUILD)/user/dbg: disk/debugger.hob disk/math.hob
 $(BUILD)/user/editor $(BUILD)/user/pictures: disk/filedialog.hob
 $(BUILD)/user/notify: disk/gfx.hob disk/window.hob
 $(BUILD)/user/clock: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calendar.hob
+$(BUILD)/user/fileserve $(BUILD)/user/fetch $(BUILD)/user/send: disk/netfiles.hob
 $(BUILD)/user/prof: disk/debugger.hob disk/math.hob disk/order.hob
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob

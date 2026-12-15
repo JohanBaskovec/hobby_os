@@ -28,7 +28,8 @@ HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
                          0      = the block is free
                          0xFFFF = last block of a file (or reserved)
                          n      = the file continues in block n
-    blocks 65-96     the root folder: 256 entries of 64 bytes
+    blocks 65-128    the root folder: 512 entries of 64 bytes (256 until
+                     step 162: blocks 65-96)
                          name (48 bytes, zero-terminated, so 47 chars max)
                          first block (16 bits, 0 for an empty file)
                          type (8 bits): 0 = file, 1 = folder; then 8 bits, 0
@@ -37,9 +38,9 @@ HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
                          since 1970, UTC; 0 if it isn't known. A file added
                          gets the time of the file it's copied from
                      an entry whose name starts with a 0 byte is free
-    blocks 97-177    the journal (step 54): a header (how many blocks,
+    blocks 129-209   the journal (step 54): a header (how many blocks,
                      and where each goes: 32-bit numbers), then 80 blocks
-    blocks 178-16383 file contents, and the other folders: chains of
+    blocks 210-16383 file contents, and the other folders: chains of
                      blocks of entries like the root's (see src/fs.s)
 
 The superblock: "HOBBYFS2", then 32-bit numbers: the number of blocks,
@@ -74,10 +75,10 @@ BLOCK_COUNT = 16384                                 # 8 MiB disk
 FAT_START = 1
 FAT_BLOCKS = BLOCK_COUNT * 2 // BLOCK_SIZE          # 64
 DIR_START = FAT_START + FAT_BLOCKS                  # 65
-DIR_BLOCKS = 32                                     # 256 entries of 64
-LOG_START = DIR_START + DIR_BLOCKS                  # 97: the journal
+DIR_BLOCKS = 64                                     # 512 entries of 64
+LOG_START = DIR_START + DIR_BLOCKS                  # 129: the journal
 LOG_BLOCKS = 81                                     # its header, 80 blocks
-DATA_START = LOG_START + LOG_BLOCKS                 # 178
+DATA_START = LOG_START + LOG_BLOCKS                 # 210
 LAYOUT = (BLOCK_COUNT, FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START,
           LOG_START, LOG_BLOCKS)
 OLD_LAYOUT = (4096, 1, 16, 17, 8, 25, 0, 0)         # 2 MiB, until step 44

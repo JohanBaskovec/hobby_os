@@ -267,6 +267,7 @@ Each step has a lesson in `docs/`:
 | 159 | Notifications: `notify(from, what)` writes in a ring desk shares; desk shows a box at the bottom right for 5 seconds, 3 at once, a click puts it away; `notify` from the shell; Print Screen says where its picture went | [docs/159-notifications.md](docs/159-notifications.md) |
 | 160 | A Clock: the time in 7 segments, alarms kept in `/alarms.txt` and a timer, both ringing with a notification | [docs/160-clock.md](docs/160-clock.md) |
 | 161 | Two hobby_os's on one network: `tests/two.py` relays frames between two QEMUs; an address from the card's MAC, `hostname` (system call 47), `machines`: a broadcast every kernel answers | [docs/161-two-machines.md](docs/161-two-machines.md) |
+| 162 | Files sent from one machine to the other: `fileserve` shares `/public` on TCP port 7778 (LIST, GET, PUT, a line each); `fetch` and `send`, with `netfiles.hob` finding a machine by its name; the root folder holds 512 entries | [docs/162-files-between-machines.md](docs/162-files-between-machines.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -722,7 +723,7 @@ assembled.
   - [x] 160. A clock with alarms
 - [ ] 161-164. Two machines
   - [x] 161. Two hobby_os's on one network
-  - [ ] 162. Files sent from one to the other
+  - [x] 162. Files sent from one to the other
   - [ ] 163. The other machine's folders in Files
   - [ ] 164. A shared Sketch
 

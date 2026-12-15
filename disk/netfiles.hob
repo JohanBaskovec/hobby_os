@@ -1,0 +1,310 @@
+// netfiles.hob - files on another hobby_os (step 162)
+//
+// The other machine runs fileserve: it shares its /public folder, on TCP
+// port 7778. A connection carries one request, a line, and its answer:
+//
+//     LIST /photos          OK, then a line for each thing there:
+//                           "d name" (a folder), "f size name" (a file)
+//     GET /photos/a.bmp     OK size, then the file's bytes
+//     PUT /notes.txt size   then the bytes -> OK
+//
+// or ERR, and why. Paths are in /public, from its "/"; ".." isn't
+// allowed. Then the connection is closed: that's the end of a LIST.
+//
+// A machine is named as machines lists it (step 161): netfiles asks
+// everyone "hobby?" and takes the address of the one with that name. Or
+// an address: 10.0.2.12. (docs/162-files-between-machines.md)
+
+import "std";
+
+const FILES_PORT: i64 = 7778;           // fileserve's
+const NF_HELLO_PORT: i64 = 7777;        // the kernels' (step 161)
+const NF_ASK_PORT: i64 = 7775;          // where their answers come
+const NF_EVERYONE: i64 = 0xffffffff;
+const NF_WAIT_MS: i64 = 1000;
+const NF_LINE: i64 = 128;               // a request, an answer's line
+
+// A connection, read a line or some bytes at a time: what read gave
+// beyond the line waits in the buffer.
+struct Reader {
+    fd: i64,
+    buffer: [4096]u8,
+    at: i64,
+    end: i64,
+}
+
+fn reader(fd: i64) -> Reader {
+    r: Reader;
+    r.fd = fd;
+    return r;
+}
+
+fn Reader.fill(r: *Reader) -> bool {
+    if r.at < r.end {
+        return true;
+    }
+    n: i64 = read(r.fd, r.buffer[..]);
+    if n <= 0 {
+        return false;
+    }
+    r.at = 0;
+    r.end = n;
+    return true;
+}
+
+// line: the next line, without its "\n", into to (cut if longer) ->
+// its length; -1 at the end (nothing more came).
+fn Reader.line(r: *Reader, to: []u8) -> i64 {
+    n: i64 = 0;
+    got: bool = false;
+    while r.fill() {
+        got = true;
+        c: u8 = r.buffer[r.at];
+        r.at += 1;
+        if c == '\n' {
+            return n;
+        }
+        if n < to.len {
+            to[n] = c;
+            n += 1;
+        }
+    }
+    if !got {
+        return -1;
+    }
+    return n;
+}
+
+// bytes: what comes next, at most to.len bytes -> how many; 0 at the end.
+fn Reader.bytes(r: *Reader, to: []u8) -> i64 {
+    if !r.fill() {
+        return 0;
+    }
+    n: i64 = min(to.len, r.end - r.at);
+    copy(to[0..n], r.buffer[r.at..r.at + n]);
+    r.at += n;
+    return n;
+}
+
+// find_machine: a machine's address, from its name (or its address, as
+// text) -> 0 if nobody answered to that name in a second.
+fn find_machine(name: []const u8) -> i64 {
+    ip: i64, ok: bool = parse_ip(name);
+    if ok {
+        return ip;
+    }
+    fd: i64 = udp_open(NF_EVERYONE, NF_HELLO_PORT, NF_ASK_PORT);
+    if fd < 0 {
+        return 0;
+    }
+    defer _ = close(fd);
+    _ = write(fd, "hobby?");
+    until: i64 = uptime() + NF_WAIT_MS;
+    while uptime() < until {
+        fds: [1]i64;
+        fds[0] = fd;
+        if poll(fds[..], max(until - uptime(), 1)) == 0 {
+            return 0;
+        }
+        answer: [64]u8;
+        got: i64 = read(fd, answer[..]);
+        if got <= 0 {
+            continue;
+        }
+        word: []const u8, rest: []const u8 = split_word(answer[0..got]);
+        its_name: []const u8, more: []const u8 = split_word(rest);
+        address: []const u8, _: []const u8 = split_word(more);
+        if equal(word, "hobby") && equal(its_name, name) {
+            found: i64, good: bool = parse_ip(address);
+            if good {
+                return found;
+            }
+        }
+    }
+    return 0;
+}
+
+// split_place: "beta:/notes.txt" -> "beta", "/notes.txt"; "beta" ->
+// "beta", "/".
+fn split_place(place: []const u8) -> ([]const u8, []const u8) {
+    for i: i64 in 0..place.len {
+        if place[i] == ':' {
+            path: []const u8 = place[i + 1..];
+            if path.len == 0 {
+                path = "/";
+            }
+            return place[0..i], path;
+        }
+    }
+    return place, "/";
+}
+
+// ask: a connection to fileserve on ip, the request sent -> its
+// descriptor, or an error.
+fn ask(ip: i64, request: []const u8) -> i64 {
+    fd: i64 = tcp_connect(ip, FILES_PORT);
+    if fd < 0 {
+        return fd;
+    }
+    if write(fd, request) != request.len {
+        _ = close(fd);
+        return -20;                     // (connection reset)
+    }
+    return fd;
+}
+
+// answer_of: the answer's first line: "OK ...", or "ERR why" -> true if
+// it's OK, and what follows OK, or the why.
+fn answer_of(r: *Reader, room: []u8) -> (bool, []const u8) {
+    n: i64 = r.line(room);
+    if n < 0 {
+        return false, "no answer";
+    }
+    word: []const u8, rest: []const u8 = split_word(room[0..n]);
+    if equal(word, "OK") {
+        return true, rest;
+    }
+    if equal(word, "ERR") {
+        return false, rest;
+    }
+    return false, "not a fileserve";
+}
+
+// safe_path: a path fileserve takes: from "/", no "..", no spaces.
+fn safe_path(path: []const u8) -> bool {
+    if path.len == 0 || path[0] != '/' || path.len > 100 {
+        return false;
+    }
+    for i: i64 in 0..path.len {
+        if path[i] <= ' ' || (path[i] == '.' && i + 1 < path.len && path[i + 1] == '.') {
+            return false;
+        }
+    }
+    return true;
+}
+
+// --- A file each way, and the machines (fetch, send, Files: step 163) ----
+
+// get_file: GET path from fileserve on ip, into the file into -> its
+// size, and "", or -1 and why. A file that doesn't all come is removed.
+fn get_file(ip: i64, path: []const u8, into: []const u8, room: []u8) -> (i64, []const u8) {
+    t: Builder = builder(room);
+    t.add("GET ");
+    t.add(path);
+    t.add("\n");
+    fd: i64 = ask(ip, t.text());
+    if fd < 0 {
+        return -1, error_text(fd);
+    }
+    defer _ = close(fd);
+    r: Reader = reader(fd);
+    ok: bool, said: []const u8 = answer_of(&r, room);
+    if !ok {
+        return -1, said;
+    }
+    size: i64, good: bool = parse_int(said);
+    if !good {
+        return -1, "a size that isn't one";
+    }
+    file: i64 = open(into, OPEN_WRITE);
+    if file < 0 {
+        return -1, error_text(file);
+    }
+    buffer: [4096]u8;
+    left: i64 = size;
+    while left > 0 {
+        got: i64 = r.bytes(buffer[0..min(left, buffer.len)]);
+        if got <= 0 || write(file, buffer[0..got]) != got {
+            break;
+        }
+        left -= got;
+    }
+    _ = close(file);
+    if left > 0 {
+        _ = remove(into);
+        return -1, "the file didn't all come";
+    }
+    return size, "";
+}
+
+// put_file: PUT the file name, as path, to fileserve on ip -> its size,
+// and "", or -1 and why.
+fn put_file(ip: i64, path: []const u8, name: []const u8, room: []u8) -> (i64, []const u8) {
+    size: i64 = file_size(name);
+    file: i64 = open(name, OPEN_READ);
+    if size < 0 || file < 0 {
+        return -1, "no such file";
+    }
+    defer _ = close(file);
+    b: Builder = builder(room);
+    b.add("PUT ");
+    b.add(path);
+    b.add(" ");
+    b.add_int(size);
+    b.add("\n");
+    fd: i64 = ask(ip, b.text());
+    if fd < 0 {
+        return -1, error_text(fd);
+    }
+    defer _ = close(fd);
+    buffer: [4096]u8;
+    while true {
+        got: i64 = read(file, buffer[..]);
+        if got <= 0 || write(fd, buffer[0..got]) != got {
+            break;
+        }
+    }
+    r: Reader = reader(fd);
+    ok: bool, said: []const u8 = answer_of(&r, room);
+    if !ok {
+        return -1, said;
+    }
+    return size, "";
+}
+
+// A machine that answered "hobby?".
+struct NetMachine {
+    name: [24]u8,
+    name_len: i64,
+    ip: i64,
+}
+
+// find_machines: the others on the network (not this one), as many as
+// answer in a second -> how many, in found.
+fn find_machines(found: []NetMachine) -> i64 {
+    info: NetInfo;
+    if network_info(&info) != 0 {
+        return 0;
+    }
+    fd: i64 = udp_open(NF_EVERYONE, NF_HELLO_PORT, NF_ASK_PORT);
+    if fd < 0 {
+        return 0;
+    }
+    defer _ = close(fd);
+    _ = write(fd, "hobby?");
+    n: i64 = 0;
+    until: i64 = uptime() + NF_WAIT_MS;
+    while uptime() < until && n < found.len {
+        fds: [1]i64;
+        fds[0] = fd;
+        if poll(fds[..], max(until - uptime(), 1)) == 0 {
+            break;
+        }
+        answer: [64]u8;
+        got: i64 = read(fd, answer[..]);
+        if got <= 0 {
+            continue;
+        }
+        word: []const u8, rest: []const u8 = split_word(answer[0..got]);
+        its_name: []const u8, more: []const u8 = split_word(rest);
+        address: []const u8, _: []const u8 = split_word(more);
+        ip: i64, good: bool = parse_ip(address);
+        if equal(word, "hobby") && good && ip != info.ip && its_name.len <= 24 {
+            copy(found[n].name[..], its_name);
+            found[n].name_len = its_name.len;
+            found[n].ip = ip;
+            n += 1;
+        }
+    }
+    return n;
+}

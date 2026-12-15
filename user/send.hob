@@ -1,0 +1,63 @@
+// send - a file to another machine's /public (step 162)
+//
+//     send notes.txt beta             into beta's /public/notes.txt
+//     send notes.txt beta:/old.txt    under another name
+//
+// beta runs fileserve. (docs/162-files-between-machines.md)
+
+import "std";
+import "netfiles";
+
+fn main(args: []u8) -> i64 {
+    name: []const u8, rest: []const u8 = split_word(args);
+    place: []const u8, _: []const u8 = split_word(rest);
+    if place.len == 0 {
+        print("usage: send file machine[:/path]\n");
+        return 2;
+    }
+    machine: []const u8, path: []const u8 = split_place(place);
+    base: []const u8 = name;            // Its own name, there.
+    for i: i64 in 0..name.len {
+        if name[i] == '/' {
+            base = name[i + 1..];
+        }
+    }
+    whole: [NF_LINE]u8;
+    t: Builder = builder(whole[..]);
+    t.add(path);
+    if path[path.len - 1] == '/' {
+        t.add(base);
+    }
+    there: []const u8 = t.text();
+    if file_size(name) < 0 {
+        return failed(name, "no such file");
+    }
+    ip: i64 = find_machine(machine);
+    if ip == 0 {
+        return failed(machine, "no machine with that name");
+    }
+    room: [NF_LINE + 32]u8;
+    size: i64, why: []const u8 = put_file(ip, there, name, room[..]);
+    if size < 0 {
+        return failed(machine, why);
+    }
+    b: Builder = builder(room[..]);
+    b.add("send: ");
+    b.add_int(size);
+    b.add(" bytes to ");
+    b.add(machine);
+    b.add(":");
+    b.add(there);
+    b.add("\n");
+    print(b.text());
+    return 0;
+}
+
+fn failed(what: []const u8, why: []const u8) -> i64 {
+    print("send: ");
+    print(what);
+    print(": ");
+    print(why);
+    print("\n");
+    return 1;
+}

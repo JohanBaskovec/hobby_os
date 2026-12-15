@@ -1,0 +1,105 @@
+// fetch - a file from another machine's /public (step 162)
+//
+//     fetch beta:/notes.txt           into notes.txt, here
+//     fetch beta:/notes.txt mine.txt  into mine.txt
+//     fetch beta:/photos/             what's in a folder there
+//     fetch beta                      what's in its /public
+//
+// beta runs fileserve. A machine by its name (machines lists them), or
+// its address: 10.0.2.12:/notes.txt. (docs/162-files-between-machines.md)
+
+import "std";
+import "netfiles";
+
+fn main(args: []u8) -> i64 {
+    place: []const u8, rest: []const u8 = split_word(args);
+    into: []const u8, _: []const u8 = split_word(rest);
+    if place.len == 0 {
+        print("usage: fetch machine:/path [file]\n");
+        return 2;
+    }
+    machine: []const u8, path: []const u8 = split_place(place);
+    ip: i64 = find_machine(machine);
+    if ip == 0 {
+        print("fetch: no machine called ");
+        print(machine);
+        print("\n");
+        return 1;
+    }
+    room: [NF_LINE]u8;
+    if path[path.len - 1] == '/' || path.len == 1 {
+        return list_there(ip, path);
+    }
+    if into.len == 0 {                  // Its name, here.
+        into = path;
+        for i: i64 in 0..path.len {
+            if path[i] == '/' {
+                into = path[i + 1..];
+            }
+        }
+    }
+    size: i64, why: []const u8 = get_file(ip, path, into, room[..]);
+    if size < 0 {
+        return failed(machine, why);
+    }
+    t: Builder = builder(room[..]);
+    t.add("fetch: ");
+    t.add_int(size);
+    t.add(" bytes into ");
+    t.add(into);
+    t.add("\n");
+    print(t.text());
+    return 0;
+}
+
+// list_there: LIST: its folders (with a "/"), then its files and sizes.
+fn list_there(ip: i64, path: []const u8) -> i64 {
+    room: [NF_LINE]u8;
+    t: Builder = builder(room[..]);
+    t.add("LIST ");
+    t.add(path);
+    t.add("\n");
+    fd: i64 = ask(ip, t.text());
+    if fd < 0 {
+        return failed("it", error_text(fd));
+    }
+    defer _ = close(fd);
+    r: Reader = reader(fd);
+    ok: bool, said: []const u8 = answer_of(&r, room[..]);
+    if !ok {
+        return failed("it", said);
+    }
+    line: [NF_LINE]u8;
+    while true {
+        n: i64 = r.line(line[..]);
+        if n < 0 {
+            break;
+        }
+        kind: []const u8, rest: []const u8 = split_word(line[0..n]);
+        out: [NF_LINE + 16]u8;
+        b: Builder = builder(out[..]);
+        if equal(kind, "d") {
+            b.add(rest);
+            b.add("/\n");
+        } else {
+            size: []const u8, name: []const u8 = split_word(rest);
+            b.add(name);
+            for i: i64 in name.len..24 {
+                b.add_char(' ');
+            }
+            b.add(size);
+            b.add("\n");
+        }
+        print(b.text());
+    }
+    return 0;
+}
+
+fn failed(what: []const u8, why: []const u8) -> i64 {
+    print("fetch: ");
+    print(what);
+    print(": ");
+    print(why);
+    print("\n");
+    return 1;
+}

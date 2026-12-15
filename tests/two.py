@@ -12,6 +12,8 @@ their own, 52:54:00:00:00:0b and ...:0c: hobby_os takes 10.0.2.11 and
 
 - step 161: hostname, then machines on each: both listed; ping from one
   to the other.
+- step 162: beta shares /public (fileserve); alpha sends a file there,
+  lists it, fetches it back.
 """
 
 import os
@@ -29,7 +31,8 @@ from machine import Machine, MKFS                 # tools/machine.py
 
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
-            for p in ("machines", "hostname", "cat", "ls")]
+            for p in ("machines", "hostname", "cat", "ls", "fileserve", "fetch", "send",
+                      "cmp")]
 
 failed = 0
 
@@ -114,6 +117,28 @@ def main():
         check("ping from alpha to beta", re.fullmatch(
             r"(reply from 10\.0\.2\.12: seq [12], ttl \d+, \d+\.\d\d\d ms\n){2}2 sent, 2 received\n",
             out or ""), out)
+
+        # Step 162: fileserve on beta; send, fetch on alpha.
+        out = b.command("fileserve &") or ""
+        check("fileserve: in the background on beta", "[started in the background" in out, out)
+        out = a.command("send hello.txt beta") or ""
+        check("send hello.txt beta: its bytes there", out == "send: 67 bytes to beta:/hello.txt\n", out)
+        out = b.command("cmp hello.txt /public/hello.txt") or ""
+        check("...beta's /public/hello.txt is it",   # (fileserve, in the
+              out.endswith("the same (67 bytes)\n"), out)   # background, says
+                                                            # what it did too.)
+        out = a.command("fetch beta") or ""
+        check("fetch beta: /public's list", "hello.txt" in out and "67" in out, out)
+        out = a.command("fetch beta:/hello.txt copy.txt") or ""
+        check("fetch beta:/hello.txt copy.txt", out == "fetch: 67 bytes into copy.txt\n", out)
+        out = a.command("cmp hello.txt copy.txt") or ""
+        check("...the same bytes, back", out == "the same (67 bytes)\n", out)
+        out = a.command("fetch beta:/nothing.txt") or ""
+        check("fetch: a file that isn't there, said", out.startswith("fetch: beta: "), out)
+        out = a.command("fetch beta:/../hello.txt x.txt") or ""
+        check("fetch: a path that goes up, refused", out.startswith("fetch: beta: "), out)
+        out = a.command("fetch gamma:/hello.txt") or ""
+        check("fetch: a machine that isn't there", out == "fetch: no machine called gamma\n[exited with code 1]\n", out)
     finally:
         for m in machines:
             m.stop()
