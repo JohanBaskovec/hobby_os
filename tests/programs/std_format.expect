@@ -1,0 +1,10 @@
+Ln 3, Col 11 done: yes
+[   42] [42   ] [00042] [-0042] [12345]
+ff 0 0000002a ffffffffffffffff
+left    |   right|c|{not a hole}|! done: yes
+before, then after
+no holes done: yes
+one 1 (a value too many) done: no
+1 and  (a hole left empty) done: no
+[] then 8 (a hole not readable) done: no
+123456 is  cut: yes

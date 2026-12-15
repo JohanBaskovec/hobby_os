@@ -291,6 +291,7 @@ Each step has a lesson in `docs/`:
 | 183 | Wildcards: * and ? in sh, the names that match, sorted; in quotes or matching nothing, as typed. A command's arguments: 1023 characters (were 127), the kernel's copy in a page of its own | [docs/183-wildcards.md](docs/183-wildcards.md) |
 | 184 | Variables, `$?`, `&&`, `\|\|` and `;` in sh: `name=value` sets a variable, `$name` and `${name}` are replaced before wildcards, `set` lists them and `unset` forgets one; `$?` is the last exit code; `a && b` runs b only if a succeeded, `a \|\| b` only if it failed; `sh -c` runs a whole line | [docs/184-variables.md](docs/184-variables.md) |
 | 185 | A generic map in std: `Map[K, V]`, open addressing with linear probing, given a hash and an equality for its keys (`hash_text`, `same_text`, `hash_int`, `same_int`); put, get, has, remove (a slot marked gone, so the runs stay whole), iterate with `next`; grows at 3/4 full; `text_copy` for keys that must outlive their buffer | [docs/185-map.md](docs/185-map.md) |
+| 186 | Formatted strings in std: `b.format("Ln {}, Col {}")` gives a Format that fills a Builder's text, hole by hole: `.int`, `.str`, `.char`, then `.done()` says whether every hole had its value; holes take a width (`{5}`), `-` for the left, `0` to pad with zeros, `x` for hexadecimal; `{{` and `}}`; top rewritten with them | [docs/186-format.md](docs/186-format.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -800,7 +801,7 @@ assembled.
   - [x] 184. Variables, $?, && and ||
 - [ ] 185-188. Hob's standard library
   - [x] 185. A generic map
-  - [ ] 186. Formatted strings
+  - [x] 186. Formatted strings
   - [ ] 187. A list that grows
   - [ ] 188. Enumerations by name
 - [ ] 189-192. Files, further

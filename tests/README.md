@@ -850,6 +850,13 @@ tests/programs/std_map.hob counts words, adds and removes a thousand
 integer keys through two growths, puts a removed key back into the slot
 it left, marked gone, and frees a map to nothing.
 
+Step 186 ([docs/186-format.md](../docs/186-format.md)):
+tests/programs/std_format.hob fills holes with numbers, texts and
+characters; pads them left and right, with spaces and zeros, a negative
+number's zeros after its sign; writes hexadecimal; keeps doubled braces
+as braces; and says done: no for a value too many, a hole left empty and
+a hole it can't read, and cut: yes when the Builder is too small.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

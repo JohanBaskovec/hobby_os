@@ -128,29 +128,25 @@ fn before(a: i64, b: i64) -> bool {
     return table[a].pid < table[b].pid;
 }
 
-// right: n, right-aligned in width columns, then after. A percentage
-// not known yet (n < 0): "-", and a space instead of after.
-fn right(t: *Builder, n: i64, width: i64, after: []const u8) {
+// percent: n%, right-aligned in 5 columns and the %. One not known yet
+// (n < 0): "-", and a space for the %.
+fn percent(t: *Builder, n: i64) {
     if n < 0 {
-        for i: i64 in 1..width {
-            t.add_char(' ');
-        }
-        t.add_char('-');
-        for i: i64 in 0..after.len {
-            t.add_char(' ');
-        }
+        t.add("    - ");
         return;
     }
-    t.add_padded(n, width);
-    t.add(after);
+    f: Format = t.format("{5}%");
+    f.int(n);
 }
 
-// left: a word, then spaces up to width.
-fn left(t: *Builder, word: []const u8, width: i64) {
-    t.add(word);
-    for i: i64 in word.len..width {
-        t.add_char(' ');
+// state_name: what a process is doing, in words.
+fn state_name(state: i64) -> []const u8 {
+    if state == RUNNING {
+        return "running";
+    } else if state == SLEEPING {
+        return "sleeping";
     }
+    return "done";
 }
 
 // draw: the whole screen, from its top left corner, each line cleared to
@@ -165,53 +161,35 @@ fn draw() {
             total += busy[i];
         }
     }
-    t.add("top: ");
-    t.add_int(count);
-    t.add(" processes, up ");
     s: i64 = uptime() / 1000;
-    t.add_int(s / 3600);
-    t.add_char(':');
-    two(&t, s / 60 % 60);
-    t.add_char(':');
-    two(&t, s % 60);
-    t.add(", CPU ");
-    t.add_int(total / max(hart_count, 1));
-    t.add("%     q: quit, s: ");
+    other: []const u8 = "by PID";       // the order s switches to
     if by_pid {
-        t.add("busiest first");
-    } else {
-        t.add("by PID");
+        other = "busiest first";
     }
-    t.add("\x1b[K\nharts:");
+    f: Format = t.format("top: {} processes, up {}:{02}:{02}, CPU {}%     q: quit, s: {}\x1b[K\nharts:");
+    f.int(count);
+    f.int(s / 3600);
+    f.int(s / 60 % 60);
+    f.int(s % 60);
+    f.int(total / max(hart_count, 1));
+    f.str(other);
     for k: i64 in 0..hart_count {
-        right(&t, hart_table[k].id, 3, "");
-        right(&t, hart_load(k), 5, "%");
+        f = t.format("{3}");
+        f.int(hart_table[k].id);
+        percent(&t, hart_load(k));
     }
     t.add("\x1b[K\n\x1b[K\n\x1b[7m  PID  NI   CPU  MEMORY  STATE     NAME            \x1b[m\x1b[K\n");
     for r: i64 in 0..min(count, ROWS) {
         p: *Process = &table[order[r]];
-        right(&t, p.pid, 5, "");
-        right(&t, p.nice, 4, "");
-        right(&t, busy[order[r]], 5, "%");
-        right(&t, p.memory, 7, "K  ");
-        if p.state == RUNNING {
-            left(&t, "running", 10);
-        } else if p.state == SLEEPING {
-            left(&t, "sleeping", 10);
-        } else {
-            left(&t, "done", 10);
-        }
-        t.add(process_name(p));
-        t.add("\x1b[K\n");
+        f = t.format("{5}{4}");
+        f.int(p.pid);
+        f.int(p.nice);
+        percent(&t, busy[order[r]]);
+        f = t.format("{7}K  {-10}{}\x1b[K\n");
+        f.int(p.memory);
+        f.str(state_name(p.state));
+        f.str(process_name(p));
     }
     t.add("\x1b[J");
     print(t.text());
-}
-
-// two: n, in two digits.
-fn two(t: *Builder, n: i64) {
-    if n < 10 {
-        t.add_char('0');
-    }
-    t.add_int(n);
 }

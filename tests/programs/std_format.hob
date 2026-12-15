@@ -1,0 +1,105 @@
+// std's Format (step 186): a template with holes, filled in order. Widths,
+// left and right, zeros in front (after the sign), hexadecimal, {{ and }},
+// texts and characters, a Format added after other text, and what makes
+// done() false: a value too many, a hole left empty, a hole not readable.
+import "std";
+
+fn yes(b: bool) -> []const u8 {
+    if b {
+        return "yes";
+    }
+    return "no";
+}
+
+fn main(args: []u8) -> i64 {
+    room: [200]u8;
+    b: Builder = builder(room[..]);
+
+    f: Format = b.format("Ln {}, Col {}");
+    f.int(3);
+    f.int(11);
+    print(b.text());
+    print(" done: ");
+    print(yes(f.done()));
+    print("\n");
+
+    b.clear();
+    f = b.format("[{5}] [{-5}] [{05}] [{05}] [{2}]");
+    f.int(42);
+    f.int(42);
+    f.int(42);
+    f.int(-42);
+    f.int(12345);
+    print(b.text());
+    print("\n");
+
+    b.clear();
+    f = b.format("{x} {x} {08x} {x}");
+    f.int(255);
+    f.int(0);
+    f.int(42);
+    f.int(-1);
+    print(b.text());
+    print("\n");
+
+    b.clear();
+    f = b.format("{-8}|{8}|{}|{{not a hole}}|{}");
+    f.str("left");
+    f.str("right");
+    f.char('c');
+    f.char('!');
+    print(b.text());
+    print(" done: ");
+    print(yes(f.done()));
+    print("\n");
+
+    b.clear();
+    b.add("before, ");
+    f = b.format("{} after");
+    f.str("then");
+    print(b.text());
+    print("\n");
+
+    b.clear();
+    f = b.format("no holes");
+    print(b.text());
+    print(" done: ");
+    print(yes(f.done()));
+    print("\n");
+
+    b.clear();
+    f = b.format("one {}");
+    f.int(1);
+    f.int(2);
+    print(b.text());
+    print(" (a value too many) done: ");
+    print(yes(f.done()));
+    print("\n");
+
+    b.clear();
+    f = b.format("{} and {}.");
+    f.int(1);
+    print(b.text());
+    print(" (a hole left empty) done: ");
+    print(yes(f.done()));
+    print("\n");
+
+    b.clear();
+    f = b.format("[{what}] then {}");
+    f.int(7);
+    f.int(8);
+    print(b.text());
+    print(" (a hole not readable) done: ");
+    print(yes(f.done()));
+    print("\n");
+
+    small: [10]u8;
+    s: Builder = builder(small[..]);
+    f = s.format("{} is a long number");
+    f.int(123456);
+    print(s.text());
+    print(" cut: ");
+    print(yes(s.cut));
+    print("\n");
+    return 0;
+}

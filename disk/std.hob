@@ -617,6 +617,191 @@ fn Builder.clear(b: *Builder) {
     b.cut = false;
 }
 
+// --- Formatted strings (step 186) --------------------------------------------
+//
+// A template with holes, filled in order, one value at a time:
+//
+//   b: Builder = builder(room[..]);
+//   f: Format = b.format("Ln {}, Col {}");
+//   f.int(line);
+//   f.int(column);
+//   draw(b.text());                         "Ln 3, Col 11"
+//
+// The template's text goes into the Builder as soon as it can: up to the
+// first hole at once, then after each value up to the next one. So when the
+// last value is in, so is the end of the template, with nothing to finish.
+//
+// A hole can say how to write its value:
+//
+//   {}      as it is                {5}     right-aligned in 5 columns
+//   {-5}    left-aligned in 5       {05}    in 5, with zeros in front
+//   {x}     in hexadecimal          {08x}   in 8 hex digits: 0000002a
+//
+// {{ and }} write { and }. f.int takes numbers, f.str texts and f.char one
+// character. A value with no hole left for it, or a hole it can't read,
+// makes f.done() false; so does a hole still empty.
+
+struct Format {
+    b: *Builder,                        // where the text goes
+    template: []const u8,
+    at: i64,                            // the template's next character
+    wrong: bool,                        // a value with no hole, a bad hole
+}
+
+struct _Hole {
+    found: bool,                        // there was one, for this value
+    width: i64,                         // at least this many characters
+    left: bool,                         // {-5}: the value first, then spaces
+    zero: bool,                         // {05}: zeros in front, not spaces
+    hex: bool,                          // {x}
+}
+
+// format: a Format that writes into b, after what b has already.
+fn Builder.format(b: *Builder, template: []const u8) -> Format {
+    f: Format = Format { b: b, template: template, at: 0, wrong: false };
+    f._literal();
+    return f;
+}
+
+// _literal: the template's text, up to its next hole or its end.
+fn Format._literal(f: *Format) {
+    t: []const u8 = f.template;
+    while f.at < t.len {
+        c: u8 = t[f.at];
+        twice: bool = f.at + 1 < t.len && t[f.at + 1] == c;
+        if c == '{' && !twice {
+            return;                     // a hole
+        }
+        f.b.add_char(c);
+        if (c == '{' || c == '}') && twice {
+            f.at += 2;
+        } else {
+            f.at += 1;
+        }
+    }
+}
+
+// _hole: read the hole the template is at, and step past it.
+fn Format._hole(f: *Format) -> _Hole {
+    h: _Hole = _Hole { found: false, width: 0, left: false, zero: false, hex: false };
+    t: []const u8 = f.template;
+    if f.at == t.len {
+        f.wrong = true;                 // a value too many
+        return h;
+    }
+    h.found = true;
+    i: i64 = f.at + 1;
+    if i < t.len && t[i] == '-' {
+        h.left = true;
+        i += 1;
+    }
+    if i < t.len && t[i] == '0' {
+        h.zero = true;
+        i += 1;
+    }
+    while i < t.len && t[i] >= '0' && t[i] <= '9' {
+        h.width = h.width * 10 + (t[i] - '0') as i64;
+        i += 1;
+    }
+    if i < t.len && t[i] == 'x' {
+        h.hex = true;
+        i += 1;
+    }
+    if i == t.len || t[i] != '}' {
+        f.wrong = true;                 // not a hole we can read: skip it all
+        while i < t.len && t[i] != '}' {
+            i += 1;
+        }
+        if i < t.len {
+            i += 1;
+        }
+        f.at = i;
+        h.found = false;
+        return h;
+    }
+    f.at = i + 1;
+    return h;
+}
+
+// _fill: text, in hole h, padded to its width; then the template's text
+// up to the next hole.
+fn Format._fill(f: *Format, h: _Hole, text: []const u8) {
+    pad: i64 = h.width - text.len;
+    if h.left {
+        f.b.add(text);
+        for i: i64 in 0..pad {
+            f.b.add_char(' ');
+        }
+    } else if h.zero {
+        rest: []const u8 = text;
+        if rest.len > 0 && rest[0] == '-' {
+            f.b.add_char('-');          // -0042, not 00-42
+            rest = rest[1..];
+        }
+        for i: i64 in 0..pad {
+            f.b.add_char('0');
+        }
+        f.b.add(rest);
+    } else {
+        for i: i64 in 0..pad {
+            f.b.add_char(' ');
+        }
+        f.b.add(text);
+    }
+    f._literal();
+}
+
+// int: n, in the next hole: in decimal, or in hexadecimal for {x} (a
+// number below 0 as its 64 bits: -1 is ffffffffffffffff).
+fn Format.int(f: *Format, n: i64) {
+    h: _Hole = f._hole();
+    if !h.found {
+        f._literal();
+        return;
+    }
+    digits: [20]u8;
+    k: i64 = 0;
+    if h.hex {
+        for d: i64 in 0..16 {
+            nibble: i64 = (n >> ((15 - d) * 4)) & 15;
+            if nibble != 0 || k > 0 || d == 15 {
+                if nibble < 10 {
+                    digits[k] = ('0' as i64 + nibble) as u8;
+                } else {
+                    digits[k] = ('a' as i64 + nibble - 10) as u8;
+                }
+                k += 1;
+            }
+        }
+    } else {
+        k = format_int(digits[..], n);
+    }
+    f._fill(h, digits[0..k]);
+}
+
+// str: text, in the next hole ({05} pads it with spaces all the same).
+fn Format.str(f: *Format, text: []const u8) {
+    h: _Hole = f._hole();
+    if !h.found {
+        f._literal();
+        return;
+    }
+    h.zero = false;
+    f._fill(h, text);
+}
+
+// char: one character, in the next hole.
+fn Format.char(f: *Format, c: u8) {
+    one: [1]u8;
+    one[0] = c;
+    f.str(one[..]);
+}
+
+// done: every hole filled, each value had one, and each hole was read.
+fn Format.done(f: *Format) -> bool {
+    return !f.wrong && f.at == f.template.len;
+}
+
 // --- Maps (step 185) -----------------------------------------------------------
 //
 // A Map finds a value from a key: a word's count from the word, a

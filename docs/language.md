@@ -955,6 +955,16 @@ It's [`disk/std.hob`](../disk/std.hob):
 | `m.free()` | its memory given back; `m.count`: how many keys |
 | `text_copy(text: []const u8) -> []u8` | a copy that stays: a map keeps a text key's slice, not a copy |
 
+`Format`, in std (step 186), fills a template's holes in order, after
+what a Builder has: `f: Format = b.format("Ln {}, Col {}");`. A hole:
+`{}`, `{5}` (right-aligned in 5), `{-5}` (left), `{05}` (zeros in front),
+`{x}` (hexadecimal), `{08x}`. `{{` and `}}` are `{` and `}`.
+
+| Method | Does |
+|----------|------|
+| `f.int(n: i64)`, `f.str(text: []const u8)`, `f.char(c: u8)` | the value in the next hole, then the template up to the hole after |
+| `f.done() -> bool` | every hole filled, every value had one, every hole readable |
+
 Until step 133, `alloc` only ever grew the heap (with `sbrk`), and memory
 was never given back. That's how many compilers manage memory: they run
 for a moment, then exit, and the kernel takes everything back. A program
