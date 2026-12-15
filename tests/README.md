@@ -574,6 +574,11 @@ Step 142 ([docs/142-tones.md](../docs/142-tones.md)): `sound.py` plays
 tones on a second machine: `beep 440 1000` ends before its sound does,
 `beep -w 523 200 0 100 784 200` waits; the file holds 1500 ms, each
 note's pitch and loudness, the rest silent.
+Step 143 ([docs/143-wav-player.md](../docs/143-wav-player.md)):
+`sound.py` makes WAV files at 22050 and 48000 a second, in 8 and 16
+bits, one and two channels; `play` says what each is, and each is
+played at its pitch and loudness; `chime.wav`, the disk's, too; a text
+file and a missing one are refused.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
@@ -995,7 +1000,9 @@ until its sound is played. The file holds 1100 ms of sound (QEMU writes
 no silence between them); in each one's part, the pitch is within 2% (how
 often the wave crosses zero, going up), and the loudest sample about 8192.
 Then tones (step 142): `beep 440 1000` doesn't wait, `beep -w` does, and
-the notes are all there, the rest between them silent.
+the notes are all there, the rest between them silent. And WAV files
+(step 143): `play` reads them at other rates, sizes and channels, and the
+card plays each at its pitch and loudness.
 
 ```bash
 python3 tests/sound.py

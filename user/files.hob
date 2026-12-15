@@ -30,6 +30,9 @@
 // or Edit, Select All, every one. Delete, Cut, Copy and Paste then do all
 // of them, and a drag carries all their paths, a line each.
 // (docs/138-file-times.md, docs/139-several-files.md)
+//
+// Since step 143, a .wav file opens in a Terminal: play plays it, and
+// says what it is. (docs/143-wav-player.md)
 
 import "std";
 import "gfx";
@@ -407,6 +410,9 @@ fn open_chosen() {
     } else if ends(name, ".html") || ends(name, ".htm") {
         copy(command[..], "view ");
         n = 5;
+    } else if ends(name, ".wav") || ends(name, ".WAV") {    // (Step 143:
+        copy(command[..], "terminal play ");    // what it says, shown.)
+        n = 14;
     } else if r.kind == KIND_TEXT {
         copy(command[..], "editor ");
         n = 7;

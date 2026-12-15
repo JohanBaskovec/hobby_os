@@ -82,7 +82,8 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               cat grep head sort uniq tee host udp get serve nc chat time \
               ls mkdir rm echo pwd sh ps \
               remote login burn bench desk date greeter calculator editor \
-              processes terminal clear files mv talk view mk dhcp pictures wave beep
+              processes terminal clear files mv talk view mk dhcp pictures wave beep \
+              play
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -100,9 +101,11 @@ DISK       := disk.img
 DISK_FILES := $(wildcard disk/*)
 # A picture for the disk (step 128): drawn by a script, not kept in git.
 PICTURES   := $(BUILD)/hills.bmp
+# A sound (step 143): made by a script too.
+SOUNDS     := $(BUILD)/chime.wav
 # Everything on a new disk (make newdisk; tests/rebuild.py makes one too).
 # disk/Mkfile says how hobby_os makes it all again, inside (step 123).
-NEWDISK_FILES := $(DISK_FILES) $(PICTURES) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) \
+NEWDISK_FILES := $(DISK_FILES) $(PICTURES) $(SOUNDS) $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) \
               $(KERNEL_SRCS) $(KERNEL) $(LOADER_SRCS)
 
 QEMU       := qemu-system-riscv64
@@ -262,12 +265,16 @@ seed: $(HOBC) $(KERNEL)
 # $? = the prerequisites that changed (all of them if disk.img is missing).
 # build/kernel goes on the disk as "kernel", for the boot loader.
 $(DISK): $(USER_BINS) $(HOB_SRCS) $(HOB_PARTS) $(ASM_SRCS) $(KERNEL_SRCS) $(DISK_FILES) \
-         $(KERNEL) $(LOADER_SRCS) $(PICTURES)
+         $(KERNEL) $(LOADER_SRCS) $(PICTURES) $(SOUNDS)
 	python3 tools/mkfs.py $(DISK) $?
 
 $(PICTURES): tools/picture.py
 	@mkdir -p $(dir $@)
 	python3 tools/picture.py $@
+
+$(SOUNDS): tools/chime.py
+	@mkdir -p $(dir $@)
+	python3 tools/chime.py $@
 
 # --if-missing: if the disk has no "kernel" (you deleted it from hobby_os,
 # say), build/kernel goes back on it; the loader would have nothing to load.
@@ -309,7 +316,7 @@ kernel-out:
 # them, the kernel lock between them. TEST_SMP=1 for one.
 TEST_SMP   ?= 4
 ON_TEST    := HOBBY_SMP=$(TEST_SMP)
-test: $(KERNEL) $(LOADER) $(USER_BINS) $(PICTURES)
+test: $(KERNEL) $(LOADER) $(USER_BINS) $(PICTURES) $(SOUNDS)
 	$(ON_TEST) python3 tests/run.py $(TESTS)
 	$(ON_TEST) python3 tests/asm.py $(TESTS)
 	$(ON_TEST) python3 tests/boot.py
@@ -330,7 +337,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS) $(PICTURES)
 fuzz: $(KERNEL) $(HOBC)
 	python3 tests/fuzz.py $(FUZZ)
 
-newdisk: $(USER_BINS) $(KERNEL) $(PICTURES)
+newdisk: $(USER_BINS) $(KERNEL) $(PICTURES) $(SOUNDS)
 	python3 tools/mkfs.py --new $(DISK) $(NEWDISK_FILES)
 
 clean:

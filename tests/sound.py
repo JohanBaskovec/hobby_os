@@ -17,8 +17,13 @@ speakers would have heard, which the test reads back. It checks that:
 - step 142, tones: beep 440 1000 ends at once, the kernel plays the tone;
   beep -w 523 200 0 100 784 200 waits, its notes after the first one's:
   each its pitch, the rest silent, all as long as asked.
+- step 143, play: WAV files made here, at other rates, in 8 bits and two
+  channels: what they are, said; each played at its pitch, as long, as
+  loud (the channels' average); chime.wav, the disk's; and files that
+  aren't WAV, refused.
 """
 
+import math
 import os
 import shutil
 import struct
@@ -31,7 +36,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, MKFS      # tools/machine.py
 
-PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("wave", "beep")]
+PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("wave", "beep", "play")]
+CHIME = os.path.join(ROOT, "build", "chime.wav")
 RATE = 44100
 
 failed = 0
@@ -110,6 +116,71 @@ def tones(tmp, image):
     check("  the rest: silence", max(abs(v) for v in rest) == 0, max(abs(v) for v in rest))
 
 
+def wav_file(path, rate, channels, bits, waves, ms):
+    """A WAV file: waves[c] = (hz, loudness) for channel c."""
+    frames = rate * ms // 1000
+    values = []
+    for i in range(frames):
+        for hz, loud in waves[:channels]:
+            v = round(loud * math.sin(2 * math.pi * hz * i / rate))
+            values.append(v + 128 if bits == 8 else v)
+    data = bytes(values) if bits == 8 else struct.pack(f"<{len(values)}h", *values)
+    block = channels * bits // 8
+    with open(path, "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
+                + b"fmt " + struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * block,
+                                        block, bits)
+                + b"data" + struct.pack("<I", len(data)) + data)
+
+
+def wav_files(tmp):
+    """Step 143: play."""
+    low = os.path.join(tmp, "low.wav")      # 22050 a second, two channels
+    wav_file(low, 22050, 2, 8, [(600, 96), (600, 32)], 400)     # of 8 bits
+    high = os.path.join(tmp, "high.wav")    # 48000, one, 16 bits
+    wav_file(high, 48000, 1, 16, [(1000, 8000)], 300)
+    text = os.path.join(tmp, "note.txt")
+    open(text, "w").write("not a sound\n")
+    image = os.path.join(tmp, "play.img")
+    subprocess.check_call([sys.executable, MKFS, "--new", image, KERNEL, low, high, text, CHIME]
+                          + PROGRAMS, stdout=subprocess.DEVNULL)
+    wav = os.path.join(tmp, "played.wav")
+    m = Machine(image, sound=wav)
+    try:
+        out = m.command("play low.wav")
+        check("play low.wav: what it is", out == "low.wav: 22050 Hz, 8 bits, 2 channels, 0.40 s\n",
+              out)
+        out = m.command("play high.wav")
+        check("play high.wav: what it is", out == "high.wav: 48000 Hz, 16 bits, one channel, 0.30 s\n",
+              out)
+        out = m.command("play note.txt")
+        check("play note.txt: not a WAV file",
+              out.startswith("play: note.txt: not a WAV file\n"), out)
+        out = m.command("play nothing.wav")
+        check("play nothing.wav: not there", out.startswith("play: can't read nothing.wav: "), out)
+        out = m.command("play chime.wav")
+        check("play chime.wav, the disk's",
+              out == "chime.wav: 22050 Hz, 16 bits, one channel, 1.40 s\n", out)
+    finally:
+        m.stop()
+    values = samples(wav)
+    parts = sounds(values)
+    if not parts:
+        check("play: something played", False)
+        return
+    a = parts[0][0]
+    for name, hz, loud, start, end in (("low.wav", 600, 16384, 50, 350),
+                                       ("high.wav", 1000, 8000, 450, 650)):
+        part = values[a + start * RATE // 1000:a + end * RATE // 1000]
+        heard = pitch(part)
+        check(f"  {name}: its pitch", abs(heard - hz) < hz * 0.02, f"{heard:.1f} Hz")
+        top = max(abs(v) for v in part)
+        check(f"  {name}: as loud", abs(top - loud) < loud * 0.04, top)
+    chime = values[a + 700 * RATE // 1000:]
+    check("  chime.wav: after them, its loudest about 12000",
+          11000 < max(abs(v) for v in chime) < 12500, max(abs(v) for v in chime))
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hobby_sound_")
     try:
@@ -157,6 +228,7 @@ def main():
                 loud = max(abs(v) for v in part)
                 check(f"  {hz} Hz: a quarter as loud as can be", 7800 < loud < 8600, loud)
         tones(tmp, image)
+        wav_files(tmp)
     finally:
         shutil.rmtree(tmp)
     print("all passed" if failed == 0 else f"{failed} failed")
