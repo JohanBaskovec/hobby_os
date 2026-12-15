@@ -77,8 +77,8 @@
 #                   caller started, or one it
 #                   started, and so on: 105)
 #   28  processes   a0 = buffer, a1 = how many   how many processes there
-#                   entries fit there (72 bytes  are (only what fits is
-#                   each: 148)                   copied: proc_entries)
+#                   entries fit there (80 bytes  are (only what fits is
+#                   each: 149)                   copied: proc_entries)
 #   29  harts       a0 = buffer, a1 = how many   how many harts there are
 #                   entries fit there (48 bytes  (only what fits is copied:
 #                   each)                        hart_entries, step 49)
@@ -123,6 +123,10 @@
 #                   the pages of 4 KiB, free
 #                   ones, the disk's blocks for
 #                   files, free ones
+#   43  sound       (sound.s, step 141)
+#   44  tone        a0 = Hz, a1 = ms             0, or < 0 (sound.s, 142)
+#   45  nice        a0 = PID (0: the caller),    0, or < 0 (proc_nice,
+#                   a1 = 0 to 9                  step 149)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -151,11 +155,11 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         45
+.equ SYS_COUNT,         46
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         72      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
-.equ PS_SIZE,           72      # std.hob's Process (proc_entries)
+.equ PS_SIZE,           80      # std.hob's Process (proc_entries)
 .equ PS_MAX,            1024    # More than the process table holds
 .equ HS_SIZE,           48      # std.hob's Hart (hart_entries)
 .equ HS_MAX,            1024    # More than there are harts
@@ -1034,7 +1038,7 @@ syscall_table:
     .dword proc_fork, display_mouse, sys_clock, sys_power
     .dword sys_share, sys_unshare, sys_try_write, sys_rename
     .dword sys_terminal, sys_network, sys_system, sys_sound
-    .dword sys_tone
+    .dword sys_tone, proc_nice
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

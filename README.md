@@ -254,6 +254,7 @@ Each step has a lesson in `docs/`:
 | 146 | Alt-Tab, and keys for windows: Alt-Tab's list of windows (Shift goes back), Alt-F4, the logo key or Ctrl-Esc for Start, F10 for a menu bar; the arrows and Enter in menus | [docs/146-keys.md](docs/146-keys.md) |
 | 147 | A picture as wallpaper: desk draws a BMP file all over the desktop (its shape kept), from Pictures' right-click menu Set as Wallpaper or a .bmp dropped on the desktop; Settings, No picture; kept in /desk.txt | [docs/147-wallpaper.md](docs/147-wallpaper.md) |
 | 148 | A task manager: the kernel counts each process's time on the harts (std's Process.cpu); Processes shows each one's CPU over the last second, chooses a row, and End Process asks desk to end it (REQUEST_END) | [docs/148-task-manager.md](docs/148-task-manager.md) |
+| 149 | Priorities: a process's niceness, 0 to 9 (it lets that many turns go by for each one it takes, when others are ready); the nice system call, inherited by spawn and fork; the nice program; Process.nice | [docs/149-nice.md](docs/149-nice.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -679,6 +680,26 @@ assembled.
   - [x] 146. Alt-Tab, and keys for windows
   - [x] 147. A picture as wallpaper
   - [x] 148. A task manager
+- [ ] 149-152. Processes and scheduling
+  - [x] 149. Priorities: `nice`
+  - [ ] 150. `top` in the Terminal
+  - [ ] 151. Processes: sorted, a whole tree ended, a priority set
+  - [ ] 152. A CPU graph for each hart
+- [ ] 153-156. Debugging inside hobby_os
+  - [ ] 153. Breakpoints: one process stops and looks at another
+  - [ ] 154. A debugger, `dbg`: by Hob line, step, variables, the stack
+  - [ ] 155. A profiler, `prof`: where a program spends its time
+  - [ ] 156. Debug from the Editor
+- [ ] 157-160. Shared tools for programs
+  - [ ] 157. Open and Save dialogs, shared
+  - [ ] 158. Print Screen: screenshots as BMP files
+  - [ ] 159. Notifications
+  - [ ] 160. A clock with alarms
+- [ ] 161-164. Two machines
+  - [ ] 161. Two hobby_os's on one network
+  - [ ] 162. Files sent from one to the other
+  - [ ] 163. The other machine's folders in Files
+  - [ ] 164. A shared Sketch
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

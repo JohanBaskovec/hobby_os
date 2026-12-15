@@ -1,0 +1,116 @@
+// Step 149: nice. Twice as many spinning children as harts: half as they
+// were, half at 9. The nice ones let 9 turns go by for each one they
+// take: their time on the harts is a small part of the others'. And
+// the rules: a child inherits its parent's niceness, a value out of 0..9
+// is the nearest, a process that isn't ours can't be changed.
+import "std";
+
+fn result(what: []const u8, ok: bool) {
+    print(what);
+    if ok {
+        print(": yes\n");
+    } else {
+        print(": NO\n");
+    }
+}
+
+// entry: the process with this PID, now -> its niceness and time, or -1.
+fn entry(pid: i64) -> (i64, i64) {
+    table: [32]Process;
+    n: i64 = processes(table[..]);
+    for i: i64 in 0..min(n, 32) {
+        if table[i].pid == pid {
+            return table[i].nice, table[i].cpu;
+        }
+    }
+    return -1, -1;
+}
+
+fn me() -> i64 {
+    table: [32]Process;
+    n: i64 = processes(table[..]);
+    for i: i64 in 0..min(n, 32) {
+        if equal(process_name(&table[i]), "nice_turns") && table[i].state == RUNNING {
+            return table[i].pid;
+        }
+    }
+    return -1;
+}
+
+fn spin_for_ever() {
+    count: i64 = 0;
+    while true {
+        count += 1;
+    }
+}
+
+fn main() -> i64 {
+    us: i64 = me();
+    level: i64 = 0;
+    time: i64 = 0;
+    level, time = entry(us);
+    result("we start at 0", level == 0);
+    result("nice(0, 3): ours is 3", nice(0, 3) == 0 && entry_nice(us) == 3);
+    child: i64 = fork();
+    if child == 0 {
+        spin_for_ever();
+    }
+    result("a child: as nice as its parent", entry_nice(child) == 3);
+    result("nice(child, 20): 9", nice(child, 20) == 0 && entry_nice(child) == 9);
+    result("nice(child, -5): 0", nice(child, -5) == 0 && entry_nice(child) == 0);
+    _ = kill(child);
+    _ = wait(child);
+    result("our own PID: us", nice(us, 0) == 0 && entry_nice(us) == 0);
+    result("a PID nobody has: refused", nice(-7, 1) == -21);
+
+    none: [1]Hart;
+    n: i64 = clamp(harts(none[0..0]), 1, 8);
+    kids: [16]i64;
+    for k: i64 in 0..2 * n {
+        pid: i64 = fork();
+        if pid == 0 {
+            spin_for_ever();
+        }
+        kids[k] = pid;
+        if k % 2 == 1 {                 // Every other one: nice.
+            _ = nice(pid, NICE_MOST);
+        }
+    }
+    before: [16]i64;
+    for k: i64 in 0..2 * n {
+        before[k] = entry_cpu(kids[k]);
+    }
+    sleep(1500);
+    plain: i64 = 0;
+    nicer: i64 = 0;
+    for k: i64 in 0..2 * n {
+        used: i64 = entry_cpu(kids[k]) - before[k];
+        if k % 2 == 1 {
+            nicer += used;
+        } else {
+            plain += used;
+        }
+    }
+    for k: i64 in 0..2 * n {
+        _ = kill(kids[k]);
+        _ = wait(kids[k]);
+    }
+    result("the others ran most of the time", plain > 1000000 * n / 2);
+    result("the nice ones, less than a third as long", nicer * 3 < plain);
+    result("but not never", nicer > 0);
+    return 0;
+}
+
+fn entry_nice(pid: i64) -> i64 {
+    level: i64 = 0;
+    time: i64 = 0;
+    level, time = entry(pid);
+    return level;
+}
+
+fn entry_cpu(pid: i64) -> i64 {
+    level: i64 = 0;
+    time: i64 = 0;
+    level, time = entry(pid);
+    return time;
+}

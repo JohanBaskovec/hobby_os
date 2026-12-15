@@ -114,7 +114,13 @@
                                 # gives back down to there, no further)
 .equ P_CPU,         976         # Its time on the harts, in all (step
                                 # 148): time counter's units
-.equ PROC_SIZE,     984
+.equ P_NICE,        984         # How nice it is to the others (step
+                                # 149): 0 to NICE_MOST. With others
+                                # ready, it lets this many turns go by
+                                # before it takes one
+.equ P_SKIP,        992         # ... turns it still lets go by
+.equ PROC_SIZE,     1000
+.equ NICE_MOST,     9
 
 # The saved registers ("context"), inside the slot:
 .equ C_RA,          0
@@ -140,6 +146,7 @@
 .section .text
 .global proc_init
 .global proc_spawn
+.global proc_nice
 .global proc_fork
 .global proc_wait
 .global proc_wait_child
@@ -327,6 +334,9 @@ locked_spawn:
     sd      s2, P_DETACHED(s3)
     ld      t0, H_PROC(tp)      # Its parent: whoever starts it (the shell,
                                 # or a program: step 43).
+    ld      t1, P_NICE(t0)      # As nice as its parent (step 149).
+    sd      t1, P_NICE(s3)
+    sd      zero, P_SKIP(s3)
     ld      t0, P_PID(t0)
     sd      t0, P_PARENT(s3)
     sd      zero, P_CATCH(s3)
@@ -573,6 +583,9 @@ locked_fork:
     sd      zero, P_EXIT(s1)
     sd      zero, P_CPU(s1)     # (step 148)
     sd      zero, P_DETACHED(s1)    # The parent waits for it (or ends).
+    ld      t0, P_NICE(s0)      # As nice as its parent (step 149).
+    sd      t0, P_NICE(s1)
+    sd      zero, P_SKIP(s1)
     ld      t0, P_PID(s0)
     sd      t0, P_PARENT(s1)
     li      t0, 1               # The child too.
@@ -854,6 +867,7 @@ hart_scheduler:
 
 .Lsched_scan:
     rdtime  s3                  # s3 = now
+    li      s5, 0               # s5 = a nice one passed over (step 149)
     la      t0, sched_last
     ld      s1, 0(t0)           # s1 = the slot given a turn last, by any hart
     li      s2, 1               # Look at slots s1+1, s1+2, ... wrapping
@@ -887,11 +901,19 @@ hart_scheduler:
 3:  li      t3, READY           # Ready, and no hart runs it?
     bne     t2, t3, 4f
     ld      t3, P_HART(a0)
-    beqz    t3, .Lsched_found
+    bnez    t3, 4f
+    ld      t3, P_SKIP(a0)      # Nice (step 149): it lets this turn go
+    beqz    t3, .Lsched_found   # by, for the others. (If there are
+    addi    t3, t3, -1          # none, it's the one: below.)
+    sd      t3, P_SKIP(a0)
+    bnez    s5, 4f
+    mv      s5, a0
 4:  addi    s2, s2, 1
     j       1b
 
 .Lsched_idle:
+    mv      a0, s5              # Nobody else: the nice one it passed
+    bnez    a0, .Lsched_found   # over, after all.
     # Nobody to run. Say we're idle (harts_nudge will wake us when someone
     # gets ready), let go of the lock, and wait (hart_wait, harts.s). Then
     # take the lock back, turn interrupts on for a moment, to let the trap
@@ -933,6 +955,8 @@ hart_scheduler:
     j       .Lsched_scan
 
 .Lsched_found:
+    ld      t0, P_NICE(a0)      # Its next turns, after this one: as many
+    sd      t0, P_SKIP(a0)      # go by first as it's nice (step 149).
     la      t0, proc_table      # Its turn: remember its slot, for the next
     sub     t1, a0, t0          # scan, on any hart.
     li      t2, PROC_SIZE
@@ -1325,6 +1349,48 @@ proc_descendant:
     j       4f
 3:  li      a0, 1
 4:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# proc_nice: the nice system call (step 149): how nice a process is to
+# the others, 0 (not at all: as it was) to NICE_MOST (it lets 9 turns go
+# by for each one it takes, when others are ready to run).
+#   a0 = PID: 0 for the caller itself, or a program it started (and so
+#   on down, as kill); a1 = the value: below 0 is 0, above NICE_MOST is
+#   NICE_MOST -> a0 = 0, or -ERR_NO_CHILD
+# The programs it starts from then on are as nice (spawn, fork).
+proc_nice:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0
+    bgez    a1, 1f              # The value, between 0 and NICE_MOST.
+    li      a1, 0
+1:  li      t0, NICE_MOST
+    ble     a1, t0, 2f
+    mv      a1, t0
+2:  mv      s1, a1
+    ld      t0, H_PROC(tp)
+    ld      t1, P_PID(t0)
+    beqz    s0, 3f              # 0, or our own PID: us.
+    beq     s0, t1, 3f
+    mv      a0, s0              # Else one we started, or below.
+    call    proc_descendant
+    li      t0, -ERR_NO_CHILD
+    beqz    a0, 4f
+    mv      a0, s0
+    call    find_pid
+    li      t0, -ERR_NO_CHILD
+    beqz    a0, 4f
+    mv      t0, a0
+3:  sd      s1, P_NICE(t0)
+    sd      zero, P_SKIP(t0)
+    li      t0, 0
+4:  mv      a0, t0
+    ld      ra, 24(sp)
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     addi    sp, sp, 32
@@ -1757,9 +1823,10 @@ proc_list:
 # SLEEPING or ZOMBIE), 64 bits each; the name, 24 bytes, zeros after it;
 # then 1 if it's in the background (nobody waits for it), 64 bits; then
 # (step 73) its memory, in KiB, 64 bits; then (step 148) its time on the
-# harts, in microseconds, the turn going on counted.
+# harts, in microseconds, the turn going on counted; then (step 149) how
+# nice it is, 0 to 9 (proc_nice).
 # -----------------------------------------------------------------------------
-.equ PS_SIZE,       72
+.equ PS_SIZE,       80
 .equ PS_COUNTS_PER_US, 10       # The time counter: 10 MHz (timer.s)
 
 proc_entries:
@@ -1814,6 +1881,8 @@ proc_entries:
 5:  li      t4, PS_COUNTS_PER_US
     divu    t3, t3, t4
     sd      t3, 64(s0)
+    ld      t3, P_NICE(s3)      # How nice (step 149).
+    sd      t3, 72(s0)
     addi    s0, s0, PS_SIZE
     addi    s1, s1, -1
 4:  addi    s3, s3, PROC_SIZE

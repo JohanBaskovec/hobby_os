@@ -1,0 +1,10 @@
+we start at 0: yes
+nice(0, 3): ours is 3: yes
+a child: as nice as its parent: yes
+nice(child, 20): 9: yes
+nice(child, -5): 0: yes
+our own PID: us: yes
+a PID nobody has: refused: yes
+the others ran most of the time: yes
+the nice ones, less than a third as long: yes
+but not never: yes

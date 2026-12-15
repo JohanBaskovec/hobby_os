@@ -603,6 +603,12 @@ Step 148 ([docs/148-task-manager.md](../docs/148-task-manager.md)):
 in its window makes it spin, and its CPU is 50 to 100%; its row,
 chosen, then End Process: "Ended hang", the row gone, and desk leaves
 with no notice.
+Step 149 ([docs/149-nice.md](../docs/149-nice.md)):
+`programs/nice_turns.hob` checks nice's rules (inherited by a child,
+kept between 0 and 9, refused for a process that isn't ours), then
+spins twice as many children as harts, every other one at 9: those ran
+less than a third as long as the others, but not never. `shell.py` runs
+`nice 5 grep` and `nice -p` on a process that isn't ours.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -1,0 +1,77 @@
+// nice: run a command, nicer to the others; or make a running one nicer.
+//
+//     nice 5 hobc big.hob         hobc lets 5 turns go by for each one
+//                                 it takes, while others want to run
+//     nice -p 12 9                process 12 (one we started, or below)
+//
+// A process's niceness is 0 to 9 (step 149): 0 is as it was, 9 lets the
+// others run 9 turns for each of its own, when they're ready to. Alone,
+// it runs all the same: being nice costs nothing when nobody waits. The
+// command runs as a program of its own (spawn), as nice as nice made
+// itself; its exit code is nice's. (docs/149-nice.md)
+import "std";
+
+fn usage() -> i64 {
+    print_error("Usage: nice <0 to 9> <command>, or nice -p <PID> <0 to 9>\n");
+    return 2;
+}
+
+// number: a word of digits -> its value, or -1.
+fn number(word: []const u8) -> i64 {
+    if word.len == 0 || word.len > 9 {
+        return -1;
+    }
+    n: i64 = 0;
+    for c: u8 in word {
+        if c < '0' || c > '9' {
+            return -1;
+        }
+        n = n * 10 + (c - '0') as i64;
+    }
+    return n;
+}
+
+fn main(args: []u8) -> i64 {
+    first: []const u8 = "";
+    rest: []const u8 = "";
+    first, rest = split_word(args);
+    if equal(first, "-p") {             // A running process.
+        pid_word: []const u8 = "";
+        value_word: []const u8 = "";
+        pid_word, rest = split_word(rest);
+        value_word, rest = split_word(rest);
+        target: i64 = number(pid_word);
+        level: i64 = number(value_word);
+        if target < 0 || level < 0 || level > NICE_MOST || rest.len > 0 {
+            return usage();
+        }
+        err: i64 = nice(target, level);
+        if err < 0 {
+            print_error("nice: ");
+            print_error(pid_word);
+            print_error(": ");
+            print_error(error_text(err));
+            print_error("\n");
+            return 1;
+        }
+        return 0;
+    }
+    value: i64 = number(first);
+    if value < 0 || value > NICE_MOST || rest.len == 0 {
+        return usage();
+    }
+    _ = nice(0, value);                 // Us, then the command: as nice.
+    pid: i64 = spawn(rest, STDIN, STDOUT);
+    if pid < 0 {
+        name: []const u8 = "";
+        after: []const u8 = "";
+        name, after = split_word(rest);
+        print_error("nice: ");
+        print_error(name);
+        print_error(": ");
+        print_error(error_text(pid));
+        print_error("\n");
+        return 1;
+    }
+    return wait(pid);
+}

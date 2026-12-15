@@ -37,7 +37,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper")]
+                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -322,6 +322,14 @@ def main():
              "time nope")
         tool("time", "Usage: time <command>, for example: time hobc primes.hob\n"
              "[exited with code 2]\n", "time: no command")
+        # Step 149: nice, a command nicer to the others; the exit code its.
+        tool("nice 5 grep disk hello.txt", "Hello! This file was copied onto hobby_os's disk by tools/mkfs.py.\n",
+             "nice 5 grep: its output")
+        tool("nice 9 grep zzz hello.txt", "[exited with code 1]\n", "nice: the command's exit code")
+        tool("nice 12 hello", "Usage: nice <0 to 9> <command>, or nice -p <PID> <0 to 9>\n"
+             "[exited with code 2]\n", "nice 12: not 0 to 9")
+        tool("nice -p 999 3", "nice: 999: not a program of ours\n[exited with code 1]\n",
+             "nice -p: a process that isn't ours")
         m.send("time cat\r")
         m.expect(rb"time cat\r\n")
         m.send("typed\r")
