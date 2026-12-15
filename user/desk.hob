@@ -146,6 +146,8 @@ const SETTINGS_SIZE: i64 = 4096;        // the file, at most
 const KEEP_ITEM: i64 = 4;               // Settings' item that says it
 const DO_BIG_TEXT: i64 = 31;            // Settings: Bigger text (step 131),
 const TEXT_ITEM: i64 = 8;               // its item
+const DO_SOUNDS: i64 = 33;              // Settings: sounds on, off (144),
+const SOUNDS_ITEM: i64 = 9;             // its item
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
 const ICON_SKETCH: i64 = 10;
@@ -153,6 +155,7 @@ const ICON_RALLY: i64 = 11;
 const ICON_PICTURE: i64 = 12;           // (step 128)
 const ICON_PAGE: i64 = 13;              // (step 129: the Page Viewer's)
 const ICON_TRASH: i64 = 14;             // (step 140: empty, or full)
+const ICON_SOUND: i64 = 15;             // (step 144: on, or off)
 const DO_TRASH: i64 = 32;               // the Trash's icon: Files, in it
 const DESK_ICONS: i64 = 8;              // icons on the desktop (step 129)
 const CELL_W: i64 = 76;                 // an icon's place: its picture, its
@@ -328,6 +331,7 @@ icon_moved: bool;                       // it was dragged, not only clicked
 icon_click: i64 = -10000;               // when an icon was last clicked
 icon_scale: i64 = 1;                    // draw_icon's: 1 in menus
 big_text: bool;                         // programs' text, bigger (131)
+quiet: bool;                            // desk's sounds, off (step 144)
 about_harts: i64;                       // About (step 132): what it shows,
 about_busy: i64;                        // measured each second: the harts,
 about_was_busy: i64;                    // busy (%), from these sums at the
@@ -370,6 +374,10 @@ fn main(args: []u8) -> i64 {
     for i: i64 in 0..start_count {      // window places, and which
         start_program(starts[i][0..start_lens[i]]);     // programs: since
     }                                   // step 102, Processes.)
+    play(523, 90);                      // A tune (step 144): C E G C, up.
+    play(659, 90);
+    play(784, 90);
+    play(1047, 200);
     rest: []const u8 = args;            // "desk greeter calculator": those
     while rest.len > 0 {                // too (step 103).
         name: []const u8, after: []const u8 = split_word(rest);
@@ -1242,6 +1250,7 @@ fn drop_carried() {
 // icon, full.
 fn trash_lines(text: []const u8) {
     start: i64 = 0;
+    trashed: i64 = 0;
     for i: i64 in 0..text.len + 1 {
         if i < text.len && text[i] != '\n' {
             continue;
@@ -1249,9 +1258,14 @@ fn trash_lines(text: []const u8) {
         if i > start && i - start <= TEXT {
             path: [TEXT]u8;             // (Ours: the kernel refuses a
             copy(path[..], text[start..i]);     // path in shared memory.)
-            _ = move_to_trash(path[0..i - start]);
+            if move_to_trash(path[0..i - start]) == 0 {
+                trashed += 1;
+            }
         }
         start = i + 1;
+    }
+    if trashed > 0 {                    // (Step 144: a low thud.)
+        play(147, 80);
     }
     check_trash();
 }
@@ -1491,6 +1505,7 @@ fn ask_end_it(w: *Window) {
     }
     close_desk_window(DO_END_IT);
     show_window(DO_END_IT, 312, 280, 400, 130, "Not Responding", paint_end_it, end_it_event);
+    ding();
 }
 
 fn paint_end_it(w: *Window, x: i64, y: i64, width: i64, height: i64) {
@@ -1530,6 +1545,23 @@ fn notice(command: []const u8, code: i64) {
     notice_code = code;
     close_desk_window(DO_NOTICE);
     show_window(DO_NOTICE, 332, 280, 360, 130, "Program Ended", paint_notice, notice_event);
+    ding();
+}
+
+// --- desk's sounds (step 144) -----------------------------------------------
+
+// play: a tone, unless sounds are off (Settings). The kernel plays it
+// while desk goes on (tone, step 142); no card: nothing.
+fn play(hz: i64, ms: i64) {
+    if !quiet {
+        _ = tone(hz, ms);
+    }
+}
+
+// ding: a dialog opened: B, then G, lower.
+fn ding() {
+    play(988, 100);
+    play(784, 180);
 }
 
 fn paint_notice(w: *Window, x: i64, y: i64, width: i64, height: i64) {
@@ -1852,6 +1884,7 @@ fn make_menus() {
     add(SETTINGS_MENU, "Edit settings", ICON_EDITOR, -1, DO_EDIT_SETTINGS);
     add(SETTINGS_MENU, "", ICON_NONE, -1, DO_NOTHING);  // (Step 131.)
     add(SETTINGS_MENU, "Bigger text", ICON_EDITOR, -1, DO_BIG_TEXT);
+    add(SETTINGS_MENU, "Turn sounds off", ICON_SOUND, -1, DO_SOUNDS);    // (144)
     add(SHUT_DOWN_MENU, "Back to the shell", ICON_NONE, -1, DO_QUIT);
     add(SHUT_DOWN_MENU, "Restart", ICON_NONE, -1, DO_RESTART);
     add(SHUT_DOWN_MENU, "Power off", ICON_NONE, -1, DO_POWER_OFF);
@@ -2085,6 +2118,11 @@ fn act(action: i64) {
         keep_label();
         tell_text_size();
         save_settings();
+    } else if action == DO_SOUNDS {     // (Step 144.)
+        quiet = !quiet;
+        keep_label();
+        save_settings();
+        play(784, 80);                  // (Turned on: heard at once.)
     } else if action == DO_KEEP_PLACES {
         keep_places = !keep_places;
         place_count = 0;                // (From now on: none yet.)
@@ -2107,6 +2145,10 @@ fn act(action: i64) {
         save_settings();                // (So that there's a file.)
         start_program("editor /desk.txt");
     } else if action == DO_QUIT {
+        play(1047, 90);                 // (Step 144: the tune, down. The
+        play(784, 90);                  // kernel plays it after we've
+        play(659, 90);                  // gone.)
+        play(523, 200);
         exit(0);
     } else if action == DO_RESTART {
         restart();
@@ -2197,6 +2239,20 @@ fn draw_icon(kind: i64, x: i64, y: i64, action: i64) {
         icon_rect(x, y, 3, 1, 10, 14, WHITE);
         for k: i64 in 0..4 {
             icon_rect(x, y, 4, 3 + k * 3, 8 - k % 2 * 3, 1, SHADOW);
+        }
+    } else if kind == ICON_SOUND {      // (Step 144.)
+        icon_rect(x, y, 1, 6, 4, 5, BLACK);            // a speaker: its box,
+        for k: i64 in 0..4 {                           // its cone
+            icon_rect(x, y, 5 + k, 5 - k, 1, 7 + 2 * k, BLACK);
+        }
+        if quiet {
+            for k: i64 in 0..5 {                       // off: a red cross
+                icon_rect(x, y, 10 + k, 6 + k, 1, 1, 0xc03030);
+                icon_rect(x, y, 14 - k, 6 + k, 1, 1, 0xc03030);
+            }
+        } else {
+            icon_rect(x, y, 10, 6, 1, 5, SHADOW);      // on: its waves
+            icon_rect(x, y, 12, 4, 1, 9, SHADOW);
         }
     } else if kind == ICON_TERMINAL {
         icon_rect(x, y, 0, 1, 16, 14, BLACK);              // a small screen,
@@ -2610,6 +2666,8 @@ fn setting(text: []const u8) {
         keep_places = equal(after, "on");
     } else if equal(word, "text") {     // (Step 131.)
         big_text = equal(after, "big");
+    } else if equal(word, "sounds") {   // (Step 144.)
+        quiet = equal(after, "off");
     } else if equal(word, "icon") {     // "icon files 940 12" (step 129)
         name: []const u8, numbers: []const u8 = split_word(after);
         xs: []const u8, ys: []const u8 = split_word(numbers);
@@ -2656,7 +2714,7 @@ fn add_start(command: []const u8) {
 }
 
 // keep_label: Settings' items say what they will do (Keep window
-// places, Bigger text).
+// places, Bigger text, Turn sounds off).
 fn keep_label() {
     label: []const u8 = "Keep window places";
     if keep_places {
@@ -2668,6 +2726,11 @@ fn keep_label() {
         label = "Normal text";
     }
     menus[SETTINGS_MENU].items[TEXT_ITEM].label = label;
+    label = "Turn sounds off";          // (Step 144.)
+    if quiet {
+        label = "Turn sounds on";
+    }
+    menus[SETTINGS_MENU].items[SOUNDS_ITEM].label = label;
 }
 
 // tell_text_size: Bigger text, changed (step 131): each program running
@@ -2706,6 +2769,9 @@ fn save_settings() {
     }
     if big_text {                       // (Step 131.)
         t.add("text big\n");
+    }
+    if quiet {                          // (Step 144.)
+        t.add("sounds off\n");
     }
     for i: i64 in 0..place_count {
         p: *Place = &places[i];

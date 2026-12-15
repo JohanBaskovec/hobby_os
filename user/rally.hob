@@ -18,7 +18,10 @@
 // screen takes a few milliseconds: there's no need to draw only what
 // changed. Since step 108, desk starts it in a window too: the court is
 // the window's inside, and window.hob's frames turn desk's events into
-// keys. (docs/34-rally.md, docs/108-games-in-windows.md)
+// keys. Since step 144 it has sounds: a tick off the walls, a higher one
+// off a paddle, a low note for a point, a tune at the end. The kernel
+// plays them while the game goes on (tone, step 142). (docs/34-rally.md,
+// docs/108-games-in-windows.md, docs/144-sounds.md)
 
 import "std";
 import "gfx";
@@ -49,6 +52,9 @@ const MAX_SPEED: i64 = 15;              // less than PADDLE_W + BALL: the
 const SERVE_FRAMES: i64 = 45;           // a pause before each serve
 const TRAIL: i64 = 4;                   // where the ball was: a trail
 const FRAME_MS: i64 = 20;
+const WALL_HZ: i64 = 330;               // The sounds (step 144): E4,
+const PADDLE_HZ: i64 = 660;             // an octave up,
+const POINT_HZ: i64 = 196;              // a low G.
 
 const TITLE: i64 = 0;                   // The states of the game.
 const PLAY: i64 = 1;
@@ -211,9 +217,11 @@ fn update() {
     if ball_y < top {                   // The walls: it bounces back as
         ball_y = 2 * top - ball_y;      // far as it went past.
         ball_dy = -ball_dy;
+        _ = tone(WALL_HZ, 25);          // (Step 144: no card, no sound.)
     } else if ball_y + BALL > bottom {
         ball_y = 2 * (bottom - BALL) - ball_y;
         ball_dy = -ball_dy;
+        _ = tone(WALL_HZ, 25);
     }
 
     // A paddle: the ball crossed its face in this frame, and they're at
@@ -268,13 +276,16 @@ fn hit(paddle_y: i64) {
         ball_dx = speed;
     }
     ball_dy = (ball_y + BALL / 2 - (paddle_y + PADDLE_H / 2)) / 6;
+    _ = tone(PADDLE_HZ, 35);
 }
 
 // point: someone scored. The ball is served towards the other side
 // (direction), unless the game is over.
 fn point(direction: i64) {
+    _ = tone(POINT_HZ, 250);
     if left_score == to_win || right_score == to_win {
         state = OVER;
+        tune();
         print("rally: ");
         print(join("", left_score, " - "));
         print_int(right_score);
@@ -284,6 +295,21 @@ fn point(direction: i64) {
         return;
     }
     serve(direction);
+}
+
+// tune: the game is over. After a short rest, up for a win (C E G),
+// down when the computer won (G E C). Two players: someone won.
+fn tune() {
+    _ = tone(0, 150);
+    if players == 1 && right_score > left_score {
+        _ = tone(392, 160);
+        _ = tone(330, 160);
+        _ = tone(262, 400);
+        return;
+    }
+    _ = tone(523, 120);
+    _ = tone(659, 120);
+    _ = tone(784, 300);
 }
 
 fn winner() -> []const u8 {

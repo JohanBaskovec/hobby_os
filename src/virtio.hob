@@ -1220,6 +1220,11 @@ fn tone_sample(s: *Sound) -> i64 {
 // unless a program's samples are being put in one.
 fn snd_tones(s: *Sound) {
     while s.count > 0 && s.filling < 0 {
+        if tones_left(s) < SOUND_PERIOD / 2 && snd_busy(s) > SOUND_PERIOD {
+            return;                     // Less than a buffer's worth: kept
+        }                               // until the card has one buffer
+                                        // left, more tones may come by
+                                        // then (step 144: not silence).
         i: i64 = snd_free(s);
         if i < 0 {
             return;

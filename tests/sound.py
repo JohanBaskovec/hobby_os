@@ -17,6 +17,10 @@ speakers would have heard, which the test reads back. It checks that:
 - step 142, tones: beep 440 1000 ends at once, the kernel plays the tone;
   beep -w 523 200 0 100 784 200 waits, its notes after the first one's:
   each its pitch, the rest silent, all as long as asked.
+- step 144, desk's sounds: a tune when it starts (C E G C, up), the same
+  one down when it ends; started again, the tune, then Settings, Turn
+  sounds off: none when it ends, and /desk.txt keeps it ("sounds off"):
+  the next time, none at all.
 - step 143, play: WAV files made here, at other rates, in 8 bits and two
   channels: what they are, said; each played at its pitch, as long, as
   loud (the channels' average); chime.wav, the disk's; and files that
@@ -35,6 +39,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, MKFS      # tools/machine.py
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import screen                                   # its desk helpers (step 144)
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("wave", "beep", "play")]
 CHIME = os.path.join(ROOT, "build", "chime.wav")
@@ -181,6 +187,49 @@ def wav_files(tmp):
           11000 < max(abs(v) for v in chime) < 12500, max(abs(v) for v in chime))
 
 
+def desk_sounds(tmp):
+    """Step 144: desk's tunes, and its setting that turns them off."""
+    image = os.path.join(tmp, "desk.img")
+    subprocess.check_call([sys.executable, MKFS, "--new", image, KERNEL, screen.DESK,
+                           screen.PROCESSES, screen.SANS, screen.SANS_BOLD, screen.CAT],
+                          stdout=subprocess.DEVNULL)
+    wav = os.path.join(tmp, "desk.wav")
+    m = Machine(image, screen=True, sound=wav)
+    try:
+        for turn in range(3):           # Sounds on; turned off; off.
+            start = len(m.out)
+            m.type_text("desk")
+            m.press("ret")
+            shown = screen.until(lambda: screen.pixel(m, 5, 5) == screen.D_DESKTOP, 10)
+            time.sleep(1)               # (The tune: half a second.)
+            if turn == 1:
+                screen.settings_item(m, screen.SOUNDS_Y)
+                time.sleep(0.3)
+            out = screen.leave_desk(m, start)
+            time.sleep(1)
+            check(f"desk, {('sounds on', 'turned off', 'off')[turn]}: started, left",
+                  shown and "exited" not in out, out)
+        out = m.command("cat /desk.txt") or ""
+        check("desk: Turn sounds off, kept", "sounds off\n" in out, out)
+    finally:
+        m.stop()
+    values = samples(wav)
+    parts = sounds(values, gap=RATE // 200)     # (Each tune's last buffer
+    lengths = [(b - a) * 1000 / RATE for a, b in parts]     # ends in silence.)
+    check("desk: three tunes, 470 ms each, then nothing",
+          len(parts) == 3 and all(abs(n - 470) < 10 for n in lengths),
+          f"{[round(n) for n in lengths]}")
+    for k, ((a, _), notes) in enumerate(zip(parts, ([523, 659, 784, 1047],
+                                                    [1047, 784, 659, 523],
+                                                    [523, 659, 784, 1047]))):
+        for n, hz in enumerate(notes):
+            at = n * 90
+            part = values[a + (at + 10) * RATE // 1000:a + (at + 80) * RATE // 1000]
+            heard = pitch(part)
+            check(f"  tune {k + 1}: {hz} Hz at {at} ms", abs(heard - hz) < hz * 0.03,
+                  f"{heard:.1f} Hz")
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hobby_sound_")
     try:
@@ -228,6 +277,7 @@ def main():
                 loud = max(abs(v) for v in part)
                 check(f"  {hz} Hz: a quarter as loud as can be", 7800 < loud < 8600, loud)
         tones(tmp, image)
+        desk_sounds(tmp)
         wav_files(tmp)
     finally:
         shutil.rmtree(tmp)

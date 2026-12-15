@@ -579,6 +579,11 @@ Step 143 ([docs/143-wav-player.md](../docs/143-wav-player.md)):
 bits, one and two channels; `play` says what each is, and each is
 played at its pitch and loudness; `chime.wav`, the disk's, too; a text
 file and a missing one are refused.
+Step 144 ([docs/144-sounds.md](../docs/144-sounds.md)): `sound.py`
+starts desk three times with a screen and a sound card: its tune up when
+it starts, down when it leaves; Turn sounds off, kept in `/desk.txt`:
+silence. Each tune's eight notes at their pitch. `screen.py`'s Settings
+items are 22 pixels higher: the menu has one more.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
@@ -1002,7 +1007,8 @@ often the wave crosses zero, going up), and the loudest sample about 8192.
 Then tones (step 142): `beep 440 1000` doesn't wait, `beep -w` does, and
 the notes are all there, the rest between them silent. And WAV files
 (step 143): `play` reads them at other rates, sizes and channels, and the
-card plays each at its pitch and loudness.
+card plays each at its pitch and loudness. And desk's tunes (step 144),
+on a machine with a screen too.
 
 ```bash
 python3 tests/sound.py

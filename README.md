@@ -249,6 +249,7 @@ Each step has a lesson in `docs/`:
 | 141 | A sound card: virtio-sound's stream out, 44100 16-bit samples a second, one channel; five buffers of 20 ms, given back by the card as it plays them, taken back at each tick. sound_write (SYS_SOUND) waits for room; wave plays a sine wave, with math.hob's new sin. Tests read what QEMU's card played, from a WAV file | [docs/141-sound-card.md](docs/141-sound-card.md) |
 | 142 | Tones: tone(hz, ms) (SYS_TONE) queues a note and returns at once; the kernel makes its samples from the timer, a parabola for each half wave (no floats, no tables in the kernel), phase moved on by hz * 2^32 / 44100, 2 ms to rise and fall. beep plays the beep or a tune; a Terminal rings on BEL | [docs/142-tones.md](docs/142-tones.md) |
 | 143 | A WAV player: play reads a RIFF file's fmt and data chunks; 8 or 16 bits, any number of channels (their average), any rate (linear interpolation to 44100). chime.wav on the disk, made by tools/chime.py; Files opens a .wav with play, in a Terminal | [docs/143-wav-player.md](docs/143-wav-player.md) |
+| 144 | Sounds in Rally and desk: walls, paddles, points and a tune at the end; desk's tunes when it starts and leaves, a ding for its dialogs, Settings, Turn sounds off (kept in /desk.txt). And a fix: a part of a buffer of tones waits for more, not silence | [docs/144-sounds.md](docs/144-sounds.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -659,11 +660,11 @@ assembled.
   - [x] 138. When a file was changed: in Files and `ls -l`
   - [x] 139. Several files chosen, dragged and copied together
   - [x] 140. A Trash on the desktop
-- [ ] 141-144. Sound
+- [x] 141-144. Sound
   - [x] 141. A virtio-sound driver
   - [x] 142. Tones: a system call, and the first beep
   - [x] 143. A WAV player
-  - [ ] 144. Sounds in Rally and desk
+  - [x] 144. Sounds in Rally and desk
 - [ ] 145-148. The desktop, by keyboard and right click
   - [ ] 145. Right-click menus
   - [ ] 146. Alt-Tab, and keys for windows

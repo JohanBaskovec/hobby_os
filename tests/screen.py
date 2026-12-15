@@ -1306,8 +1306,9 @@ def settings_item(m, y):
     m.click(250, y)
 
 
-NIGHT_Y, KEEP_Y, START_THESE_Y, EDIT_SETTINGS_Y = 598, 650, 672, 694    # (Settings' items)
-BIG_TEXT_Y = 724                                                        # (step 131)
+NIGHT_Y, KEEP_Y, START_THESE_Y, EDIT_SETTINGS_Y = 576, 628, 650, 672    # (Settings' items)
+BIG_TEXT_Y = 702                                                        # (step 131)
+SOUNDS_Y = 724                          # (step 144: the menu, 22 higher)
 D_NIGHT = (0x20, 0x28, 0x48)
 
 
