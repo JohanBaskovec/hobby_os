@@ -142,6 +142,8 @@ const MENU_CONTEXT: i64 = 4;            // REQUEST_MENU's menu for that one,
 const REQUEST_WALLPAPER: i64 = 11;      // this picture (a BMP file's path),
                                         // the desktop's (step 147)
 const REQUEST_END: i64 = 12;            // end this process: its PID (148)
+const REQUEST_NICE: i64 = 13;           // make it this nice: its PID, the
+                                        // value (step 151)
 
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
@@ -379,6 +381,15 @@ fn window_wallpaper(path: []const u8) -> bool {
 fn window_end_process(pid: i64) {
     m: Message = window_message(REQUEST_END, 0);
     m.args[0] = pid;
+    send(&m);
+}
+
+// window_set_nice: desk is asked to make a process this nice (step 151:
+// 0 to 9, nice): as window_end_process, one desk started, or theirs.
+fn window_set_nice(pid: i64, value: i64) {
+    m: Message = window_message(REQUEST_NICE, 0);
+    m.args[0] = pid;
+    m.args[1] = value;
     send(&m);
 }
 

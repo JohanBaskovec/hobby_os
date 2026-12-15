@@ -14,6 +14,12 @@
 // too); End Process, or Delete, asks desk to end it: desk started the
 // programs in windows, and a program can only end the ones it started,
 // and theirs. (docs/148-task-manager.md)
+//
+// Since step 151: a click on a column's title sorts by it (again: as the
+// kernel lists them); NI, how nice each one is (step 149); a right-click
+// menu: End Process, End Process Tree (it and every process it started,
+// and so on down), and its priority, Normal, Low or Lowest (desk sets
+// it: nice). (docs/151-processes-further.md)
 
 import "std";
 import "gfx";
@@ -25,6 +31,21 @@ const TOP: i64 = 28;                    // the first row
 const ROW_H: i64 = 16;
 const BOTTOM_H: i64 = 34;               // the status and End Process
 const PICKED: u32 = 0x000080;           // a row chosen
+const COL_PID: i64 = 8;                 // the columns (step 151: NI)
+const COL_NAME: i64 = 50;
+const COL_STATE: i64 = 150;
+const COL_NICE: i64 = 206;
+const COL_CPU: i64 = 228;
+const COL_MEMORY: i64 = 274;
+const BY_PID: i64 = 0;                  // what the rows are sorted by
+const BY_NAME: i64 = 1;                 // (step 151); -1: as the kernel
+const BY_STATE: i64 = 2;                // lists them
+const BY_NICE: i64 = 3;
+const BY_CPU: i64 = 4;
+const BY_MEMORY: i64 = 5;
+const NORMAL_NICE: i64 = 0;             // the priorities its menu sets
+const LOW_NICE: i64 = 4;
+const LOWEST_NICE: i64 = 9;
 
 win: *Win;
 sans: *Font;
@@ -38,11 +59,15 @@ was_count: i64;
 measured: i64;                          // when (uptime)
 harts_count: i64 = 1;
 chosen: i64 = -1;                       // the row chosen: its PID
+order: [KEPT]i64;                       // the rows, in the order shown
+sort_by: i64 = -1;                      // (step 151)
+ending_more: i64;                       // the others of a tree ended
 ending: i64;                            // a PID desk was asked to end,
 ending_name: [24]u8;                    // its name,
 ending_len: i64;
 ending_waits: i64;                      // measures since
 message: [64]u8;                        // the status, if not the totals
+more_text: [24]u8;                      // " and 2 more" (step 151)
 message_len: i64;
 buttons: [1]Button;                     // End Process
 
@@ -65,6 +90,7 @@ fn main() -> i64 {
     }
     win = w;
     window_smallest(win, 300, 150);
+    window_context_menu(win, "End Process\nEnd Process Tree\n\nNormal Priority\nLow Priority\nLowest Priority");
     none: [1]Hart;
     harts_count = max(harts(none[0..0]), 1);
     measure();
@@ -86,6 +112,10 @@ fn main() -> i64 {
             press(&m);
         } else if m.kind == EVENT_KEY {
             key(m.args[0]);
+        } else if m.kind == EVENT_CONTEXT {     // (Step 151: its menu,
+            choose_at(m.args[1]);               // for the row there.)
+        } else if m.kind == EVENT_MENU && m.args[0] == MENU_CONTEXT {
+            context_item(m.args[1]);
         }
         if shown && m.kind != EVENT_PING {
             draw();
@@ -116,12 +146,13 @@ fn measure() {
     }
     was_count = count;
     measured = now;
+    sort();
     if ending == 0 {
         return;
     }
     ending_waits += 1;
     if find(ending) < 0 {               // It's gone.
-        say("Ended ", ending_name[0..ending_len], "");
+        say("Ended ", ending_name[0..ending_len], and_more());
         ending = 0;
     } else if ending_waits >= 3 {
         say("", ending_name[0..ending_len], " can't be ended from here");
@@ -151,34 +182,149 @@ fn say(a: []const u8, b: []const u8, c: []const u8) {
 fn press(m: *Message) {
     acted: i64, _: i64 = button_event(0, buttons[..], m.kind, m.args[0], m.args[1]);
     if acted == 0 {
-        end_chosen();
+        end_chosen(false);
         return;
     }
     if m.kind != EVENT_PRESS || button_at(buttons[..], m.args[0], m.args[1]) >= 0 {
         return;
     }
-    i: i64 = (m.args[1] - TOP) / ROW_H;
-    if m.args[1] >= TOP && i < count && m.args[1] < win.h - BOTTOM_H {
-        chosen = table[i].pid;
+    if m.args[1] < TOP - 4 {            // A column's title (step 151).
+        sort_click(m.args[0]);
+        return;
     }
+    choose_at(m.args[1]);
+}
+
+// choose_at: the row at this y, chosen (if there's one).
+fn choose_at(y: i64) {
+    i: i64 = (y - TOP) / ROW_H;
+    if y >= TOP && i < count && y < win.h - BOTTOM_H {
+        chosen = table[order[i]].pid;
+    }
+}
+
+// sort_click: a click on a column's title: the rows sorted by it; on the
+// column they're sorted by already, as the kernel lists them again.
+fn sort_click(x: i64) {
+    by: i64 = BY_PID;
+    if x >= COL_MEMORY {
+        by = BY_MEMORY;
+    } else if x >= COL_CPU {
+        by = BY_CPU;
+    } else if x >= COL_NICE {
+        by = BY_NICE;
+    } else if x >= COL_STATE {
+        by = BY_STATE;
+    } else if x >= COL_NAME {
+        by = BY_NAME;
+    }
+    if by == sort_by {
+        sort_by = -1;
+    } else {
+        sort_by = by;
+    }
+    sort();
+}
+
+// sort: order, the rows in the order shown. Names, states, PIDs: from
+// the smallest; niceness, CPU and memory: the biggest first (what's
+// looked for). Equal: the kernel's order. (Insertion sort: 32 rows.)
+fn sort() {
+    for i: i64 in 0..count {
+        order[i] = i;
+    }
+    if sort_by < 0 {
+        return;
+    }
+    for i: i64 in 1..count {
+        j: i64 = i;
+        while j > 0 && before(order[j], order[j - 1]) {
+            t: i64 = order[j];
+            order[j] = order[j - 1];
+            order[j - 1] = t;
+            j -= 1;
+        }
+    }
+}
+
+// before: is row a shown before row b?
+fn before(a: i64, b: i64) -> bool {
+    p: *Process = &table[a];
+    q: *Process = &table[b];
+    if sort_by == BY_NAME {
+        return compare(process_name(p), process_name(q)) < 0;
+    } else if sort_by == BY_STATE {
+        return p.state < q.state;
+    } else if sort_by == BY_NICE {
+        return p.nice > q.nice;
+    } else if sort_by == BY_CPU {
+        return busy[a] > busy[b];
+    } else if sort_by == BY_MEMORY {
+        return p.memory > q.memory;
+    }
+    return p.pid < q.pid;
+}
+
+// compare: a before b in the alphabet (bytes): < 0, equal: 0, after: > 0.
+fn compare(a: []const u8, b: []const u8) -> i64 {
+    for i: i64 in 0..min(a.len, b.len) {
+        if a[i] != b[i] {
+            return a[i] as i64 - b[i] as i64;
+        }
+    }
+    return a.len - b.len;
+}
+
+// context_item: an item of the right-click menu (step 151), for the row
+// chosen. Its indexes count the line across.
+fn context_item(item: i64) {
+    if item == 0 {
+        end_chosen(false);
+    } else if item == 1 {
+        end_chosen(true);
+    } else if item == 3 {
+        set_priority(NORMAL_NICE, "normal");
+    } else if item == 4 {
+        set_priority(LOW_NICE, "low");
+    } else if item == 5 {
+        set_priority(LOWEST_NICE, "lowest");
+    }
+}
+
+// set_priority: desk is asked to make the process chosen this nice (as
+// End Process: desk started it, or its parent did).
+fn set_priority(value: i64, what: []const u8) {
+    i: i64 = find(chosen);
+    if i < 0 {
+        say("Choose a process first", "", "");
+        return;
+    }
+    window_set_nice(chosen, value);
+    say(process_name(&table[i]), "'s priority: ", what);
 }
 
 // key: the arrows choose the row above, below; Delete ends it.
 fn key(code: i64) {
-    i: i64 = find(chosen);
+    at: i64 = -1;                       // Where the row chosen is shown.
+    for r: i64 in 0..count {
+        if table[order[r]].pid == chosen {
+            at = r;
+        }
+    }
     if code == KEY_DOWN && count > 0 {
-        chosen = table[min(i + 1, count - 1)].pid;
+        chosen = table[order[min(at + 1, count - 1)]].pid;
     } else if code == KEY_UP && count > 0 {
-        chosen = table[max(i - 1, 0)].pid;
+        chosen = table[order[max(at - 1, 0)]].pid;
     } else if code == KEY_DELETE {
-        end_chosen();
+        end_chosen(false);
     }
 }
 
 // end_chosen: desk is asked to end the process chosen (it kills it if
 // it's one it started, or one of theirs). The next measures say if it's
-// gone.
-fn end_chosen() {
+// gone. A tree (step 151): every process it started too, and so on down:
+// the table says who started whom (parent).
+fn end_chosen(tree: bool) {
     i: i64 = find(chosen);
     if i < 0 {
         say("Choose a process first", "", "");
@@ -189,8 +335,59 @@ fn end_chosen() {
     copy(ending_name[..], name);
     ending_len = name.len;
     ending_waits = 0;
+    ending_more = 0;
+    if tree {
+        mine: [KEPT]bool;               // The tree's: the chosen, then each
+        for k: i64 in 0..count {        // one whose parent is in it.
+            mine[k] = k == i;
+        }
+        grew: bool = true;
+        while grew {
+            grew = false;
+            for k: i64 in 0..count {
+                if !mine[k] && table[k].pid != 0 {
+                    for j: i64 in 0..count {
+                        if mine[j] && table[k].parent == table[j].pid {
+                            mine[k] = true;
+                            grew = true;
+                        }
+                    }
+                }
+            }
+        }
+        for k: i64 in 0..count {        // The others first: the chosen
+            if mine[k] && k != i {      // one last.
+                window_end_process(table[k].pid);
+                ending_more += 1;
+            }
+        }
+    }
     window_end_process(chosen);
-    say("Ending ", name, "...");
+    say("Ending ", name, and_more());
+}
+
+// and_more: " and 2 more", when a tree is ended, or "".
+fn and_more() -> []const u8 {
+    if ending_more == 0 {
+        return "";
+    }
+    t: Builder = builder(more_text[..]);
+    t.add(" and ");
+    t.add_int(ending_more);
+    t.add(" more");
+    return t.text();
+}
+
+// column: column k's title (BY_PID...), and where it is.
+fn column(k: i64) -> ([]const u8, i64) {
+    switch k {
+        case 0 { return "PID", COL_PID; }
+        case 1 { return "Name", COL_NAME; }
+        case 2 { return "State", COL_STATE; }
+        case 3 { return "NI", COL_NICE; }
+        case 4 { return "CPU", COL_CPU; }
+    }
+    return "Memory", COL_MEMORY;
 }
 
 // draw: the table, from the kernel's (processes), as ps shows it, with
@@ -200,38 +397,42 @@ fn draw() {
     width: i64 = win.w;
     height: i64 = win.h;
     gfx_clear(WHITE);
-    _ = bold.draw(8, 6, "PID", BLACK);
-    _ = bold.draw(50, 6, "Name", BLACK);
-    _ = bold.draw(150, 6, "State", BLACK);
-    _ = bold.draw(220, 6, "CPU", BLACK);
-    _ = bold.draw(270, 6, "Memory", BLACK);
+    for k: i64 in 0..6 {
+        title: []const u8, place: i64 = column(k);
+        e: i64 = bold.draw(place, 6, title, BLACK);
+        if k == sort_by {               // (Sorted by it: underlined.)
+            gfx_rect(place, 6 + bold.height, e - place, 1, BLACK);
+        }
+    }
     gfx_rect(4, 22, width - 8, 1, SHADOW);
     buffer: [24]u8;
     gfx_push_clip(0, 0, width, height - BOTTOM_H);
     total: i64 = 0;
-    for i: i64 in 0..count {
+    for r: i64 in 0..count {
+        i: i64 = order[r];
         p: *Process = &table[i];
-        row: i64 = TOP + i * ROW_H;
+        row: i64 = TOP + r * ROW_H;
         color: u32 = BLACK;
         if p.pid == chosen {
             gfx_rect(4, row - 1, width - 8, ROW_H, PICKED);
             color = WHITE;
         }
-        _ = sans.draw(8, row, buffer[0..format_int(buffer[..], p.pid)], color);
-        _ = sans.draw(50, row, process_name(p), color);
+        _ = sans.draw(COL_PID, row, buffer[0..format_int(buffer[..], p.pid)], color);
+        _ = sans.draw(COL_NAME, row, process_name(p), color);
         state: []const u8 = "running";
         if p.state == SLEEPING {
             state = "sleeping";
         } else if p.state == ZOMBIE {
             state = "done";
         }
-        _ = sans.draw(150, row, state, color);
+        _ = sans.draw(COL_STATE, row, state, color);
+        _ = sans.draw(COL_NICE, row, buffer[0..format_int(buffer[..], p.nice)], color);
         if busy[i] >= 0 {
-            pe: i64 = sans.draw(220, row, buffer[0..format_int(buffer[..], busy[i])], color);
+            pe: i64 = sans.draw(COL_CPU, row, buffer[0..format_int(buffer[..], busy[i])], color);
             _ = sans.draw(pe, row, "%", color);
             total += busy[i];
         }
-        e: i64 = sans.draw(270, row, buffer[0..format_int(buffer[..], p.memory)], color);
+        e: i64 = sans.draw(COL_MEMORY, row, buffer[0..format_int(buffer[..], p.memory)], color);
         _ = sans.draw(e, row, " KiB", color);
     }
     gfx_pop_clip();

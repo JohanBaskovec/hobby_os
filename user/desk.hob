@@ -67,6 +67,8 @@
 //
 // Since step 148, Processes can ask desk to end a process
 // (REQUEST_END): desk started it, or its parent. (docs/148-task-manager.md)
+// Since step 151, set its priority too (REQUEST_NICE).
+// (docs/151-processes-further.md)
 
 import "std";
 import "gfx";
@@ -1138,6 +1140,10 @@ fn request(c: i64) {
     }
     if m.kind == REQUEST_DRAG {         // Carry this (step 130).
         start_carrying(c, &m);
+        return;
+    }
+    if m.kind == REQUEST_NICE {         // Its priority (step 151: Processes
+        _ = nice(m.args[0], m.args[1]); // asks). (Not ours: refused.)
         return;
     }
     if m.kind == REQUEST_END {          // End it (step 148: Processes asks).

@@ -1861,7 +1861,7 @@ def test_task_manager(m):
     check("task manager: hang, a row", until(lambda: text_shown(m, sans, x + 50, y + 28 + 48,
                                                               "hang", D_BLACK), 8))
     m.click(440, 500)                   # hang: it spins.
-    busy = lambda: any(shown_now(m, sans, x + 220, y + 28 + 48, f"{v}%", D_BLACK)
+    busy = lambda: any(shown_now(m, sans, x + 228, y + 28 + 48, f"{v}%", D_BLACK)
                        for v in range(50, 101))
     check("task manager: its CPU, most of a hart", until(busy, 8))
     m.click(x + 60, y + 28 + 48 + 6)    # Its row, chosen; End Process.
@@ -1874,6 +1874,49 @@ def test_task_manager(m):
           and pixel(m, x + 300, y + 28 + 48 + 4) == D_WHITE)    # empty.)
     out = leave_desk(m, start)
     check("task manager: no notice, desk left as usual", "exited" not in out, out)
+
+
+def test_processes_further(m):
+    """Processes, further (step 151): its right-click menu, Lowest
+    Priority: hang's NI, 9; a click on NI's title: hang first; End Process
+    Tree on the Terminal: it and its sh, gone."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    x, y, w, h = PROC_INSIDE
+    row = lambda r: y + 28 + 16 * r     # (Rows: shell, desk, processes,
+    m.command("rm /desk.txt")           # hang, then terminal and sh.)
+    start = len(m.out)
+    m.type_text("desk hang")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    until(lambda: text_shown(m, sans, x + 50, row(3), "hang", D_BLACK), 8)
+    m.click(x + 60, row(3) + 6, "right")    # Its menu: Lowest Priority.
+    time.sleep(0.3)
+    m.click(x + 100, row(3) + 6 + 111)
+    check("processes: Lowest Priority: hang's NI is 9",
+          until(lambda: text_shown(m, sans, x + 206, row(3), "9", D_WHITE), 5))
+    m.click(x + 210, y + 10)            # NI's title: the nicest first.
+    check("processes: sorted by NI: hang first",
+          until(lambda: text_shown(m, sans, x + 50, row(0), "hang", D_WHITE), 3))
+    m.click(x + 210, y + 10)            # Again: as the kernel lists them.
+    check("processes: NI again: the kernel's order",
+          until(lambda: text_shown(m, sans, x + 50, row(0), "shell (kernel)", D_BLACK), 3))
+    open_program(m, "Terminal")         # (Then Processes in front again:
+    time.sleep(1)                       # its taskbar button.)
+    m.click(305, 752)
+    check("processes: the Terminal, and its sh",
+          until(lambda: text_shown(m, sans, x + 50, row(4), "terminal", D_BLACK)
+                and text_shown(m, sans, x + 50, row(5), "sh", D_BLACK), 8))
+    m.click(x + 60, row(4) + 6, "right")    # End Process Tree.
+    time.sleep(0.3)
+    m.click(x + 100, row(4) + 6 + 37)
+    check("processes: End Process Tree: the Terminal and its sh",
+          until(lambda: text_shown(m, sans, x + 8, y + h - 34 + 10, "Ended terminal and 1 more",
+                                   D_BLACK), 8)
+          and not shown_now(m, sans, x + 50, row(4), "terminal", D_BLACK)
+          and not shown_now(m, sans, x + 50, row(5), "sh", D_BLACK)
+          and shown_now(m, sans, x + 50, row(3), "hang", D_BLACK))
+    out = leave_desk(m, start)
+    check("processes: no notice, desk left as usual", "exited" not in out, out)
 
 
 def big_line(m, big, row, text):
@@ -2992,6 +3035,7 @@ def main():
         test_keys(m)
         test_wallpaper(m)
         test_task_manager(m)
+        test_processes_further(m)
         test_bigger_text(m)
         test_about(m)
         test_big_file(m)

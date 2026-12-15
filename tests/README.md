@@ -612,6 +612,13 @@ less than a third as long as the others, but not never. `shell.py` runs
 Step 150 ([docs/150-top.md](../docs/150-top.md)): `shell.py` starts
 `nice 4 spin &`, then `top`: spin's row first, NI 4, 90 to 100%; `s`,
 the kernel's shell (PID 0) first; `q`, the prompt again.
+
+Step 151 ([docs/151-processes-further.md](../docs/151-processes-further.md)):
+`screen.py`'s `test_processes_further` gives hang the lowest priority
+from Processes' right-click menu (its NI: 9), sorts by NI (hang first)
+and back (the kernel's order), then ends the Terminal's whole tree: it
+and its sh, "Ended terminal and 1 more". `test_task_manager`'s CPU
+column moved.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
