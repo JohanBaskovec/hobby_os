@@ -11,7 +11,13 @@
 //
 //     GET /notes.txt: 412 bytes
 //
-// (docs/162-files-between-machines.md)
+// Since step 174 it also runs a command for whoever knows this machine's
+// password (on, docs/174-remote-shell.md):
+//
+//     RUN ls -l            then the password, on a line of its own
+//
+// -> OK, then what sh -c ls -l prints; the connection closes when it's
+// done. (docs/162-files-between-machines.md)
 
 import "std";
 import "netfiles";
@@ -48,12 +54,16 @@ fn main(args: []u8) -> i64 {
 // serve_one: a request, from the connection fd, and its answer.
 fn serve_one(fd: i64) {
     r: Reader = reader(fd);
-    room: [NF_LINE]u8;
+    room: [NF_RUN]u8;
     n: i64 = r.line(room[..]);
     if n < 0 {
         return;
     }
     verb: []const u8, rest: []const u8 = split_word(room[0..n]);
+    if equal(verb, "RUN") {             // (Step 174.)
+        run_command(fd, &r, rest);
+        return;
+    }
     path: []const u8, more: []const u8 = split_word(rest);
     print_error(verb);
     print_error(" ");
@@ -85,6 +95,49 @@ fn serve_one(fd: i64) {
     } else {
         refuse(fd, "LIST, GET or PUT");
     }
+}
+
+// run_command: RUN, then the password: the command, by sh -c, with the
+// connection as its input and outputs. A wrong password costs a second,
+// as login's (step 46): guessing takes time.
+fn run_command(fd: i64, r: *Reader, command: []const u8) {
+    print_error("RUN ");
+    print_error(command);
+    print_error(": ");
+    room: [NF_LINE]u8;
+    n: i64 = r.line(room[..]);
+    password: []const u8 = password_here();
+    if password.len == 0 {
+        refuse(fd, "no password is set here: nobody may run commands");
+        return;
+    }
+    if n < 0 || !equal(room[0..n], password) {
+        sleep(1000);
+        refuse(fd, "wrong password");
+        return;
+    }
+    if command.len == 0 {
+        refuse(fd, "RUN what?");
+        return;
+    }
+    line: [NF_RUN + 8]u8;
+    b: Builder = builder(line[..]);
+    b.add("sh -c ");
+    b.add(command);
+    _ = write(fd, "OK\n");             // (Before anything it prints.)
+    pid: i64 = spawn_job(b.text(), fd, fd, fd, NEW_GROUP, false, true);
+    if pid < 0 {
+        _ = write(fd, "fileserve: sh: ");
+        _ = write(fd, error_text(pid));
+        _ = write(fd, "\n");
+        print_error(error_text(pid));
+        print_error("\n");
+        return;
+    }
+    code: i64 = wait(pid);
+    print_error("exit code ");
+    print_int_error(code);
+    print_error("\n");
 }
 
 fn refuse(fd: i64, why: []const u8) {

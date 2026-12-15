@@ -777,6 +777,12 @@ Step 173
 `udp -l 5000` on beta and `udp beta 5000` from alpha; `nc beta 7778`
 speaking fileserve's LIST by hand.
 
+Step 174 ([docs/174-remote-shell.md](../docs/174-remote-shell.md)):
+`two.py`: `on beta hostname` without a password here, then without one
+on beta, then `beta`; `on beta ls /public`, and `| wc -l` counted on
+alpha; a command beta hasn't; a wrong password, refused after a second;
+`on gamma`, a machine that isn't there; the usage.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

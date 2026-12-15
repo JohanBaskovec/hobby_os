@@ -1,5 +1,7 @@
 // sh: a shell, as a program.
 //
+//     sh -c "ls | wc"     one line, then it ends (step 174)
+//
 //     hobby> sh
 //     sh> ls | grep .hob | wc
 //     sh> cd work
@@ -45,9 +47,19 @@ struct Line {
 fn main(args: []u8) -> i64 {
     catch_ctrl_c(true);                 // Ctrl-C stops our programs, not us.
     terminal = is_terminal(STDOUT);
+    l: Line;
+    if args.len >= 3 && equal(args[0..3], "-c ") {      // sh -c "ls | wc":
+        err: []const u8 = parse(&l, args[3..]);         // one line, and
+        if err.len > 0 {                                // its exit code
+            print_error("sh: ");                        // (step 174: on).
+            print_error(err);
+            print_error("\n");
+            return 2;
+        }
+        return run(&l);
+    }
     input: Input;
     _ = open_input(&input, "sh", "");   // (The standard input.)
-    l: Line;
     text: [256]u8;
     while true {
         prompt();

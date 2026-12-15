@@ -19,6 +19,8 @@ their own, 52:54:00:00:00:0b and ...:0c: hobby_os takes 10.0.2.11 and
 - step 164: Sketch, shared: alpha's page and beta's, the same lines.
 - step 173: names wherever an address goes: ping beta (the kernel asks),
   udp beta, nc beta (dns.hob asks).
+- step 174: on beta hostname: a command run there, by fileserve, for
+  whoever knows its password.
 """
 
 import os
@@ -44,7 +46,7 @@ HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("machines", "hostname", "cat", "ls", "fileserve", "fetch", "send",
                       "cmp", "desk", "files", "editor", "terminal", "sh", "sketch",
-                      "udp", "nc", "echo")] + [
+                      "udp", "nc", "echo", "on", "rm", "wc")] + [
     os.path.join(ROOT, "disk", f) for f in ("sans.font", "sans_bold.font", "sans_big.font",
                                              "sans_bold_big.font")]
 
@@ -177,6 +179,37 @@ def main():
               out.startswith("OK\n") and "hello.txt" in out, out)
         out = a.command("fetch gamma:/hello.txt") or ""
         check("fetch: a machine that isn't there", out == "fetch: no machine called gamma\n[exited with code 1]\n", out)
+
+        # Step 174: on beta ...: a command run there.
+        out = a.command("on beta hostname") or ""
+        check("on: no password here, said (step 174)",
+              out == "on: no password here: write the other machine's in /password\n"
+              "[exited with code 1]\n", out)
+        a.command("write /password open sesame")
+        out = a.command("on beta hostname") or ""
+        check("on: none on beta either: nobody may", out ==
+              "on: beta: no password is set here: nobody may run commands\n[exited with code 1]\n", out)
+        b.command("write /password open sesame")
+        out = a.command("on beta hostname")
+        check("on beta hostname: run there, its output here", out == "beta\n", out)
+        out = a.command("on beta ls /public") or ""
+        check("on beta ls /public: what alpha sent it", "hello.txt" in out and "67" in out, out)
+        out = a.command("on beta ls /public | wc -l") or ""
+        check("on beta ls /public | wc -l: beta's lines, counted here",
+              re.fullmatch(r"\s*\d+\n", out), out)
+        out = a.command("on beta nothing-like-this") or ""
+        check("on beta: a command beta hasn't, said by beta's sh", "nothing-like-this" in out, out)
+        a.command("write /password guess")
+        start = time.time()
+        out = a.command("on beta hostname") or ""
+        check("on: a wrong password, refused, after a second",
+              out == "on: beta: wrong password\n[exited with code 1]\n" and time.time() - start >= 1, out)
+        a.command("write /password open sesame")
+        out = a.command("on gamma hostname") or ""
+        check("on gamma: no such machine", out == "on: no machine called gamma\n[exited with code 1]\n", out)
+        out = a.command("on beta") or ""
+        check("on beta: no command, how to use it",
+              out == "Usage: on <machine> <command>, for example: on beta ls\n[exited with code 2]\n", out)
 
         # Step 163: Files on alpha: Up from / is the Network, beta in it;
         # beta's /public, a file pasted there, a file opened from there.

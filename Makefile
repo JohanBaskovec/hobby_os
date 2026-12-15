@@ -84,7 +84,7 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               remote login burn bench desk date greeter calculator editor \
               processes terminal clear files mv talk view mk dhcp pictures wave beep \
               play nice top dbg prof notify clock machines hostname fileserve \
-              fetch send zone
+              fetch send zone on
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -211,7 +211,7 @@ $(BUILD)/user/dbg: disk/debugger.hob disk/math.hob
 $(BUILD)/user/editor $(BUILD)/user/pictures: disk/filedialog.hob
 $(BUILD)/user/notify: disk/gfx.hob disk/window.hob
 $(BUILD)/user/clock: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calendar.hob
-$(BUILD)/user/fileserve $(BUILD)/user/fetch $(BUILD)/user/send: disk/netfiles.hob disk/dns.hob
+$(BUILD)/user/fileserve $(BUILD)/user/fetch $(BUILD)/user/send $(BUILD)/user/on: disk/netfiles.hob disk/dns.hob
 $(BUILD)/user/prof: disk/debugger.hob disk/math.hob disk/order.hob
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob

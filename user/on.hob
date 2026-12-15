@@ -1,0 +1,86 @@
+// on: run a command on another machine (step 174)
+//
+//     hobby> on beta ls
+//     hello.txt               67
+//     ...
+//     hobby> on beta cat /public/notes.txt
+//
+// (A | in the command is this machine's shell's: on beta ls | wc counts
+// here what beta's ls printed.)
+//
+// beta runs fileserve (step 162), which runs the command for whoever
+// knows its password: the first line of its /password, as for remote
+// (step 46). on sends this machine's: machines that share a password
+// trust each other. The request, then the password on a line of its own:
+//
+//     RUN ls
+//     open sesame
+//
+// fileserve answers OK, then gives the connection to sh -c ls as its
+// outputs: what the command prints comes here, as it's printed, and the
+// connection closes when it ends. Its input is the connection too, and
+// on sends nothing more: a command that reads gets the end at once.
+// (docs/174-remote-shell.md)
+
+import "std";
+import "netfiles";
+
+fn main(args: []u8) -> i64 {
+    machine: []const u8, command: []const u8 = split_word(args);
+    if machine.len == 0 || command.len == 0 {
+        print_error("Usage: on <machine> <command>, for example: on beta ls\n");
+        return 2;
+    }
+    password: []const u8 = password_here();
+    if password.len == 0 {
+        print_error("on: no password here: write the other machine's in /password\n");
+        return 1;
+    }
+    ip: i64 = find_machine(machine);
+    if ip == 0 {
+        print_error("on: no machine called ");
+        print_error(machine);
+        print_error("\n");
+        return 1;
+    }
+    room: [NF_RUN]u8;
+    b: Builder = builder(room[..]);
+    b.add("RUN ");
+    b.add(command);
+    b.add("\n");
+    b.add(password);
+    b.add("\n");
+    if b.len >= room.len {
+        print_error("on: that command is too long\n");
+        return 2;
+    }
+    fd: i64 = ask(ip, b.text());
+    if fd < 0 {
+        return fail(machine, error_text(fd));
+    }
+    defer _ = close(fd);
+    _ = shutdown(fd);                   // Nothing more from us (step 86).
+    r: Reader = reader(fd);
+    ok: bool, said: []const u8 = answer_of(&r, room[..]);
+    if !ok {
+        return fail(machine, said);
+    }
+    buffer: [4096]u8;
+    while true {                        // The command's outputs, as they
+        got: i64 = r.bytes(buffer[..]); // come.
+        if got <= 0 {
+            break;
+        }
+        _ = write(STDOUT, buffer[0..got]);
+    }
+    return 0;
+}
+
+fn fail(machine: []const u8, why: []const u8) -> i64 {
+    print_error("on: ");
+    print_error(machine);
+    print_error(": ");
+    print_error(why);
+    print_error("\n");
+    return 1;
+}

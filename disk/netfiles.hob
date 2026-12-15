@@ -24,6 +24,7 @@ const NF_ASK_PORT: i64 = 7775;          // where their answers come
 const NF_EVERYONE: i64 = 0xffffffff;
 const NF_WAIT_MS: i64 = 1000;
 const NF_LINE: i64 = 128;               // a request, an answer's line
+const NF_RUN: i64 = 320;                // RUN's request and password (174)
 
 // A connection, read a line or some bytes at a time: what read gave
 // beyond the line waits in the buffer.
@@ -144,6 +145,21 @@ fn answer_of(r: *Reader, room: []u8) -> (bool, []const u8) {
         return false, rest;
     }
     return false, "not a fileserve";
+}
+
+// password_here: the first line of /password (remote's, step 46; on's
+// and fileserve's RUN, step 174), or "" if there's none.
+fn password_here() -> []const u8 {
+    text: []u8, err: i64 = read_file("/password");
+    if err < 0 {
+        return "";
+    }
+    for i: i64 in 0..text.len {
+        if text[i] == '\n' || text[i] == '\r' {
+            return text[0..i];
+        }
+    }
+    return text;
 }
 
 // safe_path: a path fileserve takes: from "/", no "..", no spaces.
