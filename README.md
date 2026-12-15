@@ -287,6 +287,7 @@ Each step has a lesson in `docs/`:
 | 179 | Several desktops: four, each with its windows; Ctrl-Alt-Left and -Right go from one to the next (with Shift, the window in front comes along), a pager on the taskbar, Alt-Tab goes to a window's desktop | [docs/179-desktops.md](docs/179-desktops.md) |
 | 180 | Themes: Settings' first item goes through Classic, Forest, Plum and Slate, which colour the window titles and the start button's mark; kept in /desk.txt | [docs/180-themes.md](docs/180-themes.md) |
 | 181 | History, and the line edited: sh reads each key itself, at the console and in a Terminal; Up and Down for the lines typed before, Left, Right, Home, End, Delete; history | [docs/181-history.md](docs/181-history.md) |
+| 182 | Tab completion: a program's name (sh's own commands, then the current folder and the root), or a file's or a folder's; several: what they have in common, then their list | [docs/182-tab-completion.md](docs/182-tab-completion.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -787,7 +788,7 @@ assembled.
   - [x] 180. Themes
 - [ ] 181-184. The shell, grown up
   - [x] 181. History, and the line edited
-  - [ ] 182. Tab completion
+  - [x] 182. Tab completion
   - [ ] 183. Wildcards
   - [ ] 184. Variables, $?, && and ||
 - [ ] 185-188. Hob's standard library

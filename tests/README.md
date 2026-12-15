@@ -826,6 +826,12 @@ back to the line being typed; Backspace in the middle; history lists the
 lines kept, numbered, without the empty one. tests/screen.py presses Up,
 Up and Enter in a Terminal window.
 
+Step 182 ([docs/182-tab-completion.md](../docs/182-tab-completion.md)):
+tests/shell.py completes a program (hel: hello, not hello.txt), a file,
+a folder and what's in it, and several names: what they have in common,
+then, with Tab again, their list, the prompt and the line again.
+tests/screen.py completes ech in a Terminal window.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

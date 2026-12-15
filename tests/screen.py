@@ -578,7 +578,8 @@ def test_editor(m):
     for _ in range(9):
         m.press("backspace")
     m.type_text("/numbers.txt")         # line 1 to line 100: 21 shown.
-    m.press("ret")
+    m.press("ret")                      # (Opening it, on one hart, can
+    until(lambda: editor_line(m, sans, 1, "line 2"), 10)    # take a moment.)
     m.press("pgdn")
     check("editor: Page Down", editor_line(m, sans, 0, "line 22")
           and editor_status(m, sans, None, "Ln 22, Col 1"))
@@ -805,6 +806,14 @@ def test_terminal(m):
     check("terminal: Up, Up: an earlier line, again",
           term_shows(m, ["sh> echo hello", "hello", "sh> echo typo", "typo",
                          "sh> echo hello", "hello", "sh>"]), "\n".join(term_text(m)))
+    m.type_text("ech")                  # Step 182: Tab, the rest of a
+    m.press("tab")                      # program's name.
+    m.type_text("tab")
+    m.press("ret")
+    check("terminal: Tab completes a name",
+          term_shows(m, ["sh> echo hello", "hello", "sh> echo typo", "typo",
+                         "sh> echo hello", "hello", "sh> echo tab", "tab", "sh>"]),
+          "\n".join(term_text(m)))
     m.type_text("clear")
     m.press("ret")
     term_shows(m, ["sh>", ""])          # (Cleared first: then typed.)

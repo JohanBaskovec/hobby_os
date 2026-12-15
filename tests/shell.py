@@ -527,6 +527,26 @@ def main():
                       ["echo Xfirst", "hello", "echo draft", "echo hello", "history"],
                       start=int(out.split("\n")[-7].split()[0]) + 1))), repr(out))
 
+        # Step 182: Tab completes a name.
+        TAB = "\t"
+        tool("hel" + TAB, "Hello from Hob!\n",
+             "sh: Tab, a program: hello (not hello.txt, a dot: not a program)")
+        tool("cat hello.t" + TAB, open(HELLO_TXT).read(), "sh: Tab, a file: hello.txt")
+        tool("mkdir tabdir", "", "sh: (a folder)")
+        tool("echo inside > tabdir/inside.txt", "", "sh: (a file in it)")
+        tool("echo one > tab1.txt", "", "sh: (two files)")
+        tool("echo two > tab2.txt", "", "sh: (...)")
+        tool("cat tabd" + TAB + TAB, "inside\n", "sh: Tab, a folder: its /; Tab again, in it")
+        m.send("cat ta" + TAB)                  # "tab" is all they have in
+        m.send(TAB)                             # common: Tab again lists
+        out = m.expect(rb"tab2.txt  \r\nsh> cat tab")  # them, in the folder's
+        # order (as ls lists them), then the line again.
+        check("sh: Tab, several: what they have in common; again, their names",
+              out is not None and out.endswith("cat tab\r\ntabdir/  tab1.txt  tab2.txt  \r\nsh> cat tab"),
+              repr(out))
+        tool("2" + TAB, "two\n", "sh: ...and the line goes on")
+        tool("rm tab1.txt tab2.txt tabdir/inside.txt tabdir", "", "sh: (all gone)")
+
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")
         check("sh: in the background", found, repr(out))

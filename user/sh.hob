@@ -12,7 +12,8 @@
 // When a person types (at the console, or in a Terminal window), sh edits
 // the line itself, key by key (step 181): Left and Right, Home and End,
 // Backspace and Delete, and Up and Down for the lines typed before, which
-// it keeps (history lists them).
+// it keeps (history lists them). Tab completes a program's name, or a
+// file's (step 182).
 //
 // It does what the kernel's shell does with a line (src/cmdline.hob), but
 // with system calls, as any program could: it opens the files of < and >
@@ -152,6 +153,7 @@ const CTRL_A: i64 = 1;                  // Home
 const CTRL_C: i64 = 3;                  // drop the line
 const CTRL_D: i64 = 4;                  // the end (on an empty line)
 const CTRL_E: i64 = 5;                  // End
+const TAB: i64 = 9;                     // complete the word (step 182)
 const ESC: i64 = 27;
 const BACKSPACE: i64 = 127;
 const DELETE: i64 = 1003;               // (ESC [ 3 ~)
@@ -199,6 +201,8 @@ fn edit_line(buf: []u8) -> i64 {
                 n -= 1;
                 show_from(buf, at, n, at);
             }
+        } else if c == TAB {
+            n, at = complete(buf, n, at);
         } else if c == 'D' + 1000 {     // Left
             if at > 0 {
                 at -= 1;
@@ -308,6 +312,172 @@ fn left(k: i64) {
     b.add_int(k);
     b.add("D");
     print(b.text());
+}
+
+// --- Tab (step 182) -----------------------------------------------------------------
+//
+// The word before the cursor is the start of a name. If it's a command's
+// first word, a program's: one of ours (cd, exit...), or a file in the
+// current folder or in the root, where spawn looks (src/spawn.hob). Else
+// a file's or a folder's, in the folder the word names ("src/ke": in
+// src). One name starts that way: the rest of it is typed, and a space
+// after a file, a "/" after a folder. Several: as much as they have in
+// common. Nothing more to add: Tab lists them, and the line comes back.
+
+struct Found {                          // the names that start the same
+    count: i64,
+    common: [48]u8,                     // what they all start with
+    common_len: i64,
+    folder: bool,                       // (when there's one: a folder?)
+    listing: bool,                      // the second time: show them
+}
+
+// complete: Tab, with the cursor at `at` in buf[0..n] -> the new n and at.
+fn complete(buf: []u8, n: i64, at: i64) -> (i64, i64) {
+    start: i64 = at;                    // The word: back to a space or a
+    while start > 0 && buf[start - 1] != ' ' && !special(buf[start - 1]) {
+        start -= 1;                     // sign.
+    }
+    before: i64 = start;                // The command's first word? Then
+    while before > 0 && buf[before - 1] == ' ' {    // nothing but spaces
+        before -= 1;                    // before it, back to the start or
+    }                                   // a |.
+    program: bool = before == 0 || buf[before - 1] == '|';
+    word: []const u8 = buf[start..at];
+    slash: i64 = word.len - 1;          // "src/ke": the folder "src", the
+    while slash >= 0 && word[slash] != '/' {    // name "ke".
+        slash -= 1;
+    }
+    folder: []const u8 = ".";
+    name: []const u8 = word;
+    if slash >= 0 {
+        folder = word[0..slash];        // ("src", without its "/"; the
+        if slash == 0 {                 // root's is "/".)
+            folder = "/";
+        }
+        name = word[slash + 1..];
+        program = false;                // (A path: any file, or folder.)
+    }
+    f: Found;
+    f.count = 0;
+    f.common_len = 0;
+    f.folder = false;
+    f.listing = false;
+    look(&f, folder, name, program);
+    if f.count == 0 {
+        return n, at;
+    }
+    add: []const u8 = f.common[name.len..f.common_len];
+    if add.len > 0 || f.count == 1 {
+        room: [50]u8;
+        copy(room[..], add);
+        k: i64 = add.len;
+        if f.count == 1 {               // The whole name: what goes after.
+            room[k] = ' ';
+            if f.folder {
+                room[k] = '/';
+            }
+            k += 1;
+        }
+        return insert(buf, n, at, room[0..k]);
+    }
+    print("\n");                       // Several, and nothing to add:
+    f.listing = true;                   // their names, under the line,
+    look(&f, folder, name, program);    // then the line again.
+    print("\n");
+    prompt();
+    print(buf[0..n]);
+    left(n - at);
+    return n, at;
+}
+
+// look: the names that start with `name`: ours and the programs, or what
+// the folder holds.
+fn look(f: *Found, folder: []const u8, name: []const u8, program: bool) {
+    if program {
+        for b: Builtin in builtins {
+            consider(f, name, b.name, false);
+        }
+        look_in(f, ".", name, true);
+        here: [TEXT]u8;
+        if getcwd(here[..]) != 1 {      // (The root: already looked at.)
+            look_in(f, "/", name, true);
+        }
+        return;
+    }
+    look_in(f, folder, name, false);
+}
+
+// look_in: a folder's names that start with `name`. For a program: only
+// files, and not "notes.txt": programs have no dot in their names.
+fn look_in(f: *Found, folder: []const u8, name: []const u8, program: bool) {
+    room: [256]Entry;
+    count: i64 = min(list(folder, room[..]), room.len);
+    for i: i64 in 0..count {
+        e: *Entry = &room[i];
+        entry: []const u8 = entry_name(e);
+        if program && (e.folder || has_dot(entry)) {
+            continue;
+        }
+        consider(f, name, entry, e.folder);
+    }
+}
+
+fn has_dot(text: []const u8) -> bool {
+    for c: u8 in text {
+        if c == '.' {
+            return true;
+        }
+    }
+    return false;
+}
+
+// consider: one name. If it starts with `name`, it counts; what they all
+// start with gets shorter if it must. The second time, it's shown.
+fn consider(f: *Found, name: []const u8, candidate: []const u8, folder: bool) {
+    if candidate.len < name.len || !equal(candidate[0..name.len], name) {
+        return;
+    }
+    if f.listing {
+        print(candidate);
+        if folder {
+            print("/");
+        }
+        print("  ");
+        return;
+    }
+    if f.count > 0 && f.count == 1 && equal(f.common[0..f.common_len], candidate) {
+        return;                         // (The same program in both places.)
+    }
+    if f.count == 0 {
+        f.common_len = min(candidate.len, f.common.len);
+        copy(f.common[..], candidate[0..f.common_len]);
+        f.folder = folder;
+    } else {
+        k: i64 = 0;
+        while k < f.common_len && k < candidate.len && f.common[k] == candidate[k] {
+            k += 1;
+        }
+        f.common_len = k;
+    }
+    f.count += 1;
+}
+
+// insert: text typed in at the cursor -> the new n and at.
+fn insert(buf: []u8, n: i64, at: i64, text: []const u8) -> (i64, i64) {
+    k: i64 = min(text.len, buf.len - 1 - n);
+    i: i64 = n - 1;                     // To the right, from the end (see
+    while i >= at {                     // edit_line).
+        buf[i + k] = buf[i];
+        i -= 1;
+    }
+    copy(buf[at..at + k], text[0..k]);
+    if at == n {                        // At the end: only what's new.
+        print(buf[at..at + k]);
+    } else {
+        show_from(buf, at, n + k, at + k);
+    }
+    return n + k, at + k;
 }
 
 // remember: a line typed, kept for Up and history. Not an empty one, nor
