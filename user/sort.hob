@@ -19,7 +19,8 @@
 // Step 38 wrote it with a merge sort of its own, for lines only. Step 80
 // wrote it again with order.hob's sort, which sorts anything (generics,
 // step 78), called as order.sort (namespaces, step 76). Step 90: -k.
-// (docs/80-sort.md, docs/90-uniq.md)
+// Step 187: its bytes and its lines in std's List, which grows.
+// (docs/80-sort.md, docs/90-uniq.md, docs/187-list.md)
 import "std";
 import "order";
 
@@ -69,21 +70,19 @@ fn main(args: []u8) -> i64 {
     if !open_input(&input, "sort", rest) {
         return 2;
     }
-    data: []u8, ok: bool = read_all(input.fd);
-    if !ok {
-        print_error("sort: out of memory\n");
-        return 2;
-    }
-    lines: []Line = split_lines(data);
+    data: List[u8];
+    read_all(&data, input.fd);
+    lines: List[Line];
+    split_lines(data.all(), &lines);
     if check {
-        if order.is_sorted(lines, before) {
+        if order.is_sorted(lines.all(), before) {
             return 0;
         }
         print_error("sort: not in order\n");
         return 1;
     }
-    order.sort(lines, before);
-    for l: *Line in lines {
+    order.sort(lines.all(), before);
+    for l: *Line in lines.all() {
         print(l.text);
         print("\n");
     }
@@ -125,39 +124,22 @@ fn comes_first(a: Line, b: Line) -> bool {
     return a.key.len < b.key.len;
 }
 
-// read_all: everything fd gives, in one block from the heap -> it, and
-// true; false if there's no more memory. The block doubles when it's
-// full (resize: in place when it can, else moved, since step 133).
-fn read_all(fd: i64) -> ([]u8, bool) {
-    data: []u8 = alloc(CHUNK);
-    size: i64 = 0;
+// read_all: everything fd gives, at the end of data. (The List grows:
+// out of memory, the program stops.)
+fn read_all(data: *List[u8], fd: i64) {
+    chunk: [CHUNK]u8;
     while true {
-        if size == data.len {
-            more: []u8 = resize(data, data.len * 2);
-            if more.len == 0 {
-                return data[0..0], false;
-            }
-            data = more;
-        }
-        n: i64 = read(fd, data[size..]);
+        n: i64 = read(fd, chunk[..]);
         if n <= 0 {
             break;
         }
-        size += n;
+        data.append(chunk[0..n]);
     }
-    return data[0..size], true;
 }
 
-// split_lines: data's lines (a last one may have no "\n"), from the heap.
-fn split_lines(data: []const u8) -> []Line {
-    count: i64 = 0;
-    for i: i64 in 0..data.len {
-        if data[i] == '\n' || i == data.len - 1 {
-            count += 1;
-        }
-    }
-    lines: []Line = (alloc(count * size_of(Line) + 8).ptr as *Line)[0..count];
-    k: i64 = 0;
+// split_lines: data's lines (a last one may have no "\n"), at the end of
+// lines.
+fn split_lines(data: []const u8, lines: *List[Line]) {
     from: i64 = 0;
     for i: i64 in 0..data.len {
         if data[i] == '\n' || i == data.len - 1 {
@@ -165,14 +147,12 @@ fn split_lines(data: []const u8) -> []Line {
             if data[i] != '\n' {
                 end = i + 1;
             }
-            lines[k].text = data[from..end];
-            lines[k].key = key(data[from..end]);
-            lines[k].number = number(lines[k].key);
-            k += 1;
+            text: []const u8 = data[from..end];
+            k: []const u8 = key(text);
+            lines.push(Line { text: text, key: k, number: number(k) });
             from = i + 1;
         }
     }
-    return lines;
 }
 
 // key: what's compared of a line: all of it, or (-k) the end of it,

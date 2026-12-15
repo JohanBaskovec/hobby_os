@@ -1,0 +1,14 @@
+empty: room 0
+one: room 8
+nine: room 16
+[10 11 12 13 14 15 16 17 18] count 9
+pop: 18
+[1 5 11 99 12 13 14 15 16 17 100] count 11
+remove: 1 99 100
+[5 11 12 13 14 15 16 17] count 8
+[-7 0 3 5 11 12 13 14 15 16 17 42] count 12
+cleared: count 0, room 16
+100000: room 131072, sum 4999950000
+freed: count 0, room 0, its 1 MiB back: yes
+grace alan ada 
+point 19: 19, 361; count 20

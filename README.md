@@ -292,6 +292,7 @@ Each step has a lesson in `docs/`:
 | 184 | Variables, `$?`, `&&`, `\|\|` and `;` in sh: `name=value` sets a variable, `$name` and `${name}` are replaced before wildcards, `set` lists them and `unset` forgets one; `$?` is the last exit code; `a && b` runs b only if a succeeded, `a \|\| b` only if it failed; `sh -c` runs a whole line | [docs/184-variables.md](docs/184-variables.md) |
 | 185 | A generic map in std: `Map[K, V]`, open addressing with linear probing, given a hash and an equality for its keys (`hash_text`, `same_text`, `hash_int`, `same_int`); put, get, has, remove (a slot marked gone, so the runs stay whole), iterate with `next`; grows at 3/4 full; `text_copy` for keys that must outlive their buffer | [docs/185-map.md](docs/185-map.md) |
 | 186 | Formatted strings in std: `b.format("Ln {}, Col {}")` gives a Format that fills a Builder's text, hole by hole: `.int`, `.str`, `.char`, then `.done()` says whether every hole had its value; holes take a width (`{5}`), `-` for the left, `0` to pad with zeros, `x` for hexadecimal; `{{` and `}}`; top rewritten with them | [docs/186-format.md](docs/186-format.md) |
+| 187 | A list that grows, in std: `List[T]` keeps its items on the heap and doubles its room when it's full (8 at first): push, append, pop, get, set, insert, remove, all (a slice, for `for`), clear, free; sort reads its lines into Lists | [docs/187-list.md](docs/187-list.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -803,7 +804,7 @@ assembled.
 - [ ] 185-188. Hob's standard library
   - [x] 185. A generic map
   - [x] 186. Formatted strings
-  - [ ] 187. A list that grows
+  - [x] 187. A list that grows
   - [ ] 188. Enumerations by name
 - [ ] 189-192. Files, further
   - [ ] 189. Symbolic links

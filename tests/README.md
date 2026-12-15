@@ -857,6 +857,12 @@ number's zeros after its sign; writes hexadecimal; keeps doubled braces
 as braces; and says done: no for a value too many, a hole left empty and
 a hole it can't read, and cut: yes when the Builder is too small.
 
+Step 187 ([docs/187-list.md](../docs/187-list.md)):
+tests/programs/std_list.hob watches a List's room double as it grows,
+pops, inserts and removes at both ends and in the middle, sorts its
+items through `all()`, pushes 100000 numbers, frees them all back, and
+keeps texts and structures in Lists too.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

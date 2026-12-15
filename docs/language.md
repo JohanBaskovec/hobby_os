@@ -965,6 +965,19 @@ what a Builder has: `f: Format = b.format("Ln {}, Col {}");`. A hole:
 | `f.int(n: i64)`, `f.str(text: []const u8)`, `f.char(c: u8)` | the value in the next hole, then the template up to the hole after |
 | `f.done() -> bool` | every hole filled, every value had one, every hole readable |
 
+`List[T]`, in std (step 187), is a list that grows: `l: List[i64];` is
+empty, with no memory yet. An index out of the list is a panic, as in a
+slice.
+
+| Method | Does |
+|----------|------|
+| `l.push(x: T)`, `l.append(xs: []const T)` | at the end; the room doubles when it's full |
+| `l.pop() -> T` | the last one, taken off |
+| `l.get(i: i64) -> T`, `l.set(i: i64, x: T)` | the item at i |
+| `l.insert(i: i64, x: T)`, `l.remove(i: i64) -> T` | at i, the ones after it moved |
+| `l.all() -> []T` | the items, as a slice (until the next push); `l.count`: how many |
+| `l.clear()`, `l.free()` | empty, its room kept; empty, its memory given back |
+
 Until step 133, `alloc` only ever grew the heap (with `sbrk`), and memory
 was never given back. That's how many compilers manage memory: they run
 for a moment, then exit, and the kernel takes everything back. A program

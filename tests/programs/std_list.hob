@@ -1,0 +1,129 @@
+// std's List (step 187): push and its room doubling, get, set, pop,
+// insert and remove at the start, in the middle and at the end, append,
+// all() sorted with order.sort, texts and structures as items, clear
+// keeping the room, free giving it back.
+import "std";
+import "order";
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+fn show(l: *List[i64]) {
+    print("[");
+    for i: i64 in 0..l.count {
+        if i > 0 {
+            print(" ");
+        }
+        print_int(l.get(i));
+    }
+    print("] count ");
+    print_int(l.count);
+    print("\n");
+}
+
+fn less(a: i64, b: i64) -> bool {
+    return a < b;
+}
+
+fn main(args: []u8) -> i64 {
+    l: List[i64];
+    print("empty: room ");
+    print_int(l.items.len);
+    print("\n");
+    l.push(10);
+    print("one: room ");
+    print_int(l.items.len);
+    print("\n");
+    for i: i64 in 1..9 {
+        l.push(10 + i);
+    }
+    print("nine: room ");
+    print_int(l.items.len);
+    print("\n");
+    show(&l);
+
+    l.set(0, 5);
+    print("pop: ");
+    print_int(l.pop());
+    print("\n");
+    l.insert(0, 1);
+    l.insert(3, 99);
+    l.insert(l.count, 100);
+    show(&l);
+    print("remove: ");
+    print_int(l.remove(0));
+    print(" ");
+    print_int(l.remove(2));
+    print(" ");
+    print_int(l.remove(l.count - 1));
+    print("\n");
+    show(&l);
+
+    more: [4]i64;
+    more[0] = 3;
+    more[1] = 42;
+    more[2] = -7;
+    more[3] = 0;
+    l.append(more[..]);
+    order.sort(l.all(), less);
+    show(&l);
+
+    l.clear();
+    print("cleared: count ");
+    print_int(l.count);
+    print(", room ");
+    print_int(l.items.len);
+    print("\n");
+    sum: i64 = 0;
+    for i: i64 in 0..100000 {
+        l.push(i);
+    }
+    for n: *i64 in l.all() {
+        sum += *n;
+    }
+    print("100000: room ");
+    print_int(l.items.len);
+    print(", sum ");
+    print_int(sum);
+    print("\n");
+    used: i64 = heap_used();
+    l.free();
+    print("freed: count ");
+    print_int(l.count);
+    print(", room ");
+    print_int(l.items.len);
+    print(", its 1 MiB back: ");
+    if used - heap_used() >= 131072 * 8 {
+        print("yes\n");
+    } else {
+        print("no\n");
+    }
+
+    names: List[[]const u8];
+    names.push("grace");
+    names.push("ada");
+    names.insert(1, "alan");
+    for name: *[]const u8 in names.all() {
+        print(*name);
+        print(" ");
+    }
+    print("\n");
+    names.free();
+
+    points: List[Point];
+    for i: i64 in 0..20 {
+        points.push(Point { x: i, y: i * i });
+    }
+    p: Point = points.get(19);
+    print("point 19: ");
+    print_int(p.x);
+    print(", ");
+    print_int(p.y);
+    print("; count ");
+    print_int(points.count);
+    print("\n");
+    points.free();
+    return 0;
+}

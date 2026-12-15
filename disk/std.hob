@@ -802,6 +802,131 @@ fn Format.done(f: *Format) -> bool {
     return !f.wrong && f.at == f.template.len;
 }
 
+// --- A list that grows (step 187) --------------------------------------------
+//
+//   names: List[[]const u8];            empty, with no memory yet
+//   names.push("ada");
+//   names.push("grace");
+//   for name: *[]const u8 in names.all() { ... }
+//   names.free();
+//
+// A List keeps its items in one block from the heap, with room for more
+// than it has. When the room is full, push moves them to a block twice as
+// big: a push copies one item, and now and then all of them, which is
+// one copy per item on average, however long the list gets. Out of
+// memory, the program stops, as with alloc.
+//
+// get, set, pop and remove check the index as a slice does: out of the
+// list, the program panics with the index and the length.
+
+struct List[T] {
+    items: []T,                         // the room: the list is the first
+    count: i64,                         // count of them
+}
+
+// push: x at the end.
+fn List[T].push(l: *List[T], x: T) {
+    if l.count == l.items.len {
+        l._grow(l.count + 1);
+    }
+    l.items[l.count] = x;
+    l.count += 1;
+}
+
+// append: all of xs at the end, in their order.
+fn List[T].append(l: *List[T], xs: []const T) {
+    if l.count + xs.len > l.items.len {
+        l._grow(l.count + xs.len);
+    }
+    for i: i64 in 0..xs.len {
+        l.items[l.count + i] = xs[i];
+    }
+    l.count += xs.len;
+}
+
+// pop: the last item, taken off the end.
+fn List[T].pop(l: *List[T]) -> T {
+    x: T = l.items[0..l.count][l.count - 1];
+    l.count -= 1;
+    return x;
+}
+
+// get, set: the item at i (0 is the first).
+fn List[T].get(l: *List[T], i: i64) -> T {
+    return l.items[0..l.count][i];
+}
+
+fn List[T].set(l: *List[T], i: i64, x: T) {
+    l.items[0..l.count][i] = x;
+}
+
+// insert: x at i, the items from there on one further: 0 for the start,
+// count for the end.
+fn List[T].insert(l: *List[T], i: i64, x: T) {
+    if l.count == l.items.len {
+        l._grow(l.count + 1);
+    }
+    room: []T = l.items[0..l.count + 1];
+    k: i64 = l.count;
+    while k > i {
+        room[k] = room[k - 1];
+        k -= 1;
+    }
+    room[i] = x;                        // (i out of 0..count: a panic)
+    l.count += 1;
+}
+
+// remove: the item at i, taken out; the ones after it one back.
+fn List[T].remove(l: *List[T], i: i64) -> T {
+    x: T = l.items[0..l.count][i];
+    for k: i64 in i..l.count - 1 {
+        l.items[k] = l.items[k + 1];
+    }
+    l.count -= 1;
+    return x;
+}
+
+// all: the items, as a slice: to go through, sort or search. It's the
+// List's own memory: a push may move it, so take it again after one.
+fn List[T].all(l: *List[T]) -> []T {
+    return l.items[0..l.count];
+}
+
+// clear: empty, its room kept for the next items.
+fn List[T].clear(l: *List[T]) {
+    l.count = 0;
+}
+
+// free: empty, its memory given back.
+fn List[T].free(l: *List[T]) {
+    if l.items.len > 0 {
+        free((l.items.ptr as *u8)[0..l.items.len * size_of(T)]);
+    }
+    none: []T;
+    l.items = none;
+    l.count = 0;
+}
+
+// _grow: room for need items at least: twice what it had (8 at first),
+// or more if need says so.
+fn List[T]._grow(l: *List[T], need: i64) {
+    room: i64 = max(l.items.len * 2, 8);
+    while room < need {
+        room *= 2;
+    }
+    bytes: []u8;
+    if l.items.len == 0 {
+        bytes = alloc(room * size_of(T));
+    } else {
+        bytes = resize((l.items.ptr as *u8)[0..l.items.len * size_of(T)], room * size_of(T));
+        if bytes.len == 0 {
+            print("out of memory\n");
+            exit(99);
+        }
+    }
+    l.items = (bytes.ptr as *T)[0..room];
+}
+
 // --- Maps (step 185) -----------------------------------------------------------
 //
 // A Map finds a value from a key: a word's count from the word, a
