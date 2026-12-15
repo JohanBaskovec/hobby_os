@@ -116,6 +116,7 @@ struct Global {
     uses_first: i64,        // a function: the names its body uses, in
     uses_count: i64,        // uses_pool (step 83)
     used: bool,             // ...and is it used: is its code kept?
+    line: i64,              // where it's declared, in its file (step 172)
 }
 
 // A local variable, or a parameter: in the function's stack frame, or in a
@@ -129,6 +130,8 @@ struct Local {
     reg2: i64,              // a slice: its length's register
     wide: i64,              // its declared type: type is *T instead of ?*T
                             // where it's known not to be null (step 66)
+    line: i64,              // where it's declared (step 172)
+    param: bool,            // a parameter?
 }
 
 // A structure's field. Or an enumeration's value: its name, its number (in
@@ -228,13 +231,85 @@ fn sym_add_global(kind: Sym, name: []const u8) -> *Global {
     if tok.in_file != 0 {           // (io.x: x: i64; it isn't io.hob's.)
         tok_error("a new name can't be another file's: write it without the file's name and the dot");
     }
-    if find_in_file(name, lex_file) != null {
-        tok_error("this name is already declared");
-    }
     if find_in_file(name, -1) != null {
-        tok_error("this name is built in: it can't be declared");
+        taken_error(name, "it can't be declared");
+    }
+    if find_in_file(name, lex_file) != null {
+        taken_error(name, "give one of them another name");
     }
     return sym_new(kind, name, lex_file);
+}
+
+// --- What a name is already (step 172) ----------------------------------------
+//
+// "this name is already used" said which name, but not what it was: a
+// parameter, a variable further up, a global far away in the file? Now:
+//
+//   count is already a global of this file, line 12: Hob doesn't let a
+//   name hide another
+
+// taken_error: name can't be declared here: say what it is already, then
+// what to do.
+fn taken_error(name: []const u8, then: []const u8) -> ! {
+    msg_len = 0;
+    append_text(name);
+    l: ?*Local = find_local(name);
+    b: ?*Global = find_in_file(name, -1);
+    g: ?*Global = find_in_file(name, lex_file);
+    if l != null {
+        if l.param {
+            append_text(" is already a parameter of this function");
+        } else {
+            append_text(" is already a variable of this function, line ");
+            append_number(l.line);
+        }
+    } else if b != null {
+        append_text(" is built in");
+    } else if g != null {
+        append_text(" is already ");
+        append_text(kind_name(g));
+        append_text(" of this file, line ");
+        append_number(g.line);
+    } else {
+        append_text(" is already used");
+    }
+    append_text(": ");
+    append_text(then);
+    tok_error(msg_text());
+}
+
+// kind_name: "a function", "a constant"...
+fn kind_name(g: *Global) -> []const u8 {
+    if g.kind == Sym.function {
+        for i: i64 in 0..g.name.len {
+            if g.name[i] == '.' {           // Point.sum
+                return "a method";
+            }
+        }
+        return "a function";
+    }
+    if g.kind == Sym.structure && g.is_union {
+        return "a union";
+    }
+    if g.kind == Sym.structure {
+        return "a structure";
+    }
+    if g.kind == Sym.global {
+        return "a global";
+    }
+    if g.kind == Sym.constant {
+        return "a constant";
+    }
+    if g.kind == Sym.enumeration {
+        return "an enumeration";
+    }
+    if g.kind == Sym.generic {
+        return "a generic function";
+    }
+    if g.kind == Sym.generic_type {
+        return "a generic structure";
+    }
+    return "a name";
 }
 
 // sym_new: a new entry, in that file, without the checks: a generic
@@ -275,6 +350,7 @@ fn sym_new(kind: Sym, name: []const u8, file: i64) -> *Global {
     g.used = false;
     g.regs_first = 0;
     g.regs_count = 0;
+    g.line = tok.line;
     return g;
 }
 
@@ -686,6 +762,8 @@ fn reg_number(k: i64) -> i64 {
     return S2 + k - 1;
 }
 
+err_hide: []const u8 = "Hob doesn't let a name hide another";
+
 // local_add: a new local -> its entry, with room in the frame for its type,
 // or its register. No shadowing: the name can't already mean anything (local
 // or global).
@@ -696,7 +774,7 @@ fn reg_number(k: i64) -> i64 {
 // needs.
 fn local_add(name: []const u8, type: i64) -> *Local {
     if name_taken(name) {
-        tok_error("this name is already used (Hob doesn't let a name hide another)");
+        taken_error(name, err_hide);
     }
     if locals_count >= MAX_LOCALS {
         tok_error("too many variables in this function (128 at most)");
@@ -709,6 +787,8 @@ fn local_add(name: []const u8, type: i64) -> *Local {
     l.reg = 0;
     l.reg2 = 0;
     l.freg = false;
+    l.line = tok.line;
+    l.param = false;
     l.offset = 0;
     if !is_aggregate(type) {
         for i: i64 in 0..reg_count {

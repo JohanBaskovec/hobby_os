@@ -1,4 +1,4 @@
-method_twice.hob:3:10: error: this name is already declared
+method_twice.hob:3:10: error: Point.sum is already a method of this file, line 2: give one of them another name
 fn Point.sum(p: *Point) -> i64 { return 0; }
          ^
 [exited with code 1]

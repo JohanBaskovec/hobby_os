@@ -1,0 +1,10 @@
+import "std";
+
+fn total(n: i64) -> i64 {
+    return n * 2;
+}
+
+fn main() -> i64 {
+    total: i64 = 0;
+    return total;
+}

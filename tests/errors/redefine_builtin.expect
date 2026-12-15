@@ -1,4 +1,4 @@
-redefine_builtin.hob:2:4: error: this name is built in: it can't be declared
+redefine_builtin.hob:2:4: error: syscall is built in: it can't be declared
 fn syscall(x: i64) {}
    ^
 [exited with code 1]

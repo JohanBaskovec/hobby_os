@@ -1,4 +1,4 @@
-same_param.hob:1:14: error: this name is already used (Hob doesn't let a name hide another)
+same_param.hob:1:14: error: a is already a parameter of this function: Hob doesn't let a name hide another
 fn f(a: i64, a: i64) -> i64 { return a; }
              ^
 [exited with code 1]

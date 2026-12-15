@@ -1,4 +1,4 @@
-shadow_global.hob:3:5: error: this name is already used (Hob doesn't let a name hide another)
+shadow_global.hob:3:5: error: x is already a global of this file, line 1: Hob doesn't let a name hide another
     x: i64 = 2;
     ^
 [exited with code 1]

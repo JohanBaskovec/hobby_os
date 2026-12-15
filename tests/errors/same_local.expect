@@ -1,4 +1,4 @@
-same_local.hob:3:5: error: this name is already used (Hob doesn't let a name hide another)
+same_local.hob:3:5: error: y is already a variable of this function, line 2: Hob doesn't let a name hide another
     y: i64 = 2;
     ^
 [exited with code 1]

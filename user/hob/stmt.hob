@@ -72,7 +72,6 @@ err_rbrace: []const u8 = "expected } (or the file ends inside a block)";
 err_multi_value: []const u8 = "several variables get their values from a call: a, b = f(...);";
 err_too_many_names: []const u8 = "8 names at most (a function gives 8 results at most)";
 err_underscore: []const u8 = "_ can't be a parameter's or a loop's name";
-err_used: []const u8 = "this name is already used (Hob doesn't let a name hide another)";
 err_too_many_values: []const u8 = "too many values for this function's results";
 err_not_function: []const u8 = "expected a function's name";
 
@@ -1981,11 +1980,14 @@ fn check_new_name() -> bool {
         tok_error("a new variable's name can't be another file's: write it without the file's name and the dot");
     }
     if name_taken(tok.text) {
-        tok_error(err_used);
+        taken_error(tok.text, err_hide);
     }
     for i: i64 in 0..decl_count {           // Nor one of the same
         if equal(decl_names[i], tok.text) { // declaration's earlier names.
-            tok_error(err_used);
+            msg_len = 0;
+            append_text(tok.text);
+            append_text(" is twice in this declaration");
+            tok_error(msg_text());
         }
     }
     return false;
@@ -2006,7 +2008,9 @@ fn declare_param() -> *Local {
     name: []const u8 = tok.text;
     lex_next();                             // (name)
     lex_next();                             // (:)  (the first pass checked it)
-    return local_add(name, parse_type());
+    l: *Local = local_add(name, parse_type());
+    l.param = true;                         // (For its errors: step 172.)
+    return l;
 }
 
 // compile_results_call: the current token must be the name of a function

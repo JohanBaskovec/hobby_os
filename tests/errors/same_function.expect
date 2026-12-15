@@ -1,4 +1,4 @@
-same_function.hob:2:4: error: this name is already declared
+same_function.hob:2:4: error: f is already a function of this file, line 1: give one of them another name
 fn f() {}
    ^
 [exited with code 1]

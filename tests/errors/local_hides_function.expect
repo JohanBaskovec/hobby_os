@@ -1,0 +1,4 @@
+local_hides_function.hob:8:5: error: total is already a function of this file, line 3: Hob doesn't let a name hide another
+    total: i64 = 0;
+    ^
+[exited with code 1]

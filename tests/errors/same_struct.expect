@@ -1,0 +1,4 @@
+same_struct.hob:2:7: error: Point is already a structure of this file, line 1: give one of them another name
+const Point: i64 = 3;
+      ^
+[exited with code 1]
