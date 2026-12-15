@@ -940,10 +940,12 @@ const DEBUG_SET_REGS: i64 = 4;
 const DEBUG_READ: i64 = 5;
 const DEBUG_WRITE: i64 = 6;
 const DEBUG_CONTINUE: i64 = 7;
+const DEBUG_STOP: i64 = 8;              // (step 155)
 
 const STOP_START: i64 = 1;              // Why it stopped: before its first
 const STOP_BREAKPOINT: i64 = 2;         // instruction, an ebreak, or a
 const STOP_FAULT: i64 = 3;              // fault (it's killed when it goes on)
+const STOP_ASKED: i64 = 4;              // or debug_stop (step 155)
 
 const EBREAK: i64 = 0x00100073;         // the instruction: a breakpoint
 
@@ -998,6 +1000,12 @@ fn debug_write(pid: i64, address: i64, value: i64) -> i64 {
 // debug_continue: it goes on.
 fn debug_continue(pid: i64) -> i64 {
     return syscall(SYS_DEBUG, DEBUG_CONTINUE, pid, 0, 0);
+}
+
+// debug_stop: stop it where it is, at its next tick (or when it's back
+// from waiting): debug_wait says STOP_ASKED then (step 155).
+fn debug_stop(pid: i64) -> i64 {
+    return syscall(SYS_DEBUG, DEBUG_STOP, pid, 0, 0);
 }
 
 struct Hart {                           // What harts gives, for each hart

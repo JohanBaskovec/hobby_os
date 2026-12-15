@@ -55,6 +55,7 @@ fn proc_print_current();
 fn syscall_handle(frame: *TrapFrame);   // (syscall.s)
 fn page_fault(cause: i64, address: i64) -> i64;     // (fault.hob)
 fn debug_trap(f: *TrapFrame, reason: i64) -> bool;  // (debug.hob)
+fn debug_asked(f: *TrapFrame);
 fn device_interrupt() -> i64;           // (trap.s)
 fn trap_panic(cause: i64, pc: i64, value: i64);
 fn exception_name(cause: i64) -> i64;
@@ -104,6 +105,12 @@ fn trap_handler(cause: i64, pc: i64, value: i64, f: *TrapFrame) {
         breakpoint(pc, f);
     } else {
         trap_panic(cause, pc, value);   // Anything else in the kernel: a bug.
+    }
+    // Back to a debugged program whose debugger asked it to stop (step
+    // 155)? It stops here, at the end of the trap: from a timer tick, the
+    // instruction it was about to run is its pc.
+    if from_user {
+        debug_asked(f);
     }
     // Back to a program that was killed meanwhile (Ctrl-C, kill)? It stops
     // here: a safe moment, the kernel isn't in the middle of anything for

@@ -20,6 +20,10 @@
 //                      b = a word in the caller's: what's there
 //     DEBUG_WRITE      a = the address, b = the new word, its code too
 //     DEBUG_CONTINUE   go on
+//     DEBUG_STOP       stop it, wherever it is (step 155): at its next
+//                      trap from its own code (the timer's, at least
+//                      every 10 ms), it stops, STOP_ASKED; asleep in a
+//                      system call, when it wakes up
 //
 //     -> 0, or an error: -21 (not a program it debugs), -26 (it isn't
 //        stopped), -6 (a bad address)
@@ -62,10 +66,12 @@ const DEBUG_SET_REGS: i64 = 4;
 const DEBUG_READ: i64 = 5;
 const DEBUG_WRITE: i64 = 6;
 const DEBUG_CONTINUE: i64 = 7;
+const DEBUG_STOP: i64 = 8;              // (step 155)
 
 const STOP_START: i64 = 1;              // Why a program stopped.
 const STOP_BREAKPOINT: i64 = 2;
 const STOP_FAULT: i64 = 3;
+const STOP_ASKED: i64 = 4;              // (step 155)
 
 const ERR_BAD_ADDRESS: i64 = 6;         // Errors, as std.hob knows them.
 const ERR_NO_MEMORY: i64 = 14;
@@ -90,6 +96,7 @@ struct Debug {
     address: i64,                       // or DEBUG_CONTINUE; 0 when done
     value: i64,
     result: i64,
+    asked: bool,                        // DEBUG_STOP (step 155)
 }
 
 struct Debugs {
@@ -143,6 +150,10 @@ fn sys_debug(op: i64, pid: i64, a: i64, b: i64) -> i64 {
     }
     if op == DEBUG_WAIT {
         return wait_stop(d, a);
+    }
+    if op == DEBUG_STOP {               // (Step 155.)
+        d.asked = !d.stopped;
+        return 0;
     }
     if !d.stopped {
         return -ERR_RUNNING;
@@ -260,6 +271,7 @@ fn debug_spawned(pid: i64) {
     d.stopped = false;
     d.reason = 0;
     d.op = 0;
+    d.asked = false;
     proc_unshared(slot);
 }
 
@@ -286,6 +298,20 @@ fn debug_trap(f: i64, reason: i64) -> bool {
     }
     debug_stop(f, reason);
     return true;
+}
+
+// debug_asked: (traps.hob) the end of a trap from the program's own
+// code: its debugger asked it to stop (DEBUG_STOP, step 155)? There:
+// its registers are in the frame, as they'll be when it goes on.
+fn debug_asked(f: i64) {
+    if !debugged() {
+        return;
+    }
+    d: *Debug = &table().of[proc_number()];
+    if d.asked {
+        d.asked = false;
+        debug_stop(f, STOP_ASKED);
+    }
 }
 
 // debug_stop: the program stops, until its debugger says continue (or

@@ -1,0 +1,30 @@
+import "std";
+// busy - a program for prof (step 155): tests/shell.py compiles it with
+// hobc -g and profiles it. slow does 9 times what quick does: prof must
+// find it at the top.
+
+fn work(n: i64) -> i64 {
+    x: i64 = 0;
+    for i: i64 in 0..n {
+        x = (x * 31 + i) % 1000003;
+    }
+    return x;
+}
+
+fn slow() -> i64 {
+    return work(81000000);
+}
+
+fn quick() -> i64 {
+    return work(9000000);
+}
+
+fn main() -> i64 {
+    sum: i64 = 0;
+    for round: i64 in 0..4 {
+        sum += slow();
+        sum += quick();
+    }
+    print("busy: done\n");
+    return sum % 7;
+}

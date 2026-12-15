@@ -1,0 +1,209 @@
+// prof - where a program spends its time (step 155)
+//
+//   hobc -g primes.hob
+//   prof primes [arguments]
+//
+// It runs the program, and every 10 ms or so asks the kernel to stop it
+// (debug_stop, step 155: at its next trap, the timer's at the latest),
+// looks at where it is, and lets it go on. Each look is a SAMPLE. A
+// function the program spends 80% of its time in is where it is in
+// about 80% of the samples. Then, at the end:
+//
+//   prof: 412 samples (and 3 while it waited)
+//
+//      SELF   TOTAL  FUNCTION
+//       82%     82%  is_prime, primes.hob:7
+//        9%     91%  count, primes.hob:15
+//        0%    100%  main, primes.hob:22
+//
+//   the busiest lines:
+//       61%  primes.hob:9      if n % d == 0 {
+//
+// SELF: where it was; TOTAL: in the function, or in one it called (the
+// stack, through the frames: every function on it, once). It's what
+// tools/profile.py did from outside since step 80, with QEMU's help, and
+// what Unix's prof did from 1975 on, with the kernel's: from
+// inside, with step 153's debugging and hobc -g's lines (step 154).
+// (docs/155-prof.md)
+import "std";
+import "order";
+import "debugger";
+
+const EVERY_MS: i64 = 10;               // a sample every 10 ms (and the
+const SHOWN: i64 = 10;                  // time it takes); the 10 busiest
+
+d: Debugger;
+self_counts: []i64;                     // for each function: samples in it
+total_counts: []i64;                    // ...in it, or below it
+line_counts: []i64;                     // for each statement
+samples: i64;
+waited: i64;                            // asked, but it was waiting
+outside: i64;                           // in none of its functions
+
+fn main(args: []u8) -> i64 {
+    program: []const u8, _: []const u8 = split_word(args);
+    if program.len == 0 {
+        print("usage: prof <program> [arguments]\n");
+        return 1;
+    }
+    if !debugger_load(&d, program) {
+        print("prof: no ");
+        print(program);
+        print(".dbg: compile it with hobc -g\n");
+        return 1;
+    }
+    if !d.start(args) {
+        print("prof: can't start ");
+        print(program);
+        print("\n");
+        return 1;
+    }
+    self_counts = counts(d.functions.len);
+    total_counts = counts(d.functions.len);
+    line_counts = counts(d.lines.len);
+    _ = debug_continue(d.pid);
+    while true {
+        sleep(EVERY_MS);
+        _ = debug_stop(d.pid);
+        why: i64 = debug_wait(d.pid, 200);
+        if why == 0 {
+            break;                      // It ended.
+        }
+        if why < 0 {                    // Waiting (a key, a pipe, time):
+            waited += 1;                // it'll stop when it's back.
+            continue;
+        }
+        if debug_regs(d.pid, &d.regs) == 0 {
+            sample();
+        }
+        _ = debug_continue(d.pid);
+    }
+    code: i64 = wait(d.pid);
+    d.pid = 0;
+    report(code);
+    return 0;
+}
+
+fn counts(n: i64) -> []i64 {
+    c: []i64 = (alloc(n * 8 + 8).ptr as *i64)[0..n];
+    for i: i64 in 0..n {
+        c[i] = 0;
+    }
+    return c;
+}
+
+// sample: where it is now: its function, its line, and every function
+// on the stack.
+fn sample() {
+    samples += 1;
+    f: i64 = d.function_at(d.regs.pc);
+    if f < 0 {
+        outside += 1;                   // (The runtime's code.)
+        return;
+    }
+    self_counts[f] += 1;
+    k: i64 = d.line_at(d.regs.pc);
+    if k >= 0 {
+        line_counts[k] += 1;
+    }
+    pcs: [32]i64;
+    s0s: [32]i64;
+    n: i64 = d.frames(pcs[..], s0s[..]);
+    for i: i64 in 0..n {
+        g: i64 = d.function_at(pcs[i]);
+        seen: bool = false;             // (Once each: a recursive one
+        for j: i64 in 0..i {            // is on the stack many times.)
+            if d.function_at(pcs[j]) == g {
+                seen = true;
+            }
+        }
+        if !seen && g >= 0 {
+            total_counts[g] += 1;
+        }
+    }
+}
+
+fn busier_function(a: i64, b: i64) -> bool {
+    return self_counts[a] > self_counts[b]
+           || (self_counts[a] == self_counts[b] && total_counts[a] > total_counts[b]);
+}
+
+fn busier_line(a: i64, b: i64) -> bool {
+    return line_counts[a] > line_counts[b];
+}
+
+fn percent(n: i64) -> i64 {
+    if samples == 0 {
+        return 0;
+    }
+    return (n * 100 + samples / 2) / samples;
+}
+
+fn report(code: i64) {
+    room: [256]u8;
+    b: Builder = builder(room[..]);
+    b.add("[the program ended, exit code ");
+    b.add_int(code);
+    b.add("]\nprof: ");
+    b.add_int(samples);
+    b.add(" samples (and ");
+    b.add_int(waited);
+    b.add(" while it waited)\n\n   SELF   TOTAL  FUNCTION\n");
+    print(b.text());
+    order_f: []i64 = counts(d.functions.len);
+    for i: i64 in 0..order_f.len {
+        order_f[i] = i;
+    }
+    order.sort(order_f, busier_function);
+    for r: i64 in 0..min(order_f.len, SHOWN) {
+        f: i64 = order_f[r];
+        if total_counts[f] == 0 {
+            break;
+        }
+        b.clear();
+        b.add_padded(percent(self_counts[f]), 6);
+        b.add("%  ");
+        b.add_padded(percent(total_counts[f]), 5);
+        b.add("%  ");
+        fn_start: i64 = d.functions[f].start + PROGRAM_BASE;
+        if d.functions[f].first_line >= 0 {
+            fn_start = PROGRAM_BASE + d.lines[d.functions[f].first_line].at;
+        }
+        _ = d.add_place(&b, fn_start);
+        b.add("\n");
+        print(b.text());
+    }
+    if outside > 0 {
+        b.clear();
+        b.add_padded(percent(outside), 6);
+        b.add("%          (the runtime)\n");
+        print(b.text());
+    }
+    print("\nthe busiest lines:\n");
+    order_l: []i64 = counts(d.lines.len);
+    for i: i64 in 0..order_l.len {
+        order_l[i] = i;
+    }
+    order.sort(order_l, busier_line);
+    for r: i64 in 0..min(order_l.len, SHOWN / 2) {
+        k: i64 = order_l[r];
+        if line_counts[k] == 0 {
+            break;
+        }
+        l: *DebugLine = &d.lines[k];
+        b.clear();
+        b.add_padded(percent(line_counts[k]), 6);
+        b.add("%  ");
+        b.add(d.file_name(l.file));
+        b.add(":");
+        b.add_int(l.line);
+        b.add("  ");
+        source: []const u8 = d.source_line(l.file, l.line);
+        while source.len > 0 && source[0] == ' ' {
+            source = source[1..];
+        }
+        b.add(source[..min(source.len, 50)]);
+        b.add("\n");
+        print(b.text());
+    }
+}

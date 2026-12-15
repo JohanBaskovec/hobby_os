@@ -645,6 +645,13 @@ through the loop (its line 10 once, then again as the loop comes back),
 `o` out of `total`, `d 1`, `c` past the second call to line 20, and `c`
 to the end, exit code 21.
 
+Step 155 ([docs/155-prof.md](../docs/155-prof.md)): `tests/shell.py`
+compiles `tests/shell/busy.hob` with `hobc -g` and runs `prof busy`:
+busy's own output and exit code come through, with at least 20 samples;
+`work` comes first, with at least 80% of the samples its own; `slow`'s
+total is more than twice `quick`'s, `main`'s at least 95%; and the
+busiest line is in `work`.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

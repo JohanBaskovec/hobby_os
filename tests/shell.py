@@ -37,7 +37,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg")]
+                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -625,6 +625,25 @@ def main():
         check("dbg: c, to the end: sums prints, exits", out is not None and "sums\r\n" in out, repr(out))
         out = m.wait_prompt(0)
         check("dbg: then the shell again", out is not None, repr(out))
+
+        # Step 155: prof: busy's time, where it goes: work, from slow.
+        out = m.command("hobc -g busy.hob") or ""
+        check("prof: busy, compiled with -g", out.endswith("hobc: wrote busy.dbg\n"), out)
+        out = m.command("prof busy") or ""
+        rows = {f: (int(s), int(t)) for s, t, f in
+                re.findall(r"^ +(\d+)% +(\d+)%  (\w+), busy\.hob:\d+$", out, re.M)}
+        samples = re.search(r"^prof: (\d+) samples", out, re.M)
+        check("prof: busy ran, said so, and ended",
+              "busy: done\n" in out and re.search(r"\[the program ended, exit code \d\]", out)
+              and samples and int(samples.group(1)) >= 20, out)
+        check("prof: work first, nearly all of the samples in it",
+              re.search(r"FUNCTION\n +\d+% +\d+%  work, busy\.hob:7\n", out)
+              and rows.get("work", (0, 0))[0] >= 80, out)
+        check("prof: slow's total above quick's, main's all",
+              rows.get("slow", (0, 0))[1] > 2 * rows.get("quick", (0, 0))[1]
+              and rows.get("main", (0, 0))[1] >= 95, out)
+        check("prof: the busiest lines, work's first",
+              re.search(r"the busiest lines:\n +\d+%  busy\.hob:(8|9)  ", out), out)
 
         # Step 98: shared memory, counted by mem, freed when nobody has it.
         def shared():
