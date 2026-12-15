@@ -795,6 +795,11 @@ by name; `ping gamma`; `on all hostname` with fileserve on beta and
 gamma; beta and gamma in Files' Network; the machine that isn't there is
 delta.
 
+Step 177 ([docs/177-notification-history.md](../docs/177-notification-hi
+story.md)): `screen.py`'s notifications test: after they're gone, the
+badge says 6; a click on the clock opens the list, newest first; the
+badge goes; Clear, Close.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

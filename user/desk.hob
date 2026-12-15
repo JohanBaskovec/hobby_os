@@ -191,6 +191,7 @@ const DO_MAXIMIZE: i64 = 38;
 const DO_CLOSE: i64 = 39;
 const DO_NO_PICTURE: i64 = 40;          // Settings: the picture, gone (147)
 const DO_CLOCK: i64 = 41;               // (step 160)
+const DO_HISTORY: i64 = 42;             // the notifications kept (177)
 const WALL_MOST: i64 = 8 * 1024 * 1024; // a picture's file, at most (147)
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
@@ -393,6 +394,12 @@ notes_seen: i64;                        // memory programs write them in
 toast_from: [TOASTS][24]u8;             // shown: from, what, and until
 toast_what: [TOASTS][96]u8;             // when (uptime's ms); 0: none
 toast_until: [TOASTS]i64;
+kept_from: [KEPT][24]u8;                // The last KEPT notifications (step
+kept_what: [KEPT][96]u8;                // 177), a ring: from, what, when
+kept_time: [KEPT]i64;                   // (clock()'s seconds)...
+kept_count: i64;                        // ...how many ever...
+unread: i64;                            // ...and since the list was seen
+history_buttons: [2]Button;             // Clear, Close
 wall: Picture;                          // the desktop's picture (step 147):
 wall_path: [TEXT]u8;                    // w 0, none; its file
 wall_len: i64;
@@ -541,7 +548,7 @@ fn frame() {
     if t / 60 != minute {
         minute = t / 60;
         local_zone = zone_load();       // (zone may have changed it.)
-        paint(screen_width - 72, screen_height - TASKBAR_H, 72, TASKBAR_H);
+        paint(screen_width - 100, screen_height - TASKBAR_H, 100, TASKBAR_H);
     }
     if !gfx_pointer_on {
         gfx_pointer_show(mouse_x, mouse_y);
@@ -695,6 +702,10 @@ fn release() {
 fn press_taskbar() {
     if inside(mouse_x, mouse_y, 2, screen_height - TASKBAR_H + 4, 62, TASKBAR_H - 6) {
         open_start_menu();
+        return;
+    }
+    if inside(mouse_x, mouse_y, screen_width - 98, screen_height - TASKBAR_H + 4, 96, TASKBAR_H - 6) {
+        open_history();                 // The clock: the notifications (177).
         return;
     }
     for i: i64 in 0..count {
@@ -993,7 +1004,7 @@ fn task_button(i: i64) -> (i64, i64, i64, i64) {
             place += 1;
         }
     }
-    room: i64 = screen_width - 80 - TASK_X;
+    room: i64 = screen_width - 108 - TASK_X;   // (The clock, its badge.)
     w: i64 = min(TASK_W, room / max(count, 1));
     return TASK_X + place * w, screen_height - TASKBAR_H + 4, w - 4, TASKBAR_H - 6;
 }
@@ -2240,10 +2251,102 @@ fn toast(from: []const u8, what: []const u8) {
     copy(toast_from[k][0..23], from[0..min(from.len, 23)]);
     copy(toast_what[k][0..95], what[0..min(what.len, 95)]);
     toast_until[k] = uptime() + TOAST_MS;
+    keep_note(from, what);              // (Step 177.)
     tx: i64, ty: i64, tw: i64, th: i64 = toast_place(k);
     paint(tx, ty, tw, th);
     play(1319, 60);                     // E, then A: softer than a ding.
     play(1760, 90);
+}
+
+// --- The notifications kept (step 177) -------------------------------------------
+//
+// A notification is shown 5 seconds. Away from the screen, or busy, one
+// is missed. desk keeps the last 16, and counts those not seen yet: a
+// blue badge by the taskbar's clock. A click on the clock opens the
+// list, newest first, with when each came; that's seeing them.
+
+const KEPT: i64 = 16;
+const BADGE: u32 = 0x2060c0;
+const HISTORY_ROW: i64 = 40;
+
+fn keep_note(from: []const u8, what: []const u8) {
+    k: i64 = kept_count % KEPT;
+    for i: i64 in 0..24 {
+        kept_from[k][i] = 0;
+    }
+    for i: i64 in 0..96 {
+        kept_what[k][i] = 0;
+    }
+    copy(kept_from[k][0..23], from[0..min(from.len, 23)]);
+    copy(kept_what[k][0..95], what[0..min(what.len, 95)]);
+    kept_time[k] = clock();
+    kept_count += 1;
+    for i: i64 in 0..count {            // The list open: it shows it.
+        if windows[i].program == DO_HISTORY && !windows[i].minimized {
+            paint_window(i);
+            return;
+        }
+    }
+    unread += 1;
+    paint_taskbar();
+}
+
+// open_history: the list, at the bottom right; the badge goes.
+fn open_history() {
+    unread = 0;
+    show_window(DO_HISTORY, screen_width - 388, screen_height - TASKBAR_H - 430, 380, 424,
+                "Notifications", paint_history, history_event);
+    paint_taskbar();
+}
+
+fn paint_history(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    gfx_rect(x, y, width, height, FACE);
+    lx: i64 = x + 8;                    // The list, sunk in.
+    ly: i64 = y + 8;
+    lw: i64 = width - 16;
+    lh: i64 = height - 56;
+    sunken(lx, ly, lw, lh);
+    gfx_rect(lx + 2, ly + 2, lw - 4, lh - 4, WHITE);
+    if kept_count == 0 {
+        _ = sans.draw(lx + 10, ly + 10, "No notifications yet.", SHADOW);
+    }
+    rows: i64 = min(min(kept_count, KEPT), (lh - 8) / HISTORY_ROW);
+    for i: i64 in 0..rows {             // Newest first.
+        k: i64 = (kept_count - 1 - i) % KEPT;
+        ry: i64 = ly + 6 + i * HISTORY_ROW;
+        if i > 0 {
+            gfx_rect(lx + 6, ry - 3, lw - 12, 1, LIGHT);
+        }
+        when: [5]u8;
+        clock_text(kept_time[k] + zone_offset(&local_zone, kept_time[k]), when[..]);
+        _ = sans.draw(lx + 10, ry + 2, when[..], SHADOW);
+        _ = bold.draw(lx + 56, ry + 2, zero_ended(kept_from[k][..]), BLACK);
+        line: [96]u8;                   // On one line: its "\n", a space.
+        what: []const u8 = zero_ended(kept_what[k][..]);
+        for j: i64 in 0..what.len {
+            line[j] = what[j];
+            if what[j] == '\n' {
+                line[j] = ' ';
+            }
+        }
+        gfx_push_clip(lx + 56, ry, lw - 62, HISTORY_ROW);
+        _ = sans.draw(lx + 56, ry + 19, line[0..what.len], BLACK);
+        gfx_pop_clip();
+    }
+    history_buttons[0] = Button { x: width - 184, y: height - 38, w: 80, h: 28, label: "Clear", key: 0, color: BLACK };
+    history_buttons[1] = Button { x: width - 92, y: height - 38, w: 80, h: 28, label: "Close", key: 0, color: BLACK };
+    draw_buttons(w.id, history_buttons[..], x, y);
+}
+
+fn history_event(w: *Window, kind: i64, a: i64, b: i64) {
+    acted: i64 = window_button_event(w, history_buttons[..], kind, a, b);
+    if acted == 0 {                     // Clear: none kept.
+        kept_count = 0;
+        ix: i64, iy: i64, iw: i64, ih: i64 = inner(w);
+        repaint(w, 0, 0, iw, ih);
+    } else if acted == 1 {
+        close_desk_window(DO_HISTORY);
+    }
 }
 
 // toast_place: where notification k is: at the bottom right, over the
@@ -2568,6 +2671,13 @@ fn draw_taskbar() {
     now: i64 = clock();
     clock_text(now + zone_offset(&local_zone, now), text[..]);
     _ = sans.draw(cx + (66 - sans.width(text[..])) / 2, y + 9, text[..], BLACK);
+    if unread > 0 {                     // Notifications not seen (177):
+        bx: i64 = cx - 28;              // how many, blue, by the clock.
+        gfx_rect(bx, y + 6, 24, TASKBAR_H - 10, BADGE);
+        number: [24]u8;
+        n: []const u8 = number[0..format_int(number[..], min(unread, 99))];
+        _ = bold.draw(bx + (24 - bold.width(n)) / 2, y + 9, n, WHITE);
+    }
 }
 
 // clock_text: "14:05", the hours and minutes of t (seconds since 1970;

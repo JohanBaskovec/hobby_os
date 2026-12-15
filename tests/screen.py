@@ -1551,6 +1551,23 @@ def test_notifications(m):
     time.sleep(5.5)
     check("notify: after 5 seconds, gone",
           soon(lambda: all(toast_gone(m, k) for k in range(3))))
+    badge = 1024 - 70 - 28              # Kept (step 177): 6 not seen yet,
+    check("notify: by the clock, how many weren't seen (step 177)",    # a
+          text_shown(m, bold, badge + (24 - font_pixels(bold, 0, 0, "6")[1]) // 2,     # badge.
+                     768 - 30 + 9, "6", D_WHITE))
+    m.click(1024 - 35, 768 - 15)        # The clock: the list.
+    hx, hy = 1024 - 388 + 4, 768 - 30 - 430 + 23
+    check("notify: a click on the clock, the list, newest first",
+          text_shown(m, bold, hx + 64, hy + 16, "Print Screen", D_BLACK)
+          and text_shown(m, bold, hx + 64, hy + 56, "notify", D_BLACK)
+          and text_shown(m, sans, hx + 64, hy + 73, "four", D_BLACK)
+          and text_shown(m, sans, hx + 64, hy + 14 + 5 * 40 + 19, "Copied 12 files nothing left out", D_BLACK))
+    check("...and the badge gone", soon(lambda: pixel(m, badge + 2, 768 - 30 + 8) == D_FACE))
+    m.click(hx + 372 - 184 + 40, hy + 397 - 38 + 14)
+    check("notify: Clear", text_shown(m, sans, hx + 18, hy + 18, "No notifications yet.", (0x80, 0x80, 0x80)))
+    m.click(hx + 372 - 92 + 40, hy + 397 - 38 + 14)
+    check("notify: Close", soon(lambda: pixel(m, hx + 18, hy + 18) != (0x80, 0x80, 0x80)
+                                and pixel(m, hx + 20, hy + 30) != D_WHITE))
     leave_desk(m, start)
     m.command("rm /screenshots/screen1.bmp")
 

@@ -282,6 +282,7 @@ Each step has a lesson in `docs/`:
 | 174 | A remote shell: on beta ls runs a command on another machine, its output here; fileserve's RUN, a password in /password, sh -c | [docs/174-remote-shell.md](docs/174-remote-shell.md) |
 | 175 | Folders on other machines: send pics beta sends a folder and all it holds (fileserve's MKDIR); New Folder in Files on another machine; a file dropped on a machine in the Network goes to its /public | [docs/175-folders-and-drops.md](docs/175-folders-and-drops.md) |
 | 176 | Three machines: two.py's network has alpha, beta and gamma; machines lists the others by name, whoever answers first; on all runs a command on each | [docs/176-three-machines.md](docs/176-three-machines.md) |
+| 177 | Notifications kept: the last 16, a badge by the taskbar's clock says how many weren't seen, a click on the clock lists them (Clear, Close) | [docs/177-notification-history.md](docs/177-notification-history.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -771,7 +772,7 @@ assembled.
   - [x] 175. Folders in /public, and files dragged to a machine
   - [x] 176. Three machines
 - [ ] 177-180. The desktop, further
-  - [ ] 177. Notification history
+  - [x] 177. Notification history
   - [ ] 178. A calendar
   - [ ] 179. Several desktops
   - [ ] 180. Themes
