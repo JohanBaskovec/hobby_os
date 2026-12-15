@@ -1524,12 +1524,14 @@ fn save_results(words: i64, at: i64, op: i64) {
     }
 }
 
-// compile_return: return;  return x;  return x, y;
+// compile_return: return;  return x;  return x, y;  return f(x);
 //
 // One value goes in a0 (a slice: a0 and a1). Several are kept as
-// temporaries, then moved into a0, a1... (like a call's arguments). Then a
-// jump to the epilogue, at the function's end (or the epilogue itself, for
-// a function with more than 256 returns).
+// temporaries, then moved into a0, a1... (like a call's arguments). Or,
+// for a function giving several, one call giving them all (step 170): they
+// are where they must be already. Then a jump to the epilogue, at the
+// function's end (or the epilogue itself, for a function with more than
+// 256 returns).
 fn compile_return() {
     if defer_loops >= 0 {
         tok_error("a return can't be in a defer's statement: it runs on the way out already");
@@ -1539,6 +1541,10 @@ fn compile_return() {
     }
     lex_next();                             // (return)
     n: i64 = cur_func.results;              // how many values it must give
+    if n > 1 && one_call() {                // return f(x);  (step 170)
+        return_call(n);
+        return;
+    }
     count: i64 = 0;
     words: i64 = 0;                         // the registers they take
     if n != 0 {
@@ -1598,6 +1604,67 @@ fn compile_return() {
             emit_mv(A0, A1);
         }
     }
+    emit_return(words);
+}
+
+// one_call: is what follows return a single expression ending with ), up to
+// the ; - a call, then? (Not a list: no comma outside brackets.) The
+// tokens are read ahead, then again (as for a defer, step 58).
+fn one_call() -> bool {
+    at: LexState;
+    lex_save(&at);
+    line: i64 = prev_line;
+    end: i64 = prev_end;
+    depth: i64 = 0;
+    last: i64 = T_EOF;                      // the token before the ;
+    single: bool = true;
+    while tok.kind != T_EOF {
+        if depth == 0 && (tok.kind == T_SEMICOLON || tok.kind == T_RBRACE) {
+            break;
+        }
+        if tok.kind == T_LPAREN || tok.kind == T_LBRACKET || tok.kind == T_LBRACE {
+            depth += 1;
+        } else if tok.kind == T_RPAREN || tok.kind == T_RBRACKET || tok.kind == T_RBRACE {
+            depth -= 1;
+        } else if depth == 0 && tok.kind == T_COMMA {
+            single = false;
+            break;
+        }
+        last = tok.kind;
+        lex_next();
+    }
+    lex_restore(&at);
+    prev_line = line;
+    prev_end = end;
+    return single && last == T_RPAREN;
+}
+
+// return_call: return f(x); in a function giving n results, f giving them
+// too, of the same types. They're in a0, a1... already: ours. The words
+// past a7 are in a slot of ours (t2 said so to f): they're copied to where
+// our own caller said (step 65).
+//
+//   <f(x)>                    a0-a7, and the slot
+//   ld   t2, ret_slot(s0)     where our caller wants the words past a7
+//   ld   t0, slot+0(s0)       each of them
+//   sd   t0, 0(t2)
+//   jal  zero, epilogue
+fn return_call(n: i64) {
+    compile_results_call(n, cur_func.rtypes[..n]);
+    words: i64 = result_words(cur_func);
+    if words > MAX_REGS {
+        emit_frame_addr(T2, ret_slot);
+        emit_i(LD, T2, T2, 0);
+        for w: i64 in MAX_REGS..words {
+            load_frame(T0, results_slot + (w - MAX_REGS) * 8);
+            emit_s(SD, T0, T2, (w - MAX_REGS) * 8);
+        }
+        words = MAX_REGS;                   // (The defers keep a0-a7.)
+    }
+    if tok.kind != T_SEMICOLON {
+        tok_error("expected ;");
+    }
+    lex_next();
     emit_return(words);
 }
 
@@ -1966,8 +2033,13 @@ fn compile_results_call(n: i64, types: []i64) {
 
 // check_results: does g give n results, of these types (0: any)?
 fn check_results(g: *Global, n: i64, types: []i64, line: i64, col: i64) {
-    if g.results != n {
-        report_error("this function doesn't give that many results", line, col);
+    if g.results != n {                     // (Their number: step 170.)
+        msg_len = 0;
+        append_text("this function gives ");
+        append_number(g.results);
+        append_text(" results, not ");
+        append_number(n);
+        report_error(msg_text(), line, col);
     }
     for i: i64 in 0..n {                    // Each result's type, as expected?
         if types[i] != 0 && !result_fits(g.rtypes[i], types[i]) {

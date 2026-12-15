@@ -1,0 +1,8 @@
+fn d() -> (i64, bool) { return 1, true; }
+fn e() -> (i64, i64) {
+    return d();
+}
+fn main() -> i64 {
+    a: i64, b: i64 = e();
+    return a + b;
+}

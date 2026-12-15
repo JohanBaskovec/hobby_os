@@ -1,0 +1,4 @@
+return_call_types.hob:3:12: error: this function's results have other types: expected i64, found bool
+    return d();
+           ^
+[exited with code 1]

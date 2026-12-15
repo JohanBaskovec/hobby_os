@@ -1,0 +1,4 @@
+return_call_count.hob:3:12: error: this function gives 3 results, not 2
+    return d();
+           ^
+[exited with code 1]

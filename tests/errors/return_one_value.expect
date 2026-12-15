@@ -1,0 +1,4 @@
+return_one_value.hob:2:13: error: not enough values for this function's results
+    return 5;
+            ^
+[exited with code 1]

@@ -1,0 +1,99 @@
+// return f(x); in a function giving several results: the call gives them
+// all (step 170). In registers, past a7, through a value, a method, try,
+// with a defer on the way out.
+import "std";
+
+fn divmod(a: i64, b: i64) -> (i64, i64) {
+    return a / b, a % b;
+}
+
+fn by_ten(a: i64) -> (i64, i64) {
+    return divmod(a, 10);                   // two registers
+}
+
+fn split(s: []const u8, at: i64) -> ([]const u8, []const u8) {
+    return s[..at], s[at..];
+}
+
+fn halves(s: []const u8) -> ([]const u8, []const u8) {
+    return split(s, s.len / 2);             // four
+}
+
+fn five(a: i64) -> ([]const u8, []const u8, []const u8, []const u8, i64) {
+    return "one", "two", "three", "four", a;
+}
+
+fn five_again(a: i64) -> ([]const u8, []const u8, []const u8, []const u8, i64) {
+    return five(a + 1);                     // nine: one past a7
+}
+
+fn pass_five(a: i64) -> ([]const u8, []const u8, []const u8, []const u8, i64) {
+    return five_again(a * 10);              // twice
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+fn Point.both(p: *Point) -> (i64, i64) {
+    return p.x, p.y;
+}
+
+fn swapped(p: *Point) -> (i64, i64) {
+    q: Point = Point { x: p.y, y: p.x };
+    return q.both();                        // a method
+}
+
+fn through(f: fn(i64, i64) -> (i64, i64), a: i64) -> (i64, i64) {
+    return f(a, 7);                         // a value
+}
+
+fn parse(s: []const u8) -> (i64, i64) {
+    if s.len == 0 {
+        return 0, -1;
+    }
+    return s[0] as i64 - '0', 0;
+}
+
+fn twice(s: []const u8) -> (i64, i64) {
+    n: i64 = try parse(s);
+    return n * 2, 0;
+}
+
+fn parse_pass(s: []const u8) -> (i64, i64) {
+    return parse(s);                        // the error too
+}
+
+counter: i64;
+
+fn counted(a: i64) -> (i64, i64) {
+    defer counter += 1;
+    return by_ten(a);                       // the defer keeps a0, a1
+}
+
+fn main() -> i64 {
+    q: i64, r: i64 = by_ten(1234);
+    print_int(q); print_char(' '); print_int(r); print_char('\n');      // 123 4
+    a: []const u8, b: []const u8 = halves("abcdef");
+    print(a); print_char('|'); print(b); print_char('\n');              // abc|def
+    w: []const u8, x: []const u8, y: []const u8, z: []const u8, n: i64 = pass_five(4);
+    print(w); print(x); print(y); print(z); print_char(' ');
+    print_int(n); print_char('\n');                                     // onetwothreefour 41
+    p: Point = Point { x: 3, y: 9 };
+    q, r = swapped(&p);
+    print_int(q); print_char(' '); print_int(r); print_char('\n');      // 9 3
+    q, r = through(divmod, 50);
+    print_int(q); print_char(' '); print_int(r); print_char('\n');      // 7 1
+    v: i64, e: i64 = parse_pass("7");
+    print_int(v); print_char(' '); print_int(e); print_char('\n');      // 7 0
+    v, e = parse_pass("");
+    print_int(v); print_char(' '); print_int(e); print_char('\n');      // 0 -1
+    v, e = twice("4");
+    print_int(v); print_char(' '); print_int(e); print_char('\n');      // 8 0
+    q, r = counted(77);
+    q, r = counted(q * 100 + r);
+    print_int(q); print_char(' '); print_int(r); print_char(' ');
+    print_int(counter); print_char('\n');                               // 70 7 2
+    return 0;
+}

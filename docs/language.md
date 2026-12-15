@@ -584,6 +584,9 @@ _: i64, rem: i64 = divmod(9, 4);    // _ throws a value away
   memory, a slot of the caller's frame: the arguments' address in `t1`,
   the results' in `t2`. At most 16 parameters and 16 results. A function in
   assembly (in the kernel) takes and gives 8 registers' worth at most.
+- **`return f(x);`** passes on all of a call's results, when `f` gives
+  as many as this function, of the same types (step 170): no locals to
+  catch them in first.
 - A function without `->` returns nothing. One with `-> !` never returns
   (step 66): it ends with a loop or a call to another such function
   (`exit`, an error that stops the compiler), and a call to it ends a

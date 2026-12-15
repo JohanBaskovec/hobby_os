@@ -743,18 +743,22 @@ second before and at each change, the zone written. `shell.py`: `zone
 what isn't a zone; `zone utc`. `screen.py`: the Clock at UTC+05:30, its
 zone after the date, and the taskbar's clock.
 
-Step 168 ([docs/168-every-key.md](../docs/168-every-key.md)): Step 168
-([docs/168-every-key.md](../docs/168-every-key.md)): screen.py's keys
-test types 42-1.5/+* on the keypad at the shell, 7 * 6 Enter in the
-Calculator, which the Calculator key opened, and Home opens the Page
-Viewer.
+Step 168 ([docs/168-every-key.md](../docs/168-every-key.md)):
+screen.py's keys test types 42-1.5/+* on the keypad at the shell, 7 * 6
+Enter in the Calculator, which the Calculator key opened, and Home opens
+the Page Viewer.
 
-Step 169 ([docs/169-string-constants.md](../docs/169-string-
-constants.md)): Step 169 ([docs/169-string-
-constants.md](../docs/169-string-constants.md)):
+Step 169
+([docs/169-string-constants.md](../docs/169-string-constants.md)):
 `programs/string_consts.hob` prints, passes and stores string constants,
 one declared after its use, one copy of the bytes; `errors/`: a string
 constant in a calculation, a `[]u8` constant, a number for its value.
+
+Step 170 ([docs/170-return-call.md](../docs/170-return-call.md)):
+`programs/return_call.hob` passes on two results, four (slices), nine
+words (past a7, twice), a method's, a function value's, with `try` and
+the error passed on, and a `defer`; `errors/`: too many results ("gives
+3 results, not 2"), other types, a single value.
 
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
