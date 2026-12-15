@@ -570,6 +570,10 @@ Delete (to the Trash) and with Shift-Delete (for good, asked);
 Step 141 ([docs/141-sound-card.md](../docs/141-sound-card.md)):
 `tests/sound.py` (see [the sound card](#the-sound-card)), and
 `programs/float_math.hob` checks math.hob's new `sin` and `cos`.
+Step 142 ([docs/142-tones.md](../docs/142-tones.md)): `sound.py` plays
+tones on a second machine: `beep 440 1000` ends before its sound does,
+`beep -w 523 200 0 100 784 200` waits; the file holds 1500 ms, each
+note's pitch and loudness, the rest silent.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
@@ -990,6 +994,8 @@ one, `wave 440 500`, `wave 880 300` and `wave 262 300` play; `wave` waits
 until its sound is played. The file holds 1100 ms of sound (QEMU writes
 no silence between them); in each one's part, the pitch is within 2% (how
 often the wave crosses zero, going up), and the loudest sample about 8192.
+Then tones (step 142): `beep 440 1000` doesn't wait, `beep -w` does, and
+the notes are all there, the rest between them silent.
 
 ```bash
 python3 tests/sound.py

@@ -14,6 +14,9 @@ speakers would have heard, which the test reads back. It checks that:
   (QEMU writes only what the card plays: no silence between them);
 - sound_left: wave waits until the card has played all it gave (it ends
   no sooner than the sound's length).
+- step 142, tones: beep 440 1000 ends at once, the kernel plays the tone;
+  beep -w 523 200 0 100 784 200 waits, its notes after the first one's:
+  each its pitch, the rest silent, all as long as asked.
 """
 
 import os
@@ -28,7 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, KERNEL, MKFS      # tools/machine.py
 
-PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("wave",)]
+PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("wave", "beep")]
 RATE = 44100
 
 failed = 0
@@ -71,6 +74,42 @@ def pitch(values):
     return ups * RATE / len(values)
 
 
+def tones(tmp, image):
+    """Step 142: tones the kernel makes."""
+    wav = os.path.join(tmp, "tones.wav")
+    m = Machine(image, sound=wav)
+    try:
+        start = time.time()
+        out = m.command("beep 440 1000")
+        took = time.time() - start
+        check("beep 440 1000: it doesn't wait", out == "" and took < 0.8,
+              f"{out!r} {took:.2f} s")
+        start = time.time()
+        out = m.command("beep -w 523 200 0 100 784 200")
+        took = time.time() - start
+        check("beep -w: it waits for all of them", out == "" and took >= 0.5,
+              f"{out!r} {took:.2f} s")
+    finally:
+        m.stop()
+    values = samples(wav)
+    parts = sounds(values)
+    check("tones: two sounds, the rest between them", len(parts) == 2,
+          f"{[(a / RATE, b / RATE) for a, b in parts]}")
+    if len(parts) != 2:
+        return
+    a = parts[0][0]
+    length = (parts[1][1] - a) * 1000 / RATE
+    check("tones: 1500 ms in all", abs(length - 1500) < 30, f"{length:.0f} ms")
+    for hz, start, end in ((440, 50, 950), (523, 1030, 1170), (784, 1330, 1470)):
+        part = values[a + start * RATE // 1000:a + end * RATE // 1000]
+        heard = pitch(part)
+        check(f"  tone {hz} Hz: its pitch", abs(heard - hz) < hz * 0.02, f"{heard:.1f} Hz")
+        loud = max(abs(v) for v in part)
+        check(f"  tone {hz} Hz: a quarter as loud as can be", 7900 < loud < 8400, loud)
+    rest = values[a + 1210 * RATE // 1000:a + 1290 * RATE // 1000]
+    check("  the rest: silence", max(abs(v) for v in rest) == 0, max(abs(v) for v in rest))
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hobby_sound_")
     try:
@@ -83,6 +122,8 @@ def main():
                   "Sound: none (make screen adds one)" in (m.boot_text or ""), m.boot_text)
             out = m.command("wave") or ""
             check("no card: wave says so", "wave: no sound card" in out, out)
+            out = m.command("beep") or ""
+            check("no card: beep too", "beep: no sound card" in out, out)
         finally:
             m.stop()
 
@@ -115,6 +156,7 @@ def main():
                 check(f"  {hz} Hz: its pitch", abs(heard - hz) < hz * 0.02, f"{heard:.1f} Hz")
                 loud = max(abs(v) for v in part)
                 check(f"  {hz} Hz: a quarter as loud as can be", 7800 < loud < 8600, loud)
+        tones(tmp, image)
     finally:
         shutil.rmtree(tmp)
     print("all passed" if failed == 0 else f"{failed} failed")

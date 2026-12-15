@@ -946,6 +946,15 @@ const SOUND_PERIOD: i64 = 1764;         // a buffer: 882 samples, 20 ms
 const SOUND_BUFFERS: i64 = 5;           // 3 descriptors each: 15 of 16
 const SOUND_SAMPLES: i64 = 64;          // where a buffer's samples start,
                                         // in its page
+const NOTES: i64 = 16;                  // tones waiting, at most (step 142)
+const TONE_LOUDNESS: i64 = 8192;        // of 32767: a quarter
+const TONE_FADE: i64 = 88;              // samples to rise, and to fall: 2 ms
+const SOUND_RATE: i64 = 44100;
+
+struct Note {
+    hz: i64,                            // 0: a rest
+    samples: i64,                       // how long
+}
 
 struct SoundBuffer {
     page: i64,                          // its stream (0), its status (8),
@@ -964,6 +973,11 @@ struct Sound {
     filled: i64,                        // its bytes so far
     waited: i64,                        // ticks it has waited, part full
     played: i64,                        // bytes the device gave back
+    notes: [NOTES]Note,                 // tones to play (step 142): a ring
+    first: i64,                         // the one playing
+    count: i64,
+    done: i64,                          // its samples played so far
+    phase: i64,                         // where in its wave: 0 to 2^32
 }
 
 // sound_init: find the sound card, its stream out, and start it: from
@@ -1141,6 +1155,106 @@ fn sound_tick(s: *Sound) {
             snd_send(s);
         }
     }
+    snd_tones(s);                       // (Step 142.)
+}
+
+// --- Tones (step 142) ---
+//
+// A tone is a pitch and a length; the kernel makes its samples, in the
+// buffers, from the timer: the program that asked goes on at once.
+//
+// Its wave: a parabola for each half turn, up then down: 4t(1 - t), t
+// from 0 to 1. Not quite sin's curve (5.6% off at most, where it's
+// furthest), and no float: the kernel doesn't use the float registers.
+// Where it is in its turn, phase: 32 bits of a whole turn. Each sample
+// moves it on by hz * 2^32 / 44100: a 440 Hz tone, 440 turns a second.
+// It rises over its first 2 ms, and falls over its last: a sound that
+// starts at once clicks.
+
+// sound_tone: a tone, after those waiting -> false if NOTES are waiting.
+fn sound_tone(s: *Sound, hz: i64, ms: i64) -> bool {
+    if s.count == NOTES {
+        return false;
+    }
+    n: *Note = &s.notes[(s.first + s.count) % NOTES];
+    n.hz = hz;
+    n.samples = SOUND_RATE * ms / 1000;
+    s.count += 1;
+    return true;
+}
+
+// tone_sample: the playing tone's next sample, or 0 if none is playing.
+fn tone_sample(s: *Sound) -> i64 {
+    if s.count == 0 {
+        return 0;
+    }
+    n: *Note = &s.notes[s.first];
+    v: i64 = 0;
+    if n.hz > 0 {
+        t: i64 = (s.phase >> 16) & 0x7fff;     // In its half turn: 0..32767,
+        v = t * (32768 - t) >> 13;              // up to 32767, the parabola:
+        v = v * TONE_LOUDNESS >> 15;            // as loud as it should be,
+        if s.phase & 0x80000000 != 0 {          // under 0 the second half.
+            v = -v;
+        }
+        edge: i64 = s.done;                     // Rising, or falling.
+        if n.samples - 1 - s.done < edge {
+            edge = n.samples - 1 - s.done;
+        }
+        if edge < TONE_FADE {
+            v = v * edge / TONE_FADE;
+        }
+        s.phase = (s.phase + (n.hz << 32) / SOUND_RATE) & 0xffffffff;
+    }
+    s.done += 1;
+    if s.done >= n.samples {            // Over: the next one.
+        s.first = (s.first + 1) % NOTES;
+        s.count -= 1;
+        s.done = 0;
+        s.phase = 0;
+    }
+    return v;
+}
+
+// snd_tones: the free buffers filled with the tones' samples, and sent;
+// unless a program's samples are being put in one.
+fn snd_tones(s: *Sound) {
+    while s.count > 0 && s.filling < 0 {
+        i: i64 = snd_free(s);
+        if i < 0 {
+            return;
+        }
+        at: i64 = s.buffers[i].page + SOUND_SAMPLES;
+        for k: i64 in 0..SOUND_PERIOD / 2 {
+            v: i64 = tone_sample(s);
+            *((at + 2 * k) as *u8) = v as u8;
+            *((at + 2 * k + 1) as *u8) = (v >> 8) as u8;
+        }
+        s.buffers[i].busy = true;
+        virtio_submit(&s.tx, 3 * i);
+    }
+}
+
+// tones_left: samples of the tones still to make.
+fn tones_left(s: *Sound) -> i64 {
+    n: i64 = 0;
+    for k: i64 in 0..s.count {
+        n += s.notes[(s.first + k) % NOTES].samples;
+    }
+    return n - s.done;
+}
+
+// sound_play_tone: the system call (sound.s): a tone, queued; while
+// NOTES are waiting, it waits for room -> 0.
+fn sound_play_tone(s: *Sound, hz: i64, ms: i64) -> i64 {
+    while !sound_tone(s, hz, ms) {
+        if proc_killed() != 0 {
+            return -1;
+        }
+        _ = proc_sleep_ms(10);
+    }
+    snd_tones(s);                       // (At once: not at the next tick.)
+    return 0;
 }
 
 // snd_busy: bytes the device has, still to play.
@@ -1154,13 +1268,14 @@ fn snd_busy(s: *Sound) -> i64 {
     return n;
 }
 
-// sound_queued: bytes still to play: the device's, and the buffer being
-// filled.
+// sound_queued: bytes still to play: the device's, the buffer being
+// filled, and the tones' still to make (step 142).
 fn sound_queued(s: *Sound) -> i64 {
+    n: i64 = snd_busy(s) + 2 * tones_left(s);
     if s.filling >= 0 {
-        return snd_busy(s) + s.filled;
+        n += s.filled;
     }
-    return snd_busy(s);
+    return n;
 }
 
 fn proc_killed() -> i64;                // (proc.s)

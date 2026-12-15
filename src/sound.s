@@ -16,6 +16,7 @@
 .global sound_start
 .global sound_timer
 .global sys_sound
+.global sys_tone
 .equ ERR_NO_SOUND, 25
 .equ FS_BAD_ADDRESS, 6
 
@@ -86,6 +87,27 @@ sys_sound:
     ld      s0, 16(sp)
     ld      s1, 8(sp)
     addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
+# sys_tone (step 142): a0 = its pitch, in Hz (0: a rest), a1 = its length,
+# in ms -> 0 at once, the tone queued; the kernel makes it. Or an error.
+# -----------------------------------------------------------------------------
+sys_tone:
+    la      t0, sound_on
+    ld      t0, 0(t0)
+    beqz    t0, 1f
+    li      t0, 20000           # From 0 to 20000 Hz, 0 to 60 s.
+    bltu    t0, a0, 2f
+    li      t0, 60000
+    bltu    t0, a1, 2f
+    mv      a2, a1
+    mv      a1, a0
+    la      a0, sound_state
+    j       sound_play_tone
+1:  li      a0, -ERR_NO_SOUND
+    ret
+2:  li      a0, -1
     ret
 
 .section .rodata

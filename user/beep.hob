@@ -1,0 +1,59 @@
+// beep - tones, made by the kernel (step 142).
+//
+//   beep                          the beep: 880 Hz, 120 ms
+//   beep 440 300                  A, for 300 ms
+//   beep 262 200 0 100 392 400    a tune: a pitch, then a length, each
+//                                 note; 0 Hz is a rest
+//   beep -w ...                   and wait until it's heard
+//
+// The kernel makes the tones' samples itself, from the timer: beep asks,
+// and ends at once, while they play. Unless -w: then it waits, as wave
+// does, until the card has played them.
+
+import "std";
+
+fn main(args: []u8) -> i64 {
+    rest: []const u8 = args;
+    wait: bool = false;
+    first: []const u8, after: []const u8 = split_word(rest);
+    if equal(first, "-w") {
+        wait = true;
+        rest = after;
+    }
+    notes: i64 = 0;
+    while true {
+        word: []const u8, more: []const u8 = split_word(rest);
+        if word.len == 0 {
+            break;
+        }
+        length: []const u8, others: []const u8 = split_word(more);
+        hz: i64, hz_ok: bool = parse_int(word);
+        ms: i64, ms_ok: bool = parse_int(length);
+        if !hz_ok || !ms_ok || hz < 0 || hz > 20000 || ms < 0 || ms > 60000 {
+            print("beep: pairs of a pitch (0 to 20000 Hz) and a length (0 to 60000 ms)\n");
+            return 2;
+        }
+        if !play(tone(hz, ms)) {
+            return 1;
+        }
+        notes += 1;
+        rest = others;
+    }
+    if notes == 0 && !play(beep()) {
+        return 1;
+    }
+    while wait && sound_left() > 0 {
+        sleep(10);
+    }
+    return 0;
+}
+
+fn play(err: i64) -> bool {
+    if err < 0 {
+        print("beep: ");
+        print(error_text(err));
+        print("\n");
+        return false;
+    }
+    return true;
+}

@@ -496,6 +496,8 @@ fn put(c: u8) {
         newline();
     } else if c == 8 {                  // Backspace: back one column.
         x = max(x - 1, 0);
+    } else if c == 7 {                  // BEL: the bell (step 142).
+        _ = beep();
     } else if c == '\t' {
         x = min((x / 8 + 1) * 8, cols);
     } else if c >= ' ' && c <= '~' {

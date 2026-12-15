@@ -1313,9 +1313,24 @@ fn sound_write(samples: []const u8) -> i64 {
     return syscall(SYS_SOUND, samples.ptr as i64, samples.len, 0, 0);
 }
 
-// sound_left: bytes of samples given, not played yet (or an error).
+// sound_left: bytes of samples given, not played yet (or an error);
+// tones' too.
 fn sound_left() -> i64 {
     return syscall(SYS_SOUND, 0, 0, 0, 0);
+}
+
+const SYS_TONE: i64 = 44;
+
+// tone: a tone, hz (0 to 20000; 0: silence) for ms milliseconds (up to
+// 60000) -> 0, at once: the kernel plays it after those asked before
+// (step 142). Or an error: -25, no sound card.
+fn tone(hz: i64, ms: i64) -> i64 {
+    return syscall(SYS_TONE, hz, ms, 0, 0);
+}
+
+// beep: the beep, a short A, an octave up.
+fn beep() -> i64 {
+    return tone(880, 120);
 }
 
 // udp_open: a socket for datagrams to (ip, port), from our port local_port
