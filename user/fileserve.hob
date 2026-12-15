@@ -4,7 +4,8 @@
 //
 // It listens on TCP port 7778; each connection is answered by a copy of
 // it ("fileserve -c", as serve does since step 43), one request each:
-// LIST a folder, GET a file, PUT one (netfiles.hob says how). Only what's
+// LIST a folder, GET a file, PUT one, MKDIR one (step 175) (netfiles.hob
+// says how). Only what's
 // in /public: a path is from there, and can't go up (".."). It makes
 // /public if there isn't one. fetch and send are its clients, and Files
 // (step 163). Each request is said on the error output:
@@ -92,8 +93,10 @@ fn serve_one(fd: i64) {
             return;
         }
         take_file(fd, &r, local, size);
+    } else if equal(verb, "MKDIR") {    // (Step 175.)
+        make_here(fd, local);
     } else {
-        refuse(fd, "LIST, GET or PUT");
+        refuse(fd, "LIST, GET, PUT, MKDIR or RUN");
     }
 }
 
@@ -138,6 +141,17 @@ fn run_command(fd: i64, r: *Reader, command: []const u8) {
     print_error("exit code ");
     print_int_error(code);
     print_error("\n");
+}
+
+// make_here: MKDIR: a folder in /public (step 175).
+fn make_here(fd: i64, local: []const u8) {
+    err: i64 = mkdir(local);
+    if err != 0 {
+        refuse(fd, error_text(err));
+        return;
+    }
+    print_error("made\n");
+    _ = write(fd, "OK\n");
 }
 
 fn refuse(fd: i64, why: []const u8) {

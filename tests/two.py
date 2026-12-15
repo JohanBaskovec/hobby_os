@@ -21,6 +21,8 @@ their own, 52:54:00:00:00:0b and ...:0c: hobby_os takes 10.0.2.11 and
   udp beta, nc beta (dns.hob asks).
 - step 174: on beta hostname: a command run there, by fileserve, for
   whoever knows its password.
+- step 175: send pics beta: a folder, and its folders; New Folder in
+  Files, on beta; a file dragged onto beta in the Network.
 """
 
 import os
@@ -40,13 +42,14 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 from screen import (read_hob_font, text_shown, files_row, files_status,    # (step 163)
                     editor_status, open_program, leave_desk, wait_pixel, until,
                     SANS, SANS_BOLD, D_DESKTOP, D_WHITE,
-                    held, BAR, PAPER, BLUE, RED, PEN_X, PEN_Y)                # (164)
+                    held, BAR, PAPER, BLUE, RED, PEN_X, PEN_Y,                # (164)
+                    carry, drop_row)                                          # (175)
 
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("machines", "hostname", "cat", "ls", "fileserve", "fetch", "send",
                       "cmp", "desk", "files", "editor", "terminal", "sh", "sketch",
-                      "udp", "nc", "echo", "on", "rm", "wc")] + [
+                      "udp", "nc", "echo", "on", "rm", "wc", "mkdir")] + [
     os.path.join(ROOT, "disk", f) for f in ("sans.font", "sans_bold.font", "sans_big.font",
                                              "sans_bold_big.font")]
 
@@ -211,6 +214,24 @@ def main():
         check("on beta: no command, how to use it",
               out == "Usage: on <machine> <command>, for example: on beta ls\n[exited with code 2]\n", out)
 
+        # Step 175: a folder sent, and the folders in it.
+        a.command("mkdir pics")
+        a.command("write pics/a.txt one")
+        a.command("mkdir pics/old")
+        a.command("write pics/old/b.txt two")
+        out = a.command("send pics beta") or ""
+        check("send pics beta: a folder, and all it holds (step 175)",
+              out == "send: 2 files to beta:/pics\n", out)
+        out = b.command("cat /public/pics/old/b.txt") or ""
+        check("...beta's /public/pics/old/b.txt, two folders down",     # (After
+              out.rstrip().split("\n")[-1] == "two", out)       # fileserve's lines.)
+        out = a.command("send pics beta") or ""
+        check("send pics beta again: the folder's there already, said",
+              out.startswith("send: beta: "), out)
+
+        a.command("mkdir /zz")          # (For step 175's drop.)
+        a.command("write /zz/note.txt dropped")
+
         # Step 163: Files on alpha: Up from / is the Network, beta in it;
         # beta's /public, a file pasted there, a file opened from there.
         sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
@@ -227,16 +248,21 @@ def main():
                     and files_row(a, sans, 0, "beta"), 10))
         a.press("home")
         a.press("ret")
-        check("files: beta's /public: what alpha sent it",
+        check("files: beta's /public: what alpha sent it, its folder first",
               until(lambda: text_shown(a, bold, 187, 76, "Files - //beta", D_WHITE)
-                    and files_row(a, sans, 0, "hello.txt"), 10))
+                    and files_row(a, sans, 0, "pics") and files_row(a, sans, 1, "hello.txt"), 10))
         a.press("delete")
         check("files: no Delete on another machine",
-              until(lambda: files_status(a, sans, "On another machine: only Open, and Paste"), 5))
+              until(lambda: files_status(a, sans, "On another machine: only Open, Paste and New Folder"), 5))
         a.press("ctrl", "v")
         check("files: Paste: cat sent to beta",
               until(lambda: files_status(a, sans, "Sent cat to beta")
-                    and files_row(a, sans, 0, "cat", D_WHITE), 10))     # (chosen)
+                    and files_row(a, sans, 1, "cat", D_WHITE), 10))     # (chosen)
+        a.click(200, 103)               # File, New Folder: on beta (175).
+        time.sleep(0.3)
+        a.click(240, 148)
+        check("files: New Folder, on beta: made there (step 175)",
+              until(lambda: files_status(a, sans, "Made new-folder on beta"), 10))
         a.press("end")                  # hello.txt: fetched, opened.
         a.press("ret")
         check("files: a file of beta's, fetched into /downloads, in the Editor",
@@ -245,11 +271,31 @@ def main():
         time.sleep(0.5)
         a.press("alt", "f4")
         time.sleep(0.5)
+        open_program(a, "Files")        # A file dragged onto beta, in the
+        a.press("z")                    # Network (step 175): from /zz, in
+        a.press("ret")                  # a Files moved down...
+        until(lambda: text_shown(a, bold, 187, 76, "Files - /zz", D_WHITE), 5)
+        a.drag([(400, 76), (400, 300), (400, 76 + 510 - 70)])
+        open_program(a, "Files")        # ...to another, on the Network.
+        a.press("backspace")
+        until(lambda: text_shown(a, bold, 187, 76, "Files - //", D_WHITE)
+              and files_row(a, sans, 0, "beta"), 10)
+        carry(a, [drop_row(0), (drop_row(0)[0] + 30, 450), (252, 177)])
+        check("files: a file dropped on beta, in the Network: sent to its /public (step 175)",
+              until(lambda: files_status(a, sans, "Sent note.txt to beta"), 10))
+        a.press("alt", "f4")
+        time.sleep(0.5)
+        a.press("alt", "f4")
+        time.sleep(0.5)
         leave_desk(a, start)
         out = b.command("cmp cat /public/cat") or ""
         check("...beta's /public/cat is alpha's", re.search(r"the same \(\d+ bytes\)\n$", out), out)
         out = a.command("cmp hello.txt /downloads/hello.txt") or ""
         check("...alpha's /downloads/hello.txt is beta's", re.search(r"the same \(\d+ bytes\)\n$", out), out)
+        out = b.command("ls /public") or ""
+        check("...beta's /public/new-folder (step 175)", "new-folder" in out, out)
+        out = b.command("cat /public/note.txt") or ""
+        check("...and the note.txt dropped on it", out.rstrip().split("\n")[-1] == "dropped", out)
 
         # Step 164: Sketch, shared: alpha shares its page, beta joins.
         start_a = len(a.out)

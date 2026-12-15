@@ -153,6 +153,7 @@ def make_and_restart(files, tmp):
         m.press("ctrl", "f")            # The banner: "hobby_os 0.11 - booted..."
         m.type_text("0.11 -")
         m.press("ret")
+        time.sleep(0.5)                 # (Found: then the Editor takes keys.)
         m.type_text("0.11, made by itself -")   # (In place of what's found.)
         m.press("f7")                   # Make: saved, then mk.
         lines = open(os.path.join(ROOT, "src", "traps.hob")).read().count("\n") + 1

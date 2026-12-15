@@ -2,6 +2,7 @@
 //
 //     send notes.txt beta             into beta's /public/notes.txt
 //     send notes.txt beta:/old.txt    under another name
+//     send photos beta                a folder, and all it holds (step 175)
 //
 // beta runs fileserve. (docs/162-files-between-machines.md)
 
@@ -29,6 +30,10 @@ fn main(args: []u8) -> i64 {
         t.add(base);
     }
     there: []const u8 = t.text();
+    one: [1]Entry;
+    if list(name, one[..]) >= 0 {       // A folder (step 175).
+        return send_folder(name, machine, there);
+    }
     if file_size(name) < 0 {
         return failed(name, "no such file");
     }
@@ -45,6 +50,29 @@ fn main(args: []u8) -> i64 {
     b.add("send: ");
     b.add_int(size);
     b.add(" bytes to ");
+    b.add(machine);
+    b.add(":");
+    b.add(there);
+    b.add("\n");
+    print(b.text());
+    return 0;
+}
+
+// send_folder: the folder name, and all it holds, as there on machine.
+fn send_folder(name: []const u8, machine: []const u8, there: []const u8) -> i64 {
+    ip: i64 = find_machine(machine);
+    if ip == 0 {
+        return failed(machine, "no machine with that name");
+    }
+    room: [NF_LINE + 32]u8;
+    files: i64, why: []const u8 = put_folder(ip, there, name, 0, room[..]);
+    if files < 0 {
+        return failed(machine, why);
+    }
+    b: Builder = builder(room[..]);
+    b.add("send: ");
+    b.add_int(files);
+    b.add(" files to ");
     b.add(machine);
     b.add(":");
     b.add(there);

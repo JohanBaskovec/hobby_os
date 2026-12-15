@@ -521,18 +521,14 @@ fn act(action: i64) {
 
 // new_folder: "new-folder", or "new-folder-2" if that's taken... chosen.
 fn new_folder() {
-    if local_only() {                   // (Step 163.)
+    if remote() {                       // Another machine's: MKDIR (175).
+        new_folder_there();
         return;
     }
     name: [48]u8;
     err: i64 = 0;
     for k: i64 in 1..10 {
-        copy(name[..], "new-folder");
-        n: i64 = 10;
-        if k > 1 {
-            name[n] = '-';
-            n += 1 + format_int(name[n + 1..], k);
-        }
+        n: i64 = folder_name(k, name[..]);
         if find(name[0..n]) >= 0 {
             continue;
         }
@@ -545,6 +541,61 @@ fn new_folder() {
             say("Made ", name[0..n], "", "");
         } else {
             say("Can't make ", name[0..n], ": ", error_text(err));
+        }
+        draw_and_show();
+        return;
+    }
+}
+
+// folder_name: the k-th new folder's name: "new-folder", "new-folder-2"...
+// into name -> its length.
+fn folder_name(k: i64, name: []u8) -> i64 {
+    copy(name, "new-folder");
+    n: i64 = 10;
+    if k > 1 {
+        name[n] = '-';
+        n += 1 + format_int(name[n + 1..], k);
+    }
+    return n;
+}
+
+// new_folder_there: New Folder, in another machine's folder (step 175):
+// fileserve makes it (MKDIR).
+fn new_folder_there() {
+    if folder_len == 2 {
+        say("New folders go in a machine's folder: open one first", "", "", "");
+        draw_and_show();
+        return;
+    }
+    machine: []const u8, path: []const u8 = remote_place();
+    ip: i64 = find_machine(machine);
+    if ip == 0 {
+        say("No machine called ", machine, " now", "");
+        draw_and_show();
+        return;
+    }
+    name: [48]u8;
+    for k: i64 in 1..10 {
+        n: i64 = folder_name(k, name[..]);
+        if find(name[0..n]) >= 0 {
+            continue;
+        }
+        there: [PATH_MAX + 48]u8;
+        t: Builder = builder(there[..]);
+        t.add(path);
+        if path[path.len - 1] != '/' {
+            t.add("/");
+        }
+        t.add(name[0..n]);
+        room: [NF_LINE + 32]u8;
+        why: []const u8 = make_folder(ip, t.text(), room[..]);
+        if why.len == 0 {
+            _ = read_folder();
+            pick_only(find(name[0..n]));
+            in_sight();
+            say("Made ", name[0..n], " on ", machine);
+        } else {
+            say("Can't make ", name[0..n], ": ", why);
         }
         draw_and_show();
         return;
@@ -866,7 +917,7 @@ fn list_event(m: *Message) {
             }
         }
     } else if m.kind == EVENT_DROP {
-        dropped(window_dropped(m));     // (All of it: step 140.)
+        dropped(window_dropped(m), m.args[0], m.args[1]);  // (All of it: 140.)
     } else if m.kind == EVENT_TEXT_SIZE {   // Bigger text, or not (131).
         set_list_font();
         top = clamp(top, 0, last_top());
@@ -1533,10 +1584,16 @@ fn bring_all(text: []const u8, moving: bool, pasting: bool) {
     }
 }
 
-// dropped: a path dropped on our window (step 130): that file, copied
-// here; but not from here (a row dragged and let go in its own folder).
-fn dropped(text: []const u8) {
+// dropped: a path dropped on our window (step 130), at x, y: that file,
+// copied here; but not from here (a row dragged and let go in its own
+// folder). On the Network, on a machine: sent there (step 175).
+fn dropped(text: []const u8, x: i64, y: i64) {
     if text.len == 0 || text[0] != '/' {
+        return;
+    }
+    if remote() && folder_len == 2 {
+        drop_on_machine(text, x, y);
+        draw_and_show();
         return;
     }
     here: [PATH_MAX + 48]u8;            // (Several: the first one's
@@ -1554,6 +1611,45 @@ fn dropped(text: []const u8) {
         bring_all(text, false, false);
     }
     draw_and_show();
+}
+
+// drop_on_machine: paths dropped on the Network, at x, y: if on one of
+// its machines, each sent to its /public (step 175).
+fn drop_on_machine(text: []const u8, x: i64, y: i64) {
+    rx: i64, ry: i64, rw: i64, rh: i64 = rows_area();
+    i: i64 = -1;
+    if inside(x, y, rx, ry, rw, rh) {
+        i = top + (y - ry) / row_h;
+    }
+    if i < 0 || i >= count {
+        say("Drop it on a machine", "", "", "");
+        return;
+    }
+    pick_only(i);
+    machine: [48]u8;                    // (A copy: rows are read again.)
+    m: i64 = rows[i].name_len;
+    copy(machine[..], row_name(&rows[i]));
+    sent: i64 = 0;
+    start: i64 = 0;
+    for k: i64 in 0..text.len + 1 {
+        if k < text.len && text[k] != '\n' {
+            continue;
+        }
+        line: []const u8 = text[start..k];
+        start = k + 1;
+        if line.len == 0 {
+            continue;
+        }
+        brought: [48]u8;
+        if send_to(machine[0..m], "/", line, last_name(line), brought[..]) == 0 {
+            return;                     // (Said why.)
+        }
+        sent += 1;
+    }
+    if sent > 1 {
+        number: [24]u8;
+        say("Sent ", number[0..format_int(number[..], sent)], " items to ", machine[0..m]);
+    }
 }
 
 // trash_all: each path in text, a line each, moved to the Trash.
@@ -1820,8 +1916,11 @@ fn inside(px: i64, py: i64, x: i64, y: i64, w: i64, h: i64) -> bool {
 // (step 161), each a folder. In one, "//beta", its /public as fileserve
 // shares it (step 162): "//beta/photos" is beta's /public/photos. A
 // folder there is read with LIST; a file opened is fetched first (GET)
-// into /downloads, and opened from there; Paste sends files there (PUT).
-// Nothing else: no Rename, Delete, Cut... on another machine's files.
+// into /downloads, and opened from there; Paste sends files there (PUT),
+// and folders (MKDIR, then their files: step 175); New Folder makes one
+// there (MKDIR). A file dropped on a machine of the Network is sent to its
+// /public. Nothing else: no Rename, Delete, Cut... on another machine's
+// files.
 
 // remote: the folder shown is the Network, or another machine's.
 fn remote() -> bool {
@@ -1844,7 +1943,7 @@ fn remote_place() -> ([]const u8, []const u8) {
 // true then.
 fn local_only() -> bool {
     if remote() {
-        say("On another machine: only Open, and Paste", "", "", "");
+        say("On another machine: only Open, Paste and New Folder", "", "", "");
         draw_and_show();
         return true;
     }
@@ -1961,12 +2060,14 @@ fn send_there(source: []const u8, name: []const u8, moving: bool, brought: []u8)
         say("Cut doesn't move to another machine: Copy, then Paste", "", "", "");
         return 0;
     }
-    one: [1]Entry;
-    if list(source, one[..]) >= 0 {
-        say("Folders aren't sent: only files", "", "", "");
-        return 0;
-    }
     machine: []const u8, path: []const u8 = remote_place();
+    return send_to(machine, path, source, name, brought);
+}
+
+// send_to: the file (or folder: step 175) source, sent to machine's
+// folder path as name -> its name's length, in brought, or 0 (said why).
+fn send_to(machine: []const u8, path: []const u8, source: []const u8, name: []const u8,
+           brought: []u8) -> i64 {
     ip: i64 = find_machine(machine);
     if ip == 0 {
         say("No machine called ", machine, " now", "");
@@ -1979,6 +2080,18 @@ fn send_there(source: []const u8, name: []const u8, moving: bool, brought: []u8)
         t.add("/");
     }
     t.add(name);
+    one: [1]Entry;
+    if list(source, one[..]) >= 0 {     // A folder: all it holds (175).
+        folder_room: [NF_LINE + 32]u8;
+        files: i64, problem: []const u8 = put_folder(ip, t.text(), source, 0, folder_room[..]);
+        if files < 0 {
+            say("Can't send ", name, ": ", problem);
+            return 0;
+        }
+        say("Sent the folder ", name, " to ", machine);
+        copy(brought, name);
+        return name.len;
+    }
     room: [NF_LINE + 32]u8;
     size: i64, why: []const u8 = put_file(ip, t.text(), source, room[..]);
     if size < 0 {

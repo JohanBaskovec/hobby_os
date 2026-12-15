@@ -7,6 +7,7 @@
 //                           "d name" (a folder), "f size name" (a file)
 //     GET /photos/a.bmp     OK size, then the file's bytes
 //     PUT /notes.txt size   then the bytes -> OK
+//     MKDIR /photos         a folder (step 175) -> OK
 //
 // or ERR, and why. Paths are in /public, from its "/"; ".." isn't
 // allowed. Then the connection is closed: that's the end of a LIST.
@@ -252,6 +253,78 @@ fn put_file(ip: i64, path: []const u8, name: []const u8, room: []u8) -> (i64, []
         return -1, said;
     }
     return size, "";
+}
+
+// make_folder: MKDIR path on fileserve at ip (step 175) -> "", or why
+// not.
+fn make_folder(ip: i64, path: []const u8, room: []u8) -> []const u8 {
+    t: Builder = builder(room);
+    t.add("MKDIR ");
+    t.add(path);
+    t.add("\n");
+    fd: i64 = ask(ip, t.text());
+    if fd < 0 {
+        return error_text(fd);
+    }
+    defer _ = close(fd);
+    r: Reader = reader(fd);
+    ok: bool, said: []const u8 = answer_of(&r, room);
+    if !ok {
+        return said;
+    }
+    return "";
+}
+
+const NF_DEPTH: i64 = 8;                // folders in folders, sent: at most
+
+// put_folder: the folder name here, and all it holds, sent as path to
+// fileserve on ip (step 175): MKDIR, then a PUT for each file, the same
+// for each folder in it -> how many files, and ""; or -1 and why (in
+// room: NF_LINE + 32 bytes, the caller's, so the answer outlives us).
+fn put_folder(ip: i64, path: []const u8, name: []const u8, depth: i64, room: []u8) -> (i64, []const u8) {
+    if depth >= NF_DEPTH {
+        return -1, "folders in folders, too deep";
+    }
+    why: []const u8 = make_folder(ip, path, room);
+    if why.len > 0 {
+        return -1, why;
+    }
+    found: [64]Entry;
+    n: i64 = list(name, found[..]);
+    if n < 0 {
+        return -1, error_text(n);
+    }
+    if n > found.len {
+        return -1, "more than 64 things in a folder";
+    }
+    files: i64 = 0;
+    for i: i64 in 0..n {
+        e: *Entry = &found[i];
+        here: [NF_LINE]u8;
+        h: Builder = builder(here[..]);
+        h.add(name);
+        h.add("/");
+        h.add(entry_name(e));
+        there: [NF_LINE]u8;
+        t: Builder = builder(there[..]);
+        t.add(path);
+        t.add("/");
+        t.add(entry_name(e));
+        if e.folder {
+            more: i64, problem: []const u8 = put_folder(ip, t.text(), h.text(), depth + 1, room);
+            if more < 0 {
+                return -1, problem;
+            }
+            files += more;
+        } else {
+            size: i64, problem: []const u8 = put_file(ip, t.text(), h.text(), room);
+            if size < 0 {
+                return -1, problem;
+            }
+            files += 1;
+        }
+    }
+    return files, "";
 }
 
 // A machine that answered "hobby?".

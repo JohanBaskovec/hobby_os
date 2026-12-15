@@ -783,6 +783,12 @@ on beta, then `beta`; `on beta ls /public`, and `| wc -l` counted on
 alpha; a command beta hasn't; a wrong password, refused after a second;
 `on gamma`, a machine that isn't there; the usage.
 
+Step 175
+([docs/175-folders-and-drops.md](../docs/175-folders-and-drops.md)):
+`two.py`: `send pics beta`, two folders deep, then again (already
+there); Files' New Folder in `//beta`; `note.txt` dragged from one Files
+onto `beta` in another's Network.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
