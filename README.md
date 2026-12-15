@@ -405,6 +405,7 @@ that step's commit (`git checkout main` to come back):
 | 144 | `git checkout 8f32f37` |
 | 145 | `git checkout 201f43f` |
 | 146 | `git checkout 6b48e5b` |
+| 147 | `git checkout d18598d` |
 
 ## Design decisions (and why)
 
