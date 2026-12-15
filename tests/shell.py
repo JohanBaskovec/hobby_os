@@ -569,6 +569,33 @@ def main():
         tool("rm wild/*", "", "sh: rm wild/*")
         tool("rm wild", "", "sh: ...it was all of them")
 
+        # Step 184: variables, $?, &&, || and ;.
+        tool("name=world", "", "sh: a variable set")
+        tool("echo hello $name!", "hello world!\n", "sh: $name, its value")
+        tool("echo '$name' \"$name\"", "$name world\n", "sh: not in ' ', but in \" \"")
+        tool("echo [$nope]", "[]\n", "sh: a variable that isn't: nothing")
+        tool("greeting='hello there'", "", "sh: a value with a space, in quotes")
+        tool("echo $greeting, $name", "hello there, world\n", "sh: ...two of them")
+        tool("set", "name=world\ngreeting=hello there\n", "sh: set lists them")
+        tool("unset name", "", "sh: unset")
+        tool("echo [$name]", "[]\n", "sh: ...gone")
+        tool("grep zzz hello.txt; echo $?", "[exited with code 1]\n1\n", "sh: ;, and $?")
+        tool("echo $?", "0\n", "sh: $? after echo: 0")
+        tool("hello && echo yes", "Hello from Hob!\nyes\n", "sh: &&, after a success")
+        tool("grep zzz hello.txt && echo yes", "[exited with code 1]\n",
+             "sh: &&, after a failure: not run")
+        tool("grep zzz hello.txt || echo no", "[exited with code 1]\nno\n", "sh: ||, after a failure")
+        tool("hello || echo no", "Hello from Hob!\n", "sh: ||, after a success: not run")
+        tool("cd nope || echo no; echo end", "sh: cd: nope: no such file or folder\nno\nend\n",
+             "sh: || and ;, and sh's own commands' codes")
+        tool("dir=sub3 && mkdir $dir && cd $dir && pwd", "/sub3\n",
+             "sh: a variable set, then used by the next part")
+        tool("cd; rm sub3", "", "sh: (back, and gone)")
+        tool("echo a && ", "sh: && and || need a command on each side\n", "sh: && at the end")
+        tool("echo 'a && b; c'", "a && b; c\n", "sh: in quotes, they're text")
+        out = m.command("sh -c 'grep zzz hello.txt || echo $?'")
+        check("sh -c: a line of several commands", out == "[exited with code 1]\n1\n", repr(out))
+
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")
         check("sh: in the background", found, repr(out))

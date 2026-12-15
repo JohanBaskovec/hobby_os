@@ -289,6 +289,7 @@ Each step has a lesson in `docs/`:
 | 181 | History, and the line edited: sh reads each key itself, at the console and in a Terminal; Up and Down for the lines typed before, Left, Right, Home, End, Delete; history | [docs/181-history.md](docs/181-history.md) |
 | 182 | Tab completion: a program's name (sh's own commands, then the current folder and the root), or a file's or a folder's; several: what they have in common, then their list | [docs/182-tab-completion.md](docs/182-tab-completion.md) |
 | 183 | Wildcards: * and ? in sh, the names that match, sorted; in quotes or matching nothing, as typed. A command's arguments: 1023 characters (were 127), the kernel's copy in a page of its own | [docs/183-wildcards.md](docs/183-wildcards.md) |
+| 184 | Variables, `$?`, `&&`, `\|\|` and `;` in sh: `name=value` sets a variable, `$name` and `${name}` are replaced before wildcards, `set` lists them and `unset` forgets one; `$?` is the last exit code; `a && b` runs b only if a succeeded, `a \|\| b` only if it failed; `sh -c` runs a whole line | [docs/184-variables.md](docs/184-variables.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -789,11 +790,11 @@ assembled.
   - [x] 178. A calendar
   - [x] 179. Several desktops
   - [x] 180. Themes
-- [ ] 181-184. The shell, grown up
+- [x] 181-184. The shell, grown up
   - [x] 181. History, and the line edited
   - [x] 182. Tab completion
   - [x] 183. Wildcards
-  - [ ] 184. Variables, $?, && and ||
+  - [x] 184. Variables, $?, && and ||
 - [ ] 185-188. Hob's standard library
   - [ ] 185. A generic map
   - [ ] 186. Formatted strings

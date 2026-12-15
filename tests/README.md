@@ -838,6 +838,13 @@ in quotes and with no match, the word stays as it is; cat with a
 pattern; a pattern in the current folder; 239 characters of arguments,
 more than the old 127; rm with a pattern.
 
+Step 184 ([docs/184-variables.md](../docs/184-variables.md)):
+tests/shell.py runs sh's variables (set, $name, ${name}, unset, set),
+`$?` after a failure and after echo, `&&` and `||` both ways, `;`, a
+variable used in a chain of cd and mkdir, the error for a dangling `&&`,
+the operators kept as text inside quotes, and a line of several commands
+given to `sh -c`.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
