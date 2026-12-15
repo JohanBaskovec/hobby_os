@@ -1,0 +1,3 @@
+// A constant's slice can only be a []const u8: a string.
+const BYTES: []u8 = "abc";
+fn main() -> i64 { return 0; }

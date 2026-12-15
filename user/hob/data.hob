@@ -160,10 +160,16 @@ fn add_fixup(kind: i64, at: i64, offset: i64) {
 //   addi  a0, a0, lo      at the end, when the pool's position is known)
 //   li    a1, length
 fn emit_string(bytes: []const u8) {
-    add_fixup(FIX_CODE, code_pos, pool_add(bytes));
+    emit_pooled(pool_add(bytes), bytes.len);
+}
+
+// emit_pooled: the same, for bytes in the pool already, at offset: a
+// string constant's (step 169), the same bytes wherever it's used.
+fn emit_pooled(offset: i64, length: i64) {
+    add_fixup(FIX_CODE, code_pos, offset);
     emit_u(AUIPC, A0, 0);
     emit_i(ADDI, A0, A0, 0);
-    emit_li(A1, bytes.len);
+    emit_li(A1, length);
 }
 
 // data_string: write a []const u8 at an offset in the data: the address

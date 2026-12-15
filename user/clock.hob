@@ -20,7 +20,7 @@ import "widgets";
 import "calendar";
 
 const ALARMS: i64 = 6;                  // at most
-alarms_file: []const u8 = "/alarms.txt";
+const ALARMS_FILE: []const u8 = "/alarms.txt";    // (A constant: step 169.)
 const SEG: i64 = 22;                    // a digit's segments: this long,
 const THICK: i64 = 5;                   // this thick
 const DIGIT_W: i64 = 34;                // a digit, with its gap
@@ -143,7 +143,7 @@ fn add_minute(t: *Builder, minute: i64) {
 
 fn load_alarms() {
     room: [ALARMS * 8]u8;
-    fd: i64 = open(alarms_file, OPEN_READ);
+    fd: i64 = open(ALARMS_FILE, OPEN_READ);
     if fd < 0 {
         return;
     }
@@ -171,7 +171,7 @@ fn save_alarms() {
         add_minute(&t, alarms[i]);
         t.add_char('\n');
     }
-    _ = write_file(alarms_file, t.text());
+    _ = write_file(ALARMS_FILE, t.text());
 }
 
 // parse_minute: "07:30" -> minutes after midnight; -1 if it isn't a time.

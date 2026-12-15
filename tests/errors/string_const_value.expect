@@ -1,0 +1,4 @@
+string_const_value.hob:2:26: error: a string constant's value is a string: const NAME: []const u8 = "text";
+const NAME: []const u8 = 5;
+                         ^
+[exited with code 1]

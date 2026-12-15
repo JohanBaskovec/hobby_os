@@ -1,0 +1,33 @@
+// String constants (step 169): a name for a string, used anywhere a
+// "text" is: an expression, a global's value, a table's.
+import "std";
+
+const GREETING: []const u8 = "hello";
+const EMPTY: []const u8 = "";
+const LATER: []const u8 = "declared after its first use? fine";
+
+saved: []const u8 = GREETING;
+names: [_][]const u8 = { GREETING, "world", EMPTY };
+
+fn shout(text: []const u8) {
+    print(text);
+    print("!\n");
+}
+
+fn main() -> i64 {
+    shout(GREETING);
+    print(saved);
+    print(", ");
+    print(names[1]);
+    print("\n");
+    print_int(GREETING.len);
+    print(" bytes, and ");
+    print_int(names[2].len);
+    print("\n");
+    if equal(GREETING, "hello") && GREETING.ptr == saved.ptr {
+        print("one copy of its bytes\n");       // (The same, wherever it's used.)
+    }
+    print(LATER);
+    print("\n");
+    return 0;
+}

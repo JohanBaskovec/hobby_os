@@ -749,6 +749,13 @@ test types 42-1.5/+* on the keypad at the shell, 7 * 6 Enter in the
 Calculator, which the Calculator key opened, and Home opens the Page
 Viewer.
 
+Step 169 ([docs/169-string-constants.md](../docs/169-string-
+constants.md)): Step 169 ([docs/169-string-
+constants.md](../docs/169-string-constants.md)):
+`programs/string_consts.hob` prints, passes and stores string constants,
+one declared after its use, one copy of the bytes; `errors/`: a string
+constant in a calculation, a `[]u8` constant, a number for its value.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

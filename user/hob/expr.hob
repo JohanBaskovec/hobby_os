@@ -2176,6 +2176,15 @@ fn compile_name(e: *Expr) {
             if g.size != 0 {                // (Its value isn't known yet:
                 const_resolve(g);           // read it now. Step 61.)
             }
+            if g.type == string_type() {    // A string (step 169): as its
+                if const_mode {             // "text" would be.
+                    tok_error("a string constant can't be in a calculation: its bytes' address is only known when the program runs");
+                }
+                emit_pooled(g.value, g.length);
+                lex_next();
+                set_expr(e, g.type, false, 0, Place.value);
+                return;
+            }
             lex_next();
             set_expr(e, g.type, true, g.value, Place.value);
         }

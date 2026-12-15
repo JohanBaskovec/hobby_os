@@ -1,0 +1,4 @@
+// A string constant isn't a number: it can't be in a calculation.
+const NAME: []const u8 = "abc";
+const SIZE: i64 = NAME.len + 1;
+fn main() -> i64 { return 0; }

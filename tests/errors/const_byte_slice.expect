@@ -1,0 +1,4 @@
+const_byte_slice.hob:2:19: error: a constant is one value, or a string: its type can't be an array, a structure, or a slice but []const u8
+const BYTES: []u8 = "abc";
+                  ^
+[exited with code 1]

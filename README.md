@@ -274,6 +274,7 @@ Each step has a lesson in `docs/`:
 | 166 | Compressed pictures: bmp.hob reads RLE8 and RLE4 BMPs (runs, ends of rows, skips, pixels as they are), for Pictures, the Page Viewer and the wallpaper; bmp.hob gets tests of its own | [docs/166-compressed-pictures.md](docs/166-compressed-pictures.md) |
 | 167 | Local time: `zone +01:00 eu` writes /zone.txt (an offset, and the EU's or the US's summer time, or none); calendar.hob's zone_load, zone_offset, local_of; date, ls -l, Files, the Clock and the taskbar show the time here | [docs/167-local-time.md](docs/167-local-time.md) |
 | 168 | Every key: the kernel follows key codes up to 511, the keypad types (at the shell and in programs, as the main keys), the Calculator key opens the Calculator, Home the Page Viewer, Print takes a screenshot | [docs/168-every-key.md](docs/168-every-key.md) |
+| 169 | String constants: `const NAME: []const u8 = "text";`, its bytes in the program once, used in expressions, globals' and tables' values; the Clock's alarms file is one | [docs/169-string-constants.md](docs/169-string-constants.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -745,7 +746,7 @@ assembled.
   - [x] 167. Local time
   - [x] 168. Every key
 - [ ] 169-172. Hob, smoother
-  - [ ] 169. String constants
+  - [x] 169. String constants
   - [ ] 170. return f() for several values
   - [ ] 171. Programs may reuse std's names
   - [ ] 172. Clearer errors when a name is taken

@@ -1,0 +1,4 @@
+string_const_calc.hob:3:19: error: a string constant can't be in a calculation: its bytes' address is only known when the program runs
+const SIZE: i64 = NAME.len + 1;
+                  ^
+[exited with code 1]

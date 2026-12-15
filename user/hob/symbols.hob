@@ -80,6 +80,8 @@ struct Global {
                             // function: its position in the code (-1 until
                             // it's compiled; OUTSIDE: the kernel's, hobc -k).
                             // A built-in: BUILTIN_...
+    length: i64,            // a string constant (step 169): its bytes
+                            // (value: where they are in the pool)
     params: i64,            // a function: how many parameters...
     results: i64,           // ...and results
     bss: bool,              // a global: in the bss (no value)?
@@ -248,6 +250,7 @@ fn sym_new(kind: Sym, name: []const u8, file: i64) -> *Global {
     g.kind = kind;                  // Fill it in, and clear the rest.
     g.name = name;
     g.value = 0;
+    g.length = 0;
     g.params = 0;
     g.results = 0;
     g.bss = false;

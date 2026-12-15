@@ -163,6 +163,10 @@ fn add(a: i64, b: i64) -> i64 {  // a function
   enumerations' values, but no variables and no calls. The constants it
   uses can be anywhere: further down, in another file. One that needs
   itself (`A = B + 1`, `B = A * 2`) is an error.
+- **A constant can be a string** (step 169): `const NAME: []const u8 =
+  "text";`. Its bytes are in the program once, wherever it's used: in
+  an expression, a global's value, a table's. Not in a calculation (its
+  address is only known when the program runs), and only a `[]const u8`.
 - **Names** belong to their file (step 76). Two files can declare the
   same name; `io.print` is io.hob's (the file's name without its folder
   and `.hob`, as imported). A plain name is the current file's, or else

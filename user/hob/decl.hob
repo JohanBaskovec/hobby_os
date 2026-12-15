@@ -1998,16 +1998,53 @@ fn const_resolve(g: *Global) {
     lex_restore(&p.at);
     g.type = parse_type();
     kind: TypeKind = type_kind(g.type);     // A number, a bool, a pointer or
-    if kind != TypeKind.basic && kind != TypeKind.pointer   // an enumeration's
-            && kind != TypeKind.enumeration {               // value: one value.
-        tok_error("a constant is one value: its type can't be an array, a slice or a structure");
-    }
+    if g.type != string_type() && kind != TypeKind.basic   // an enumeration's
+            && kind != TypeKind.pointer && kind != TypeKind.enumeration {   // value:
+        tok_error("a constant is one value, or a string: its type can't be an array, a structure, or a slice but []const u8");
+    }                                       // one value; or a string.
     expect(T_ASSIGN, "a constant needs a value: const NAME: type = value;");
-    g.value = const_value_for(g);           // (checked against its type)
+    if g.type == string_type() {            // A string (step 169): its bytes,
+        if tok.kind != T_STRING {           // in the pool once, wherever
+            tok_error("a string constant's value is a string: const NAME: []const u8 = \"text\";");
+        }                                   // it's used.
+        g.value = pool_add(tok.bytes);
+        g.length = tok.bytes.len;
+        lex_next();
+    } else {
+        g.value = const_value_for(g);       // (checked against its type)
+    }
     expect(T_SEMICOLON, err_global_value);
     g.size = 0;                             // Known.
     lex_select(file);
     lex_restore(&here);
+}
+
+// string_type: []const u8, a string's type.
+fn string_type() -> i64 {
+    return make_type(TypeKind.const_slice, TY_U8, 0);
+}
+
+// string_const: the string constant this token names (its value read
+// now, if it wasn't yet), or null if it doesn't name one.
+fn string_const() -> ?*Global {
+    if tok.kind != T_NAME {
+        return null;
+    }
+    found: ?*Global = tok_global();
+    if found == null {
+        return null;
+    }
+    g: *Global = found;
+    if g.kind != Sym.constant {
+        return null;
+    }
+    if g.size != 0 {
+        const_resolve(g);
+    }
+    if g.type != string_type() {
+        return null;
+    }
+    return g;
 }
 
 // decl_consts: every constant's value, at the end of the declarations.
@@ -2163,10 +2200,18 @@ fn parse_init(type: i64, offset: i64) {
         g.used = true;                      // (Kept: step 83.)
         lex_next();
     } else if kind == TypeKind.slice || kind == TypeKind.const_slice {
+        c: ?*Global = string_const();       // A string constant (step 169):
+        if c != null {                      // its bytes, in the pool already.
+            check_implicit(string_type(), 0, type, line, col);
+            add_fixup(FIX_DATA, offset, c.value);
+            data_write(offset + 8, c.length, 8);
+            lex_next();
+            return;
+        }
         if tok.kind != T_STRING {           // "text": a []const u8 (a []u8
-            tok_error("expected a string: a slice's value can only be \"text\"");
+            tok_error("expected a string: a slice's value can only be \"text\", or a string constant");
         }                                   // can't take it)
-        check_implicit(make_type(TypeKind.const_slice, TY_U8, 0), 0, type, line, col);
+        check_implicit(string_type(), 0, type, line, col);
         data_string(offset, tok.bytes);
         lex_next();
     } else {
