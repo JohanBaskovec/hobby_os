@@ -197,7 +197,7 @@ $(LOADER): $(LOADER_SRCS) $(BUILD)/user/asm user/user.ld | $(SEED_KERNEL)
 # copy the result out of its disk. (| $(SEED_KERNEL): the kernel must exist,
 # but changing it doesn't mean compiling the programs again.)
 $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
-	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/http.hob disk/bmp.hob disk/order.hob disk/calendar.hob disk/math.hob disk/calc.hob disk/text.hob disk/window.hob disk/widgets.hob disk/debugger.hob,$^)
+	$(ON_SEED) python3 tools/hobbuild.py $< $@ $(filter user/hob/%.hob disk/gfx.hob disk/dns.hob disk/http.hob disk/bmp.hob disk/order.hob disk/calendar.hob disk/math.hob disk/calc.hob disk/text.hob disk/window.hob disk/widgets.hob disk/debugger.hob disk/filedialog.hob,$^)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
@@ -207,6 +207,7 @@ $(BUILD)/user/sketch: disk/bmp.hob
 $(BUILD)/user/desk: disk/window.hob disk/widgets.hob disk/bmp.hob
 $(BUILD)/user/editor: disk/gfx.hob disk/window.hob disk/widgets.hob disk/text.hob disk/debugger.hob disk/math.hob
 $(BUILD)/user/dbg: disk/debugger.hob disk/math.hob
+$(BUILD)/user/editor $(BUILD)/user/pictures: disk/filedialog.hob
 $(BUILD)/user/prof: disk/debugger.hob disk/math.hob disk/order.hob
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob

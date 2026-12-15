@@ -8,14 +8,16 @@
 // then the arrows and the wheel move it, if it's bigger than the window.
 // Page Down and Page Up: the next picture in its folder, the one before
 // (by name); Home and End, the first and the last. Since step 147, its
-// right-click menu has Set as Wallpaper: the picture, desk's.
-// (docs/128-pictures.md, docs/147-wallpaper.md)
+// right-click menu has Set as Wallpaper: the picture, desk's. Since step
+// 157, Open... (there, or Ctrl-O): the dialog all programs share.
+// (docs/128-pictures.md, docs/147-wallpaper.md, docs/157-file-dialogs.md)
 
 import "std";
 import "gfx";
 import "window";
 import "widgets";
 import "bmp";
+import "filedialog";
 
 const MOST: i64 = 4096 * 1024;          // pixels in a picture, at most
 const NAMES: i64 = 128;                 // pictures in a folder, at most
@@ -25,6 +27,7 @@ const BACKGROUND: u32 = 0x404040;
 const STEP: i64 = 48;                   // an arrow moves the picture this far
 
 win: *Win;
+opener: FileDialog;                     // Open... (step 157)
 sans: *Font;
 room: []u32;                            // the picture's pixels (alloc's)
 picture: Picture;
@@ -78,16 +81,24 @@ fn main(args: []u8) -> i64 {
     }
     win = opened;
     window_smallest(win, 200, 120);
-    window_context_menu(win, "Set as Wallpaper");   // (Step 147.)
+    window_context_menu(win, "Set as Wallpaper\n\nOpen...");    // (147, 157)
     retitle();
     while true {
         m: Message = window_next();
-        if m.kind == EVENT_END || m.kind == EVENT_CLOSE {
+        if opener.owns(&m) {            // (Step 157.)
+            if opener.event(&m) == DIALOG_OK {
+                open_picture(opener.path());
+            }
+        } else if m.kind == EVENT_END || m.kind == EVENT_CLOSE {
             return 0;
         } else if m.kind == EVENT_SIZE {
             show();
+        } else if m.kind == EVENT_KEY && m.args[0] == KEY_O && m.args[2] & MOD_CTRL != 0 {
+            open_dialog();
         } else if m.kind == EVENT_KEY {
             key(m.args[0], m.args[1] as u8);
+        } else if m.kind == EVENT_MENU && m.args[0] == MENU_CONTEXT && m.args[1] == 2 {
+            open_dialog();
         } else if m.kind == EVENT_MENU && m.args[0] == MENU_CONTEXT && why.len == 0 {
             its: [PATH]u8;              // Set as Wallpaper (step 147): this
             t: Builder = builder(its[..]);      // picture, desk's.
@@ -95,15 +106,31 @@ fn main(args: []u8) -> i64 {
             t.add(names[at][0..name_lens[at]]);
             _ = window_wallpaper(t.text());     // (Too long: nothing.)
         } else if m.kind == EVENT_DROP {    // A picture, from Files (step
-            find_pictures(window_dropped_one(&m));    // 130): its folder's
-            whole = true;                       // are the ones shown now.
-            left = 0;
-            top = 0;
-            retitle();
-            show();
+            open_picture(window_dropped_one(&m));     // 130).
         }
     }
     return 0;
+}
+
+// open_picture: that one, and its folder's are the ones shown now.
+fn open_picture(path: []const u8) {
+    find_pictures(path);
+    whole = true;
+    left = 0;
+    top = 0;
+    retitle();
+    show();
+}
+
+// open_dialog: Open... (step 157), at the picture's folder.
+fn open_dialog() {
+    its: [PATH]u8;
+    t: Builder = builder(its[..]);
+    if count > 0 {
+        t.add(folder[0..folder_len]);
+        t.add(names[at][0..name_lens[at]]);
+    }
+    _ = opener.show("Open", false, t.text(), win);
 }
 
 // find_pictures: the pictures in path's folder, by name; path's shown.

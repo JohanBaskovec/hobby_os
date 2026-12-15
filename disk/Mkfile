@@ -205,7 +205,7 @@ greeter: greeter.hob std.hob gfx.hob window.hob
 calculator: calculator.hob std.hob gfx.hob window.hob widgets.hob calc.hob math.hob
     hobc calculator.hob
 
-editor: editor.hob std.hob gfx.hob window.hob widgets.hob text.hob debugger.hob math.hob
+editor: editor.hob std.hob gfx.hob window.hob widgets.hob text.hob filedialog.hob debugger.hob math.hob
     hobc editor.hob
 
 processes: processes.hob std.hob gfx.hob window.hob widgets.hob
@@ -235,7 +235,7 @@ mk: mk.hob std.hob
 dhcp: dhcp.hob std.hob
     hobc dhcp.hob
 
-pictures: pictures.hob std.hob gfx.hob window.hob widgets.hob bmp.hob
+pictures: pictures.hob std.hob gfx.hob window.hob widgets.hob bmp.hob filedialog.hob
     hobc pictures.hob
 
 wave: wave.hob std.hob math.hob

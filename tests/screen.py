@@ -517,11 +517,12 @@ def test_editor(m):
           editor_line(m, sans, 0, "Hello, des") and editor_line(m, sans, 1, "my line two")
           and editor_status(m, sans, "", "Ln 1, Col 11"))
     m.press("ctrl", "s")                # No name yet: Save As.
-    check("editor: Ctrl-S, a dialog for the name",
-          text_shown(m, bold, 237, 146, "Save As", D_WHITE)
-          and text_shown(m, sans, 246, 175, "File name:", D_BLACK))
+    check("editor: Ctrl-S, a dialog for the name (step 157: the folder's files)",
+          text_shown(m, bold, *FD_TITLE, "Save As", D_WHITE)
+          and text_shown(m, sans, 222, 176, "Look in: /", D_BLACK)
+          and text_shown(m, sans, 222, 428, "File name:", D_BLACK))
     m.type_text("notes.txt")
-    m.click(426, 253)                   # OK
+    m.click(449, 455)                   # OK
     check("editor: saved, under its name",
           text_shown(m, bold, 127, 86, "notes.txt - Editor", D_WHITE)
           and editor_status(m, sans, "Saved notes.txt", "Ln 1, Col 11"))
@@ -562,9 +563,12 @@ def test_editor(m):
         m.press("backspace")
     m.type_text("nothing.txt")
     m.press("ret")
-    check("editor: a file that isn't there: said so, the text kept",
-          editor_status(m, sans, "Can't open nothing.txt:", None)
-          and editor_line(m, sans, 0, "Hello, des"))
+    check("editor: a file that isn't there: the dialog says so (step 157)",
+          text_shown(m, sans, *FD_NOTE, "No such file", FD_RED))
+    m.press("esc")
+    check("editor: Esc, the dialog gone, the text kept",
+          soon(lambda: editor_line(m, sans, 0, "Hello, des")
+               and not shown_now(m, sans, *FD_NOTE, "No such file", FD_RED)))
     m.press("ctrl", "o")
     for _ in range(9):
         m.press("backspace")
@@ -1227,6 +1231,14 @@ def test_full_screen(m):
 
 
 LIST_Y = 456                            # the Editor's list of errors, one long: its row
+FD_TITLE = (213, 146)                   # the file dialog over the Editor (step 157):
+FD_NOTE = (222, 449)                      # its title, its note ("No such file")
+FD_RED = (0xc0, 0, 0)
+FD_FOLDER = (0x60, 0x40, 0)             # a folder's name in it
+FD_ROW = (248, 207)                     # its first row's name
+FD_UP, FD_OK = (548, 183), (449, 455)   # its buttons
+PIC_FD_TITLE = (117, 116)               # Pictures' dialog: its title, its
+PIC_FD_FIELD = (202, 399)               # file name
 
 
 def until(test, seconds):
@@ -1258,8 +1270,9 @@ def test_build(m):
         m.press("ret")
     m.press("ctrl", "b")                # No name yet: Save As first.
     check("build: not saved yet, Save As",
-          text_shown(m, bold, 237, 146, "Save As", D_WHITE)
-          and editor_status(m, sans, "Save it first, as a .hob file", None))
+          text_shown(m, bold, *FD_TITLE, "Save As", D_WHITE)
+          # The dialog covers the end of the status bar's message.
+          and editor_status(m, sans, "Save it first", None))
     m.type_text("hi.hob")
     m.press("ret")
     m.press("ctrl", "b")
@@ -1330,7 +1343,7 @@ def test_editor_debug(m):
         m.type_text(line)
         m.press("ret")
     m.press("ctrl", "s")                # Save As: its name.
-    text_shown(m, bold, 237, 146, "Save As", D_WHITE)
+    text_shown(m, bold, *FD_TITLE, "Save As", D_WHITE)
     m.type_text("dbg1.hob")
     m.press("ret")
     until(lambda: editor_status(m, sans, None, "Ln 8, Col 1"), 5)
@@ -1368,6 +1381,81 @@ def test_editor_debug(m):
     m.click(180, 232)
     wait_pixel(m, 400, 300, D_DESKTOP)
     leave_desk(m, start)
+
+
+def test_file_dialogs(m):
+    """The Open and Save dialog programs share (step 157): Save As in the
+    Editor, a double click on a folder goes in, Up comes back; Open shows
+    the file's folder, a click on a file and OK opens it; a name that isn't
+    there: "No such file"; Pictures' Ctrl-O, a name, Enter: that picture."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("mkdir /a")               # "a/": the first folder in /.
+    m.command("mkdir /a/inner")
+    m.command("write /a/one.txt the first one")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Editor")
+    m.type_text("the second one")
+    def row(r, name, ink=D_BLACK):
+        return text_shown(m, sans, FD_ROW[0], FD_ROW[1] + r * 17, name, ink)
+    def look_in(folder):
+        return text_shown(m, sans, 222, 176, "Look in: " + folder, D_BLACK)
+    m.press("ctrl", "s")
+    check("dialogs: Save As, in /, folders first",
+          text_shown(m, bold, *FD_TITLE, "Save As", D_WHITE)
+          and look_in("/") and row(0, "a/", FD_FOLDER))
+    for _ in range(2):                  # A double click: into it.
+        m.click(FD_ROW[0] + 200, FD_ROW[1] + 6)
+    check("dialogs: a double click on a folder: in it",
+          look_in("/a") and row(0, "inner/", FD_FOLDER) and row(1, "one.txt"))
+    m.click(*FD_UP)
+    check("dialogs: Up: back in /", look_in("/") and row(0, "a/", FD_FOLDER))
+    for _ in range(2):
+        m.click(FD_ROW[0] + 200, FD_ROW[1] + 6)
+    look_in("/a")
+    m.type_text("two.txt")
+    m.press("ret")
+    check("dialogs: saved in the folder",
+          editor_status(m, sans, "Saved /a/two.txt", None))
+    m.press("ctrl", "o")                # Open: the file's folder.
+    check("dialogs: Open, in the file's folder",
+          text_shown(m, bold, *FD_TITLE, "Open", D_WHITE)
+          and look_in("/a") and row(2, "two.txt", D_WHITE))
+    m.click(FD_ROW[0] + 200, FD_ROW[1] + 17 + 6)
+    m.click(*FD_OK)
+    check("dialogs: a click on a file, OK: opened",
+          editor_status(m, sans, "Opened /a/one.txt", None)
+          and editor_line(m, sans, 0, "the first one"))
+    m.press("ctrl", "o")
+    for _ in range(len("one.txt")):
+        m.press("backspace")
+    m.type_text("three.txt")
+    m.press("ret")
+    check("dialogs: a name that isn't there: said",
+          text_shown(m, sans, *FD_NOTE, "No such file", FD_RED))
+    m.press("esc")
+    leave_desk(m, start)
+    check("dialogs: what was saved", "the second one" in (m.command("cat /a/two.txt") or ""))
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Pictures")
+    until(lambda: pic_status(m, sans, "a1.bmp"), 5)
+    m.press("ctrl", "o")
+    check("dialogs: Pictures' Open, the picture's name in it",
+          text_shown(m, bold, *PIC_FD_TITLE, "Open", D_WHITE)
+          and text_shown(m, sans, *PIC_FD_FIELD, "a1.bmp", D_BLACK))
+    for _ in range(len("a1.bmp")):
+        m.press("backspace")
+    m.type_text("a3.bmp")
+    m.press("ret")
+    check("dialogs: Pictures: the one chosen",
+          soon(lambda: pic_status(m, sans, "a3.bmp   40 x 30, 8 bits")))
+    leave_desk(m, start)
+    for path in ["/a/one.txt", "/a/two.txt", "/a/inner", "/a"]:
+        m.command("rm " + path)         # (/drop: the first folder, later.)
 
 
 def settings_item(m, y):
@@ -3139,6 +3227,7 @@ def main():
         test_full_screen(m)
         test_build(m)
         test_editor_debug(m)
+        test_file_dialogs(m)
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)

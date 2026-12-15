@@ -661,6 +661,13 @@ its output so far; F6 goes to line 5 (`n = 10`, the yellow line lower),
 F6 again shows what it printed; F5 runs it to the end: its exit code on
 the status bar, the yellow line gone, the breakpoint's still there.
 
+Step 157 ([docs/157-file-dialogs.md](../docs/157-file-dialogs.md)):
+`screen.py`'s `test_file_dialogs` drives the dialog the Editor and
+Pictures share: Save As into a folder reached by a double click, Up,
+Open in the file's folder, a click and OK, a name that isn't there, and
+Pictures' Ctrl-O. The Editor's other tests check its title and its "Look
+in" line where they used to type a name in the Editor's own field.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

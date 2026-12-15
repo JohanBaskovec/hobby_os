@@ -20,16 +20,19 @@
 // breakpoint on the cursor's line, Debug (F5) builds it with hobc -g and
 // runs it to one; then F6 goes to the next line, F11 into a function,
 // Shift-F11 out of it, F5 on, Shift-F5 stops it. Under the text: where
-// it stopped, the locals' values, what it wrote last. (docs/97-editor.md,
+// it stopped, the locals' values, what it wrote last. Since step 157,
+// Open and Save As are the dialog every program shares (filedialog.hob):
+// a folder's files, to pick from. (docs/97-editor.md,
 // docs/102-editor-and-processes.md, docs/106-clipboard.md,
 // docs/113-undo-and-find.md, docs/114-build.md, docs/124-make-and-restart.md,
-// docs/156-debug-in-the-editor.md)
+// docs/156-debug-in-the-editor.md, docs/157-file-dialogs.md)
 
 import "std";
 import "gfx";
 import "window";
 import "widgets";
 import "text";
+import "filedialog";
 import "debugger";
 
 const STATUS_H: i64 = 22;               // its status bar, at the bottom
@@ -50,7 +53,8 @@ const DO_PASTE: i64 = 4;
 const DO_SELECT_ALL: i64 = 6;
 const DO_FIND: i64 = 8;
 const DO_FIND_NEXT: i64 = 9;
-const FOR_FIND: i64 = 100;              // the dialog, for Find (not a file)
+const FOR_FIND: i64 = 100;              // the dialog, for Find (since step
+                                        // 157, only: filedialog's for files)
 const FIND_MAX: i64 = 40;               // a text to find, at most
 const KIND_OTHER: i64 = 0;              // keys, for Undo's groups (113)
 const KIND_TYPING: i64 = 1;
@@ -81,6 +85,8 @@ const DIALOG: i64 = 1;
 editor: *Win;
 dialog: *Win;
 dialog_open: bool;
+files_dialog: FileDialog;               // Open, Save As (step 157)
+files_dialog_for: i64;                  // DO_OPEN or DO_SAVE_AS
 running: bool = true;
 editor_ready: bool;                     // its window is open
 sans: *Font;
@@ -208,7 +214,11 @@ fn main(args: []u8) -> i64 {
             stop_build();
             debug_quit();
             return 0;
-        } else if m.window == DIALOG && dialog_open {
+        } else if files_dialog.owns(&m) {   // (Step 157.)
+            if files_dialog.event(&m) == DIALOG_OK {
+                file_chosen(files_dialog.path());
+            }
+        } else if dialog_open && m.window == dialog.id {
             dialog_event(&m);
         } else if m.window == EDITOR {
             editor_event(&m);
@@ -226,9 +236,9 @@ fn act(action: i64) {
         say("A new text", "", "", "");
         editor_changed();
     } else if action == DO_OPEN || action == DO_SAVE_AS {
-        open_dialog(action);
+        open_files_dialog(action);
     } else if action == DO_SAVE && file_name_len == 0 {
-        open_dialog(DO_SAVE_AS);        // (It has no name yet.)
+        open_files_dialog(DO_SAVE_AS);  // (It has no name yet.)
     } else if action == DO_SAVE {
         save();
     } else if action == DO_EXIT {
@@ -237,6 +247,7 @@ fn act(action: i64) {
         if dialog_open {
             window_close(dialog);
         }
+        files_dialog.close();
         window_close(editor);
         running = false;
     }
@@ -832,9 +843,36 @@ fn editor_key(code: i64, c: u8, mods: i64, ih: i64) {
     editor_changed();
 }
 
-// --- A dialog: a file's name: our second window ---------------------------------
+// --- Open, Save As (step 157) ----------------------------------------------------
 
-dialog_for: i64;                        // what it's for: DO_OPEN, DO_SAVE_AS
+// open_files_dialog: the dialog all programs share, at the file's
+// folder (or the current one).
+fn open_files_dialog(purpose: i64) {
+    files_dialog_for = purpose;
+    title: []const u8 = "Open";
+    if purpose == DO_SAVE_AS {
+        title = "Save As";
+    }
+    _ = files_dialog.show(title, purpose == DO_SAVE_AS, file_name[0..file_name_len], editor);
+}
+
+// file_chosen: OK in it: the file opens, or the text is saved there.
+fn file_chosen(path: []const u8) {
+    if path.len > NAME_MAX {
+        say("Can't use ", path, ": ", "too long a name");
+        editor_changed();
+    } else if files_dialog_for == DO_OPEN {
+        load(path);
+    } else {
+        copy(file_name[..], path);
+        file_name_len = path.len;
+        save();
+    }
+}
+
+// --- A dialog: our second window, for Find -----------------------------------------
+
+dialog_for: i64;                        // what it's for: FOR_FIND (113)
 field: [NAME_MAX]u8;                    // the name, as it's typed
 field_len: i64;
 dialog_buttons: [2]Button;              // OK, Cancel
@@ -843,21 +881,14 @@ dialog_buttons: [2]Button;              // OK, Cancel
 // there: window_dialog). If there's one already, it's for this now.
 fn open_dialog(purpose: i64) {
     dialog_for = purpose;
-    copy(field[..], file_name[0..file_name_len]);
-    field_len = file_name_len;
-    title: []const u8 = "Open";
-    if purpose == DO_SAVE_AS {
-        title = "Save As";
-    } else if purpose == FOR_FIND {     // (113) What was looked for last;
-        title = "Find";                 // or what's selected, a word or
-        from: i64, to: i64 = selected();    // so.
-        if to > from && to - from <= FIND_MAX && !has_newline(doc.content()[from..to]) {
-            copy(field[..], doc.content()[from..to]);
-            field_len = to - from;
-        } else {
-            copy(field[..], wanted[0..wanted_len]);
-            field_len = wanted_len;
-        }
+    title: []const u8 = "Find";         // (113) What was looked for last;
+    from: i64, to: i64 = selected();    // or what's selected, a word or so.
+    if to > from && to - from <= FIND_MAX && !has_newline(doc.content()[from..to]) {
+        copy(field[..], doc.content()[from..to]);
+        field_len = to - from;
+    } else {
+        copy(field[..], wanted[0..wanted_len]);
+        field_len = wanted_len;
     }
     if dialog_open {
         window_title(dialog, title);
@@ -882,11 +913,7 @@ fn draw_dialog() {
     width: i64 = dialog.w;
     height: i64 = dialog.h;
     gfx_rect(0, 0, width, height, FACE);
-    label: []const u8 = "File name:";
-    if dialog_for == FOR_FIND {
-        label = "Find:";
-    }
-    _ = sans.draw(12, 12, label, BLACK);
+    _ = sans.draw(12, 12, "Find:", BLACK);
     draw_field();
     dialog_layout(width, height);
     draw_buttons(DIALOG, dialog_buttons[..], 0, 0);
@@ -921,11 +948,8 @@ fn dialog_event(m: *Message) {
             return;
         } else if c == 127 && field_len > 0 {
             field_len -= 1;
-        } else if c > ' ' && c < 127 && field_len < NAME_MAX {
-            field[field_len] = c;       // (No spaces: the shell's names
-            field_len += 1;             // have none.)
-        } else if c == ' ' && dialog_for == FOR_FIND && field_len < FIND_MAX {
-            field[field_len] = c;       // (A text to find may.)
+        } else if c >= ' ' && c < 127 && field_len < FIND_MAX {
+            field[field_len] = c;
             field_len += 1;
         }
         window_draw_on(dialog);
@@ -945,23 +969,15 @@ fn dialog_event(m: *Message) {
     }
 }
 
-// dialog_done: the dialog goes; OK, with a name, opens the file or saves
-// under that name.
+// dialog_done: the dialog goes; OK, with a text, finds it.
 fn dialog_done(ok: bool) {
     window_close(dialog);
     dialog_open = false;
-    name: []const u8 = field[0..field_len];
-    if ok && field_len > 0 && dialog_for == FOR_FIND {
+    if ok && field_len > 0 {
         n: i64 = min(field_len, FIND_MAX);
         copy(wanted[..], field[0..n]);
         wanted_len = n;
         find_next();
-    } else if ok && field_len > 0 && dialog_for == DO_OPEN {
-        load(name);
-    } else if ok && field_len > 0 {
-        copy(file_name[..], name);
-        file_name_len = field_len;
-        save();
     }
 }
 
@@ -994,7 +1010,7 @@ fn build(run: bool) {
     name: []const u8 = file_name[0..file_name_len];
     if file_name_len == 0 {
         say("Save it first, as a .hob file", "", "", "");
-        open_dialog(DO_SAVE_AS);
+        open_files_dialog(DO_SAVE_AS);
         editor_changed();
         return;
     }
