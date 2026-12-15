@@ -1,0 +1,112 @@
+// std's Map (step 185): texts to numbers and numbers to numbers; put,
+// get, has, remove, a key put again, growing from 8 slots to 2048, a
+// slot left by remove used again, and going through with next.
+import "std";
+
+fn show(m: *Map[[]const u8, i64], key: []const u8) {
+    age: i64 = 0;
+    found: bool = false;
+    age, found = m.get(key);
+    print(key);
+    if found {
+        print(": ");
+        print_int(age);
+    } else {
+        print(": none");
+    }
+    print("\n");
+}
+
+fn yes(b: bool) -> []const u8 {
+    if b {
+        return "yes";
+    }
+    return "no";
+}
+
+fn main(args: []u8) -> i64 {
+    ages: Map[[]const u8, i64];
+    ages.init(hash_text, same_text);
+    ages.put("ada", 36);
+    ages.put("alan", 41);
+    ages.put("grace", 85);
+    ages.put("ada", 37);                // Again: its value changes.
+    show(&ages, "ada");
+    show(&ages, "grace");
+    show(&ages, "linus");
+    print_int(ages.count);
+    print(" keys, ");
+    print_int(ages.state.len);
+    print(" slots\n");
+    print("remove alan: ");
+    print(yes(ages.remove("alan")));
+    print(", again: ");
+    print(yes(ages.remove("alan")));
+    print(", has alan: ");
+    print(yes(ages.has("alan")));
+    print(", has grace: ");
+    print(yes(ages.has("grace")));
+    print("\n");
+
+    // A thousand numbers, their squares; then the even ones removed.
+    squares: Map[i64, i64];
+    squares.init(hash_int, same_int);
+    for i: i64 in 0..1000 {
+        squares.put(i, i * i);
+    }
+    print_int(squares.count);
+    print(" keys, ");
+    print_int(squares.state.len);
+    print(" slots\n");
+    for k: i64 in 0..500 {
+        _ = squares.remove(2 * k);
+    }
+    total: i64 = 0;
+    seen: i64 = 0;
+    slot: i64 = squares.next(0);
+    while slot >= 0 {
+        total += squares.values[slot];
+        seen += 1;
+        slot = squares.next(slot + 1);
+    }
+    print_int(seen);
+    print(" left, their squares add up to ");
+    print_int(total);
+    print("\n");
+    taken: i64 = squares.taken;
+    squares.put(4, 16);                 // Where 4 was: a gone slot.
+    print("4 again: ");
+    print_int(squares.count);
+    print(" keys, the same slots taken: ");
+    print(yes(squares.taken == taken));
+    print("\n");
+    square: i64 = 0;
+    found: bool = false;
+    square, found = squares.get(999);
+    print("999: ");
+    print_int(square);
+    print("\n");
+
+    // Words counted.
+    counts: Map[[]const u8, i64];
+    counts.init(hash_text, same_text);
+    rest: []const u8 = "the cat and the hat and the bat";
+    while rest.len > 0 {
+        word: []const u8 = "";
+        word, rest = split_word(rest);
+        n: i64 = 0;
+        n, found = counts.get(word);
+        counts.put(word, n + 1);
+    }
+    show(&counts, "the");
+    show(&counts, "and");
+    show(&counts, "bat");
+    show(&counts, "dog");
+
+    ages.free();
+    squares.free();
+    counts.free();
+    print_int(squares.count);
+    print(" keys after free\n");
+    return 0;
+}

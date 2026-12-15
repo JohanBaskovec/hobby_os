@@ -617,6 +617,205 @@ fn Builder.clear(b: *Builder) {
     b.cut = false;
 }
 
+// --- Maps (step 185) -----------------------------------------------------------
+//
+// A Map finds a value from a key: a word's count from the word, a
+// program's name from its PID.
+//
+//     ages: Map[[]const u8, i64];
+//     ages.init(hash_text, same_text);    // keys are texts
+//     ages.put("ada", 36);
+//     age: i64 = 0;
+//     found: bool = false;
+//     age, found = ages.get("ada");       // 36, true
+//
+// It's a HASH TABLE: the key's hash says which slot to look in first; if
+// another key is there, the next slot, and so on (linear probing). The
+// slots are a power of two, never more than 3/4 full: then there are twice
+// as many, and every key goes again where its hash says. Any K and V: the
+// map is told how to hash a K and how to compare two (hash_text and
+// same_text, hash_int and same_int, or the program's own).
+//
+// A key is kept as it is: for a text, its slice, not a copy. Keep the
+// text where it is while it's in the map (text_copy makes a copy that
+// stays).
+
+struct Map[K, V] {
+    keys: []K,
+    values: []V,
+    state: []u8,                        // each slot: MAP_FREE, MAP_USED or
+    count: i64,                         // MAP_GONE; how many are used,
+    taken: i64,                         // and used or gone
+    hash: fn(K) -> i64,
+    same: fn(K, K) -> bool,
+}
+
+const MAP_FREE: u8 = 0;
+const MAP_USED: u8 = 1;
+const MAP_GONE: u8 = 2;                 // removed: a key may be further on
+
+// init: an empty map, its keys hashed and compared with these.
+fn Map[K, V].init(m: *Map[K, V], hash: fn(K) -> i64, same: fn(K, K) -> bool) {
+    m.hash = hash;
+    m.same = same;
+    m.count = 0;
+    m.taken = 0;
+}
+
+// put: key's value is value now, whether it had one or not.
+fn Map[K, V].put(m: *Map[K, V], key: K, value: V) {
+    if (m.taken + 1) * 4 > m.state.len * 3 {
+        m.grow();
+    }
+    mask: i64 = m.state.len - 1;
+    i: i64 = m.hash(key) & mask;
+    spot: i64 = -1;                     // the first gone slot on the way
+    while m.state[i] != MAP_FREE {
+        if m.state[i] == MAP_USED && m.same(m.keys[i], key) {
+            m.values[i] = value;        // There already.
+            return;
+        }
+        if m.state[i] == MAP_GONE && spot < 0 {
+            spot = i;
+        }
+        i = (i + 1) & mask;
+    }
+    if spot < 0 {                       // A free slot: one more taken.
+        spot = i;
+        m.taken += 1;
+    }
+    m.keys[spot] = key;
+    m.values[spot] = value;
+    m.state[spot] = MAP_USED;
+    m.count += 1;
+}
+
+// get: key's value, and true; or a zero value and false.
+fn Map[K, V].get(m: *Map[K, V], key: K) -> (V, bool) {
+    i: i64 = m.slot(key);
+    if i < 0 {
+        none: V;
+        return none, false;
+    }
+    return m.values[i], true;
+}
+
+// has: does key have a value?
+fn Map[K, V].has(m: *Map[K, V], key: K) -> bool {
+    return m.slot(key) >= 0;
+}
+
+// remove: key and its value, gone -> false if it wasn't there. Its slot
+// is marked gone, not free: a key put after it, when it was taken, must
+// still be found.
+fn Map[K, V].remove(m: *Map[K, V], key: K) -> bool {
+    i: i64 = m.slot(key);
+    if i < 0 {
+        return false;
+    }
+    m.state[i] = MAP_GONE;
+    m.count -= 1;
+    return true;
+}
+
+// next: the first used slot from at on, or -1. Going through a map:
+//
+//     i: i64 = m.next(0);
+//     while i >= 0 {
+//         ...m.keys[i], m.values[i]...
+//         i = m.next(i + 1);
+//     }
+fn Map[K, V].next(m: *Map[K, V], at: i64) -> i64 {
+    for i: i64 in at..m.state.len {
+        if m.state[i] == MAP_USED {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// free: the map's memory given back; it's empty.
+fn Map[K, V].free(m: *Map[K, V]) {
+    free((m.keys.ptr as *u8)[0..m.keys.len * size_of(K)]);
+    free((m.values.ptr as *u8)[0..m.values.len * size_of(V)]);
+    free(m.state);
+    m.keys = m.keys[0..0];
+    m.values = m.values[0..0];
+    m.state = m.state[0..0];
+    m.count = 0;
+    m.taken = 0;
+}
+
+// slot: where key is -> its slot, or -1.
+fn Map[K, V].slot(m: *Map[K, V], key: K) -> i64 {
+    if m.count == 0 {
+        return -1;
+    }
+    mask: i64 = m.state.len - 1;
+    i: i64 = m.hash(key) & mask;
+    while m.state[i] != MAP_FREE {
+        if m.state[i] == MAP_USED && m.same(m.keys[i], key) {
+            return i;
+        }
+        i = (i + 1) & mask;
+    }
+    return -1;
+}
+
+// grow: twice the slots (8 at first), and the keys in them again, where
+// their hash says now. Gone slots are left behind.
+fn Map[K, V].grow(m: *Map[K, V]) {
+    keys: []K = m.keys;
+    values: []V = m.values;
+    state: []u8 = m.state;
+    room: i64 = max(state.len * 2, 8);
+    m.keys = (alloc(room * size_of(K)).ptr as *K)[0..room];
+    m.values = (alloc(room * size_of(V)).ptr as *V)[0..room];
+    m.state = alloc(room);              // (alloc's bytes are 0: MAP_FREE.)
+    m.count = 0;
+    m.taken = 0;
+    for i: i64 in 0..state.len {
+        if state[i] == MAP_USED {
+            m.put(keys[i], values[i]);
+        }
+    }
+    free((keys.ptr as *u8)[0..keys.len * size_of(K)]);
+    free((values.ptr as *u8)[0..values.len * size_of(V)]);
+    free(state);
+}
+
+// hash_text: a text's hash, for a Map (FNV-1a: each byte mixed in with an
+// xor, then a multiplication by a prime that spreads it).
+fn hash_text(text: []const u8) -> i64 {
+    h: u64 = 0xcbf29ce484222325;        // (As mk's fingerprints, step 121.)
+    for c: u8 in text {
+        h = (h ^ c as u64) * 0x100000001b3;
+    }
+    return h as i64;
+}
+
+fn same_text(a: []const u8, b: []const u8) -> bool {
+    return equal(a, b);
+}
+
+// hash_int: a number's hash (multiplied by 2^64 / the golden ratio, then
+// its high bits brought down: numbers close together end far apart).
+fn hash_int(n: i64) -> i64 {
+    h: u64 = n as u64 * 0x9e3779b97f4a7c15;
+    return (h ^ (h >> 29)) as i64;
+}
+
+fn same_int(a: i64, b: i64) -> bool {
+    return a == b;
+}
+
+// text_copy: a copy of text, in memory of its own (free gives it back).
+fn text_copy(text: []const u8) -> []u8 {
+    room: []u8 = alloc(text.len);
+    copy(room, text);
+    return room;
+}
+
 // --- Files -------------------------------------------------------------------
 
 // read_file: a whole file -> its bytes, and 0. Or, if it can't be read: no

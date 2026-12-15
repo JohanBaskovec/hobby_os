@@ -943,6 +943,18 @@ It's [`disk/std.hob`](../disk/std.hob):
 | `order.sort[T](xs: []T, before: fn(T, T) -> bool)` | put `xs` in order: `before(a, b)` says if `a` comes first. A merge sort, stable (what's neither before nor after keeps its order) |
 | `order.is_sorted[T](xs: []T, before: fn(T, T) -> bool) -> bool` | is `xs` in that order? |
 
+`Map[K, V]`, in std (step 185), finds a value from a key: a hash table.
+
+| Method | Does |
+|----------|------|
+| `m.init(hash: fn(K) -> i64, same: fn(K, K) -> bool)` | empty, keys hashed and compared with these: `hash_text` and `same_text`, `hash_int` and `same_int`, or the program's own |
+| `m.put(key: K, value: V)` | key's value is value now |
+| `m.get(key: K) -> (V, bool)` | its value and true, or a zero and false |
+| `m.has(key: K) -> bool`, `m.remove(key: K) -> bool` | is it there? Gone (false: it wasn't there) |
+| `m.next(at: i64) -> i64` | the first used slot from `at` on, or -1: `m.keys[i]`, `m.values[i]` |
+| `m.free()` | its memory given back; `m.count`: how many keys |
+| `text_copy(text: []const u8) -> []u8` | a copy that stays: a map keeps a text key's slice, not a copy |
+
 Until step 133, `alloc` only ever grew the heap (with `sbrk`), and memory
 was never given back. That's how many compilers manage memory: they run
 for a moment, then exit, and the kernel takes everything back. A program

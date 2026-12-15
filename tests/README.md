@@ -845,6 +845,11 @@ variable used in a chain of cd and mkdir, the error for a dangling `&&`,
 the operators kept as text inside quotes, and a line of several commands
 given to `sh -c`.
 
+Step 185 ([docs/185-map.md](../docs/185-map.md)):
+tests/programs/std_map.hob counts words, adds and removes a thousand
+integer keys through two growths, puts a removed key back into the slot
+it left, marked gone, and frees a map to nothing.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
