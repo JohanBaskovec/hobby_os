@@ -107,7 +107,10 @@ const REQUEST_CLOSE: i64 = 4;           // close it
 const REQUEST_SMALLEST: i64 = 5;        // its inside can't be smaller: w, h
 const REQUEST_MENU: i64 = 6;            // a menu, in its menu bar: which;
                                         // its title, then its items, a line
-                                        // each ("": a line across) (102)
+                                        // each ("": a line across) (102).
+                                        // In pieces (step 140): where this
+                                        // one goes, the whole length, its own
+const MENU_TEXT: i64 = 128;             // a menu's text, at most (140)
 
 const REQUEST_COPY: i64 = 7;            // a piece of the clipboard's new
                                         // text (step 106): where it goes,
@@ -271,11 +274,29 @@ fn window_smallest(win: *Win, w: i64, h: i64) {
 // each: "File\nNew\nOpen...\n\nExit" ("": a line across, between
 // items). desk draws the bar and the menu; EVENT_MENU says what was
 // chosen: the menu, and the item (from 0, the lines across counted).
+//
+// Until step 140 it was one message: a menu's text was cut at TEXT - 1
+// bytes, and Files' Close, the Editor's Find Next, never showed. Now it
+// goes in pieces, as the clipboard's text does.
 fn window_menu(win: *Win, menu: i64, text: []const u8) {
-    m: Message = window_message(REQUEST_MENU, win.id);
-    m.args[0] = menu;
-    set_text(&m, text);
-    send(&m);
+    n: i64 = gfx_min(text.len, MENU_TEXT - 1);
+    at: i64 = 0;
+    while true {
+        piece: i64 = gfx_min(n - at, TEXT);
+        m: Message = window_message(REQUEST_MENU, win.id);
+        m.args[0] = menu;
+        m.args[1] = at;
+        m.args[2] = n;
+        m.args[3] = piece;
+        for i: i64 in 0..piece {
+            m.text[i] = text[at + i];
+        }
+        send(&m);
+        at += piece;
+        if at >= n {
+            break;
+        }
+    }
 }
 
 // window_copy: text, on the clipboard (step 106). desk keeps it: it's

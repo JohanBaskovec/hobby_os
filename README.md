@@ -245,6 +245,7 @@ Each step has a lesson in `docs/`:
 | 137 | Longer names, a new disk format: entries of 64 bytes, names of 47 characters (23 before), the magic "HOBBYFS2". The kernel refuses an older disk, with a message; mkfs.py makes it again with its files. The seed kernel still gets disks of the old format | [docs/137-longer-names.md](docs/137-longer-names.md) |
 | 138 | When a file was changed: the time in each entry (seconds since 1970, from the clock), set when a file is written or a folder made, kept by a move; `ls -l` and a Changed column in Files show it; mkfs.py gives a file its file's time | [docs/138-file-times.md](docs/138-file-times.md) |
 | 139 | Several files chosen in Files: Shift and Ctrl with a click, Shift with the arrows, Ctrl-A; Delete, Cut, Copy, Paste and a drag do all of them. The clipboard holds their paths, a line each; a drag goes to desk in pieces, kept in memory it shares, so it can carry several long paths | [docs/139-several-files.md](docs/139-several-files.md) |
+| 140 | A Trash: Delete in Files moves what's chosen into /trash (std's move_to_trash, a rename under a free name); an icon at the desktop's bottom, full or empty, takes files dropped on it and opens Files there; Empty Trash and Shift-Delete delete for good, folders with all they hold. Menus go to desk in pieces: Files' Close and the Editor's Find Next show again | [docs/140-trash.md](docs/140-trash.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -646,11 +647,11 @@ assembled.
   - [x] 134. Programs give memory back: pictures, pages, big files
   - [x] 135. The kernel takes it back: the heap shrinks
   - [x] 136. A long test: memory comes back to where it was
-- [ ] 137-140. Files, grown up
+- [x] 137-140. Files, grown up
   - [x] 137. Longer names: a new disk format
   - [x] 138. When a file was changed: in Files and `ls -l`
   - [x] 139. Several files chosen, dragged and copied together
-  - [ ] 140. A Trash on the desktop
+  - [x] 140. A Trash on the desktop
 - [ ] 141-144. Sound
   - [ ] 141. A virtio-sound driver
   - [ ] 142. Tones: a system call, and the first beep

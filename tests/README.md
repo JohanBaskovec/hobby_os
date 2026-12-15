@@ -559,6 +559,14 @@ them, pastes them in a sub-folder ("Pasted 2 items", both chosen),
 deletes them after Ctrl-A, and drags two rows to a Terminal: both paths
 typed. `test_many` counts 13 regions of shared memory: desk's drag is
 one.
+Step 140 ([docs/140-trash.md](../docs/140-trash.md)): `screen.py`'s
+`test_trash` checks the Trash's icon at the desktop's bottom, empty;
+Delete in Files moves a file there with no dialog, and the icon fills;
+a file dragged onto the icon leaves its folder; a double click opens
+Files in /trash with both, and File, Empty Trash deletes them ("Emptied
+the Trash: 2 deleted"), the icon empty again. `test_files` deletes with
+Delete (to the Trash) and with Shift-Delete (for good, asked);
+`test_several_files` with Shift-Delete.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

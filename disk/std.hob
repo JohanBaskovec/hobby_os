@@ -1005,6 +1005,60 @@ fn rename(path: []const u8, new_path: []const u8) -> i64 {
                    new_path.len);
 }
 
+// move_to_trash: the file or folder at this path ("/docs/a.txt") moved
+// into /trash, made if need be (step 140): under its own name, or
+// "a-2.txt", "a-3.txt"... if that one is taken there -> 0, or an error.
+// What's in the Trash already stays where it is.
+fn move_to_trash(path: []const u8) -> i64 {
+    if path.len > 7 && equal(path[0..7], "/trash/") {
+        return 0;
+    }
+    start: i64 = 0;
+    for i: i64 in 0..path.len {
+        if path[i] == '/' {
+            start = i + 1;
+        }
+    }
+    name: []const u8 = path[start..path.len];
+    if name.len == 0 || name.len > FILE_NAME_MAX {
+        return -2;                      // ("bad name")
+    }
+    _ = mkdir("/trash");                // (There already: an error, fine.)
+    dot: i64 = name.len;                // Where its extension starts.
+    for i: i64 in 1..name.len {
+        if name[i] == '.' {
+            dot = i;
+        }
+    }
+    to: [64]u8;
+    copy(to[..], "/trash/");
+    for k: i64 in 1..100 {
+        n: i64 = 7;
+        if k == 1 {
+            copy(to[n..], name);
+            n += name.len;
+        } else {
+            number: [8]u8;
+            d: i64 = format_int(number[..], k);
+            if name.len + 1 + d > FILE_NAME_MAX {
+                return -10;             // ("that name is taken")
+            }
+            copy(to[n..], name[0..dot]);
+            n += dot;
+            to[n] = '-';
+            copy(to[n + 1..], number[0..d]);
+            n += 1 + d;
+            copy(to[n..], name[dot..name.len]);
+            n += name.len - dot;
+        }
+        err: i64 = rename(path, to[0..n]);
+        if err != -10 {
+            return err;
+        }
+    }
+    return -10;
+}
+
 // --- Time --------------------------------------------------------------------
 
 // uptime: milliseconds since the computer started.

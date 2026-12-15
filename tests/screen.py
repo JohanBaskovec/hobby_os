@@ -1001,20 +1001,18 @@ def test_files(m):
           soon(lambda: editor_line(m, sans, 0, "hi")
                and editor_status(m, sans, "Opened /new-folder/note.txt", None)))
     m.click(400, 76)
-    m.press("delete")                   # Delete: a dialog asks.
-    time.sleep(1)
-    m.press("ret")
-    check("files: Delete, asked, done",
-          files_status(m, sans, "Deleted note.txt"))
+    m.press("delete")                   # Delete: to the Trash (step 140).
+    check("files: Delete, to the Trash",
+          soon(lambda: files_status(m, sans, "Moved note.txt to the Trash")))
     m.press("backspace")                # Up: the folder we were in, chosen.
     check("files: Backspace, the folder above, ours chosen",
           text_shown(m, bold, 187, 76, "Files - /", D_WHITE)
           and files_row(m, sans, 0, "new-folder", D_WHITE))
-    m.press("delete")
+    m.press("shift", "delete")          # Shift: for good, a dialog asks.
     time.sleep(1)
     m.press("ret")
-    check("files: an empty folder, deleted",
-          files_status(m, sans, "Deleted new-folder"))
+    check("files: Shift-Delete, asked: a folder, deleted for good",
+          soon(lambda: files_status(m, sans, "Deleted new-folder")))
     m.press("home")
     m.type_text("d")                    # date: not for windows, so in a
     m.press("ret")                      # Terminal.
@@ -1030,6 +1028,8 @@ def test_files(m):
           files_status(m, sans, "Opened greeter")
           and soon(lambda: pixel(m, 183, 80) != D_ACTIVE))
     leave_desk(m, start)
+    m.command("rm /trash/note.txt")
+    m.command("rm /trash")
 
 
 def test_rename_and_paste(m):
@@ -1601,10 +1601,10 @@ def test_several_files(m):
                and several_row(m, sans, 0, "a.txt", D_WHITE)
                and several_row(m, sans, 1, "c.txt", D_WHITE)))
     m.press("ctrl", "a")
-    m.press("delete")
+    m.press("shift", "delete")          # (For good: step 140.)
     time.sleep(1)
     m.press("ret")
-    check("several: Ctrl-A, Delete: both deleted",
+    check("several: Ctrl-A, Shift-Delete: both deleted",
           soon(lambda: several_status(m, sans, "Deleted 2 items")))
     m.press("backspace")                # Back to /many: out chosen.
     soon(lambda: several_row(m, sans, 0, "out", D_WHITE))
@@ -1624,6 +1624,81 @@ def test_several_files(m):
     m.command("rm /many/a.txt /many/b.txt /many/c.txt /many/out")
     m.command("rm /many")
     check("several: and none left in out", "0 files, 0 folders" in out, out)
+
+
+TRASH_ICON = (ICONS_X, 768 - 30 - 64 - 8)   # the Trash's icon (step 140)
+D_TRASH_GREY = (0xc8, 0xc8, 0xc8)       # its bin
+TRASH_DX, TRASH_DY = 380, 140           # Files, moved: not over it
+
+
+def trash_shows(m, full):
+    """The Trash's icon: its bin; papers in it, or its lid on."""
+    x, y = TRASH_ICON
+    paper = pixel(m, x + 22 + 12, y + 4 + 4)
+    return (pixel(m, x + 22 + 10, y + 4 + 20) == D_TRASH_GREY
+            and paper == (D_WHITE if full else D_BLACK))
+
+
+def trash_row(m, sans, k, text, color=D_BLACK):
+    return text_shown(m, sans, FILES_ROW[0] + TRASH_DX, FILES_ROW[1] + TRASH_DY + 20 * k,
+                      text, color)
+
+
+def test_trash(m):
+    """The Trash (step 140): an icon on the desktop, at the bottom; Delete
+    in Files moves what's chosen into /trash, and a file dragged onto the
+    icon goes there too; the icon shows papers then. A double click: Files,
+    in /trash; Empty Trash deletes all of it, for good."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("mkdir /junk")
+    m.command("write /junk/a.txt one")
+    m.command("write /junk/b.txt two")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    x, y = TRASH_ICON
+    check("trash: its icon, at the bottom on the right, empty",
+          soon(lambda: icon_label(m, sans, x, y, "Trash") and trash_shows(m, False)))
+    open_program(m, "Files")
+    text_shown(m, bold, 187, 76, "Files - /", D_WHITE)
+    m.drag([(400, 76), (400, 300), (400 + TRASH_DX, 76 + TRASH_DY)])
+    m.type_text("j")                    # /junk
+    m.press("ret")
+    check("trash: Files, in /junk",
+          soon(lambda: text_shown(m, bold, 187 + TRASH_DX, 76 + TRASH_DY,
+                                  "Files - /junk", D_WHITE)
+               and trash_row(m, sans, 1, "b.txt")))
+    rx, ry = FILES_ROW[0] + TRASH_DX + 40, FILES_ROW[1] + TRASH_DY + 7
+    m.click(rx, ry)
+    m.press("delete")
+    check("trash: Delete: to the Trash, no dialog",
+          soon(lambda: text_shown(m, sans, FILES_STATUS[0] + TRASH_DX,
+                                  FILES_STATUS[1] + TRASH_DY,
+                                  "Moved a.txt to the Trash", D_BLACK)
+               and trash_row(m, sans, 0, "b.txt", D_WHITE)))
+    check("trash: its icon, full", soon(lambda: trash_shows(m, True)))
+    carry(m, [(rx, ry), (rx - 30, ry), (800, 600), (x + 38, y + 16)])
+    check("trash: b.txt, dragged onto it: gone from /junk",
+          soon(lambda: pixel(m, rx - 30, ry) == D_WHITE    # (No row chosen,
+               and not trash_row(m, sans, 0, "b.txt")))         # none there.)
+    m.click(x + 38, y + 16)             # A double click: Files, in it.
+    m.click(x + 38, y + 16)
+    check("trash: a double click: Files, in /trash, both there",
+          until(lambda: text_shown(m, bold, 187, 76, "Files - /trash", D_WHITE)
+                and files_row(m, sans, 0, "a.txt") and files_row(m, sans, 1, "b.txt"), 8))
+    m.click(200, 103)                   # File, Empty Trash.
+    m.click(240, 252)
+    time.sleep(1)
+    m.press("ret")
+    check("trash: Empty Trash: asked, done",
+          soon(lambda: files_status(m, sans, "Emptied the Trash: 2 deleted")))
+    check("trash: its icon, empty again", soon(lambda: trash_shows(m, False)))
+    leave_desk(m, start)
+    out = m.command("ls /junk") or ""
+    m.command("rm /junk")
+    m.command("rm /trash")
+    check("trash: nothing left in /junk", "0 files, 0 folders" in out, out)
 
 
 def big_line(m, big, row, text):
@@ -2737,6 +2812,7 @@ def main():
         test_desktop_icons(m)
         test_drag_and_drop(m)
         test_several_files(m)
+        test_trash(m)
         test_bigger_text(m)
         test_about(m)
         test_big_file(m)

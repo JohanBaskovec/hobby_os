@@ -60,8 +60,9 @@ const DO_OPEN: i64 = 0;                 // the File menu's items
 const DO_NEW_FOLDER: i64 = 1;
 const DO_RENAME: i64 = 2;
 const DO_DELETE: i64 = 3;
-const DO_TERMINAL: i64 = 5;             // (4 and 6: lines across)
-const DO_CLOSE: i64 = 7;
+const DO_TERMINAL: i64 = 5;             // (4, 6 and 8: lines across)
+const DO_EMPTY_TRASH: i64 = 7;          // (step 140)
+const DO_CLOSE: i64 = 9;
 const DO_CUT: i64 = 0;                  // the Edit menu's (step 110)
 const DO_COPY: i64 = 1;
 const DO_PASTE: i64 = 2;
@@ -84,6 +85,7 @@ win: *Win;
 dialog: *Win;
 dialog_open: bool;
 dialog_buttons: [2]Button;              // Delete, Cancel
+emptying: bool;                         // the dialog's: Empty Trash's
 sans: *Font;
 running: bool = true;
 shown: bool;                            // (Not drawn before its first size.)
@@ -146,7 +148,7 @@ fn main(args: []u8) -> i64 {
     }
     win = w;
     window_smallest(win, 240, 160);
-    window_menu(win, 0, "File\nOpen\nNew Folder\nRename\nDelete\n\nTerminal Here\n\nClose");
+    window_menu(win, 0, "File\nOpen\nNew Folder\nRename\nDelete\n\nTerminal Here\n\nEmpty Trash\n\nClose");
     window_menu(win, 1, "Edit\nCut\nCopy\nPaste\n\nSelect All");
     retitle();
     _ = read_folder();
@@ -238,6 +240,9 @@ fn read_folder() -> bool {
     for i: i64 in 0..n {
         rows[i] = fresh[i];
     }
+    last_row = -1;                      // (Rows moved: a click on the one
+                                        // that took its place isn't a
+                                        // double click: step 140.)
     count = n;
     chosen = find(kept[0..kept_len]);
     anchor = find(anchored[0..anchored_len]);
@@ -444,7 +449,9 @@ fn act(action: i64) {
     } else if action == DO_RENAME {
         start_rename();
     } else if action == DO_DELETE {
-        ask_delete();
+        delete_chosen(false);
+    } else if action == DO_EMPTY_TRASH {
+        ask_empty();
     } else if action == DO_TERMINAL {   // A Terminal, its sh in this folder.
         command: [PATH_MAX + 16]u8;
         copy(command[..], "terminal cd ");
@@ -795,7 +802,7 @@ fn list_event(m: *Message) {
             }
         }
     } else if m.kind == EVENT_DROP {
-        dropped(message_text(m));
+        dropped(window_dropped(m));     // (All of it: step 140.)
     } else if m.kind == EVENT_TEXT_SIZE {   // Bigger text, or not (131).
         set_list_font();
         top = clamp(top, 0, last_top());
@@ -933,8 +940,8 @@ fn key(code: i64, c: u8, mods: i64) {
         } else {
             pick_only(to);
         }
-    } else if code == KEY_DELETE {
-        ask_delete();
+    } else if code == KEY_DELETE {      // (Shift: for good, step 140.)
+        delete_chosen(mods & MOD_SHIFT != 0);
         return;
     } else if c == '\r' {
         open_chosen();
@@ -963,6 +970,116 @@ fn jump(c: u8) {
     }
 }
 
+// --- The Trash (step 140) -----------------------------------------------------
+
+// delete_chosen: Delete. What's chosen goes to the Trash, at once: it can
+// come back from there. In the Trash, or with Shift, it's deleted for
+// good, after a dialog.
+fn delete_chosen(for_good: bool) {
+    if picked_count() == 0 {
+        say("Choose what to delete first", "", "", "");
+        draw_and_show();
+        return;
+    }
+    if for_good || in_trash() {
+        ask_delete();
+        return;
+    }
+    k: i64 = keep_picked();             // (Their names: rows change.)
+    done: i64 = 0;
+    failed: bool = false;
+    for j: i64 in 0..k {
+        name: []const u8 = kept_names[j][0..kept_lens[j]];
+        p: [PATH_MAX + 48]u8;
+        err: i64 = move_to_trash(p[0..path_of(name, p[..])]);
+        if err != 0 {
+            say("Can't move ", name, " to the Trash: ", error_text(err));
+            failed = true;
+        } else {
+            done += 1;
+        }
+    }
+    _ = read_folder();
+    in_sight();
+    if !failed && k == 1 {
+        say("Moved ", kept_names[0][0..kept_lens[0]], " to the Trash", "");
+    } else if !failed {
+        number: [24]u8;
+        say("Moved ", number[0..format_int(number[..], done)], " items to the Trash", "");
+    }
+    draw_and_show();
+}
+
+// in_trash: whether the folder shown is the Trash, or in it.
+fn in_trash() -> bool {
+    return folder_len >= 6 && equal(folder[0..6], "/trash")
+           && (folder_len == 6 || folder[6] == '/');
+}
+
+// ask_empty: Empty Trash, from the File menu: a dialog first.
+fn ask_empty() {
+    some: [1]Entry;
+    if list("/trash", some[..]) <= 0 {
+        say("The Trash is empty", "", "", "");
+        draw_and_show();
+        return;
+    }
+    open_dialog("Empty Trash", true);
+}
+
+// empty_trash: all that's in /trash, deleted for good -> how many of
+// its files and folders, and 0 or the first error.
+fn empty_trash() -> (i64, i64) {
+    done: i64 = 0;
+    some: [16]Entry;
+    while true {
+        n: i64 = list("/trash", some[..]);
+        if n <= 0 {
+            break;
+        }
+        for i: i64 in 0..min(n, 16) {
+            p: [64]u8;
+            copy(p[..], "/trash/");
+            name: []const u8 = entry_name(&some[i]);
+            copy(p[7..], name);
+            err: i64 = remove_all(p[0..7 + name.len]);
+            if err != 0 {
+                return done, err;
+            }
+            done += 1;
+        }
+    }
+    return done, 0;
+}
+
+// remove_all: a file; or a folder, with all it holds, its folders' too
+// -> 0, or the first error. A few at a time: deleted, the folder is
+// read again, until it's empty.
+fn remove_all(path: []const u8) -> i64 {
+    some: [16]Entry;
+    while true {
+        n: i64 = list(path, some[..]);
+        if n <= 0 {                     // (A file: -7; or empty.)
+            break;
+        }
+        for i: i64 in 0..min(n, 16) {
+            name: []const u8 = entry_name(&some[i]);
+            p: [256]u8;
+            if path.len + 1 + name.len > 256 {
+                return -2;
+            }
+            copy(p[..], path);
+            p[path.len] = '/';
+            copy(p[path.len + 1..], name);
+            err: i64 = remove_all(p[0..path.len + 1 + name.len]);
+            if err != 0 {
+                return err;
+            }
+        }
+    }
+    return remove(path);
+}
+
 // --- A dialog: are you sure? -------------------------------------------------
 
 // ask_delete: a dialog in front of the list: Delete, or Cancel.
@@ -972,12 +1089,16 @@ fn ask_delete() {
         draw_and_show();
         return;
     }
+    open_dialog("Delete", false);
+}
+
+fn open_dialog(title: []const u8, empty: bool) {
     if dialog_open {
-        draw_dialog();
-        window_show(dialog, 0, 0, dialog.w, dialog.h);
-        return;
+        window_close(dialog);           // (Another one: this one instead.)
+        dialog_open = false;
     }
-    d: ?*Win = window_dialog("Delete", 320, 104, win);
+    emptying = empty;
+    d: ?*Win = window_dialog(title, 320, 104, win);
     if d != null {
         dialog = d;
         dialog_open = true;
@@ -990,28 +1111,32 @@ fn draw_dialog() {
     height: i64 = dialog.h;
     gfx_rect(0, 0, width, height, FACE);
     several: i64 = picked_count();
-    folders: i64 = 0;
-    for k: i64 in 0..count {
-        if rows[k].picked && rows[k].kind == KIND_FOLDER {
-            folders += 1;
+    if emptying {                       // (Step 140.)
+        some: [1]Entry;
+        several = max(list("/trash", some[..]), 0);
+        number: [24]u8;
+        e: i64 = sans.draw(16, 16, "Delete the ", BLACK);
+        e = sans.draw(e, 16, number[0..format_int(number[..], several)], BLACK);
+        if several == 1 {
+            _ = sans.draw(e, 16, " item in the Trash?", BLACK);
+        } else {
+            _ = sans.draw(e, 16, " items in the Trash?", BLACK);
         }
-    }
-    if several > 1 {                    // "Delete these 3?" (step 139)
+    } else if several > 1 {             // "Delete these 3?" (step 139)
         number: [24]u8;
         e: i64 = sans.draw(16, 16, "Delete these ", BLACK);
         e = sans.draw(e, 16, number[0..format_int(number[..], several)], BLACK);
         _ = sans.draw(e, 16, "?", BLACK);
-        if folders > 0 {
-            _ = sans.draw(16, 36, "(Folders only if they're empty.)", BLACK);
-        }
     } else if chosen >= 0 && several == 1 {
         r: *Row = &rows[first_picked()];
         e: i64 = sans.draw(16, 16, "Delete ", BLACK);
         e = sans.draw(e, 16, row_name(r), BLACK);
         _ = sans.draw(e, 16, "?", BLACK);
-        if r.kind == KIND_FOLDER {
-            _ = sans.draw(16, 36, "(Only if it's empty.)", BLACK);
-        }
+    }
+    if emptying {
+        _ = sans.draw(16, 36, "For good: they don't come back.", BLACK);
+    } else {
+        _ = sans.draw(16, 36, "For good: not to the Trash.", BLACK);
     }
     dialog_buttons[0] = Button { x: width - 180, y: height - 36, w: 80, h: 26, label: "Delete", key: 0, color: BLACK };
     dialog_buttons[1] = Button { x: width - 92, y: height - 36, w: 80, h: 26, label: "Cancel", key: 0, color: BLACK };
@@ -1046,19 +1171,29 @@ fn dialog_event(m: *Message) {
     }
 }
 
-// dialog_done: the dialog goes; Delete removes the chosen file, or
-// folder, if the kernel lets it.
+// dialog_done: the dialog goes; Delete removes the chosen files and
+// folders, with all they hold (step 140); or all that's in the Trash.
 fn dialog_done(ok: bool) {
     window_close(dialog);
     dialog_open = false;
-    if ok {
+    if ok && emptying {
+        done: i64, err: i64 = empty_trash();
+        _ = read_folder();
+        in_sight();
+        number: [24]u8;
+        if err != 0 {
+            say("Can't empty the Trash: ", error_text(err), "", "");
+        } else {
+            say("Emptied the Trash: ", number[0..format_int(number[..], done)], " deleted", "");
+        }
+    } else if ok {
         k: i64 = keep_picked();         // (Their names: rows change.)
         done: i64 = 0;
         failed: bool = false;
         for j: i64 in 0..k {
             name: []const u8 = kept_names[j][0..kept_lens[j]];
             p: [PATH_MAX + 48]u8;
-            err: i64 = remove(p[0..path_of(name, p[..])]);
+            err: i64 = remove_all(p[0..path_of(name, p[..])]);
             if err != 0 {
                 say("Can't delete ", name, ": ", error_text(err));
                 failed = true;
@@ -1295,8 +1430,38 @@ fn dropped(text: []const u8) {
     if equal(here[0..path_of(last_name(one), here[..])], one) {
         return;
     }
-    bring_all(text, false, false);
+    if in_trash() {                     // (Step 140: to the Trash, moved.)
+        trash_all(text);
+    } else {
+        bring_all(text, false, false);
+    }
     draw_and_show();
+}
+
+// trash_all: each path in text, a line each, moved to the Trash.
+fn trash_all(text: []const u8) {
+    done: i64 = 0;
+    start: i64 = 0;
+    for i: i64 in 0..text.len + 1 {
+        if i < text.len && text[i] != '\n' {
+            continue;
+        }
+        line: []const u8 = text[start..i];
+        start = i + 1;
+        if line.len == 0 {
+            continue;
+        }
+        err: i64 = move_to_trash(line);
+        if err != 0 {
+            say("Can't move ", last_name(line), " to the Trash: ", error_text(err));
+            _ = read_folder();
+            return;
+        }
+        done += 1;
+    }
+    _ = read_folder();
+    number: [24]u8;
+    say("Moved ", number[0..format_int(number[..], done)], " to the Trash", "");
 }
 
 // bring: the file at this path, copied here; moved, if moving (a Cut,

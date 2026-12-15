@@ -152,6 +152,8 @@ const ICON_SKETCH: i64 = 10;
 const ICON_RALLY: i64 = 11;
 const ICON_PICTURE: i64 = 12;           // (step 128)
 const ICON_PAGE: i64 = 13;              // (step 129: the Page Viewer's)
+const ICON_TRASH: i64 = 14;             // (step 140: empty, or full)
+const DO_TRASH: i64 = 32;               // the Trash's icon: Files, in it
 const DESK_ICONS: i64 = 8;              // icons on the desktop (step 129)
 const CELL_W: i64 = 76;                 // an icon's place: its picture, its
 const CELL_H: i64 = 64;                 // name under it
@@ -245,7 +247,7 @@ struct Client {                         // A program in windows (step 100).
                                         // (step 103): for LATE_MS (109)
     answered: i64,                      // when it last answered a ping
     ended_by_us: bool,                  // desk killed it: no notice
-    menus: [WINS][BAR_MENUS][TEXT]u8,   // their menus: title, then items,
+    menus: [WINS][BAR_MENUS][MENU_TEXT]u8,  // their menus: title, items,
 }                                       // a line each (step 102)
 
 welcome: [_][]const u8 = {
@@ -300,6 +302,7 @@ started: i64;                           // programs ever started: their keys
 no_pixels: [1]u32;                      // (desk's own windows' pixels)
 clipboard: []u8;                        // shared with the programs (106)
 next_ping: i64;                         // (step 109)
+trash_full: bool;                       // something's in /trash (step 140)
 end_it: i64 = -1;                       // the client the dialog asks about
 end_it_name: [TEXT]u8;                  // its window's title
 end_it_len: i64;
@@ -447,6 +450,7 @@ fn frame() {
         next_ping = uptime() + PING_MS;
         ping_all();
         about_again();                  // (And About's numbers: step 132.)
+        check_trash();                  // (And the Trash: step 140.)
     }
     t: i64 = clock();                   // Once a minute, the clock.
     if t / 60 != minute {
@@ -1121,7 +1125,20 @@ fn request(c: i64) {
         close_window(i);
     } else if m.kind == REQUEST_MENU && m.args[0] >= 0 && m.args[0] < BAR_MENUS {
         k: i64 = m.args[0];             // A menu for its bar (step 102):
-        copy(cl.menus[m.window][k][..], m.text[..]);    // kept, as it is.
+        at: i64 = m.args[1];            // kept, as it is; in pieces since
+        total: i64 = m.args[2];         // step 140.
+        n: i64 = m.args[3];
+        if at < 0 || n < 0 || n > TEXT || total >= MENU_TEXT || at + n > total {
+            return;
+        }
+        kept: []u8 = cl.menus[m.window][k][..];
+        for j: i64 in 0..n {
+            kept[at + j] = m.text[j];
+        }
+        if at + n < total {
+            return;                     // More to come.
+        }
+        kept[total] = 0;
         if k >= w.bar {
             if w.bar == 0 {             // A bar, the first time: the window
                 w.h += BAR_H;           // grows, its inside doesn't.
@@ -1193,6 +1210,10 @@ fn drop_carried() {
             return;
         }
         a: i64 = desk_icons[k].action;
+        if a == DO_TRASH {              // (Step 140: each one, moved there.)
+            trash_lines(text);
+            return;
+        }
         if a == DO_EDITOR || a == DO_VIEW || a == DO_PICTURES || a == DO_FILES {
             room: [2 * TEXT]u8;
             command: Builder = builder(room[..]);
@@ -1215,6 +1236,40 @@ fn drop_carried() {
     m.args[2] = text.len;               // (All of it: window_dropped.)
     set_text(&m, text);
     _ = try_write(clients[w.client].events, (&m as i64 as *u8)[0..MESSAGE]);
+}
+
+// trash_lines: each path in text, a line each, moved to the Trash; its
+// icon, full.
+fn trash_lines(text: []const u8) {
+    start: i64 = 0;
+    for i: i64 in 0..text.len + 1 {
+        if i < text.len && text[i] != '\n' {
+            continue;
+        }
+        if i > start && i - start <= TEXT {
+            path: [TEXT]u8;             // (Ours: the kernel refuses a
+            copy(path[..], text[start..i]);     // path in shared memory.)
+            _ = move_to_trash(path[0..i - start]);
+        }
+        start = i + 1;
+    }
+    check_trash();
+}
+
+// check_trash: whether /trash holds something; the Trash's icon drawn
+// again if that changed (each second: Files, sh's rm... change it).
+fn check_trash() {
+    some: [1]Entry;
+    full: bool = list("/trash", some[..]) > 0;
+    if full == trash_full {
+        return;
+    }
+    trash_full = full;
+    for k: i64 in 0..icon_count {
+        if desk_icons[k].action == DO_TRASH {
+            paint_icon(k);
+        }
+    }
 }
 
 // client_window: program c's window number, in windows, or -1.
@@ -2009,6 +2064,9 @@ fn act(action: i64) {
         start_program("talk");          // (step 116)
     } else if action == DO_FILES {
         start_program("files");         // (Here too: step 107.)
+    } else if action == DO_TRASH {
+        _ = mkdir("/trash");            // (Step 140: none yet, an empty one.)
+        start_program("files /trash");
     } else if action == DO_SKETCH {
         start_program("sketch");        // (step 108)
     } else if action == DO_RALLY {
@@ -2173,6 +2231,21 @@ fn draw_icon(kind: i64, x: i64, y: i64, action: i64) {
         icon_rect(x, y, 1, 4, 2, 6, 0xff6b6b);         // paddles, a ball
         icon_rect(x, y, 13, 6, 2, 6, 0x4ecdc4);
         icon_rect(x, y, 7, 7, 3, 3, 0xffe66d);
+    } else if kind == ICON_TRASH {      // (Step 140.)
+        icon_rect(x, y, 3, 4, 10, 12, BLACK);          // a bin, its ribs
+        icon_rect(x, y, 4, 4, 8, 11, 0xc8c8c8);
+        icon_rect(x, y, 6, 6, 1, 7, SHADOW);
+        icon_rect(x, y, 9, 6, 1, 7, SHADOW);
+        if trash_full {                 // Full: papers, its lid beside it.
+            icon_rect(x, y, 4, 0, 5, 4, BLACK);
+            icon_rect(x, y, 5, 1, 3, 3, WHITE);
+            icon_rect(x, y, 8, 1, 4, 3, BLACK);
+            icon_rect(x, y, 9, 2, 2, 2, 0xffffa0);
+            icon_rect(x, y, 14, 4, 2, 12, BLACK);
+        } else {                        // Empty: its lid on.
+            icon_rect(x, y, 6, 1, 4, 1, BLACK);
+            icon_rect(x, y, 2, 2, 12, 2, BLACK);
+        }
     } else if kind == ICON_CALCULATOR {
         icon_rect(x, y, 2, 0, 12, 16, BLACK);              // a pocket
         icon_rect(x, y, 3, 1, 10, 14, SHADOW);         // calculator:
@@ -2201,6 +2274,10 @@ fn make_icons() {
     desk_icon("Pictures", "pictures", ICON_PICTURE, DO_PICTURES);
     desk_icon("Sketch", "sketch", ICON_SKETCH, DO_SKETCH);
     desk_icon("Calculator", "calculator", ICON_CALCULATOR, DO_CALCULATOR);
+    desk_icon("Trash", "trash", ICON_TRASH, DO_TRASH);  // (Step 140: at
+    desk_icons[icon_count - 1].y = screen_height - TASKBAR_H - CELL_H - 8;  // the
+    some: [1]Entry;                                     // bottom.)
+    trash_full = list("/trash", some[..]) > 0;
 }
 
 fn desk_icon(label: []const u8, name: []const u8, picture: i64, action: i64) {
