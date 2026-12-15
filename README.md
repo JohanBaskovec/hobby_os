@@ -481,6 +481,7 @@ that step's commit (`git checkout main` to come back):
 | 182 | `git checkout 893b090` |
 | 183 | `git checkout 0330c89` |
 | 184 | `git checkout 150f4d8` |
+| 185 | `git checkout f618ebc` |
 
 ## Design decisions (and why)
 
