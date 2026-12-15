@@ -266,6 +266,7 @@ Each step has a lesson in `docs/`:
 | 158 | Print Screen: desk saves the screen's pixels in `/screenshots/screenN.bmp` (`bmp_save`, with a stride); Alt-Print Screen, the window in front only | [docs/158-print-screen.md](docs/158-print-screen.md) |
 | 159 | Notifications: `notify(from, what)` writes in a ring desk shares; desk shows a box at the bottom right for 5 seconds, 3 at once, a click puts it away; `notify` from the shell; Print Screen says where its picture went | [docs/159-notifications.md](docs/159-notifications.md) |
 | 160 | A Clock: the time in 7 segments, alarms kept in `/alarms.txt` and a timer, both ringing with a notification | [docs/160-clock.md](docs/160-clock.md) |
+| 161 | Two hobby_os's on one network: `tests/two.py` relays frames between two QEMUs; an address from the card's MAC, `hostname` (system call 47), `machines`: a broadcast every kernel answers | [docs/161-two-machines.md](docs/161-two-machines.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -719,7 +720,7 @@ assembled.
   - [x] 159. Notifications
   - [x] 160. A clock with alarms
 - [ ] 161-164. Two machines
-  - [ ] 161. Two hobby_os's on one network
+  - [x] 161. Two hobby_os's on one network
   - [ ] 162. Files sent from one to the other
   - [ ] 163. The other machine's folders in Files
   - [ ] 164. A shared Sketch

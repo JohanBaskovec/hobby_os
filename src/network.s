@@ -31,6 +31,7 @@
 .global socket_ready
 .global socket_shutdown
 .global socket_accept
+.global sys_hostname
 .equ ERR_NO_NETWORK, 16
 
 # -----------------------------------------------------------------------------
@@ -115,6 +116,34 @@ cmd_ping:
 # -----------------------------------------------------------------------------
 # net_config(info, set): net.hob's net_configure (step 125), or
 # -ERR_NO_NETWORK.
+# --- 47: hostname(text, length, set) (step 161) -------------------------------
+# The machine's name: net.hob's net_name, once the memory is checked
+# (written, to get it; read, to set it: as if written).
+sys_hostname:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    mv      s0, a0
+    mv      s1, a1
+    mv      s2, a2
+    call    check_user_write
+    mv      t0, a0
+    li      a0, -6              # (bad memory address)
+    beqz    t0, 1f
+    la      a0, net_state
+    mv      a1, s0
+    mv      a2, s1
+    mv      a3, s2
+    call    net_name
+1:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
+    ret
+
 net_config:
     la      t0, net_irq
     ld      t0, 0(t0)

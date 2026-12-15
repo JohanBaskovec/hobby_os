@@ -125,10 +125,12 @@ class Machine:
     netdev says otherwise (QEMU's -netdev: "user,id=net0,hostfwd=...", or
     "dgram,id=net0,..." for a network made by a test, tests/net.py).
     dump=FILE records every frame in FILE, for Wireshark or tcpdump -r.
+    mac="52:54:00:00:00:0b": the card's MAC (step 161: two machines on
+    one network; hobby_os takes 10.0.2.11 then, its last byte).
     sound=FILE: a sound card, which plays into FILE, a WAV (step 141)."""
 
     def __init__(self, image, qemu_args=(), boot=None, screen=False, netdev="user,id=net0",
-                 dump=None, sound=None):
+                 dump=None, sound=None, mac=None):
         self.qmp_socket = None
         if sound:
             qemu_args = [*sound_devices(sound), *qemu_args]
@@ -145,7 +147,8 @@ class Machine:
              "-drive", f"file={image},if=none,format=raw,id=disk0",
              "-device", "virtio-blk-device,drive=disk0,bus=virtio-mmio-bus.0",
              "-netdev", netdev,
-             "-device", "virtio-net-device,netdev=net0,bus=virtio-mmio-bus.3",
+             "-device", "virtio-net-device,netdev=net0,bus=virtio-mmio-bus.3"
+                        + (f",mac={mac}" if mac else ""),
              *(["-smp", SMP] if SMP and "-smp" not in qemu_args else []),
              *qemu_args],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,

@@ -2220,19 +2220,26 @@ def test_processes_further(m):
     open_program(m, "Terminal")         # (Then Processes in front again:
     term_shows(m, ["sh>"])              # its taskbar button. The Terminal
     time.sleep(0.5)                     # first, or it may come after.)
-    m.click(305, 752)
+    for k in range(5):                  # (Its button: the 3rd, unless
+        if shown_now(m, sans, 74 + 160 * k, 747, "Processes", D_BLACK):  # hang's
+            m.click(145 + 160 * k, 752)     # window came before it: on one
+            break                           # hart, it can.)
+    def row_of(name):                   # (Usually 4 and 5, after hang; but
+        for r in range(3, 8):           # a process takes the first free
+            if shown_now(m, sans, x + 50, row(r), name, D_BLACK):   # place
+                return r                # in the kernel's table, and the
+        return None                     # tests before may leave others.)
     check("processes: the Terminal, and its sh",
-          until(lambda: text_shown(m, sans, x + 50, row(4), "terminal", D_BLACK)
-                and text_shown(m, sans, x + 50, row(5), "sh", D_BLACK), 8))
-    m.click(x + 60, row(4) + 6, "right")    # End Process Tree.
+          until(lambda: row_of("terminal") is not None and row_of("sh") is not None, 8))
+    t = row_of("terminal") or 4
+    m.click(x + 60, row(t) + 6, "right")    # End Process Tree.
     time.sleep(0.3)
-    m.click(x + 100, row(4) + 6 + 37)
+    m.click(x + 100, row(t) + 6 + 37)
     check("processes: End Process Tree: the Terminal and its sh",
           until(lambda: text_shown(m, sans, x + 8, y + h - 34 + 10, "Ended terminal and 1 more",
                                    D_BLACK), 8)
-          and not shown_now(m, sans, x + 50, row(4), "terminal", D_BLACK)
-          and not shown_now(m, sans, x + 50, row(5), "sh", D_BLACK)
-          and shown_now(m, sans, x + 50, row(3), "hang", D_BLACK))
+          and row_of("terminal") is None and row_of("sh") is None
+          and row_of("hang") is not None)
     out = leave_desk(m, start)
     check("processes: no notice, desk left as usual", "exited" not in out, out)
 

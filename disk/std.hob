@@ -1361,6 +1361,7 @@ fn print_ip(ip: i64) {
 // them, and sets them.
 
 const SYS_NETWORK: i64 = 41;
+const SYS_HOSTNAME: i64 = 47;           // (step 161)
 
 struct NetInfo {
     ip: i64,                            // ours (0: none)
@@ -1379,6 +1380,19 @@ fn network_info(info: *NetInfo) -> i64 {
 // network_set: they become the kernel's (all but mac) -> 0, or an error.
 fn network_set(info: *NetInfo) -> i64 {
     return syscall(SYS_NETWORK, info as i64, 1, 0, 0);
+}
+
+// hostname: the machine's name ("hobby", unless set_hostname said
+// otherwise), into to -> its length (step 161). Other hobby_os's on the
+// network see it: machines.
+fn hostname(to: []u8) -> i64 {
+    return syscall(SYS_HOSTNAME, to.ptr as i64, to.len, 0, 0);
+}
+
+// set_hostname: the machine's name, until it restarts: 1 to 23 letters,
+// digits, "-" or "_" -> 0, or -2 (bad name).
+fn set_hostname(name: []const u8) -> i64 {
+    return syscall(SYS_HOSTNAME, name.ptr as i64, name.len, 1, 0);
 }
 
 // --- The system, in numbers (step 132) ---

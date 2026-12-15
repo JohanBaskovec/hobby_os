@@ -687,6 +687,18 @@ removes one with its x, runs the timer to 0 and looks for its
 notification, then checks `/alarms.txt`. The Clock is on the test disk
 and in the Programs menu's list.
 
+Step 161 ([docs/161-two-machines.md](../docs/161-two-machines.md)):
+`tests/two.py` (new; `make test` runs it after `sound.py`) starts two
+QEMUs whose cards send their frames to UDP sockets of the script's,
+which passes each frame to the other: their addresses come from their
+MACs (10.0.2.11, 10.0.2.12); `hostname` names each, a bad name is
+refused; `machines` on each lists both; `ping` goes from one to the
+other. Also: `screen.py`'s Processes test (step 151) clicks Processes'
+taskbar button by its label, not its place: on one hart, hang's window
+can open first and take the third button's place; and it finds the
+Terminal's and sh's rows in the list instead of counting on rows 4 and
+5.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

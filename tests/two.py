@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""two.py - two hobby_os's on one network (steps 161 to 164).
+
+    python3 tests/two.py            (make test runs it too)
+
+Two QEMUs, each with its own disk, their cards on a network made here:
+each sends its frames to a UDP socket of ours (-netdev dgram), and this
+script passes each one on to the other machine, as a switch would (a
+hub, really: everything to everyone else). Their cards have MACs of
+their own, 52:54:00:00:00:0b and ...:0c: hobby_os takes 10.0.2.11 and
+10.0.2.12 then (step 161).
+
+- step 161: hostname, then machines on each: both listed; ping from one
+  to the other.
+"""
+
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from machine import Machine, MKFS                 # tools/machine.py
+
+HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
+PROGRAMS = [os.path.join(ROOT, "build", "user", p)
+            for p in ("machines", "hostname", "cat", "ls")]
+
+failed = 0
+
+
+def check(name, ok, output=""):
+    global failed
+    if ok:
+        print(f"ok   {name}")
+    else:
+        failed += 1
+        print(f"FAIL {name}")
+        if output:
+            print("     got:\n" + "".join("     | " + l + "\n" for l in str(output).splitlines()))
+
+
+class Hub:
+    """The network: a UDP socket for each machine's card; a frame from one
+    goes to the others."""
+
+    def __init__(self, count):
+        self.socks = []
+        self.qemu_ports = []
+        for _ in range(count):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.bind(("127.0.0.1", 0))
+            self.socks.append(s)
+            free = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            free.bind(("127.0.0.1", 0))
+            self.qemu_ports.append(free.getsockname()[1])
+            free.close()
+        self.frames = 0
+        for k in range(count):
+            threading.Thread(target=self.listen, args=(k,), daemon=True).start()
+
+    def netdev(self, k):
+        return (f"dgram,id=net0,local.type=inet,local.host=127.0.0.1,"
+                f"local.port={self.qemu_ports[k]},remote.type=inet,remote.host=127.0.0.1,"
+                f"remote.port={self.socks[k].getsockname()[1]}")
+
+    def listen(self, k):
+        while True:
+            f, _ = self.socks[k].recvfrom(2048)
+            self.frames += 1
+            for j, s in enumerate(self.socks):
+                if j != k:
+                    s.sendto(f, ("127.0.0.1", self.qemu_ports[j]))
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="hobby_two_")
+    machines = []
+    try:
+        hub = Hub(2)
+        for k, mac in enumerate(["52:54:00:00:00:0b", "52:54:00:00:00:0c"]):
+            image = os.path.join(tmp, f"disk{k}.img")
+            subprocess.check_call([sys.executable, MKFS, "--new", image, HELLO_TXT] + PROGRAMS,
+                                  stdout=subprocess.DEVNULL)
+            machines.append(Machine(image, netdev=hub.netdev(k), mac=mac))
+        a, b = machines
+        check("two machines: 10.0.2.11 and 10.0.2.12, from their MACs",
+              "52:54:00:00:00:0b, 10.0.2.11" in (a.boot_text or "")
+              and "52:54:00:00:00:0c, 10.0.2.12" in (b.boot_text or ""),
+              (a.boot_text or "")[-300:] + (b.boot_text or "")[-300:])
+
+        # Step 161: names, machines, ping.
+        out = a.command("hostname")
+        check("hostname: hobby, at first", out == "hobby\n", out)
+        a.command("hostname alpha")
+        b.command("hostname beta")
+        out = b.command("hostname")
+        check("hostname beta: its name now", out == "beta\n", out)
+        out = a.command("hostname not/this")
+        check("hostname: a bad name, refused", out == "hostname: not/this: 1 to 23 letters, digits, - or _\n"
+              "[exited with code 1]\n", out)
+        out = a.command("machines")
+        check("machines on alpha: it, then beta",
+              out == "alpha    10.0.2.11  (this one)\nbeta     10.0.2.12\n", out)
+        out = b.command("machines")
+        check("machines on beta: it, then alpha",
+              out == "beta     10.0.2.12  (this one)\nalpha    10.0.2.11\n", out)
+        out = a.command("ping 10.0.2.12 2")
+        check("ping from alpha to beta", re.fullmatch(
+            r"(reply from 10\.0\.2\.12: seq [12], ttl \d+, \d+\.\d\d\d ms\n){2}2 sent, 2 received\n",
+            out or ""), out)
+    finally:
+        for m in machines:
+            m.stop()
+        shutil.rmtree(tmp)
+    if failed:
+        sys.exit(f"{failed} two-machine tests failed")
+    print("All the two-machine tests passed")
+
+
+main()

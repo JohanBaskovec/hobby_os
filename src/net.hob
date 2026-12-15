@@ -123,6 +123,10 @@ const OUR_IP: i64 = 0x0a00020f;         // 10.0.2.15
 const GATEWAY: i64 = 0x0a000202;        // 10.0.2.2
 const NETMASK: i64 = 0xffffff00;        // 255.255.255.0: 10.0.2.x is here
 const DNS: i64 = 0x0a000203;            // 10.0.2.3 (step 125: dhcp may say)
+const QEMU_MAC: i64 = 0x525400123456;   // QEMU's card's MAC, unless told
+const HELLO_PORT: i64 = 7777;           // "hobby?" (step 161)
+const NAME_MAX: i64 = 23;               // a machine's name, at most
+const ERR_BAD_NAME: i64 = 2;
 
 struct ArpEntry {
     ip: i64,                            // 0: a free entry
@@ -213,6 +217,8 @@ struct Net {
     loop_first: i64,
     loop_count: i64,
     looping: bool,                      // being received now
+    name: [NAME_MAX + 1]u8,             // the machine's (step 161):
+    name_len: i64,                      // "hobby" until hostname says
 }
 
 // The kernel's functions.
@@ -266,6 +272,14 @@ fn net_setup(n: *Net, card: i64) {
         n.mac[i] = mac[i];
     }
     n.ip = OUR_IP;
+    mac_number: i64 = 0;                // Another MAC than QEMU's usual
+    for i: i64 in 0..6 {                // (step 161: two machines on one
+        mac_number = mac_number << 8 | n.mac[i] as i64;     // network):
+    }                                   // 10.0.2.x, x its last byte.
+    if mac_number != QEMU_MAC && n.mac[5] != 0 && n.mac[5] != 0xff {
+        n.ip = OUR_IP & ~0xff | n.mac[5] as i64;
+    }
+    copy_name(n, "hobby");
     n.gateway = GATEWAY;
     n.netmask = NETMASK;
     n.dns = DNS;
@@ -501,7 +515,7 @@ fn ip_receive(n: *Net, from: []const u8, p: []u8) {
     if p[9] as i64 == IP_ICMP {
         icmp_receive(n, from, sender, p[8] as i64, data);
     } else if p[9] as i64 == IP_UDP {
-        udp_receive(n, sender, to, data);
+        udp_receive(n, from, sender, to, data);
     } else if p[9] as i64 == IP_TCP && to == n.ip {
         tcp_receive(n, from, sender, data);
     } else {
@@ -677,7 +691,7 @@ fn icmp_receive(n: *Net, from: []const u8, sender: i64, ttl: i64, m: []u8) {
 //     6  checksum: of a "pseudo-header" (the IPs, 17, the length), the
 //        header and the data. 0: none.
 
-fn udp_receive(n: *Net, sender: i64, to: i64, d: []u8) {
+fn udp_receive(n: *Net, from: []const u8, sender: i64, to: i64, d: []u8) {
     if d.len < UDP_HEADER || net_get16(d, 4) < UDP_HEADER || net_get16(d, 4) > d.len {
         n.ignored += 1;
         return;
@@ -689,6 +703,10 @@ fn udp_receive(n: *Net, sender: i64, to: i64, d: []u8) {
     }
     from_port: i64 = net_get16(d, 0);
     port: i64 = net_get16(d, 2);
+    if port == HELLO_PORT && n.ip != 0 && is_hello(d[UDP_HEADER..]) {
+        hello_answer(n, from, sender, from_port);   // (Step 161.)
+        return;
+    }
     for i: i64 in 0..SOCKETS {          // Whose is it?
         s: *Socket = &n.sockets[i];
         if s.protocol == IP_UDP && s.local_port == port && (s.remote_ip == 0
@@ -712,6 +730,101 @@ fn udp_receive(n: *Net, sender: i64, to: i64, d: []u8) {
         }
     }
     n.ignored += 1;                     // Nobody listens on that port.
+}
+
+// --- Who's there? (step 161) ---------------------------------------------------
+// Every hobby_os answers "hobby?", sent to UDP port 7777 (to everyone:
+// a broadcast), with "hobby <its name> <its address>": machines lists
+// them. The kernel answers, as it does pings: no program needs to run.
+
+fn is_hello(data: []const u8) -> bool {
+    hello: []const u8 = "hobby?";
+    if data.len != hello.len {
+        return false;
+    }
+    for i: i64 in 0..hello.len {
+        if data[i] != hello[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+// hello_answer: "hobby alpha 10.0.2.11", back to who asked (its card's
+// MAC: the frame's), from the interrupt handler.
+fn hello_answer(n: *Net, mac: []const u8, to: i64, port: i64) {
+    a: [UDP_HEADER + 64]u8;
+    at: i64 = put_text(a[..], UDP_HEADER, "hobby ");
+    at = put_text(a[..], at, n.name[0..n.name_len]);
+    at = put_text(a[..], at, " ");
+    for i: i64 in 0..4 {                // Our address, as text.
+        if i > 0 {
+            at = put_text(a[..], at, ".");
+        }
+        byte: i64 = (n.ip >> ((3 - i) * 8)) & 0xff;
+        if byte >= 100 {
+            a[at] = '0' + (byte / 100) as u8;
+            at += 1;
+        }
+        if byte >= 10 {
+            a[at] = '0' + (byte / 10 % 10) as u8;
+            at += 1;
+        }
+        a[at] = '0' + (byte % 10) as u8;
+        at += 1;
+    }
+    net_put16(a[..], 0, HELLO_PORT);
+    net_put16(a[..], 2, port);
+    net_put16(a[..], 4, at);
+    net_put16(a[..], 6, 0);             // (No checksum: IPv4 allows it.)
+    _ = ip_send_to(n, mac, to, IP_UDP, a[0..at]);
+}
+
+fn put_text(to: []u8, at: i64, text: []const u8) -> i64 {
+    for i: i64 in 0..text.len {
+        to[at + i] = text[i];
+    }
+    return at + text.len;
+}
+
+fn copy_name(n: *Net, name: []const u8) {
+    for i: i64 in 0..name.len {
+        n.name[i] = name[i];
+    }
+    n.name_len = name.len;
+}
+
+// net_name: system call 47 (step 161): the machine's name, copied to the
+// program's memory (set 0) -> its length; or set from there (set 1): 1
+// to 23 letters, digits, "-" or "_" -> 0, or -2 (bad name). (network.s
+// checked the memory.)
+fn net_name(n: *Net, text: i64, length: i64, set: i64) -> i64 {
+    if length <= 0 || text == 0 {       // (Nothing to copy to, or from.)
+        if set == 0 {
+            return n.name_len;
+        }
+        return -ERR_BAD_NAME;
+    }
+    b: []u8 = (text as *u8)[0..length];
+    if set == 0 {
+        for i: i64 in 0..length {
+            if i < n.name_len {
+                b[i] = n.name[i];
+            }
+        }
+        return n.name_len;
+    }
+    if length > NAME_MAX {
+        return -ERR_BAD_NAME;
+    }
+    for i: i64 in 0..length {
+        c: u8 = b[i];
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+            return -ERR_BAD_NAME;
+        }
+    }
+    copy_name(n, b);
+    return 0;
 }
 
 // net_pseudo: the sum UDP's and TCP's checksums start from: the two IPs,

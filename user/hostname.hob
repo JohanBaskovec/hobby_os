@@ -1,0 +1,27 @@
+// hostname - the machine's name (step 161)
+//
+//   hostname              hobby
+//   hostname alpha        it's alpha now (until it restarts)
+//
+// Other hobby_os's on the network see it: machines lists them by name.
+
+import "std";
+
+fn main(args: []u8) -> i64 {
+    name: []const u8, _: []const u8 = split_word(args);
+    if name.len == 0 {
+        room: [32]u8;
+        n: i64 = hostname(room[..]);
+        print(room[0..clamp(n, 0, room.len)]);
+        print("\n");
+        return 0;
+    }
+    err: i64 = set_hostname(name);
+    if err < 0 {
+        print("hostname: ");
+        print(name);
+        print(": 1 to 23 letters, digits, - or _\n");
+        return 1;
+    }
+    return 0;
+}
