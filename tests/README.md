@@ -729,6 +729,13 @@ change of 254 blocks, after the header's second block (nothing happened)
 and after its first (the kernel, the kernel the boot loader found and
 mkfs.py each finish it).
 
+Step 166 ([docs/166-compressed-pictures.md](../docs/166-compressed-
+pictures.md)): `run.py` runs `bmp.hob`'s own tests (`hobc -t`): small
+pictures built in memory, with runs, ends of rows, pixels as they are, a
+skip, RLE4's two colours in turn, runs past the edge, a file cut short,
+and what it can't read. `screen.py`: a7.bmp, compressed (RLE8), shows
+the same 4 quadrants as the others.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

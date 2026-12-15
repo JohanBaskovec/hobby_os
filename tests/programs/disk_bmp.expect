@@ -1,0 +1,7 @@
+ok   RLE8: runs, and the ends of rows
+ok   RLE8: pixels as they are
+ok   RLE8: skipped pixels keep the first colour
+ok   RLE4: two colours in turn, and pixels as they are
+ok   RLE: past the edges, cut short
+ok   what it can't read
+6/6 tests passed

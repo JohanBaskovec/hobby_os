@@ -271,6 +271,7 @@ Each step has a lesson in `docs/`:
 | 163 | The other machine's folders in Files: Up from `/` is the Network (`//`), the machines `machines` finds; a machine's `/public` listed, a file opened from there comes into `/downloads`, Paste sends a file there | [docs/163-network-in-files.md](docs/163-network-in-files.md) |
 | 164 | A shared Sketch: `sketch -share` serves the page on TCP, `sketch alpha` joins it from the other machine; each stroke, colour change and clear goes to the other side | [docs/164-shared-sketch.md](docs/164-shared-sketch.md) |
 | 165 | A 32 MiB disk, as big as 16-bit FAT entries can number: a FAT of 256 blocks in memory, a journal of 272 blocks whose header takes 3, older disks keeping their journals | [docs/165-a-bigger-disk.md](docs/165-a-bigger-disk.md) |
+| 166 | Compressed pictures: bmp.hob reads RLE8 and RLE4 BMPs (runs, ends of rows, skips, pixels as they are), for Pictures, the Page Viewer and the wallpaper; bmp.hob gets tests of its own | [docs/166-compressed-pictures.md](docs/166-compressed-pictures.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -735,7 +736,7 @@ assembled.
   - [x] 164. A shared Sketch
 - [ ] 165-168. Room to grow
   - [x] 165. A 32 MiB disk
-  - [ ] 166. Compressed pictures (RLE BMPs)
+  - [x] 166. Compressed pictures (RLE BMPs)
   - [ ] 167. Local time
   - [ ] 168. Every key
 - [ ] 169-172. Hob, smoother

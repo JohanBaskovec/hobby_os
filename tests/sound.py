@@ -257,7 +257,10 @@ def main():
             out = m.command("wave 440 500")
             took = time.time() - start
             check("wave 440 500: done", out == "", out)
-            check("wave: it waits for the sound to be played", took >= 0.45, f"{took:.2f} s")
+            # (QEMU takes the last buffers into its own, to be heard up to
+            # 100 ms later: wave may end that much before 500 ms. Without
+            # waiting at all, it would take a few ms.)
+            check("wave: it waits for the sound to be played", took >= 0.35, f"{took:.2f} s")
             out = m.command("wave 880 300")
             out2 = m.command("wave 262 300")
             check("two more", out == "" and out2 == "", f"{out!r} {out2!r}")

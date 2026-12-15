@@ -2672,14 +2672,33 @@ def quadrant(x, y, w=40, h=30):
     return QUADRANTS[(y >= h // 2) * 2 + (x >= w // 2)]
 
 
+def rle_row(w, bits, index):
+    """A row of pixels compressed (RLE, step 166): its first 4 as they are,
+    then runs of a colour."""
+    out = bytearray((0, 4))
+    first = [index(x) for x in range(4)]
+    out += bytes(first) if bits == 8 else bytes((first[0] << 4 | first[1],
+                                                 first[2] << 4 | first[3]))
+    x = 4
+    while x < w:
+        n = 1
+        while x + n < w and index(x + n) == index(x) and n < 255:
+            n += 1
+        out += bytes((n, index(x) if bits == 8 else index(x) * 17))
+        x += n
+    return bytes(out + b"\0\0")
+
+
 def bmp_file(w, h, bits, pixel, top_down=False, compression=None, palette=None):
     """A BMP file, w x h, as programs write them: bits 1, 4, 8 (pixel
     gives an index in palette), 16 (5-6-5, with bitfields), 24 or 32
-    (bitfields too)."""
+    (bitfields too); 8 or 4 compressed (compression 1 or 2)."""
     row_size = (w * bits + 31) // 32 * 4
     rows = []
     for y in (range(h) if top_down else reversed(range(h))):
-        if bits <= 8:
+        if compression in (1, 2):
+            row = rle_row(w, bits, lambda x: pixel(x, y))
+        elif bits <= 8:
             bit_row = 0
             for x in range(w):
                 bit_row = bit_row << bits | pixel(x, y)
@@ -2698,6 +2717,8 @@ def bmp_file(w, h, bits, pixel, top_down=False, compression=None, palette=None):
             row += b"\0" * (row_size - len(row))
         rows.append(row)
     data = b"".join(rows)
+    if compression in (1, 2):
+        data = data[:-2] + b"\0\1"     # The last row's end: the end.
     fields = b""
     if compression is None:
         compression = 3 if bits in (16, 32) else 0
@@ -2714,8 +2735,8 @@ def bmp_file(w, h, bits, pixel, top_down=False, compression=None, palette=None):
 
 def test_pictures_files(tmp):
     """The pictures Pictures and the Page Viewer show (step 128): the
-    same 4 quadrants in each of BMP's usual kinds, one it can't read
-    (RLE), one too big for the window."""
+    same 4 quadrants in each of BMP's usual kinds, one compressed (RLE,
+    step 166; it couldn't be read before), one too big for the window."""
     q = QUADRANTS
     files = {
         "a1.bmp": bmp_file(40, 30, 24, quadrant),
@@ -2725,7 +2746,8 @@ def test_pictures_files(tmp):
         "a4.bmp": bmp_file(40, 30, 4, lambda x, y: q.index(quadrant(x, y)), palette=q),
         "a5.bmp": bmp_file(40, 30, 1, lambda x, y: int(x >= 20), palette=[q[0], q[2]]),
         "a6.bmp": bmp_file(40, 30, 16, quadrant),
-        "a7.bmp": bmp_file(40, 30, 8, lambda x, y: 0, compression=1, palette=q),
+        "a7.bmp": bmp_file(40, 30, 8, lambda x, y: q.index(quadrant(x, y)) + 1,
+                           compression=1, palette=[(9, 9, 9)] + q),
         "big.bmp": bmp_file(1100, 800, 24, lambda x, y: q[0] if x < 550 else q[2]),
     }
     paths = []
@@ -2782,11 +2804,8 @@ def test_pictures(m):
     check("pictures: a6.bmp, 16 bits (5, 6 and 5 bits a colour)",
           soon(lambda: pic_status(m, sans, "a6.bmp   40 x 30, 16 bits") and quadrants_shown()))
     m.press("pgdn")
-    why = "Can't show a7.bmp: compressed (RLE): not read"
-    _, width = font_pixels(sans, 0, 0, why)
-    check("pictures: a7.bmp, compressed: said",
-          soon(lambda: text_shown(m, sans, PIC[0] + max((PIC_W - width) // 2, 4),
-                                  PIC[1] + PIC_H // 2 - 8, why, D_WHITE)))
+    check("pictures: a7.bmp, 8 bits compressed (RLE, step 166)",
+          soon(lambda: pic_status(m, sans, "a7.bmp   40 x 30, 8 bits") and quadrants_shown()))
     m.press("pgdn")                     # 1100 x 800 in 400 x 200: 275 x 200.
     bx, by = PIC[0] + (PIC_W - 275) // 2, PIC[1]
     check("pictures: big.bmp, made to fit the window",
