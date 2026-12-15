@@ -55,8 +55,8 @@ fn main(args: []u8) -> i64 {
     print(" ");
     print_int(spawn("   ", STDIN, STDOUT));
     print("\ntoo long: ");
-    long: [200]u8;
-    for i: i64 in 0..200 {
+    long: [1100]u8;
+    for i: i64 in 0..1100 {
         long[i] = 'x';
     }
     print_int(spawn(long[..], STDIN, STDOUT));

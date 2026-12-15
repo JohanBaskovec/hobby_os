@@ -15,6 +15,10 @@
 // it keeps (history lists them). Tab completes a program's name, or a
 // file's (step 182).
 //
+// * and ? in a word make it a pattern (step 183): "ls *.hob" runs "ls
+// a.hob b.hob", the names that match, in order. '*.hob', in quotes, stays
+// as it is; so does a pattern nothing matches.
+//
 // It does what the kernel's shell does with a line (src/cmdline.hob), but
 // with system calls, as any program could: it opens the files of < and >
 // (open), makes the pipes (pipe), starts the programs (spawn_job) and
@@ -31,6 +35,8 @@ import "std";
 const COMMANDS: i64 = 6;                // in a pipe: as many programs as can
                                         // run besides the shell
 const TEXT: i64 = 128;
+const WORDS: i64 = 1024;                // a command and its arguments, as
+                                        // the kernel takes them (step 183)
 const LINE: i64 = 256;                  // a line typed, at most
 const HISTORY: i64 = 32;                // lines kept, for Up (step 181)
 
@@ -46,7 +52,7 @@ kept: [HISTORY]Kept;                    // the last HISTORY lines, by their
 kept_count: i64;                        // number: line k is kept[k % HISTORY]
 
 struct Command {
-    words: [TEXT]u8,                    // "grep -v x": the name and the
+    words: [WORDS]u8,                   // "grep -v x": the name and the
     words_len: i64,                     // arguments, a space between them
     input: [TEXT]u8,                    // < a file, if input_len isn't 0
     input_len: i64,
@@ -579,6 +585,7 @@ fn parse(l: *Line, text: []const u8) -> []const u8 {
             word: [TEXT]u8;             // except between quotes.
             n: i64 = 0;
             quote: u8 = 0;              // ' or ": inside quotes
+            wild: bool = false;         // a * or ?, not in quotes (183)
             while i < text.len {
                 d: u8 = text[i];
                 if quote != 0 && d == quote {
@@ -590,6 +597,7 @@ fn parse(l: *Line, text: []const u8) -> []const u8 {
                 } else if n < TEXT {
                     word[n] = d;
                     n += 1;
+                    wild = wild || quote == 0 && (d == '*' || d == '?');
                 }
                 i += 1;
             }
@@ -606,14 +614,12 @@ fn parse(l: *Line, text: []const u8) -> []const u8 {
                     return "one > per command";
                 }
                 c.output_len = put(c.output[..], 0, word[0..n]);
-            } else {                    // A word of the command: after a
-                if c.words_len > 0 {    // space, if it's not the first.
-                    c.words_len = put(c.words[..], c.words_len, " ");
-                }
-                if c.words_len + n >= TEXT {
+            } else if wild {            // A pattern: the names it matches.
+                if !expand(c, word[0..n]) {
                     return "that command is too long";
                 }
-                c.words_len = put(c.words[..], c.words_len, word[0..n]);
+            } else if !add_word(c, word[0..n]) {
+                return "that command is too long";
             }
             pending = 0;
         }
@@ -636,6 +642,126 @@ fn parse(l: *Line, text: []const u8) -> []const u8 {
         }
     }
     return "";
+}
+
+// add_word: a word of the command: after a space, if it's not the first.
+// -> false if there's no room for it.
+fn add_word(c: *Command, word: []const u8) -> bool {
+    if c.words_len + 1 + word.len >= WORDS {
+        return false;
+    }
+    if c.words_len > 0 {
+        c.words_len = put(c.words[..], c.words_len, " ");
+    }
+    c.words_len = put(c.words[..], c.words_len, word);
+    return true;
+}
+
+// --- Patterns (step 183) -----------------------------------------------------------
+//
+// "src/*.hob": the folder src, and the names in it that match *.hob. *
+// matches any characters, none included; ? matches one. Only the name
+// can be a pattern: in "*/notes.txt", the folder isn't one, and the word
+// stays as it is.
+
+// expand: the names that match the pattern, in order, as words of the
+// command; or the pattern itself if none does. -> false if there's no
+// room for them.
+fn expand(c: *Command, pattern: []const u8) -> bool {
+    slash: i64 = pattern.len - 1;
+    while slash >= 0 && pattern[slash] != '/' {
+        slash -= 1;
+    }
+    folder: []const u8 = ".";
+    if slash == 0 {
+        folder = "/";
+    } else if slash > 0 {
+        folder = pattern[0..slash];
+    }
+    names: []const u8 = pattern[slash + 1..];   // (What comes after the /.)
+    if wild_in(folder) {
+        return add_word(c, pattern);
+    }
+    room: [256]Entry;
+    count: i64 = min(list(folder, room[..]), room.len);
+    order: [256]i64;                    // The ones that match, by name.
+    found: i64 = 0;
+    for i: i64 in 0..count {
+        name: []const u8 = entry_name(&room[i]);
+        if !matches(names, name) {
+            continue;
+        }
+        k: i64 = found;                 // Sorted as they come: in after
+        while k > 0 && sorts_before(name, entry_name(&room[order[k - 1]])) {
+            order[k] = order[k - 1];    // the ones that go before it.
+            k -= 1;
+        }
+        order[k] = i;
+        found += 1;
+    }
+    if found == 0 {
+        return add_word(c, pattern);
+    }
+    for k: i64 in 0..found {
+        path: [TEXT + 48]u8;            // The folder, as it was typed, then
+        b: Builder = builder(path[..]); // the name.
+        b.add(pattern[0..slash + 1]);
+        b.add(entry_name(&room[order[k]]));
+        if !add_word(c, b.text()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn wild_in(text: []const u8) -> bool {
+    for d: u8 in text {
+        if d == '*' || d == '?' {
+            return true;
+        }
+    }
+    return false;
+}
+
+// matches: does name match the pattern? Each * first matches nothing; if
+// the rest doesn't match, it takes one more character, and the rest is
+// tried again from there (only the last * needs going back to: what came
+// before it matched already).
+fn matches(pattern: []const u8, name: []const u8) -> bool {
+    p: i64 = 0;
+    n: i64 = 0;
+    star: i64 = -1;                     // the last * seen,
+    from: i64 = 0;                      // and where its match ends
+    while n < name.len {
+        if p < pattern.len && (pattern[p] == '?' || pattern[p] == name[n]) {
+            p += 1;
+            n += 1;
+        } else if p < pattern.len && pattern[p] == '*' {
+            star = p;
+            from = n;
+            p += 1;
+        } else if star >= 0 {
+            from += 1;                  // The * takes one more.
+            p = star + 1;
+            n = from;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len && pattern[p] == '*' {
+        p += 1;
+    }
+    return p == pattern.len;
+}
+
+// sorts_before: does a come before b, in the order of their characters?
+fn sorts_before(a: []const u8, b: []const u8) -> bool {
+    for i: i64 in 0..min(a.len, b.len) {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+    }
+    return a.len < b.len;
 }
 
 fn special(c: u8) -> bool {

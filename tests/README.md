@@ -832,6 +832,12 @@ a folder and what's in it, and several names: what they have in common,
 then, with Tab again, their list, the prompt and the line again.
 tests/screen.py completes ech in a Terminal window.
 
+Step 183 ([docs/183-wildcards.md](../docs/183-wildcards.md)):
+tests/shell.py matches *, ? and * on both sides in a folder, in order;
+in quotes and with no match, the word stays as it is; cat with a
+pattern; a pattern in the current folder; 239 characters of arguments,
+more than the old 127; rm with a pattern.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

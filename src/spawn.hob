@@ -27,7 +27,8 @@
 // for it any more: it's freed when it's done (proc.s, proc_exit).
 // (docs/43-spawn.md, docs/45-sh.md, docs/46-remote.md)
 
-const TEXT: i64 = 128;                  // a command line, with its 0
+const TEXT: i64 = 1024;                 // a command line, with its 0
+                                        // (128 until step 183)
 const REQUEST_SIZE: i64 = 56;           // size_of(Spawn)
 
 const ERR_NOT_FOUND: i64 = 1;           // Errors, as std.hob knows them:
@@ -64,6 +65,8 @@ fn proc_foreground() -> i64;
 fn proc_set_foreground(group: i64);
 fn proc_set_group(group: i64);
 fn proc_spawn(name: i64, args: i64, background: i64) -> i64;
+fn page_alloc() -> i64;
+fn page_free(page: i64);
 fn root_path(name: i64) -> i64;
 fn fs_lock();
 fn fs_unlock();
@@ -81,7 +84,14 @@ fn spawn_program(t: i64, fds: i64, request: i64) -> i64 {
     }
     // A copy, in the kernel: the program can't change it meanwhile (it
     // can't run meanwhile, but another of its threads could, one day).
-    line: [TEXT]u8;
+    // Since step 183, in a page of its own: 1024 bytes on the kernel's
+    // stack, a page for everything a system call does, would be a lot.
+    page: i64 = page_alloc();
+    if page == 0 {
+        return -ERR_NO_MEMORY;
+    }
+    defer page_free(page);
+    line: []u8 = (page as *u8)[0..TEXT];
     command: []const u8 = (r.command as *u8)[0..r.command_len];
     for i: i64 in 0..command.len {
         if command[i] == 0 {

@@ -547,6 +547,28 @@ def main():
         tool("2" + TAB, "two\n", "sh: ...and the line goes on")
         tool("rm tab1.txt tab2.txt tabdir/inside.txt tabdir", "", "sh: (all gone)")
 
+        # Step 183: * and ?, the names that match.
+        tool("mkdir wild", "", "sh: (a folder for patterns)")
+        for name in ("b.txt", "a.txt", "c.hob"):
+            tool(f"echo {name} > wild/{name}", "", f"sh: (wild/{name})")
+        tool("echo wild/*", "wild/a.txt wild/b.txt wild/c.hob\n", "sh: *, every name, in order")
+        tool("echo wild/*.txt", "wild/a.txt wild/b.txt\n", "sh: *.txt")
+        tool("echo wild/?.hob", "wild/c.hob\n", "sh: ?, one character")
+        tool("echo wild/*a*", "wild/a.txt\n", "sh: * on both sides")
+        tool("echo 'wild/*' \"wild/?.hob\"", "wild/* wild/?.hob\n", "sh: in quotes, as they are")
+        tool("echo wild/*.zzz", "wild/*.zzz\n", "sh: a pattern nothing matches, as it is")
+        tool("cat wild/*.txt", "a.txt\nb.txt\n", "sh: cat wild/*.txt, both")
+        tool("cd wild", "", "sh: (in the folder)")
+        tool("echo *.t?t", "a.txt b.txt\n", "sh: in the current folder")
+        tool("cd", "", "sh: (back)")
+        long_names = [f"wild/a_rather_long_name_{i}.txt" for i in range(8)]
+        for name in long_names:
+            tool(f"echo x > {name}", "", "sh: (a long name)")
+        tool("echo wild/a_*", " ".join(long_names) + "\n",
+             f"sh: {len(' '.join(long_names))} characters of arguments (more than 127)")
+        tool("rm wild/*", "", "sh: rm wild/*")
+        tool("rm wild", "", "sh: ...it was all of them")
+
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")
         check("sh: in the background", found, repr(out))

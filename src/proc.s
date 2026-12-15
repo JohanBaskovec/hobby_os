@@ -64,7 +64,8 @@
                                 # until step 73, all mapped at the start
 .equ STACK_BOTTOM,  USER_TOP - STACK_MAX
 .equ HEAP_LIMIT,    0x60000000  # sbrk won't grow the heap past this
-.equ ARGS_SIZE,     128         # Room for the arguments, at the top
+.equ ARGS_SIZE,     1024        # Room for the arguments, at the top
+                                # (128 until step 183: wildcards)
 
 # --- The process table ----------------------------------------------------------
 .equ MAX_PROCS,     32          # Slot 0 (the shell) + 31 programs (7
@@ -383,7 +384,7 @@ locked_spawn:
     csrw    satp, t0
     sfence.vma zero, zero
     li      t0, USER_TOP - ARGS_SIZE
-    li      t2, ARGS_SIZE - 1   # At most 127 characters, then the 0.
+    li      t2, ARGS_SIZE - 1   # At most 1023 characters, then the 0.
 10: lbu     t1, 0(s1)
     beqz    t1, 11f
     beqz    t2, 11f
