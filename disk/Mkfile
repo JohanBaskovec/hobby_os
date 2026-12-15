@@ -265,7 +265,7 @@ notify: notify.hob std.hob gfx.hob window.hob
 clock: clock.hob std.hob gfx.hob window.hob widgets.hob calendar.hob
     hobc clock.hob
 
-machines: machines.hob std.hob
+machines: machines.hob std.hob netfiles.hob dns.hob
     hobc machines.hob
 
 hostname: hostname.hob std.hob

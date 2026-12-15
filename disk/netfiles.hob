@@ -335,7 +335,8 @@ struct NetMachine {
 }
 
 // find_machines: the others on the network (not this one), as many as
-// answer in a second -> how many, in found.
+// answer in a second -> how many, in found: by name (step 176: answers
+// come in any order, and the list shouldn't change with it).
 fn find_machines(found: []NetMachine) -> i64 {
     info: NetInfo;
     if network_info(&info) != 0 {
@@ -371,5 +372,24 @@ fn find_machines(found: []NetMachine) -> i64 {
             n += 1;
         }
     }
+    for i: i64 in 1..n {                // An insertion sort, by name.
+        j: i64 = i;
+        while j > 0 && name_before(&found[j], &found[j - 1]) {
+            t: NetMachine = found[j];
+            found[j] = found[j - 1];
+            found[j - 1] = t;
+            j -= 1;
+        }
+    }
     return n;
+}
+
+// name_before: does a's name come before b's (as bytes)?
+fn name_before(a: *NetMachine, b: *NetMachine) -> bool {
+    for i: i64 in 0..min(a.name_len, b.name_len) {
+        if a.name[i] != b.name[i] {
+            return a.name[i] < b.name[i];
+        }
+    }
+    return a.name_len < b.name_len;
 }

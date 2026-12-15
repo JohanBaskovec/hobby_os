@@ -20,7 +20,10 @@
 // outputs: what the command prints comes here, as it's printed, and the
 // connection closes when it ends. Its input is the connection too, and
 // on sends nothing more: a command that reads gets the end at once.
-// (docs/174-remote-shell.md)
+// on all hostname: on each of the others, by name, a line before each
+// one's output: "== beta ==" (step 176).
+//
+// (docs/174-remote-shell.md, docs/176-three-machines.md)
 
 import "std";
 import "netfiles";
@@ -28,13 +31,32 @@ import "netfiles";
 fn main(args: []u8) -> i64 {
     machine: []const u8, command: []const u8 = split_word(args);
     if machine.len == 0 || command.len == 0 {
-        print_error("Usage: on <machine> <command>, for example: on beta ls\n");
+        print_error("Usage: on <machine or all> <command>, for example: on beta ls\n");
         return 2;
     }
     password: []const u8 = password_here();
     if password.len == 0 {
         print_error("on: no password here: write the other machine's in /password\n");
         return 1;
+    }
+    if equal(machine, "all") {          // (Step 176.)
+        them: [32]NetMachine;
+        n: i64 = find_machines(them[..]);
+        if n == 0 {
+            print_error("on: no other machine answered\n");
+            return 1;
+        }
+        code: i64 = 0;
+        for i: i64 in 0..n {
+            its: []const u8 = them[i].name[0..them[i].name_len];
+            print("== ");
+            print(its);
+            print(" ==\n");
+            if run_on(them[i].ip, its, command, password) != 0 {
+                code = 1;
+            }
+        }
+        return code;
     }
     ip: i64 = find_machine(machine);
     if ip == 0 {
@@ -43,6 +65,12 @@ fn main(args: []u8) -> i64 {
         print_error("\n");
         return 1;
     }
+    return run_on(ip, machine, command, password);
+}
+
+// run_on: the command, run on the machine at ip (its name: machine) ->
+// 0, or 1 if it couldn't be.
+fn run_on(ip: i64, machine: []const u8, command: []const u8, password: []const u8) -> i64 {
     room: [NF_RUN]u8;
     b: Builder = builder(room[..]);
     b.add("RUN ");

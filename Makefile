@@ -211,7 +211,7 @@ $(BUILD)/user/dbg: disk/debugger.hob disk/math.hob
 $(BUILD)/user/editor $(BUILD)/user/pictures: disk/filedialog.hob
 $(BUILD)/user/notify: disk/gfx.hob disk/window.hob
 $(BUILD)/user/clock: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calendar.hob
-$(BUILD)/user/fileserve $(BUILD)/user/fetch $(BUILD)/user/send $(BUILD)/user/on: disk/netfiles.hob disk/dns.hob
+$(BUILD)/user/fileserve $(BUILD)/user/fetch $(BUILD)/user/send $(BUILD)/user/on $(BUILD)/user/machines: disk/netfiles.hob disk/dns.hob
 $(BUILD)/user/prof: disk/debugger.hob disk/math.hob disk/order.hob
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob

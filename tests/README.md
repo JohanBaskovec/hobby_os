@@ -789,6 +789,12 @@ Step 175
 there); Files' New Folder in `//beta`; `note.txt` dragged from one Files
 onto `beta` in another's Network.
 
+Step 176 ([docs/176-three-machines.md](../docs/176-three-machines.md)):
+`two.py` starts three machines: `machines` on alpha and on beta, sorted
+by name; `ping gamma`; `on all hostname` with fileserve on beta and
+gamma; beta and gamma in Files' Network; the machine that isn't there is
+delta.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

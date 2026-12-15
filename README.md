@@ -281,6 +281,7 @@ Each step has a lesson in `docs/`:
 | 173 | Machines by name wherever an address goes: ping beta (the kernel asks "hobby?"), udp beta, nc beta, chat beta (dns.hob tries the machines on the network for a name without a dot) | [docs/173-machines-by-name.md](docs/173-machines-by-name.md) |
 | 174 | A remote shell: on beta ls runs a command on another machine, its output here; fileserve's RUN, a password in /password, sh -c | [docs/174-remote-shell.md](docs/174-remote-shell.md) |
 | 175 | Folders on other machines: send pics beta sends a folder and all it holds (fileserve's MKDIR); New Folder in Files on another machine; a file dropped on a machine in the Network goes to its /public | [docs/175-folders-and-drops.md](docs/175-folders-and-drops.md) |
+| 176 | Three machines: two.py's network has alpha, beta and gamma; machines lists the others by name, whoever answers first; on all runs a command on each | [docs/176-three-machines.md](docs/176-three-machines.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -763,11 +764,11 @@ assembled.
   - [x] 170. return f() for several values
   - [x] 171. Programs may reuse std's names
   - [x] 172. Clearer errors when a name is taken
-- [ ] 173-176. More machines
+- [x] 173-176. More machines
   - [x] 173. Machines by name
   - [x] 174. A remote shell: on beta ls
   - [x] 175. Folders in /public, and files dragged to a machine
-  - [ ] 176. Three machines
+  - [x] 176. Three machines
 - [ ] 177-180. The desktop, further
   - [ ] 177. Notification history
   - [ ] 178. A calendar

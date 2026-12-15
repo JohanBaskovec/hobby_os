@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""two.py - two hobby_os's on one network (steps 161 to 164).
+"""two.py - two hobby_os's on one network (steps 161 to 164), and since
+step 176 three.
 
     python3 tests/two.py            (make test runs it too)
 
-Two QEMUs, each with its own disk, their cards on a network made here:
-each sends its frames to a UDP socket of ours (-netdev dgram), and this
-script passes each one on to the other machine, as a switch would (a
+QEMUs, each with its own disk, their cards on a network made here: each
+sends its frames to a UDP socket of ours (-netdev dgram), and this
+script passes each one on to the other machines, as a switch would (a
 hub, really: everything to everyone else). Their cards have MACs of
-their own, 52:54:00:00:00:0b and ...:0c: hobby_os takes 10.0.2.11 and
-10.0.2.12 then (step 161).
+their own, 52:54:00:00:00:0b, ...:0c and ...:0d: hobby_os takes
+10.0.2.11, 10.0.2.12 and 10.0.2.13 then (step 161). alpha does most of
+the asking; beta and gamma answer.
 
 - step 161: hostname, then machines on each: both listed; ping from one
   to the other.
@@ -23,6 +25,8 @@ their own, 52:54:00:00:00:0b and ...:0c: hobby_os takes 10.0.2.11 and
   whoever knows its password.
 - step 175: send pics beta: a folder, and its folders; New Folder in
   Files, on beta; a file dragged onto beta in the Network.
+- step 176: three machines: gamma, 52:54:00:00:00:0d, 10.0.2.13, too.
+  machines lists them by name; on all hostname asks both others.
 """
 
 import os
@@ -104,34 +108,36 @@ def main():
     tmp = tempfile.mkdtemp(prefix="hobby_two_")
     machines = []
     try:
-        hub = Hub(2)
-        for k, mac in enumerate(["52:54:00:00:00:0b", "52:54:00:00:00:0c"]):
+        hub = Hub(3)                    # (A third: step 176.)
+        for k, mac in enumerate(["52:54:00:00:00:0b", "52:54:00:00:00:0c", "52:54:00:00:00:0d"]):
             image = os.path.join(tmp, f"disk{k}.img")
             subprocess.check_call([sys.executable, MKFS, "--new", image, HELLO_TXT] + PROGRAMS,
                                   stdout=subprocess.DEVNULL)
             machines.append(Machine(image, netdev=hub.netdev(k), mac=mac, screen=True))
-        a, b = machines
-        check("two machines: 10.0.2.11 and 10.0.2.12, from their MACs",
+        a, b, c = machines
+        check("three machines: 10.0.2.11, .12 and .13, from their MACs",
               "52:54:00:00:00:0b, 10.0.2.11" in (a.boot_text or "")
-              and "52:54:00:00:00:0c, 10.0.2.12" in (b.boot_text or ""),
-              (a.boot_text or "")[-300:] + (b.boot_text or "")[-300:])
+              and "52:54:00:00:00:0c, 10.0.2.12" in (b.boot_text or "")
+              and "52:54:00:00:00:0d, 10.0.2.13" in (c.boot_text or ""),
+              (a.boot_text or "")[-300:] + (b.boot_text or "")[-300:] + (c.boot_text or "")[-300:])
 
         # Step 161: names, machines, ping.
         out = a.command("hostname")
         check("hostname: hobby, at first", out == "hobby\n", out)
         a.command("hostname alpha")
         b.command("hostname beta")
+        c.command("hostname gamma")
         out = b.command("hostname")
         check("hostname beta: its name now", out == "beta\n", out)
         out = a.command("hostname not/this")
         check("hostname: a bad name, refused", out == "hostname: not/this: 1 to 23 letters, digits, - or _\n"
               "[exited with code 1]\n", out)
         out = a.command("machines")
-        check("machines on alpha: it, then beta",
-              out == "alpha    10.0.2.11  (this one)\nbeta     10.0.2.12\n", out)
+        check("machines on alpha: it, then the others by name (step 176)",
+              out == "alpha    10.0.2.11  (this one)\nbeta     10.0.2.12\ngamma    10.0.2.13\n", out)
         out = b.command("machines")
-        check("machines on beta: it, then alpha",
-              out == "beta     10.0.2.12  (this one)\nalpha    10.0.2.11\n", out)
+        check("machines on beta: it, then alpha and gamma",
+              out == "beta     10.0.2.12  (this one)\nalpha    10.0.2.11\ngamma    10.0.2.13\n", out)
         out = a.command("ping 10.0.2.12 2")
         check("ping from alpha to beta", re.fullmatch(
             r"(reply from 10\.0\.2\.12: seq [12], ttl \d+, \d+\.\d\d\d ms\n){2}2 sent, 2 received\n",
@@ -145,15 +151,15 @@ def main():
         out = a.command("ping alpha 1")
         check("ping alpha: its own name, its own address", re.fullmatch(
             r"reply from 10\.0\.2\.11: seq 1, .*\n1 sent, 1 received\n", out or ""), out)
-        out = a.command("ping gamma 1")
-        check("ping gamma: no such machine", out == "ping: no machine called gamma\n", out)
+        out = a.command("ping delta 1")
+        check("ping delta: no such machine", out == "ping: no machine called delta\n", out)
         out = b.command("udp -l 5000 &") or ""
         check("udp -l 5000: in the background on beta", "[started in the background" in out, out)
         a.command("echo hello beta > line.txt")
         out = a.command("udp beta 5000 < line.txt")
         check("udp beta 5000: a name, found by dns.hob; the echo back", out == "hello beta\n", out)
-        out = a.command("udp gamma 5000 < line.txt") or ""
-        check("udp gamma: no such machine, said", out.startswith("udp: gamma: "), out)
+        out = a.command("udp delta 5000 < line.txt") or ""
+        check("udp delta: no such machine, said", out.startswith("udp: delta: "), out)
 
         # Step 162: fileserve on beta; send, fetch on alpha.
         out = b.command("fileserve &") or ""
@@ -180,8 +186,8 @@ def main():
         out = a.command("nc beta 7778 < list.txt") or ""
         check("nc beta 7778: fileserve's LIST, by hand (step 173)",
               out.startswith("OK\n") and "hello.txt" in out, out)
-        out = a.command("fetch gamma:/hello.txt") or ""
-        check("fetch: a machine that isn't there", out == "fetch: no machine called gamma\n[exited with code 1]\n", out)
+        out = a.command("fetch delta:/hello.txt") or ""
+        check("fetch: a machine that isn't there", out == "fetch: no machine called delta\n[exited with code 1]\n", out)
 
         # Step 174: on beta ...: a command run there.
         out = a.command("on beta hostname") or ""
@@ -208,11 +214,24 @@ def main():
         check("on: a wrong password, refused, after a second",
               out == "on: beta: wrong password\n[exited with code 1]\n" and time.time() - start >= 1, out)
         a.command("write /password open sesame")
-        out = a.command("on gamma hostname") or ""
-        check("on gamma: no such machine", out == "on: no machine called gamma\n[exited with code 1]\n", out)
+        out = a.command("on delta hostname") or ""
+        check("on delta: no such machine", out == "on: no machine called delta\n[exited with code 1]\n", out)
         out = a.command("on beta") or ""
         check("on beta: no command, how to use it",
-              out == "Usage: on <machine> <command>, for example: on beta ls\n[exited with code 2]\n", out)
+              out == "Usage: on <machine or all> <command>, for example: on beta ls\n[exited with code 2]\n", out)
+
+        # Step 176: the third machine.
+        out = a.command("ping gamma 1")
+        check("ping gamma: the third machine (step 176)", re.fullmatch(
+            r"reply from 10\.0\.2\.13: seq 1, .*\n1 sent, 1 received\n", out or ""), out)
+        out = c.command("fileserve &") or ""
+        check("fileserve: in the background on gamma too", "[started in the background" in out, out)
+        if "sharing /public" not in out:
+            c.expect(rb"sharing /public")
+        c.command("write /password open sesame")
+        out = a.command("on all hostname") or ""
+        check("on all hostname: each of the others, by name",
+              out == "== beta ==\nbeta\n== gamma ==\ngamma\n", out)
 
         # Step 175: a folder sent, and the folders in it.
         a.command("mkdir pics")
@@ -243,9 +262,9 @@ def main():
         a.type_text("c")                # "cat", chosen; its path, copied.
         a.press("ctrl", "c")
         a.press("backspace")            # Up, from /: the Network.
-        check("files: up from /, the Network: beta in it",
+        check("files: up from /, the Network: beta and gamma in it",
               until(lambda: text_shown(a, bold, 187, 76, "Files - //", D_WHITE)
-                    and files_row(a, sans, 0, "beta"), 10))
+                    and files_row(a, sans, 0, "beta") and files_row(a, sans, 1, "gamma"), 10))
         a.press("home")
         a.press("ret")
         check("files: beta's /public: what alpha sent it, its folder first",
