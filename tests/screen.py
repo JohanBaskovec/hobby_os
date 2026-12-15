@@ -1239,6 +1239,7 @@ FD_ROW = (248, 207)                     # its first row's name
 FD_UP, FD_OK = (548, 183), (449, 455)   # its buttons
 PIC_FD_TITLE = (117, 116)               # Pictures' dialog: its title, its
 PIC_FD_FIELD = (202, 399)               # file name
+SHOT_CALC = (260, 250)                  # the Calculator's frame (step 158)
 
 
 def until(test, seconds):
@@ -1456,6 +1457,47 @@ def test_file_dialogs(m):
     leave_desk(m, start)
     for path in ["/a/one.txt", "/a/two.txt", "/a/inner", "/a"]:
         m.command("rm " + path)         # (/drop: the first folder, later.)
+
+
+def test_print_screen(m):
+    """Print Screen (step 158): the whole screen in
+    /screenshots/screen1.bmp; Alt-Print Screen, the window in front only
+    (its frame too), screen2.bmp; Pictures shows it."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Calculator")
+    until(lambda: calc_shows(m, sans, "0"), 5)
+    m.press("sysrq")
+    time.sleep(2)                       # (2.3 MB to write.)
+    m.press("alt", "sysrq")
+    time.sleep(1)
+    leave_desk(m, start)
+    out = m.command("ls screenshots") or ""
+    sizes = dict(re.findall(r"  (\S+) +(\d+) bytes", out))
+    check("print screen: the screen, 1024 x 768, 24 bits",
+          sizes.get("screen1.bmp") == str(54 + 1024 * 3 * 768), out)
+    w, h = SHOT_CALC
+    check("print screen: Alt: the window in front, its frame",
+          sizes.get("screen2.bmp") == str(54 + (w * 3 + 3) // 4 * 4 * h), out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Pictures")
+    until(lambda: pic_status(m, sans, "a1.bmp"), 5)
+    m.press("ctrl", "o")
+    text_shown(m, bold, *PIC_FD_TITLE, "Open", D_WHITE)
+    for _ in range(len("a1.bmp")):
+        m.press("backspace")
+    m.type_text("/screenshots/screen2.bmp")
+    m.press("ret")
+    check("print screen: Pictures shows it",
+          soon(lambda: pic_status(m, sans, f"screen2.bmp   {w} x {h}, 24 bits")))
+    leave_desk(m, start)
+    m.command("rm /screenshots/screen1.bmp")    # (2.3 MB: the disk's room,
+    m.command("rm /screenshots/screen2.bmp")    # for the tests after.)
 
 
 def settings_item(m, y):
@@ -3228,6 +3270,7 @@ def main():
         test_build(m)
         test_editor_debug(m)
         test_file_dialogs(m)
+        test_print_screen(m)
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)

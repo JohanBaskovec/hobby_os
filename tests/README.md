@@ -668,6 +668,12 @@ Open in the file's folder, a click and OK, a name that isn't there, and
 Pictures' Ctrl-O. The Editor's other tests check its title and its "Look
 in" line where they used to type a name in the Editor's own field.
 
+Step 158 ([docs/158-print-screen.md](../docs/158-print-screen.md)):
+`screen.py`'s `test_print_screen` presses Print Screen (QEMU's "sysrq")
+and Alt-Print Screen with the Calculator in front, checks the two files'
+sizes with the shell's `ls`, opens the second in Pictures, then removes
+both (the disk has room for little more).
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

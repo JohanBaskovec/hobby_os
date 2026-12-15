@@ -263,6 +263,7 @@ Each step has a lesson in `docs/`:
 | 155 | A profiler, `prof`: it stops the program every 10 ms (`debug_stop`, a new debugging operation), and counts where it was: each function's own time and its total, and the busiest lines | [docs/155-prof.md](docs/155-prof.md) |
 | 156 | Debugging from the Editor: F9 a breakpoint on a line, F5 builds with `hobc -g` and runs to it; the line lit, a panel with where it is, the locals and the program's output; F6, F11, Shift-F11, Shift-F5 | [docs/156-debug-in-the-editor.md](docs/156-debug-in-the-editor.md) |
 | 157 | Open and Save dialogs, shared: one dialog (`disk/filedialog.hob`) for the Editor and Pictures; folders first, a double click goes in, Up, a name typed, "No such file" | [docs/157-file-dialogs.md](docs/157-file-dialogs.md) |
+| 158 | Print Screen: desk saves the screen's pixels in `/screenshots/screenN.bmp` (`bmp_save`, with a stride); Alt-Print Screen, the window in front only | [docs/158-print-screen.md](docs/158-print-screen.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -709,7 +710,7 @@ assembled.
   - [x] 156. Debug from the Editor
 - [ ] 157-160. Shared tools for programs
   - [x] 157. Open and Save dialogs, shared
-  - [ ] 158. Print Screen: screenshots as BMP files
+  - [x] 158. Print Screen: screenshots as BMP files
   - [ ] 159. Notifications
   - [ ] 160. A clock with alarms
 - [ ] 161-164. Two machines

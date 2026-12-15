@@ -98,6 +98,7 @@ const KEY_F8: i64 = 66;         // (step 114: Next Error)
 const KEY_F9: i64 = 67;         // (step 156: a breakpoint)
 const KEY_F10: i64 = 68;        // (step 146: the menu bar)
 const KEY_F11: i64 = 87;        // (step 156: Step In)
+const KEY_SYSRQ: i64 = 99;       // Print Screen (step 158), as Linux
 const KEY_RIGHTALT: i64 = 100;
 const KEY_HOME: i64 = 102;
 const KEY_UP: i64 = 103;

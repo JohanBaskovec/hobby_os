@@ -69,6 +69,10 @@
 // (REQUEST_END): desk started it, or its parent. (docs/148-task-manager.md)
 // Since step 151, set its priority too (REQUEST_NICE).
 // (docs/151-processes-further.md)
+//
+// Since step 158, Print Screen saves the screen in a picture,
+// /screenshots/screen1.bmp, then screen2.bmp...; Alt-Print Screen, the
+// window in front only. (docs/158-print-screen.md)
 
 import "std";
 import "gfx";
@@ -375,6 +379,8 @@ icon_click: i64 = -10000;               // when an icon was last clicked
 icon_scale: i64 = 1;                    // draw_icon's: 1 in menus
 big_text: bool;                         // programs' text, bigger (131)
 quiet: bool;                            // desk's sounds, off (step 144)
+shot_room: [40]u8;                      // the last screenshot (step 158)
+shot: []const u8;
 wall: Picture;                          // the desktop's picture (step 147):
 wall_path: [TEXT]u8;                    // w 0, none; its file
 wall_len: i64;
@@ -1673,6 +1679,10 @@ fn desk_key(key: i64) -> bool {
         paint_switcher();
         return true;
     }
+    if key == KEY_SYSRQ {
+        print_screen(alt);              // (Step 158.)
+        return true;
+    }
     if key == KEY_F4 && alt {
         if depth > 0 {
             close_menus();
@@ -2076,6 +2086,50 @@ fn notice(command: []const u8, code: i64) {
     close_desk_window(DO_NOTICE);
     show_window(DO_NOTICE, 332, 280, 360, 130, "Program Ended", paint_notice, notice_event);
     ding();
+}
+
+// --- Print Screen (step 158) -----------------------------------------------
+
+// print_screen: the screen as it is, or the window in front (its frame
+// too), into the first /screenshots/screenN.bmp that isn't there yet:
+// bmp.hob's bmp_save, from the screen's pixels themselves. Not the
+// pointer: it's drawn on them, so it goes first, and comes back at the
+// frame's end.
+fn print_screen(window_only: bool) {
+    x: i64 = 0;
+    y: i64 = 0;
+    w: i64 = screen_width;
+    h: i64 = screen_height;
+    i: i64 = active();
+    if window_only && i >= 0 {
+        x = clamp(windows[i].x, 0, screen_width - 1);
+        y = clamp(windows[i].y, 0, screen_height - 1);
+        w = min(windows[i].x + windows[i].w, screen_width) - x;
+        h = min(windows[i].y + windows[i].h, screen_height) - y;
+    }
+    _ = mkdir("/screenshots");          // (There already: fine.)
+    t: Builder = builder(shot_room[..]);
+    n: i64 = 1;
+    while true {
+        t.clear();
+        t.add("/screenshots/screen");
+        t.add_int(n);
+        t.add(".bmp");
+        if file_size(t.text()) < 0 {
+            break;
+        }
+        n += 1;
+    }
+    shot = t.text();
+    gfx_pointer_hide();
+    why: []const u8 = bmp_save(shot, w, h, screen[y * screen_width + x..], screen_width);
+    if why.len > 0 {
+        _ = remove(shot);               // (Half a picture: not kept.)
+        shot = "";
+        play(220, 200);                 // Low: it didn't work.
+        return;
+    }
+    play(1760, 30);                     // A camera's click.
 }
 
 // --- desk's sounds (step 144) -----------------------------------------------
