@@ -129,6 +129,8 @@ fn main(args: []u8) -> i64 {
     window_menu(editor, 0, "File\nNew\nOpen...\nSave\nSave As...\n\nExit");
     window_menu(editor, 1, "Edit\nUndo\n\nCut\nCopy\nPaste\n\nSelect All\n\nFind...\nFind Next");
     window_menu(editor, 2, "Build\nBuild\nRun\nMake\n\nNext Error");
+    window_context_menu(editor, "Undo\n\nCut\nCopy\nPaste\n\nSelect All");    // (Step 145:
+                                        // the Edit menu's first items.)
     if args.len > 0 && args.len <= NAME_MAX {   // "editor notes.txt": that
         load(args);                             // file (step 107: Files).
     }
@@ -511,8 +513,9 @@ fn editor_event(m: *Message) {
     if m.kind == EVENT_SIZE {
         first_line = clamp(first_line, 0, last_top(ih));
         editor_changed();
-    } else if m.kind == EVENT_MENU && a == 1 {
-        edit(b);                        // Edit (step 106)
+    } else if m.kind == EVENT_MENU && (a == 1 || a == MENU_CONTEXT) {
+        edit(b);                        // Edit (step 106); its right-click
+                                        // menu (145), the same items
     } else if m.kind == EVENT_MENU && a == 2 {
         build_menu(b);                  // Build (step 114)
     } else if m.kind == EVENT_MENU {

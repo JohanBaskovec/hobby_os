@@ -47,6 +47,15 @@
 // how busy they are, the memory and the disk used (system call 42), the
 // processes, the network's address, how long it has been up; measured
 // again each second while it's open. (docs/132-about.md)
+//
+// Since step 144, sounds (tone, step 142): a tune when desk starts and
+// when it leaves, a ding for its dialogs; Settings, Turn sounds off.
+// (docs/144-sounds.md)
+//
+// Since step 145, the right button opens a menu where the pointer is:
+// the desktop's, an icon's, a window's (its title, its taskbar button),
+// or the program's own, inside its window (EVENT_CONTEXT, then the menu
+// it gave: window_context_menu). (docs/145-right-click-menus.md)
 
 import "std";
 import "gfx";
@@ -89,8 +98,9 @@ const TASK_X: i64 = 68;                 // the taskbar's window buttons
 const TASK_W: i64 = 160;
 
 // Menus (step 95).
-const MENUS: i64 = 5;                   // the start menu and its submenus,
-                                        // the Editor's File menu
+const MENUS: i64 = 6;                   // the start menu and its submenus,
+                                        // the Editor's File menu, desk's
+                                        // right-click menus (step 145)
 const ITEMS: i64 = 12;                  // items in a menu, at most
 const LEVELS: i64 = 3;                  // menus open at once, at most
 const BAND: i64 = 22;                   // the start menu's band, on its left
@@ -104,6 +114,7 @@ const PROGRAMS_MENU: i64 = 1;
 const SETTINGS_MENU: i64 = 2;
 const SHUT_DOWN_MENU: i64 = 3;
 const PROGRAM_MENU: i64 = 4;            // a program's, from its menu bar (102)
+const CONTEXT_MENU: i64 = 5;            // desk's right-click menus (145)
 const DO_NOTHING: i64 = 0;              // what an item does
 const DO_WELCOME: i64 = 1;
 const DO_PROCESSES: i64 = 2;
@@ -148,6 +159,12 @@ const DO_BIG_TEXT: i64 = 31;            // Settings: Bigger text (step 131),
 const TEXT_ITEM: i64 = 8;               // its item
 const DO_SOUNDS: i64 = 33;              // Settings: sounds on, off (144),
 const SOUNDS_ITEM: i64 = 9;             // its item
+const DO_OPEN_ICON: i64 = 34;           // Right-click menus (step 145): an
+const DO_EMPTY_TRASH: i64 = 35;         // icon's, the Trash's,
+const DO_RESTORE: i64 = 36;             // a window's (its title, its
+const DO_MINIMIZE: i64 = 37;            // taskbar button)
+const DO_MAXIMIZE: i64 = 38;
+const DO_CLOSE: i64 = 39;
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
 const ICON_SKETCH: i64 = 10;
@@ -167,7 +184,9 @@ const CLIENTS: i64 = 12;                // programs in windows (step 100):
 const KEYS: i64 = 0x6465736b0000;       // their memory's keys: "desk", then
                                         // WINS for each program it starts
 const BAR_H: i64 = 20;                  // a window's menu bar (step 102)
-const BAR_MENUS: i64 = 4;               // menus in it, at most
+const BAR_MENUS: i64 = 4;               // menus in it, at most; the next,
+                                        // MENU_CONTEXT, is the window's
+                                        // right-click menu (step 145)
 
 struct Item {
     label: []const u8,                  // "": a separator, a line
@@ -250,7 +269,7 @@ struct Client {                         // A program in windows (step 100).
                                         // (step 103): for LATE_MS (109)
     answered: i64,                      // when it last answered a ping
     ended_by_us: bool,                  // desk killed it: no notice
-    menus: [WINS][BAR_MENUS][MENU_TEXT]u8,  // their menus: title, items,
+    menus: [WINS][BAR_MENUS + 1][MENU_TEXT]u8,  // their menus: title, items,
 }                                       // a line each (step 102)
 
 welcome: [_][]const u8 = {
@@ -300,6 +319,8 @@ menu_client: i64 = -1;                  // the program whose menu is open
 menu_window: i64;                       // (step 102): its window's number,
 menu_bar: i64;                          // which of its bar's menus,
 menu_choice: i64 = -1;                  // the item chosen
+context_window: i64;                    // a right-click menu's (145): the
+context_icon: i64;                      // window's id, or the icon
 clients: [CLIENTS]Client;               // (step 100)
 started: i64;                           // programs ever started: their keys
 no_pixels: [1]u32;                      // (desk's own windows' pixels)
@@ -436,6 +457,8 @@ fn frame() {
             held[key] = true;
             if key == BTN_LEFT {
                 press();
+            } else if key == BTN_RIGHT {    // (Step 145.)
+                right_press();
             } else if key == KEY_ESC && depth > 0 {
                 close_menus();
             } else if (key < BTN_LEFT || key == BTN_WHEEL_UP || key == BTN_WHEEL_DOWN) && depth == 0 && active() >= 0 {
@@ -1131,10 +1154,11 @@ fn request(c: i64) {
         w.min_h = clamp(m.args[1], 1, w.max_h) + 2 * EDGE + TITLE_H + 1;
     } else if m.kind == REQUEST_CLOSE {
         close_window(i);
-    } else if m.kind == REQUEST_MENU && m.args[0] >= 0 && m.args[0] < BAR_MENUS {
+    } else if m.kind == REQUEST_MENU && m.args[0] >= 0 && m.args[0] <= MENU_CONTEXT {
         k: i64 = m.args[0];             // A menu for its bar (step 102):
         at: i64 = m.args[1];            // kept, as it is; in pieces since
-        total: i64 = m.args[2];         // step 140.
+        total: i64 = m.args[2];         // step 140. (Or its right-click
+                                        // menu: step 145.)
         n: i64 = m.args[3];
         if at < 0 || n < 0 || n > TEXT || total >= MENU_TEXT || at + n > total {
             return;
@@ -1147,6 +1171,9 @@ fn request(c: i64) {
             return;                     // More to come.
         }
         kept[total] = 0;
+        if k == MENU_CONTEXT {
+            return;                     // (Not in the bar.)
+        }
         if k >= w.bar {
             if w.bar == 0 {             // A bar, the first time: the window
                 w.h += BAR_H;           // grows, its inside doesn't.
@@ -1490,6 +1517,167 @@ fn retitle_client(c: i64) {
         if windows[i].client == c {
             paint(windows[i].x, windows[i].y, windows[i].w, EDGE + TITLE_H);
         }
+    }
+}
+
+// --- Right-click menus (step 145) ---------------------------------------------
+
+// right_press: the right button went down. A menu opens where the
+// pointer is, for what's under it: the desktop's, an icon's, a window's
+// (on its title or its taskbar button), or the program's own, inside its
+// window. A menu that was open closes first.
+fn right_press() {
+    if depth > 0 {
+        close_menus();
+    }
+    if dragging || resizing != 0 || captured || carrying || icon_dragged >= 0 {
+        return;
+    }
+    menus[CONTEXT_MENU].count = 0;
+    if mouse_y >= screen_height - TASKBAR_H {
+        for j: i64 in 0..count {
+            bx: i64, by: i64, bw: i64, bh: i64 = task_button(j);
+            if inside(mouse_x, mouse_y, bx, by, bw, bh) {
+                title_menu(j);
+                open_here(CONTEXT_MENU);
+            }
+        }
+        return;
+    }
+    i: i64 = window_at(mouse_x, mouse_y);
+    if i < 0 {
+        k: i64 = icon_at(mouse_x, mouse_y);
+        if k >= 0 {
+            icon_menu(k);
+        } else {
+            add(CONTEXT_MENU, "Terminal", ICON_TERMINAL, -1, DO_TERMINAL);
+            add(CONTEXT_MENU, "Files", ICON_FOLDER, -1, DO_FILES);
+            add(CONTEXT_MENU, "", ICON_NONE, -1, DO_NOTHING);
+            add(CONTEXT_MENU, "Settings", ICON_SETTINGS, SETTINGS_MENU, DO_NOTHING);
+            add(CONTEXT_MENU, "About hobby_os", ICON_HELP, -1, DO_ABOUT);
+        }
+        open_here(CONTEXT_MENU);
+        return;
+    }
+    raise(i);
+    w: *Window = &windows[count - 1];
+    ix: i64, iy: i64, iw: i64, ih: i64 = inner(w);
+    if mouse_y < w.y + EDGE + TITLE_H {
+        title_menu(count - 1);
+        open_here(CONTEXT_MENU);
+    } else if w.client >= 0 && inside(mouse_x, mouse_y, ix, iy, iw, ih) {
+        program_menu(w);
+    }
+}
+
+// title_menu: window i's menu: what its title's buttons do, and Restore.
+fn title_menu(i: i64) {
+    w: *Window = &windows[i];
+    context_window = w.id;
+    if w.minimized || w.maximized {
+        add(CONTEXT_MENU, "Restore", ICON_NONE, -1, DO_RESTORE);
+    }
+    if !w.minimized {
+        add(CONTEXT_MENU, "Minimize", ICON_NONE, -1, DO_MINIMIZE);
+    }
+    if !w.maximized && !w.fixed {
+        add(CONTEXT_MENU, "Maximize", ICON_NONE, -1, DO_MAXIMIZE);
+    }
+    add(CONTEXT_MENU, "", ICON_NONE, -1, DO_NOTHING);
+    add(CONTEXT_MENU, "Close", ICON_NONE, -1, DO_CLOSE);
+}
+
+// icon_menu: icon k, chosen; Open, and for the Trash, Empty Trash.
+fn icon_menu(k: i64) {
+    was: i64 = chosen_icon;
+    chosen_icon = k;
+    if was >= 0 && was != k {
+        paint_icon(was);
+    }
+    paint_icon(k);
+    context_icon = k;
+    add(CONTEXT_MENU, "Open", ICON_NONE, -1, DO_OPEN_ICON);
+    if desk_icons[k].action == DO_TRASH {
+        add(CONTEXT_MENU, "", ICON_NONE, -1, DO_NOTHING);
+        add(CONTEXT_MENU, "Empty Trash", ICON_NONE, -1, DO_EMPTY_TRASH);
+    }
+}
+
+// program_menu: a right click in a program's window. It's told where
+// (EVENT_CONTEXT: Files chooses the row there); its menu, if it gave
+// one (window_context_menu), opens: as a menu of its bar's does, and
+// what's chosen goes back the same way (close_menus), its menu
+// MENU_CONTEXT.
+fn program_menu(w: *Window) {
+    ix: i64, iy: i64, _: i64, _: i64 = inner(w);
+    tell(w, EVENT_CONTEXT, mouse_x - ix, mouse_y - iy);
+    items: []const u8 = bar_lines(w, MENU_CONTEXT);
+    if items.len == 0 {
+        return;
+    }
+    menus[PROGRAM_MENU].count = 0;
+    while items.len > 0 && menus[PROGRAM_MENU].count < ITEMS {
+        item: []const u8, rest: []const u8 = first_line_of(items);
+        add(PROGRAM_MENU, item, ICON_NONE, -1, DO_NOTHING);
+        items = rest;
+    }
+    menu_client = w.client;
+    menu_window = w.number;
+    menu_bar = MENU_CONTEXT;
+    menu_choice = -1;
+    open_here(PROGRAM_MENU);
+}
+
+// open_here: a menu, its corner at the pointer; to its left if there's
+// no room on the right, above it if there's none below (the taskbar's).
+fn open_here(menu: i64) {
+    menu_size(menu);
+    m: *Menu = &menus[menu];
+    x: i64 = min(mouse_x, screen_width - m.w);
+    y: i64 = mouse_y;
+    if y + m.h > screen_height - TASKBAR_H {
+        y = max(mouse_y - m.h, 0);
+    }
+    open_menu(menu, x, y);
+}
+
+// window_action: an item of a window's menu, for it (if it's still
+// there): Restore brings it back, minimized, or to its size, maximized.
+// Close does what its close button does.
+fn window_action(action: i64) {
+    i: i64 = -1;
+    for j: i64 in 0..count {
+        if windows[j].id == context_window {
+            i = j;
+        }
+    }
+    if i < 0 {
+        return;
+    }
+    w: *Window = &windows[i];
+    if action == DO_MINIMIZE {
+        minimize(i);
+        return;
+    }
+    if action == DO_CLOSE {
+        if w.client >= 0 && clients[w.client].stuck {
+            ask_end_it(w);
+        } else if w.client >= 0 {
+            tell(w, EVENT_CLOSE, 0, 0);
+        } else {
+            close_window(i);
+        }
+        return;
+    }
+    was_minimized: bool = w.minimized;
+    w.minimized = false;
+    raise(i);                           // (It's the last one now.)
+    w = &windows[count - 1];
+    paint_window(count - 1);
+    paint_taskbar();
+    if (action == DO_MAXIMIZE && !w.maximized)
+       || (action == DO_RESTORE && w.maximized && !was_minimized) {
+        maximize(count - 1);
     }
 }
 
@@ -1967,6 +2155,9 @@ fn open_start_menu() {
 fn open_submenu(level: i64, menu: i64, ix: i64, iy: i64, iw: i64) {
     m: *Menu = &menus[menu];
     m.x = ix + iw;
+    if m.x + m.w > screen_width {       // (No room on the right, from a
+        m.x = ix - m.w;                 // right-click menu: on the left.)
+    }
     m.y = min(iy - 3, screen_height - TASKBAR_H - m.h);
     m.hot = -1;
     open[level] = menu;
@@ -2144,6 +2335,15 @@ fn act(action: i64) {
     } else if action == DO_EDIT_SETTINGS {
         save_settings();                // (So that there's a file.)
         start_program("editor /desk.txt");
+    } else if action == DO_OPEN_ICON {  // (Step 145: right-click menus.)
+        if context_icon >= 0 && context_icon < icon_count {
+            act(desk_icons[context_icon].action);
+        }
+    } else if action == DO_EMPTY_TRASH {
+        start_program("files -empty");  // (Files asks first.)
+    } else if action == DO_RESTORE || action == DO_MINIMIZE || action == DO_MAXIMIZE
+              || action == DO_CLOSE {
+        window_action(action);
     } else if action == DO_QUIT {
         play(1047, 90);                 // (Step 144: the tune, down. The
         play(784, 90);                  // kernel plays it after we've

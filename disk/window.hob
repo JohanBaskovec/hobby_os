@@ -133,6 +133,12 @@ const EVENT_DROP: i64 = 11;             // a text dropped on the window: x,
                                         // y in its inside (step 130)
 const EVENT_TEXT_SIZE: i64 = 12;        // the text's size changed: 1
                                         // bigger, 0 not (step 131)
+const EVENT_CONTEXT: i64 = 13;          // the right button pressed in the
+                                        // window: x, y in its inside; its
+                                        // right-click menu opens (step 145)
+const MENU_CONTEXT: i64 = 4;            // REQUEST_MENU's menu for that one,
+                                        // its items only, no title; chosen:
+                                        // EVENT_MENU, this menu (145)
 
 const MOD_SHIFT: i64 = 1;               // EVENT_KEY's third number (102)
 const MOD_CTRL: i64 = 2;
@@ -297,6 +303,15 @@ fn window_menu(win: *Win, menu: i64, text: []const u8) {
             break;
         }
     }
+}
+
+// window_context_menu: the window's right-click menu (step 145): its
+// items, a line each ("": a line across). On a right click, desk tells
+// the program where (EVENT_CONTEXT: what's there can be chosen first),
+// then opens it there; the item chosen comes as EVENT_MENU, with
+// MENU_CONTEXT for the menu.
+fn window_context_menu(win: *Win, items: []const u8) {
+    window_menu(win, MENU_CONTEXT, items);
 }
 
 // window_copy: text, on the clipboard (step 106). desk keeps it: it's

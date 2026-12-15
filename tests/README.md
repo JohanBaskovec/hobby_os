@@ -584,6 +584,11 @@ starts desk three times with a screen and a sound card: its tune up when
 it starts, down when it leaves; Turn sounds off, kept in `/desk.txt`:
 silence. Each tune's eight notes at their pitch. `screen.py`'s Settings
 items are 22 pixels higher: the menu has one more.
+Step 145 ([docs/145-right-click-menus.md](../docs/145-right-click-menus.md)):
+`screen.py` right-clicks the desktop (Files from its menu), Files'
+title (Minimize) and its taskbar button (Restore), a row in Files
+(chosen; Delete from Files' own menu) and the Trash's icon (Empty
+Trash: Files asks first).
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -33,6 +33,12 @@
 //
 // Since step 143, a .wav file opens in a Terminal: play plays it, and
 // says what it is. (docs/143-wav-player.md)
+//
+// Since step 145, a right click on a row chooses it (unless it's chosen
+// already, with others), and desk opens Files' right-click menu there:
+// Open, Cut, Copy, Paste, Rename, Delete, New Folder. "files -empty":
+// the Trash, and Empty Trash asked at once (desk's Trash icon's menu).
+// (docs/145-right-click-menus.md)
 
 import "std";
 import "gfx";
@@ -92,6 +98,7 @@ emptying: bool;                         // the dialog's: Empty Trash's
 sans: *Font;
 running: bool = true;
 shown: bool;                            // (Not drawn before its first size.)
+empty_asked: bool;                      // "files -empty" (step 145)
 folder: [PATH_MAX]u8;                   // the folder shown: "/", "/docs"
 folder_len: i64;
 rows: [MAX_ROWS]Row;                    // its files, folders first
@@ -140,6 +147,11 @@ fn main(args: []u8) -> i64 {
     list_font = sans;
     set_list_font();
     start: []const u8 = args;           // ("files /docs": that folder.)
+    if equal(start, "-empty") {         // (Step 145: desk's Empty Trash.)
+        _ = mkdir("/trash");
+        start = "/trash";
+        empty_asked = true;
+    }
     if start.len == 0 || start[0] != '/' || start.len >= PATH_MAX {
         start = "/";
     }
@@ -153,6 +165,7 @@ fn main(args: []u8) -> i64 {
     window_smallest(win, 240, 160);
     window_menu(win, 0, "File\nOpen\nNew Folder\nRename\nDelete\n\nTerminal Here\n\nEmpty Trash\n\nClose");
     window_menu(win, 1, "Edit\nCut\nCopy\nPaste\n\nSelect All");
+    window_context_menu(win, "Open\n\nCut\nCopy\nPaste\n\nRename\nDelete\n\nNew Folder");
     retitle();
     _ = read_folder();
     next: i64 = uptime() + 1000;
@@ -774,15 +787,23 @@ fn list_event(m: *Message) {
         shown = true;
         top = clamp(top, 0, last_top());
         draw_and_show();
+        if empty_asked {                // ("files -empty", step 145.)
+            empty_asked = false;
+            ask_empty();
+        }
     } else if m.kind == EVENT_MENU {
         if renaming {                   // (Another action: the name typed
             finish_rename(true);        // is kept.)
         }
-        if a == 1 {
+        if a == MENU_CONTEXT {          // (Step 145: its right-click menu.)
+            context_item(b);
+        } else if a == 1 {
             edit(b);
         } else {
             act(b);
         }
+    } else if m.kind == EVENT_CONTEXT {
+        context_press(a, b);
     } else if m.kind == EVENT_CLOSE {
         act(DO_CLOSE);
     } else if m.kind == EVENT_KEY {
@@ -835,6 +856,50 @@ fn list_event(m: *Message) {
 // press: on the Up button, the scroll bar, a row (twice: opened). With
 // Ctrl, a row is chosen too, or not any more; with Shift, those between
 // the last one clicked and this one (step 139).
+// context_press: a right click (step 145), before desk opens the menu:
+// the row there is chosen, unless it's chosen already (with others: the
+// menu is for all of them).
+fn context_press(x: i64, y: i64) {
+    if renaming {
+        finish_rename(true);
+    }
+    rx: i64, ry: i64, rw: i64, rh: i64 = rows_area();
+    if !inside(x, y, rx, ry, rw, rh) {
+        return;
+    }
+    i: i64 = top + (y - ry) / row_h;
+    if i >= count {
+        return;
+    }
+    if !rows[i].picked {
+        pick_only(i);
+    }
+    chosen = i;
+    last_row = -1;
+    message_len = 0;
+    draw_and_show();
+}
+
+// context_item: what the right-click menu's item i does: the same as
+// the File and Edit menus' (1, 5 and 8 are lines across).
+fn context_item(i: i64) {
+    if i == 0 {
+        act(DO_OPEN);
+    } else if i == 2 {
+        edit(DO_CUT);
+    } else if i == 3 {
+        edit(DO_COPY);
+    } else if i == 4 {
+        edit(DO_PASTE);
+    } else if i == 6 {
+        act(DO_RENAME);
+    } else if i == 7 {
+        act(DO_DELETE);
+    } else if i == 9 {
+        act(DO_NEW_FOLDER);
+    }
+}
+
 fn press(x: i64, y: i64, mods: i64) {
     if renaming {                       // A click elsewhere: the name
         finish_rename(true);            // typed is kept.

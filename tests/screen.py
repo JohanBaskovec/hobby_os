@@ -1702,6 +1702,70 @@ def test_trash(m):
     check("trash: nothing left in /junk", "0 files, 0 folders" in out, out)
 
 
+def shown_now(m, font, x, y, text, color):
+    """text_shown, but only now: one screenshot."""
+    pixels, _ = font_pixels(font, x, y, text)
+    width, _, rgb = m.screenshot()
+    return all(tuple(rgb[(py * width + px) * 3:(py * width + px) * 3 + 3]) == color
+               for px, py in pixels)
+
+
+def test_right_click(m):
+    """Right-click menus (step 145): the desktop's (Files from it), a
+    window's on its title (Minimize) and on its taskbar button (Restore),
+    Files' own on a row (Delete), the Trash icon's (Empty Trash: Files
+    asks)."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("rm /desk.txt")           # (Welcome, Processes, then Files:
+    m.command("mkdir /junk")            # its taskbar button the third.)
+    m.command("write /junk/a.txt one")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    time.sleep(1.5)
+    m.click(200, 560, "right")          # The desktop: Terminal, Files...
+    check("right click: the desktop's menu", wait_pixel(m, 350, 650, D_FACE))
+    m.click(250, 596)                   # Files.
+    check("right click: Files, from the desktop's menu",
+          until(lambda: text_shown(m, bold, 187, 76, "Files - /", D_WHITE), 8))
+    m.click(400, 78, "right")           # Its title: Minimize, Maximize...
+    time.sleep(0.3)
+    m.click(440, 92)                    # Minimize.
+    check("right click: the title's menu, Minimize",
+          soon(lambda: not shown_now(m, bold, 187, 76, "Files - /", D_WHITE)))
+    m.click(466, 752, "right")          # Its taskbar button: Restore...
+    time.sleep(0.3)
+    m.click(510, 686)                   # Restore.
+    check("right click: the taskbar button's menu, Restore",
+          text_shown(m, bold, 187, 76, "Files - /", D_WHITE))
+    m.drag([(400, 76), (400, 300), (400 + TRASH_DX, 76 + TRASH_DY)])
+    m.type_text("j")                    # /junk
+    m.press("ret")
+    until(lambda: trash_row(m, sans, 0, "a.txt"), 5)
+    rx, ry = FILES_ROW[0] + TRASH_DX + 40, FILES_ROW[1] + TRASH_DY + 7
+    m.click(rx, ry, "right")            # A row: chosen; Files' own menu.
+    check("right click: a row, chosen", trash_row(m, sans, 0, "a.txt", D_WHITE))
+    m.click(rx + 40, ry + 140)          # Delete.
+    check("right click: Files' menu, Delete",
+          soon(lambda: text_shown(m, sans, FILES_STATUS[0] + TRASH_DX,
+                                  FILES_STATUS[1] + TRASH_DY,
+                                  "Moved a.txt to the Trash", D_BLACK)))
+    x, y = TRASH_ICON
+    m.click(x + 38, y + 16, "right")    # The Trash: Open, Empty Trash.
+    time.sleep(0.3)
+    m.click(900, 668)                   # Empty Trash: Files, asking.
+    check("right click: the Trash's menu, Empty Trash: Files in it",
+          until(lambda: text_shown(m, bold, 237, 136, "Empty Trash", D_WHITE), 8))
+    time.sleep(1)
+    m.press("ret")
+    check("right click: ... and it asked first",
+          soon(lambda: files_status(m, sans, "Emptied the Trash: 1 deleted")))
+    leave_desk(m, start)
+    m.command("rm /junk")
+    m.command("rm /trash")
+
+
 def big_line(m, big, row, text):
     """The Editor, with Bigger text: row's text, its lines 19 pixels apart."""
     return text_shown(m, big, 130, 128 + row * 19, text, D_BLACK)
@@ -2814,6 +2878,7 @@ def main():
         test_drag_and_drop(m)
         test_several_files(m)
         test_trash(m)
+        test_right_click(m)
         test_bigger_text(m)
         test_about(m)
         test_big_file(m)

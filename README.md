@@ -250,6 +250,7 @@ Each step has a lesson in `docs/`:
 | 142 | Tones: tone(hz, ms) (SYS_TONE) queues a note and returns at once; the kernel makes its samples from the timer, a parabola for each half wave (no floats, no tables in the kernel), phase moved on by hz * 2^32 / 44100, 2 ms to rise and fall. beep plays the beep or a tune; a Terminal rings on BEL | [docs/142-tones.md](docs/142-tones.md) |
 | 143 | A WAV player: play reads a RIFF file's fmt and data chunks; 8 or 16 bits, any number of channels (their average), any rate (linear interpolation to 44100). chime.wav on the disk, made by tools/chime.py; Files opens a .wav with play, in a Terminal | [docs/143-wav-player.md](docs/143-wav-player.md) |
 | 144 | Sounds in Rally and desk: walls, paddles, points and a tune at the end; desk's tunes when it starts and leaves, a ding for its dialogs, Settings, Turn sounds off (kept in /desk.txt). And a fix: a part of a buffer of tones waits for more, not silence | [docs/144-sounds.md](docs/144-sounds.md) |
+| 145 | Right-click menus: on the desktop, an icon, a window's title or taskbar button, and programs' own (Files: Open, Cut, Copy, Paste, Rename, Delete, New Folder; the Editor: Undo, Cut, Copy, Paste, Select All); the Trash's Empty Trash | [docs/145-right-click-menus.md](docs/145-right-click-menus.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -667,7 +668,7 @@ assembled.
   - [x] 143. A WAV player
   - [x] 144. Sounds in Rally and desk
 - [ ] 145-148. The desktop, by keyboard and right click
-  - [ ] 145. Right-click menus
+  - [x] 145. Right-click menus
   - [ ] 146. Alt-Tab, and keys for windows
   - [ ] 147. A picture as wallpaper
   - [ ] 148. A task manager
