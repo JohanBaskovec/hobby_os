@@ -1,4 +1,4 @@
-// math.hob (step 72): printing floats, sqrt, floor.
+// math.hob (step 72): printing floats, sqrt, floor; sin and cos (step 141).
 import "std";
 import "math";
 
@@ -33,5 +33,10 @@ fn main() -> i64 {
     print("sqrt(2) * sqrt(2) - 2 = ");
     print_float((x * x - 2.0) * 1e16, 2);
     print("e-16\n");
+    show(sin(0.0), 6);                      // sin, cos (step 141)
+    show(sin(PI / 6.0), 6);
+    show(cos(PI), 6);
+    show(sin(100.0), 6);
+    show(cos(1.0), 9);
     return 0;
 }

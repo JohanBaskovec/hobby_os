@@ -1,0 +1,64 @@
+// wave - a sine wave, played on the sound card (step 141).
+//
+//   wave               A (440 Hz), for a second
+//   wave 262 500       C, for half a second
+//
+// The program makes the samples itself: 44100 a second, 16 bits each,
+// sin's curve, a quarter as loud as the loudest. It gives them to the
+// kernel a buffer at a time (sound_write): the call returns when they're
+// in the card's buffers, so a program can't get far ahead of what's heard.
+// Then it waits for the last ones to be played.
+
+import "std";
+import "math";
+
+const RATE: i64 = 44100;                // samples a second
+const LOUDNESS: f64 = 8192.0;           // of 32767
+const CHUNK: i64 = 2048;                // samples given at a time
+
+fn main(args: []u8) -> i64 {
+    hz: i64 = 440;
+    ms: i64 = 1000;
+    first: []const u8, rest: []const u8 = split_word(args);
+    if first.len > 0 {
+        n: i64, ok: bool = parse_int(first);
+        if !ok || n < 20 || n > 20000 {
+            print("wave: a frequency from 20 to 20000 Hz, then milliseconds\n");
+            return 2;
+        }
+        hz = n;
+    }
+    second: []const u8, _: []const u8 = split_word(rest);
+    if second.len > 0 {
+        n: i64, ok: bool = parse_int(second);
+        if !ok || n < 1 || n > 60000 {
+            print("wave: from 1 to 60000 milliseconds\n");
+            return 2;
+        }
+        ms = n;
+    }
+    total: i64 = RATE * ms / 1000;
+    step: f64 = 2.0 * PI * hz as f64 / RATE as f64;
+    samples: [CHUNK * 2]u8;
+    at: i64 = 0;
+    while at < total {
+        n: i64 = min(CHUNK, total - at);
+        for i: i64 in 0..n {
+            v: i64 = (sin((at + i) as f64 * step) * LOUDNESS) as i64;
+            samples[2 * i] = v as u8;           // little-endian
+            samples[2 * i + 1] = (v >> 8) as u8;
+        }
+        err: i64 = sound_write(samples[0..2 * n]);
+        if err < 0 {
+            print("wave: ");
+            print(error_text(err));
+            print("\n");
+            return 1;
+        }
+        at += n;
+    }
+    while sound_left() > 0 {            // Until the last one is heard.
+        sleep(10);
+    }
+    return 0;
+}

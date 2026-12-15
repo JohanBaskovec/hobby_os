@@ -151,7 +151,7 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         43
+.equ SYS_COUNT,         44
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         72      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -1033,7 +1033,7 @@ syscall_table:
     .dword sys_processes, sys_harts, sys_poll, sys_shutdown
     .dword proc_fork, display_mouse, sys_clock, sys_power
     .dword sys_share, sys_unshare, sys_try_write, sys_rename
-    .dword sys_terminal, sys_network, sys_system
+    .dword sys_terminal, sys_network, sys_system, sys_sound
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

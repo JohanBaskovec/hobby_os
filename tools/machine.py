@@ -52,6 +52,16 @@ SCREEN_DEVICES = ["-device", "virtio-gpu-device,bus=virtio-mmio-bus.1",
                   "-device", "virtio-keyboard-device,bus=virtio-mmio-bus.2",
                   "-device", "virtio-tablet-device,bus=virtio-mmio-bus.4"]
 
+# A sound card (step 141), in the slot after the mouse's: it plays into a
+# WAV file, 16 bits, 44100 samples a second, as the card's stream; two
+# channels, the same (QEMU's mixer would add them up into one: twice as
+# loud). make screen's plays on the computer's speakers.
+def sound_devices(path):
+    return ["-audiodev", f"wav,id=snd0,path={path},out.frequency=44100,out.channels=2,"
+                         "out.format=s16",
+            "-device", "virtio-sound-device,audiodev=snd0,bus=virtio-mmio-bus.5"]
+
+
 # The keys of a US keyboard, by QEMU's names: {character: (key, shift?)}.
 KEYS = {" ": ("spc", False)}
 for _keys, _shifted, _plain in [
@@ -114,11 +124,14 @@ class Machine:
     It has a network card (step 39), on QEMU's user-mode network unless
     netdev says otherwise (QEMU's -netdev: "user,id=net0,hostfwd=...", or
     "dgram,id=net0,..." for a network made by a test, tests/net.py).
-    dump=FILE records every frame in FILE, for Wireshark or tcpdump -r."""
+    dump=FILE records every frame in FILE, for Wireshark or tcpdump -r.
+    sound=FILE: a sound card, which plays into FILE, a WAV (step 141)."""
 
     def __init__(self, image, qemu_args=(), boot=None, screen=False, netdev="user,id=net0",
-                 dump=None):
+                 dump=None, sound=None):
         self.qmp_socket = None
+        if sound:
+            qemu_args = [*sound_devices(sound), *qemu_args]
         if screen:                      # QMP: QEMU's control socket, for
             self.tmp = tempfile.mkdtemp(prefix="hobby_qmp_")    # screenshots
             path = os.path.join(self.tmp, "qmp")                # and keys

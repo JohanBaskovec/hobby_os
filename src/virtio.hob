@@ -1,5 +1,6 @@
 // virtio.hob - drivers for virtio devices, in Hob: the screen (a GPU), the
-// keyboard (step 32), the network card (step 39).
+// keyboard (step 32), the network card (step 39), the sound card (step
+// 141).
 //
 // A part of the kernel, compiled by "hobc -k virtio.hob" (step 30). The disk
 // has its own driver, in assembly (disk.s); this file does what it does in
@@ -908,4 +909,277 @@ fn netcard_give_back(c: *NetCard, id: i64) {
 // netcard_ack: tell the card we've seen its interrupt.
 fn netcard_ack(c: *NetCard) {
     vio_write(c.rx.base, VIO_INT_ACK, vio_read(c.rx.base, VIO_INT_STATUS));
+}
+
+// --- Sound (step 141) ---------------------------------------------------------------
+//
+// virtio's sound card: streams of samples, a stream for each way (out to
+// the speakers, in from a microphone). We use one, out: 16-bit samples, one
+// channel, 44100 a second. It has four queues: requests (0), events (1),
+// samples to play (2) and samples recorded (3). We give it two: requests,
+// as the GPU's commands, and samples.
+//
+//   PCM_INFO        "what are your streams?": which way each one goes
+//   PCM_SET_PARAMS  "stream 0: 16 bits, one channel, 44100 a second"
+//   PCM_PREPARE     "get ready"
+//   PCM_START       "play"
+//
+// Then samples go to queue 2 in buffers, 20 ms each. A buffer is three
+// descriptors: which stream (the device reads it), the samples (it reads
+// them), and a status (it writes it, when it's done). It gives a buffer
+// back when it has played it: at the samples' pace. So the buffers it
+// holds are what's left to hear, 100 ms at most.
+
+const VIRTIO_ID_SOUND: i64 = 25;
+const SND_CONFIG_STREAMS: i64 = 4;      // its configuration: jacks, streams,
+                                        // channel maps (u32 each)
+const SND_R_PCM_INFO: i64 = 0x0100;
+const SND_R_PCM_SET_PARAMS: i64 = 0x0101;
+const SND_R_PCM_PREPARE: i64 = 0x0102;
+const SND_R_PCM_START: i64 = 0x0104;
+const SND_S_OK: i64 = 0x8000;
+const SND_PCM_FMT_S16: i64 = 5;         // its numbers for formats, and rates
+const SND_PCM_RATE_44100: i64 = 6;
+const SND_DIRECTION_OUTPUT: i64 = 0;
+const SND_PCM_INFO_SIZE: i64 = 32;
+const SOUND_PERIOD: i64 = 1764;         // a buffer: 882 samples, 20 ms
+const SOUND_BUFFERS: i64 = 5;           // 3 descriptors each: 15 of 16
+const SOUND_SAMPLES: i64 = 64;          // where a buffer's samples start,
+                                        // in its page
+
+struct SoundBuffer {
+    page: i64,                          // its stream (0), its status (8),
+                                        // its samples (64)
+    busy: bool,                         // the device has it
+}
+
+struct Sound {
+    control: Device,                    // queue 0: requests
+    tx: Device,                         // queue 2: samples
+    stream: i64,                        // the stream that goes out
+    request: [32]u8,
+    response: [48]u8,                   // a status, and a stream's info
+    buffers: [SOUND_BUFFERS]SoundBuffer,
+    filling: i64,                       // the buffer being filled, or -1
+    filled: i64,                        // its bytes so far
+    waited: i64,                        // ticks it has waited, part full
+    played: i64,                        // bytes the device gave back
+}
+
+// sound_init: find the sound card, its stream out, and start it: from
+// now on, it plays what comes in queue 2. -> false if there's none, or it
+// refuses.
+fn sound_init(s: *Sound) -> bool {
+    base: i64 = virtio_find(VIRTIO_ID_SOUND);
+    if base == 0 || !virtio_begin(base, 0) || !virtio_queue(&s.control, base, 0)
+       || !virtio_queue(&s.tx, base, 2) {
+        return false;
+    }
+    virtio_ready(base);
+    streams: i64 = vio_read(base, VIO_CONFIG + SND_CONFIG_STREAMS);
+    s.stream = -1;
+    for i: i64 in 0..streams {          // Which one goes out?
+        snd_header(s, SND_R_PCM_INFO);
+        vio_put32(s.request[..], 4, i);         // start_id
+        vio_put32(s.request[..], 8, 1);         // count
+        vio_put32(s.request[..], 12, SND_PCM_INFO_SIZE);
+        if !snd_command(s, 16, 4 + SND_PCM_INFO_SIZE) {
+            return false;
+        }
+        if s.response[4 + 24] as i64 == SND_DIRECTION_OUTPUT {
+            s.stream = i;
+            break;
+        }
+    }
+    if s.stream < 0 {
+        return false;
+    }
+    snd_header(s, SND_R_PCM_SET_PARAMS);
+    r: []u8 = s.request[..];
+    vio_put32(r, 4, s.stream);
+    vio_put32(r, 8, SOUND_PERIOD * SOUND_BUFFERS);  // buffer_bytes
+    vio_put32(r, 12, SOUND_PERIOD);                 // period_bytes
+    vio_put32(r, 16, 0);                            // features
+    r[20] = 1;                                      // channels
+    r[21] = SND_PCM_FMT_S16 as u8;
+    r[22] = SND_PCM_RATE_44100 as u8;
+    if !snd_command(s, 24, 4) {
+        return false;
+    }
+    snd_header(s, SND_R_PCM_PREPARE);
+    vio_put32(r, 4, s.stream);
+    if !snd_command(s, 8, 4) {
+        return false;
+    }
+    q: *Queue = s.tx.queue;             // The buffers, and their
+    for i: i64 in 0..SOUND_BUFFERS {    // descriptors: always the same.
+        page: i64 = page_alloc();
+        if page == 0 {
+            return false;
+        }
+        b: *SoundBuffer = &s.buffers[i];
+        b.page = page;
+        b.busy = false;
+        *(page as *u32) = s.stream as u32;
+        d: i64 = 3 * i;
+        q.desc[d].addr = page as u64;
+        q.desc[d].len = 4;
+        q.desc[d].flags = DESC_F_NEXT;
+        q.desc[d].next = (d + 1) as u16;
+        q.desc[d + 1].addr = (page + SOUND_SAMPLES) as u64;
+        q.desc[d + 1].len = SOUND_PERIOD as u32;
+        q.desc[d + 1].flags = DESC_F_NEXT;
+        q.desc[d + 1].next = (d + 2) as u16;
+        q.desc[d + 2].addr = (page + 8) as u64;
+        q.desc[d + 2].len = 8;
+        q.desc[d + 2].flags = DESC_F_WRITE;
+        q.desc[d + 2].next = 0;
+    }
+    s.filling = -1;
+    snd_header(s, SND_R_PCM_START);
+    vio_put32(r, 4, s.stream);
+    return snd_command(s, 8, 4);
+}
+
+// snd_header: start a request: its code, and zeros.
+fn snd_header(s: *Sound, code: i64) {
+    for i: i64 in 0..s.request.len {
+        s.request[i] = 0;
+    }
+    vio_put32(s.request[..], 0, code);
+}
+
+// snd_command: send the request (its first `length` bytes), wait for the
+// answer (`answer` bytes). -> true if the card said OK.
+fn snd_command(s: *Sound, length: i64, answer: i64) -> bool {
+    q: *Queue = s.control.queue;
+    q.desc[0].addr = &s.request[0] as u64;
+    q.desc[0].len = length as u32;
+    q.desc[0].flags = DESC_F_NEXT;
+    q.desc[0].next = 1;
+    q.desc[1].addr = &s.response[0] as u64;
+    q.desc[1].len = answer as u32;
+    q.desc[1].flags = DESC_F_WRITE;
+    q.desc[1].next = 0;
+    virtio_submit(&s.control, 0);
+    if virtio_wait(&s.control) < 0 {
+        return false;
+    }
+    return vio_get32(s.response[..], 0) == SND_S_OK;
+}
+
+// sound_put: samples (16 bits each) into the free buffers, as many as fit
+// -> how many bytes were taken: 0 when all the buffers are the device's.
+// A full buffer goes to the device at once; the last one, part full,
+// waits for more (sound_tick sends it if none comes).
+fn sound_put(s: *Sound, data: *u8, length: i64) -> i64 {
+    taken: i64 = 0;
+    while taken < length {
+        if s.filling < 0 {
+            s.filling = snd_free(s);
+            s.filled = 0;
+            s.waited = 0;
+            if s.filling < 0 {
+                break;
+            }
+        }
+        b: *SoundBuffer = &s.buffers[s.filling];
+        n: i64 = length - taken;
+        if n > SOUND_PERIOD - s.filled {
+            n = SOUND_PERIOD - s.filled;
+        }
+        to: *u8 = (b.page + SOUND_SAMPLES + s.filled) as *u8;
+        for i: i64 in 0..n {
+            *((to as i64 + i) as *u8) = *((data as i64 + taken + i) as *u8);
+        }
+        s.filled += n;
+        taken += n;
+        s.waited = 0;
+        if s.filled == SOUND_PERIOD {
+            snd_send(s);
+        }
+    }
+    return taken;
+}
+
+// snd_free: a buffer the device doesn't have, or -1.
+fn snd_free(s: *Sound) -> i64 {
+    for i: i64 in 0..SOUND_BUFFERS {
+        if !s.buffers[i].busy {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// snd_send: the buffer being filled, to the device; what it lacks, silence.
+fn snd_send(s: *Sound) {
+    b: *SoundBuffer = &s.buffers[s.filling];
+    for i: i64 in s.filled..SOUND_PERIOD {
+        *((b.page + SOUND_SAMPLES + i) as *u8) = 0;
+    }
+    b.busy = true;
+    virtio_submit(&s.tx, 3 * s.filling);
+    s.filling = -1;
+}
+
+// sound_tick: 100 times a second (timer.s). The buffers played, free
+// again; and the one part full, if it has waited 2 ticks with nothing
+// more, and the device has nothing left to play: sent as it is.
+fn sound_tick(s: *Sound) {
+    while true {
+        id: i64, _: i64 = virtio_take(&s.tx);
+        if id < 0 {
+            break;
+        }
+        s.buffers[id / 3].busy = false;
+        s.played += SOUND_PERIOD;
+    }
+    if s.filling >= 0 && s.filled > 0 {
+        s.waited += 1;
+        if s.waited >= 2 && snd_busy(s) == 0 {
+            snd_send(s);
+        }
+    }
+}
+
+// snd_busy: bytes the device has, still to play.
+fn snd_busy(s: *Sound) -> i64 {
+    n: i64 = 0;
+    for i: i64 in 0..SOUND_BUFFERS {
+        if s.buffers[i].busy {
+            n += SOUND_PERIOD;
+        }
+    }
+    return n;
+}
+
+// sound_queued: bytes still to play: the device's, and the buffer being
+// filled.
+fn sound_queued(s: *Sound) -> i64 {
+    if s.filling >= 0 {
+        return snd_busy(s) + s.filled;
+    }
+    return snd_busy(s);
+}
+
+fn proc_killed() -> i64;                // (proc.s)
+fn proc_sleep_ms(ms: i64) -> i64;
+
+// sound_write: the system call (sound.s): all these samples, into the
+// buffers, as they free up -> how many bytes went in (fewer: the program
+// was killed meanwhile).
+fn sound_write(s: *Sound, data: i64, length: i64) -> i64 {
+    done: i64 = 0;
+    while done < length {
+        n: i64 = sound_put(s, (data + done) as *u8, length - done);
+        done += n;
+        if n == 0 {
+            if proc_killed() != 0 {
+                break;
+            }
+            _ = proc_sleep_ms(10);      // A buffer plays in 20.
+        }
+    }
+    return done;
 }

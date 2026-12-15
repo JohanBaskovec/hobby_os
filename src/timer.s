@@ -77,6 +77,9 @@ timer_handle_interrupt:
     ld      t1, 0(t0)
     addi    t1, t1, 1
     sd      t1, 0(t0)
+    sd      t1, 0(sp)
+    call    sound_timer         # Every tick: the sound card's (step 141).
+    ld      t1, 0(sp)
     li      t2, NET_TICKS       # Every tenth: the network's (step 126).
     remu    t2, t1, t2
     bnez    t2, 1f

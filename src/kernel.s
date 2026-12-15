@@ -137,6 +137,7 @@ _start:
     call    keyboard_init       # A keyboard? plic_init routes its interrupt.
     call    mouse_start         # A mouse? The same (step 91).
     call    net_init            # A network card? The same (step 39).
+    call    sound_start         # A sound card? Its stream out starts (141).
 
     # --- 5. Start the timer and device interrupts ------------------------------
     call    timer_init          # Timer: 100 ticks per second

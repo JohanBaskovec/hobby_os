@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""sound.py - test the sound card (step 141).
+
+    python3 tests/sound.py          (make test runs it too)
+
+QEMU's sound card plays into a WAV file here (-audiodev wav): what the
+speakers would have heard, which the test reads back. It checks that:
+
+- the kernel finds the card at boot, and says so; without one, it says
+  there's none, and a program that plays is told so;
+- wave 440 500: half a second of a 440 Hz sine wave, in the file: its
+  frequency counted from where it crosses zero, its loudness;
+- wave 880 300 then wave 262 300: one after the other, each its own pitch
+  (QEMU writes only what the card plays: no silence between them);
+- sound_left: wave waits until the card has played all it gave (it ends
+  no sooner than the sound's length).
+"""
+
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from machine import Machine, KERNEL, MKFS      # tools/machine.py
+
+PROGRAMS = [os.path.join(ROOT, "build", "user", p) for p in ("wave",)]
+RATE = 44100
+
+failed = 0
+
+
+def check(name, ok, output=""):
+    global failed
+    if ok:
+        print(f"ok   {name}")
+    else:
+        failed += 1
+        print(f"FAIL {name}")
+        if output:
+            print("     " + str(output).replace("\n", "\n     "))
+
+
+def samples(path):
+    """The WAV file's samples (16 bits), its left channel, as numbers. (Its
+    header's sizes are written when QEMU quits: the data starts at 44.)"""
+    data = open(path, "rb").read()[44:]
+    return struct.unpack(f"<{len(data) // 2}h", data[:len(data) // 2 * 2])[0::2]
+
+
+def sounds(values, quiet=200, gap=RATE // 20):
+    """The parts that aren't silent: [(start, end)], apart by more than gap
+    samples (a sine crosses zero: a few quiet samples aren't a gap)."""
+    parts = []
+    for i, v in enumerate(values):
+        if abs(v) > quiet:
+            if parts and i - parts[-1][1] <= gap:
+                parts[-1][1] = i + 1
+            else:
+                parts.append([i, i + 1])
+    return parts
+
+
+def pitch(values):
+    """Its frequency: how often it crosses zero, going up, a second."""
+    ups = sum(1 for a, b in zip(values, values[1:]) if a < 0 <= b)
+    return ups * RATE / len(values)
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="hobby_sound_")
+    try:
+        image = os.path.join(tmp, "disk.img")
+        subprocess.check_call([sys.executable, MKFS, "--new", image, KERNEL] + PROGRAMS,
+                              stdout=subprocess.DEVNULL)
+        m = Machine(image)                      # No card.
+        try:
+            check("no card: said at boot",
+                  "Sound: none (make screen adds one)" in (m.boot_text or ""), m.boot_text)
+            out = m.command("wave") or ""
+            check("no card: wave says so", "wave: no sound card" in out, out)
+        finally:
+            m.stop()
+
+        wav = os.path.join(tmp, "heard.wav")
+        m = Machine(image, sound=wav)
+        try:
+            check("a card: found at boot",
+                  "Sound: virtio-sound, 44100 Hz, 16 bits, one channel" in (m.boot_text or ""),
+                  m.boot_text)
+            start = time.time()
+            out = m.command("wave 440 500")
+            took = time.time() - start
+            check("wave 440 500: done", out == "", out)
+            check("wave: it waits for the sound to be played", took >= 0.45, f"{took:.2f} s")
+            out = m.command("wave 880 300")
+            out2 = m.command("wave 262 300")
+            check("two more", out == "" and out2 == "", f"{out!r} {out2!r}")
+        finally:
+            m.stop()
+        values = samples(wav)
+        parts = sounds(values)
+        length = sum(b - a for a, b in parts) * 1000 / RATE
+        check("the file: 1100 ms of sound, all three",      # (QEMU's file
+              abs(length - 1100) < 60, f"{length:.0f} ms")  # holds no silence
+        if parts:                                           # in between.)
+            a = parts[0][0]
+            for hz, start, end in ((440, 50, 450), (880, 550, 750), (262, 850, 1050)):
+                part = values[a + start * RATE // 1000:a + end * RATE // 1000]
+                heard = pitch(part)
+                check(f"  {hz} Hz: its pitch", abs(heard - hz) < hz * 0.02, f"{heard:.1f} Hz")
+                loud = max(abs(v) for v in part)
+                check(f"  {hz} Hz: a quarter as loud as can be", 7800 < loud < 8600, loud)
+    finally:
+        shutil.rmtree(tmp)
+    print("all passed" if failed == 0 else f"{failed} failed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

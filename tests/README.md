@@ -1,4 +1,4 @@
-# Tests for the Hob compiler, the assembler, the boot loader, the file system, the block cache, the disk that sleeps, power cuts, the screen, the keyboard, open files, the shell, the network and the harts
+# Tests for the Hob compiler, the assembler, the boot loader, the file system, the block cache, the disk that sleeps, power cuts, the screen, the keyboard, open files, the shell, the network, the harts and the sound card
 
 ```bash
 make test
@@ -567,6 +567,9 @@ Files in /trash with both, and File, Empty Trash deletes them ("Emptied
 the Trash: 2 deleted"), the icon empty again. `test_files` deletes with
 Delete (to the Trash) and with Shift-Delete (for good, asked);
 `test_several_files` with Shift-Delete.
+Step 141 ([docs/141-sound-card.md](../docs/141-sound-card.md)):
+`tests/sound.py` (see [the sound card](#the-sound-card)), and
+`programs/float_math.hob` checks math.hob's new `sin` and `cos`.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
@@ -975,4 +978,19 @@ kernel's `fregs_save` and `fregs_load`, they don't).
 
 ```bash
 python3 tests/harts.py
+```
+
+## The sound card
+
+[`sound.py`](sound.py) tests the sound card (step 141,
+[docs/141-sound-card.md](../docs/141-sound-card.md)). QEMU's card plays
+into a WAV file (`-audiodev wav`): what the speakers would have heard.
+Without a card, the boot says so, and `wave` says "no sound card". With
+one, `wave 440 500`, `wave 880 300` and `wave 262 300` play; `wave` waits
+until its sound is played. The file holds 1100 ms of sound (QEMU writes
+no silence between them); in each one's part, the pitch is within 2% (how
+often the wave crosses zero, going up), and the loudest sample about 8192.
+
+```bash
+python3 tests/sound.py
 ```

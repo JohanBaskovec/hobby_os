@@ -1,4 +1,5 @@
-// math.hob - floats (step 72): printing them, and a few functions.
+// math.hob - floats (step 72): printing them, and a few functions: since
+// step 141, sin and cos.
 //
 //   import "math";
 //   print_float(PI, 4);             3.1416
@@ -95,4 +96,32 @@ fn format_float(to: []u8, x: f64, decimals: i64) -> i64 {
 fn print_float(x: f64, decimals: i64) {
     text: [48]u8;
     print(text[..format_float(text[..], x, decimals)]);
+}
+
+// sin, cos: of an angle in radians (step 141: a sound's wave). The angle
+// is brought between -PI/2 and PI/2 first (sin(x) = sin(PI - x)), then the
+// sum of the first terms of sin's series, x - x^3/3! + x^5/5! - ...:
+// there, 11 terms give all of an f64's digits but the last one or two.
+fn sin(x: f64) -> f64 {
+    if is_nan(x) || abs(x) > 1e15 {     // (Too big: no digits left of
+        return 0.0 / 0.0;               // where in its turn it is.)
+    }
+    turn: f64 = 2.0 * PI;
+    x = x - floor(x / turn + 0.5) * turn;   // -PI..PI
+    if x > PI / 2.0 {
+        x = PI - x;
+    } else if x < -PI / 2.0 {
+        x = -PI - x;
+    }
+    term: f64 = x;
+    sum: f64 = x;
+    for k: i64 in 1..12 {
+        term = -term * x * x / ((2 * k) * (2 * k + 1)) as f64;
+        sum += term;
+    }
+    return sum;
+}
+
+fn cos(x: f64) -> f64 {
+    return sin(x + PI / 2.0);
 }

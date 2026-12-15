@@ -82,7 +82,7 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               cat grep head sort uniq tee host udp get serve nc chat time \
               ls mkdir rm echo pwd sh ps \
               remote login burn bench desk date greeter calculator editor \
-              processes terminal clear files mv talk view mk dhcp pictures
+              processes terminal clear files mv talk view mk dhcp pictures wave
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -142,14 +142,20 @@ MACHINE    := -machine virt -bios default -m $(MEM) -smp $(SMP) -kernel $(BOOT) 
 QEMU_EXTRA ?=
 QEMU_FLAGS := $(MACHINE) -nographic $(QEMU_EXTRA)
 # make screen: the same machine with a screen (a virtio GPU, step 31), a
-# keyboard (step 32) and a mouse (a tablet, step 91), in free virtio slots,
-# shown in a window.
+# keyboard (step 32), a mouse (a tablet, step 91) and a sound card (step
+# 141), in free virtio slots, shown in a window.
 # -serial mon:stdio: the serial port (and QEMU's Ctrl-A commands) stay in
 # the terminal.
+# AUDIO: where the sound goes, QEMU's -audiodev. On Linux, AUDIO=pa (or
+# alsa, pipewire); on a Mac, AUDIO=coreaudio. By default, into a file:
+# build/sound.wav, which any player plays.
+AUDIO      ?= wav,path=$(BUILD)/sound.wav
 SCREEN_FLAGS := $(MACHINE) -serial mon:stdio \
               -device virtio-gpu-device,bus=virtio-mmio-bus.1 \
               -device virtio-keyboard-device,bus=virtio-mmio-bus.2 \
-              -device virtio-tablet-device,bus=virtio-mmio-bus.4 $(QEMU_EXTRA)
+              -device virtio-tablet-device,bus=virtio-mmio-bus.4 \
+              -audiodev $(AUDIO),id=snd0 \
+              -device virtio-sound-device,audiodev=snd0,bus=virtio-mmio-bus.5 $(QEMU_EXTRA)
 
 .PHONY: all run screen dump disasm kernel-out test fuzz seed newdisk clean
 
@@ -206,6 +212,7 @@ $(BUILD)/user/view: disk/gfx.hob disk/window.hob disk/widgets.hob disk/dns.hob d
 $(BUILD)/user/pictures: disk/gfx.hob disk/window.hob disk/widgets.hob disk/bmp.hob
 $(BUILD)/user/calculator: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calc.hob disk/math.hob
 $(BUILD)/user/date $(BUILD)/user/ls: disk/calendar.hob
+$(BUILD)/user/wave: disk/math.hob
 $(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc: disk/dns.hob
 $(BUILD)/user/get: disk/http.hob
 $(BUILD)/user/sort: disk/order.hob
@@ -297,7 +304,8 @@ kernel-out:
 # cuts (tests/crash.py), the screen (tests/screen.py), open files
 # (tests/files.py), the shell's command line (tests/shell.py), mk
 # (tests/mk.py), hobby_os making itself with mk (tests/rebuild.py), the network
-# (tests/net.py) and the harts (tests/harts.py). All of them on 4 harts (step 48): programs spread over
+# (tests/net.py), the harts (tests/harts.py) and the sound card
+# (tests/sound.py). All of them on 4 harts (step 48): programs spread over
 # them, the kernel lock between them. TEST_SMP=1 for one.
 TEST_SMP   ?= 4
 ON_TEST    := HOBBY_SMP=$(TEST_SMP)
@@ -316,6 +324,7 @@ test: $(KERNEL) $(LOADER) $(USER_BINS) $(PICTURES)
 	$(ON_TEST) python3 tests/rebuild.py $(NEWDISK_FILES)
 	$(ON_TEST) python3 tests/net.py
 	$(ON_TEST) python3 tests/harts.py
+	$(ON_TEST) python3 tests/sound.py
 
 # Random programs, compiled by hobc and by seed/hobc: see tests/fuzz.py.
 fuzz: $(KERNEL) $(HOBC)

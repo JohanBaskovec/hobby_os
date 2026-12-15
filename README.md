@@ -246,6 +246,7 @@ Each step has a lesson in `docs/`:
 | 138 | When a file was changed: the time in each entry (seconds since 1970, from the clock), set when a file is written or a folder made, kept by a move; `ls -l` and a Changed column in Files show it; mkfs.py gives a file its file's time | [docs/138-file-times.md](docs/138-file-times.md) |
 | 139 | Several files chosen in Files: Shift and Ctrl with a click, Shift with the arrows, Ctrl-A; Delete, Cut, Copy, Paste and a drag do all of them. The clipboard holds their paths, a line each; a drag goes to desk in pieces, kept in memory it shares, so it can carry several long paths | [docs/139-several-files.md](docs/139-several-files.md) |
 | 140 | A Trash: Delete in Files moves what's chosen into /trash (std's move_to_trash, a rename under a free name); an icon at the desktop's bottom, full or empty, takes files dropped on it and opens Files there; Empty Trash and Shift-Delete delete for good, folders with all they hold. Menus go to desk in pieces: Files' Close and the Editor's Find Next show again | [docs/140-trash.md](docs/140-trash.md) |
+| 141 | A sound card: virtio-sound's stream out, 44100 16-bit samples a second, one channel; five buffers of 20 ms, given back by the card as it plays them, taken back at each tick. sound_write (SYS_SOUND) waits for room; wave plays a sine wave, with math.hob's new sin. Tests read what QEMU's card played, from a WAV file | [docs/141-sound-card.md](docs/141-sound-card.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -654,7 +655,7 @@ assembled.
   - [x] 139. Several files chosen, dragged and copied together
   - [x] 140. A Trash on the desktop
 - [ ] 141-144. Sound
-  - [ ] 141. A virtio-sound driver
+  - [x] 141. A virtio-sound driver
   - [ ] 142. Tones: a system call, and the first beep
   - [ ] 143. A WAV player
   - [ ] 144. Sounds in Rally and desk

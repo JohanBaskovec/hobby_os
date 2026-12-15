@@ -702,6 +702,7 @@ fn error_text(err: i64) -> []const u8 {
         case -22 { return "too many programs running"; }
         case -23 { return "not in the foreground"; }
         case -24 { return "shut down for writing"; }
+        case -25 { return "no sound card"; }
     }
     return "error";
 }
@@ -1297,6 +1298,24 @@ struct SystemInfo {
 // system_info: the numbers, now, into info -> 0, or an error.
 fn system_info(info: *SystemInfo) -> i64 {
     return syscall(SYS_SYSTEM, info as i64, 0, 0, 0);
+}
+
+// --- Sound (step 141) --------------------------------------------------------
+
+const SYS_SOUND: i64 = 43;
+const SOUND_RATE: i64 = 44100;          // the card's samples a second: 16
+                                        // bits each, one channel
+
+// sound_write: samples to play (16 bits each, little-endian, SOUND_RATE a
+// second) -> their length, once they're all in the sound card's buffers:
+// it waits while they're full. Or an error: -25, no sound card.
+fn sound_write(samples: []const u8) -> i64 {
+    return syscall(SYS_SOUND, samples.ptr as i64, samples.len, 0, 0);
+}
+
+// sound_left: bytes of samples given, not played yet (or an error).
+fn sound_left() -> i64 {
+    return syscall(SYS_SOUND, 0, 0, 0, 0);
 }
 
 // udp_open: a socket for datagrams to (ip, port), from our port local_port
