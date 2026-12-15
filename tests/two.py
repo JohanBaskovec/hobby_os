@@ -16,6 +16,7 @@ their own, 52:54:00:00:00:0b and ...:0c: hobby_os takes 10.0.2.11 and
   lists it, fetches it back.
 - step 163: Files on alpha: the Network, beta's /public; Paste sends a
   file there, a file opened from there comes into /downloads.
+- step 164: Sketch, shared: alpha's page and beta's, the same lines.
 """
 
 import os
@@ -34,12 +35,13 @@ from machine import Machine, MKFS                 # tools/machine.py
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 from screen import (read_hob_font, text_shown, files_row, files_status,    # (step 163)
                     editor_status, open_program, leave_desk, wait_pixel, until,
-                    SANS, SANS_BOLD, D_DESKTOP, D_WHITE)
+                    SANS, SANS_BOLD, D_DESKTOP, D_WHITE,
+                    held, BAR, PAPER, BLUE, RED, PEN_X, PEN_Y)                # (164)
 
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("machines", "hostname", "cat", "ls", "fileserve", "fetch", "send",
-                      "cmp", "desk", "files", "editor", "terminal", "sh")] + [
+                      "cmp", "desk", "files", "editor", "terminal", "sh", "sketch")] + [
     os.path.join(ROOT, "disk", f) for f in ("sans.font", "sans_bold.font", "sans_big.font",
                                              "sans_bold_big.font")]
 
@@ -188,6 +190,35 @@ def main():
         check("...beta's /public/cat is alpha's", re.search(r"the same \(\d+ bytes\)\n$", out), out)
         out = a.command("cmp hello.txt /downloads/hello.txt") or ""
         check("...alpha's /downloads/hello.txt is beta's", re.search(r"the same \(\d+ bytes\)\n$", out), out)
+
+        # Step 164: Sketch, shared: alpha shares its page, beta joins.
+        start_a = len(a.out)
+        a.type_text("sketch -share")
+        a.press("ret")
+        wait_pixel(a, 5, 5, BAR)
+        start_b = len(b.out)
+        b.type_text("sketch alpha")
+        b.press("ret")
+        check("shared sketch: alpha shares, beta joins: both pages",
+              wait_pixel(a, 5, 5, BAR) and wait_pixel(b, 5, 5, BAR))
+        time.sleep(1.5)                 # (beta finds alpha, connects.)
+        held(b, "right", 0.4)           # beta draws: blue, to the right.
+        check("shared sketch: beta's line, on alpha's page",
+              wait_pixel(a, PEN_X + 30, PEN_Y + 3, BLUE))
+        a.press("spc")                  # alpha: red, to the left.
+        held(a, "left", 0.4)
+        check("shared sketch: alpha's line, red, on beta's page",
+              wait_pixel(b, PEN_X - 30, PEN_Y + 3, RED))
+        b.press("c")
+        check("shared sketch: C on beta clears alpha's page too",
+              wait_pixel(a, PEN_X + 30, PEN_Y + 3, PAPER)
+              and wait_pixel(a, PEN_X - 30, PEN_Y + 3, PAPER))
+        b.press("esc")
+        b.wait_prompt(start_b)
+        a.press("esc")
+        a.wait_prompt(start_a)
+        out = a.command("echo back")
+        check("shared sketch: Esc on both, the shells again", out == "back\n", out)
     finally:
         for m in machines:
             m.stop()

@@ -269,6 +269,7 @@ Each step has a lesson in `docs/`:
 | 161 | Two hobby_os's on one network: `tests/two.py` relays frames between two QEMUs; an address from the card's MAC, `hostname` (system call 47), `machines`: a broadcast every kernel answers | [docs/161-two-machines.md](docs/161-two-machines.md) |
 | 162 | Files sent from one machine to the other: `fileserve` shares `/public` on TCP port 7778 (LIST, GET, PUT, a line each); `fetch` and `send`, with `netfiles.hob` finding a machine by its name; the root folder holds 512 entries | [docs/162-files-between-machines.md](docs/162-files-between-machines.md) |
 | 163 | The other machine's folders in Files: Up from `/` is the Network (`//`), the machines `machines` finds; a machine's `/public` listed, a file opened from there comes into `/downloads`, Paste sends a file there | [docs/163-network-in-files.md](docs/163-network-in-files.md) |
+| 164 | A shared Sketch: `sketch -share` serves the page on TCP, `sketch alpha` joins it from the other machine; each stroke, colour change and clear goes to the other side | [docs/164-shared-sketch.md](docs/164-shared-sketch.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -724,11 +725,11 @@ assembled.
   - [x] 158. Print Screen: screenshots as BMP files
   - [x] 159. Notifications
   - [x] 160. A clock with alarms
-- [ ] 161-164. Two machines
+- [x] 161-164. Two machines
   - [x] 161. Two hobby_os's on one network
   - [x] 162. Files sent from one to the other
   - [x] 163. The other machine's folders in Files
-  - [ ] 164. A shared Sketch
+  - [x] 164. A shared Sketch
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

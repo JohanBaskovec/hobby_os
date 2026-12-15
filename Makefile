@@ -204,7 +204,7 @@ $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
 $(BUILD)/user/tokens: user/hob/lexer.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/desk: disk/gfx.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally: disk/window.hob
-$(BUILD)/user/sketch: disk/bmp.hob
+$(BUILD)/user/sketch: disk/bmp.hob disk/netfiles.hob
 $(BUILD)/user/desk: disk/window.hob disk/widgets.hob disk/bmp.hob
 $(BUILD)/user/editor: disk/gfx.hob disk/window.hob disk/widgets.hob disk/text.hob disk/debugger.hob disk/math.hob
 $(BUILD)/user/dbg: disk/debugger.hob disk/math.hob

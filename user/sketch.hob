@@ -21,11 +21,22 @@
 // Since step 128, S saves the page in a picture: sketch1.bmp, then
 // sketch2.bmp..., in the folder it started in (bmp.hob). Pictures shows
 // them, and a page can too. (docs/128-pictures.md)
+//
+// Since step 164, a page two machines draw on together:
+//
+//     alpha> sketch -share        it waits for the others, on port 7779
+//     beta> sketch alpha          it joins alpha's page
+//
+// Each line drawn is sent to the others as a line of text, "L x0 y0 x1
+// y1 colour", and C clears every page; a line from another is drawn as
+// if it were ours. The one that shares passes what one sends on to the
+// rest: up to 4 can join. (docs/164-shared-sketch.md)
 
 import "std";
 import "gfx";
 import "window";
 import "bmp";
+import "netfiles";
 
 const PAPER: u32 = 0xf4f0e6;            // warm white
 const BAR: u32 = 0x1d3557;              // the title bar: a dark blue
@@ -33,6 +44,8 @@ const BAR_H: i64 = 40;
 const PEN: i64 = 6;                     // the pen's size, in pixels
 const STEP: i64 = 3;                    // pixels per frame
 const FRAME_MS: i64 = 20;
+const SKETCH_PORT: i64 = 7779;          // (step 164)
+const PEERS: i64 = 4;                   // who share the page, at most
 
 held: [KEY_COUNT]bool;                  // the keys down now
 colors: [_]u32 = { 0x1d3557, 0xe63946, 0x2a9d8f, 0xf4a261, 0x6a4c93 };
@@ -45,8 +58,37 @@ mouse_x: i64;                           // where the pointer is (-1: no
 mouse_y: i64;                           // mouse)
 note: [40]u8;                           // on the bar: "saved sketch1.bmp"
 note_len: i64;
+listener: i64 = -1;                     // sketch -share: its socket (164)
+peers: [PEERS]i64;                      // the connections to the others
+peer_count: i64;
+heard: [PEERS][256]u8;                  // what each sent, up to a "\n"
+heard_len: [PEERS]i64;
 
-fn main() -> i64 {
+fn main(args: []u8) -> i64 {
+    word: []const u8, _: []const u8 = split_word(args);
+    if equal(word, "-share") {          // (Step 164.)
+        listener = tcp_listen(SKETCH_PORT);
+        if listener < 0 {
+            print("sketch: can't share: ");
+            print(error_text(listener));
+            print("\n");
+            return 1;
+        }
+    } else if word.len > 0 {
+        ip: i64 = find_machine(word);
+        fd: i64 = -19;
+        if ip != 0 {
+            fd = tcp_connect(ip, SKETCH_PORT);
+        }
+        if fd < 0 {
+            print("sketch: ");
+            print(word);
+            print(" doesn't share a page (sketch -share there)\n");
+            return 1;
+        }
+        peers[0] = fd;
+        peer_count = 1;
+    }
     if !frame_open("Sketch", 60, 40, 760, 480, true) {
         print("sketch: no screen (make screen has one)\n");
         return 1;
@@ -82,6 +124,7 @@ fn main() -> i64 {
         }
         if moved && held[BTN_LEFT] {    // Held: it draws.
             line(old_x, old_y, x, y);
+            tell_line(old_x, old_y, x, y, -1);
         }
         if held[KEY_LEFT] {
             x -= STEP;
@@ -100,7 +143,9 @@ fn main() -> i64 {
         if !moved && (x != old_x || y != old_y) {
             frame_pointer_hide();       // (STEP is less than PEN: the
             line(old_x, old_y, x, y);   // squares overlap, no gaps.)
+            tell_line(old_x, old_y, x, y, -1);
         }
+        listen_to_others();             // (Step 164.)
         if mouse_x >= 0 && !gfx_pointer_on {
             frame_pointer_show(mouse_x, mouse_y);
         }
@@ -137,11 +182,13 @@ fn read_keys() -> bool {
                 draw_bar();
             } else if key == KEY_C {
                 new_page();
+                tell("C\n", -1);
             } else if key == KEY_S {
                 save();
             } else if key == BTN_LEFT {     // A dot, even without moving.
                 frame_pointer_hide();
                 line(x, y, x, y);
+                tell_line(x, y, x, y, -1);
             }
         }
     }
@@ -191,13 +238,156 @@ fn new_page() {
 // line: the pen from (x0, y0) to (x1, y1), a square every 2 pixels or
 // less: they overlap, no gaps.
 fn line(x0: i64, y0: i64, x1: i64, y1: i64) {
+    line_in(x0, y0, x1, y1, colors[color]);
+}
+
+fn line_in(x0: i64, y0: i64, x1: i64, y1: i64, ink: u32) {
     steps: i64 = max(abs(x1 - x0), abs(y1 - y0)) / 2 + 1;
     for i: i64 in 0..steps + 1 {
-        gfx_rect(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps, PEN, PEN, colors[color]);
+        gfx_rect(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps, PEN, PEN, ink);
     }
     left: i64 = min(x0, x1);
     top: i64 = min(y0, y1);
     gfx_damage(left, top, max(x0, x1) - left + PEN, max(y0, y1) - top + PEN);
+}
+
+// --- A page shared (step 164) ------------------------------------------------
+
+// tell_line: a line we drew (or one from another, passed on), to the
+// others but from (-1: all): "L x0 y0 x1 y1 colour", from the page's
+// top left corner (under the bar).
+fn tell_line(x0: i64, y0: i64, x1: i64, y1: i64, from: i64) {
+    if peer_count == 0 {
+        return;
+    }
+    room: [64]u8;
+    t: Builder = builder(room[..]);
+    t.add("L ");
+    t.add_int(x0);
+    t.add(" ");
+    t.add_int(y0 - BAR_H);
+    t.add(" ");
+    t.add_int(x1);
+    t.add(" ");
+    t.add_int(y1 - BAR_H);
+    t.add(" ");
+    t.add_int(color);
+    t.add("\n");
+    tell(t.text(), from);
+}
+
+fn tell(text: []const u8, from: i64) {
+    k: i64 = 0;
+    while k < peer_count {
+        if k != from && write(peers[k], text) != text.len {
+            drop_peer(k);               // Gone: it's dropped.
+            continue;
+        }
+        k += 1;
+    }
+}
+
+fn drop_peer(k: i64) {
+    _ = close(peers[k]);
+    for j: i64 in k..peer_count - 1 {
+        peers[j] = peers[j + 1];
+        heard_len[j] = heard_len[j + 1];
+        copy(heard[j][..], heard[j + 1][0..heard_len[j + 1]]);
+    }
+    peer_count -= 1;
+    say_peers();
+}
+
+// listen_to_others: a new one joining; and what each has sent: its
+// lines drawn (and passed on, if we share).
+fn listen_to_others() {
+    if listener >= 0 && peer_count < PEERS {
+        fds: [1]i64;
+        fds[0] = listener;
+        if poll(fds[..], 0) != 0 {
+            fd: i64 = accept(listener);
+            if fd >= 0 {
+                peers[peer_count] = fd;
+                heard_len[peer_count] = 0;
+                peer_count += 1;
+                say_peers();
+            }
+        }
+    }
+    k: i64 = 0;
+    while k < peer_count {
+        fds: [1]i64;
+        fds[0] = peers[k];
+        if poll(fds[..], 0) == 0 {
+            k += 1;
+            continue;
+        }
+        room: [256]u8;
+        got: i64 = read(peers[k], room[..]);
+        if got <= 0 {
+            drop_peer(k);
+            continue;
+        }
+        for i: i64 in 0..got {
+            if room[i] == '\n' {
+                heard_line(k, heard[k][0..heard_len[k]]);
+                heard_len[k] = 0;
+            } else if heard_len[k] < 256 {
+                heard[k][heard_len[k]] = room[i];
+                heard_len[k] += 1;
+            }
+        }
+        k += 1;
+    }
+}
+
+// heard_line: "L x0 y0 x1 y1 colour", or "C", from another.
+fn heard_line(k: i64, text: []const u8) {
+    if equal(text, "C") {
+        new_page();
+        if listener >= 0 {
+            tell("C\n", k);
+        }
+        return;
+    }
+    word: []const u8, rest: []const u8 = split_word(text);
+    if !equal(word, "L") {
+        return;
+    }
+    n: [5]i64;
+    for i: i64 in 0..5 {
+        part: []const u8, more: []const u8 = split_word(rest);
+        value: i64, ok: bool = parse_int(part);
+        if !ok {
+            return;
+        }
+        n[i] = value;
+        rest = more;
+    }
+    ink: u32 = colors[clamp(n[4], 0, colors.len - 1)];
+    frame_pointer_hide();
+    line_in(clamp(n[0], 0, screen_width - PEN), clamp(n[1] + BAR_H, BAR_H, screen_height - PEN),
+            clamp(n[2], 0, screen_width - PEN), clamp(n[3] + BAR_H, BAR_H, screen_height - PEN), ink);
+    if listener >= 0 {                  // Passed on, to the others.
+        mine: i64 = color;
+        color = clamp(n[4], 0, colors.len - 1);
+        tell_line(n[0], n[1] + BAR_H, n[2], n[3] + BAR_H, k);
+        color = mine;
+    }
+}
+
+// say_peers: the bar says how many share the page.
+fn say_peers() {
+    t: Builder = builder(note[..]);
+    t.add_int(peer_count);
+    t.add(" others on this page");
+    if peer_count == 1 {
+        t.clear();
+        t.add("1 other on this page");
+    }
+    note_len = t.len;
+    draw_bar();
+    note_len = 0;
 }
 
 // draw_bar: the title, the help, and the colour.

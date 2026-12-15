@@ -115,7 +115,7 @@ tokens: tokens.hob std.hob lexer.hob
 asm: asm.hob std.hob
     hobc asm.hob
 
-sketch: sketch.hob std.hob gfx.hob window.hob bmp.hob
+sketch: sketch.hob std.hob gfx.hob window.hob bmp.hob netfiles.hob
     hobc sketch.hob
 
 rally: rally.hob std.hob gfx.hob window.hob

@@ -715,6 +715,12 @@ to the Network, beta in it; beta's `/public` with what alpha sent it;
 Delete refused there; Paste sends `cat`; a file opened from beta comes
 into `/downloads` and the Editor. `cmp` then checks both copies.
 
+Step 164 ([docs/164-shared-sketch.md](../docs/164-shared-sketch.md)):
+`two.py` gives both machines screens: alpha runs `sketch -share`, beta
+`sketch alpha`; beta's line shows on alpha's page and alpha's red one on
+beta's; C on beta clears alpha's page too; Esc on both brings the shells
+back.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
