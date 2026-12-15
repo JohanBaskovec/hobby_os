@@ -703,6 +703,7 @@ fn error_text(err: i64) -> []const u8 {
         case -23 { return "not in the foreground"; }
         case -24 { return "shut down for writing"; }
         case -25 { return "no sound card"; }
+        case -26 { return "it isn't stopped"; }
     }
     return "error";
 }
@@ -923,6 +924,80 @@ fn process_name(p: *Process) -> []const u8 {
         n += 1;
     }
     return p.name[0..n];
+}
+
+// --- Debugging (step 153) ------------------------------------------------------
+// One program stops another, and looks at it: its registers, its memory.
+// For a debugger. Only a program it started itself, with debug_next
+// first: that one starts stopped, before its first instruction.
+// (docs/153-breakpoints.md)
+
+const SYS_DEBUG: i64 = 46;
+const DEBUG_NEXT: i64 = 1;
+const DEBUG_WAIT: i64 = 2;
+const DEBUG_REGS: i64 = 3;
+const DEBUG_SET_REGS: i64 = 4;
+const DEBUG_READ: i64 = 5;
+const DEBUG_WRITE: i64 = 6;
+const DEBUG_CONTINUE: i64 = 7;
+
+const STOP_START: i64 = 1;              // Why it stopped: before its first
+const STOP_BREAKPOINT: i64 = 2;         // instruction, an ebreak, or a
+const STOP_FAULT: i64 = 3;              // fault (it's killed when it goes on)
+
+const EBREAK: i64 = 0x00100073;         // the instruction: a breakpoint
+
+// Registers: a stopped program's, as the kernel saved them: where it is
+// (pc), then x1 to x31 (xN is x[N - 1]; x0 is always 0).
+struct Registers {
+    pc: i64,
+    x: [31]i64,
+}
+
+// register: xN, from 0 to 31.
+fn register(r: *Registers, n: i64) -> i64 {
+    if n <= 0 || n > 31 {
+        return 0;
+    }
+    return r.x[n - 1];
+}
+
+// debug_next: the next program we spawn starts stopped, for us to debug.
+fn debug_next() {
+    _ = syscall(SYS_DEBUG, DEBUG_NEXT, 0, 0, 0);
+}
+
+// debug_wait: wait until it stops (ms: -1 for ever) -> why: STOP_...; 0
+// if it ended (wait gives its exit code); -15 if not in time.
+fn debug_wait(pid: i64, ms: i64) -> i64 {
+    return syscall(SYS_DEBUG, DEBUG_WAIT, pid, ms, 0);
+}
+
+// debug_regs: its registers, stopped -> 0, or an error: -21, not a
+// program we debug; -26, it isn't stopped.
+fn debug_regs(pid: i64, r: *Registers) -> i64 {
+    return syscall(SYS_DEBUG, DEBUG_REGS, pid, r as i64, 0);
+}
+
+// debug_set_regs: change them (pc: where it goes on).
+fn debug_set_regs(pid: i64, r: *Registers) -> i64 {
+    return syscall(SYS_DEBUG, DEBUG_SET_REGS, pid, r as i64, 0);
+}
+
+// debug_read: the 8 bytes at that address of its memory (a multiple of
+// 8) -> 0, or an error (-6: not its memory).
+fn debug_read(pid: i64, address: i64, value: *i64) -> i64 {
+    return syscall(SYS_DEBUG, DEBUG_READ, pid, address, value as i64);
+}
+
+// debug_write: write them, even in its code (an ebreak).
+fn debug_write(pid: i64, address: i64, value: i64) -> i64 {
+    return syscall(SYS_DEBUG, DEBUG_WRITE, pid, address, value);
+}
+
+// debug_continue: it goes on.
+fn debug_continue(pid: i64) -> i64 {
+    return syscall(SYS_DEBUG, DEBUG_CONTINUE, pid, 0, 0);
 }
 
 struct Hart {                           // What harts gives, for each hart

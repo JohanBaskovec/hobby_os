@@ -1,0 +1,20 @@
+not ours: -21
+stopped: at the start
+read: 0
+write: 0
+continue: 0
+stopped: a breakpoint
+regs: 0
+pc: target's first instruction
+a0: 42
+its counter: 7
+ours: 0
+child: target gave 142
+ended: 0
+exit code: 142
+stopped: at the start
+stopped: a fault
+pc: in crasher
+
+*** debug_break (pid N) killed: store page fault at ..., address 0x0000000000000010 ***
+exit code: 255

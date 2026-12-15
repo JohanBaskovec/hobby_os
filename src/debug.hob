@@ -1,0 +1,370 @@
+// debug.hob - one process stops, and another looks at it (step 153)
+//
+// A part of the kernel, in Hob (hobc -k). One system call, 46:
+//
+//     debug(op, pid, a, b)
+//
+//     DEBUG_NEXT       the next program the caller spawns starts stopped,
+//                      before its first instruction: the caller is its
+//                      DEBUGGER
+//     DEBUG_WAIT       a = milliseconds (-1: for ever): wait for pid to
+//                      stop -> why: STOP_START, STOP_BREAKPOINT or
+//                      STOP_FAULT; 0 if it ended; -15 (no answer) if it
+//                      didn't stop in time
+//     DEBUG_REGS       a = 32 words, in the caller's memory: pid's pc,
+//                      then its registers x1 to x31, as they were when it
+//                      stopped
+//     DEBUG_SET_REGS   the other way: from those 32 words (the pc it goes
+//                      on at, a register a debugger changed)
+//     DEBUG_READ       a = an address in pid's memory (a multiple of 8),
+//                      b = a word in the caller's: what's there
+//     DEBUG_WRITE      a = the address, b = the new word, its code too
+//     DEBUG_CONTINUE   go on
+//
+//     -> 0, or an error: -21 (not a program it debugs), -26 (it isn't
+//        stopped), -6 (a bad address)
+//
+// A BREAKPOINT is an instruction: ebreak (0x00100073). The debugger
+// writes it over the instruction where it wants the program to stop,
+// keeping that one: the program runs, gets there, and the CPU traps
+// (cause 3). Until now, that killed it ("breakpoint at ..."). Debugged,
+// it stops instead: its registers are in its trap frame, as for any
+// trap, and it sleeps there until its debugger says "continue". To go on
+// past it, the debugger writes the instruction back, and the program
+// runs it at the same pc: nothing was lost. Unix's debuggers did it so
+// (ptrace, 1975), and gdb still does.
+//
+// The stopped program does the reads and writes of its memory ITSELF:
+// it's asleep in its own kernel code, with its page table, so a page it
+// hasn't read from its file yet comes as for any fault (step 74), and
+// its code, read-only (step 88), can be written: through the page's
+// address in memory, the kernel's own way in. Not a page other copies of
+// the program share (step 75): first a copy of its own. And from the
+// start a debugged program shares no pages with the others (as if it had
+// forked: proc_unshared), or a new copy could get the page with the
+// breakpoint.
+//
+// Its debugger does the asking: it puts the request (op, address, value)
+// in the table, wakes the program up, and waits for the result. Both
+// sleep with a deadline too (50 ms): the other may be gone, killed.
+// (docs/153-breakpoints.md)
+
+const MAX_PROCS: i64 = 32;               // the process table's slots (proc.s)
+const PAGE: i64 = 4096;
+const TICKS_PER_MS: i64 = 10000;        // QEMU's virt board's time counter
+const TIME: i64 = 0xc01;                // the time counter (a CSR)
+const POLL_MS: i64 = 50;                // a look every 50 ms, at least
+
+const DEBUG_NEXT: i64 = 1;              // The operations.
+const DEBUG_WAIT: i64 = 2;
+const DEBUG_REGS: i64 = 3;
+const DEBUG_SET_REGS: i64 = 4;
+const DEBUG_READ: i64 = 5;
+const DEBUG_WRITE: i64 = 6;
+const DEBUG_CONTINUE: i64 = 7;
+
+const STOP_START: i64 = 1;              // Why a program stopped.
+const STOP_BREAKPOINT: i64 = 2;
+const STOP_FAULT: i64 = 3;
+
+const ERR_BAD_ADDRESS: i64 = 6;         // Errors, as std.hob knows them.
+const ERR_NO_MEMORY: i64 = 14;
+const ERR_TIMEOUT: i64 = 15;
+const ERR_NO_CHILD: i64 = 21;
+const ERR_RUNNING: i64 = 26;
+
+const PTE_W: i64 = 1 << 2;              // writable (vm.s)
+
+// A trap frame, as trap.s saves it (traps.hob's TrapFrame): sepc, then
+// x1 to x31, 8 bytes each. Here only its address: traps.hob has the
+// structure (two .inc files can't both say TrapFrame.SIZE).
+
+// A debugged program: one for each slot of the process table.
+struct Debug {
+    pid: i64,                           // the program (0: none), so a slot
+    debugger: i64,                      // used again isn't taken for it
+    stopped: bool,
+    reason: i64,                        // STOP_...
+    frame: i64,                         // its trap frame, while stopped
+    op: i64,                            // a request: DEBUG_READ, DEBUG_WRITE
+    address: i64,                       // or DEBUG_CONTINUE; 0 when done
+    value: i64,
+    result: i64,
+}
+
+struct Debugs {
+    of: [MAX_PROCS]Debug,
+    next: [MAX_PROCS]i64,               // a debugger's PID: DEBUG_NEXT
+}
+
+// The kernel's functions.
+fn debug_table_address() -> i64;        // the table (proc.s)
+fn proc_pid() -> i64;
+fn proc_number() -> i64;
+fn proc_slot_of(pid: i64) -> i64;       // its slot, if it runs, or -1
+fn proc_unshared(slot: i64);
+fn proc_killed() -> i64;
+fn proc_pagetable() -> i64;
+fn code_written();                      // fence.i
+fn check_user_range(address: i64, length: i64) -> i64;
+fn check_user_write(address: i64, length: i64) -> i64;
+fn sleep_until(channel: i64, deadline: i64);
+fn wakeup(channel: i64);
+fn sharers(root: i64, page: i64, memory: i64) -> i64;    // (fault.hob)
+fn vm_walk(root: i64, address: i64, create: i64) -> i64;    // (vm.s)
+fn vm_flush();
+fn page_alloc() -> i64;                 // (page.s)
+
+fn table() -> *Debugs {
+    return debug_table_address() as *Debugs;
+}
+
+fn soon() -> i64 {
+    return csr_read(TIME) + POLL_MS * TICKS_PER_MS;
+}
+
+// sys_debug: system call 46.
+fn sys_debug(op: i64, pid: i64, a: i64, b: i64) -> i64 {
+    t: *Debugs = table();
+    if op == DEBUG_NEXT {
+        t.next[proc_number()] = proc_pid();
+        return 0;
+    }
+    slot: i64 = proc_slot_of(pid);
+    d: *Debug = &t.of[0];
+    if slot >= 0 {
+        d = &t.of[slot];
+    }
+    if slot < 0 || d.pid != pid || d.debugger != proc_pid() {
+        if op == DEBUG_WAIT && ended(t, pid) {
+            return 0;                   // It ended (its slot is free).
+        }
+        return -ERR_NO_CHILD;
+    }
+    if op == DEBUG_WAIT {
+        return wait_stop(d, a);
+    }
+    if !d.stopped {
+        return -ERR_RUNNING;
+    }
+    f: i64 = d.frame;
+    if op == DEBUG_REGS || op == DEBUG_SET_REGS {
+        if check_user_write(a, 32 * 8) == 0 {
+            return -ERR_BAD_ADDRESS;
+        }
+        for i: i64 in 0..32 {           // sepc, then x1 to x31
+            word: *i64 = (a + 8 * i) as *i64;
+            saved: *i64 = (f + 8 * i) as *i64;
+            if op == DEBUG_REGS {
+                *word = *saved;
+            } else {
+                *saved = *word;
+            }
+        }
+        return 0;
+    }
+    if op == DEBUG_READ || op == DEBUG_WRITE {
+        if (a & 7) != 0 {
+            return -ERR_BAD_ADDRESS;
+        }
+        if op == DEBUG_READ && check_user_write(b, 8) == 0 {
+            return -ERR_BAD_ADDRESS;
+        }
+        value: i64 = b;
+        if op == DEBUG_READ {
+            value = 0;
+        }
+        result: i64 = ask(d, op, a, value);
+        if result == 0 && op == DEBUG_READ {
+            *(b as *i64) = d.value;
+        }
+        return result;
+    }
+    if op == DEBUG_CONTINUE {
+        return ask(d, op, 0, 0);
+    }
+    return -ERR_BAD_ADDRESS;
+}
+
+// wait_stop: the debugger waits until its program stops, or ends.
+// ended: was pid a program the caller debugged, now ended? Its entry
+// stays in the table until its slot is used again.
+fn ended(t: *Debugs, pid: i64) -> bool {
+    for i: i64 in 0..MAX_PROCS {
+        if t.of[i].pid == pid && t.of[i].debugger == proc_pid() {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn wait_stop(d: *Debug, ms: i64) -> i64 {
+    pid: i64 = d.pid;
+    deadline: i64 = 0;
+    if ms >= 0 {
+        deadline = csr_read(TIME) + ms * TICKS_PER_MS;
+    }
+    while !d.stopped {
+        if proc_slot_of(pid) < 0 || d.pid != pid {
+            return 0;                   // It ended.
+        }
+        if proc_killed() != 0 {
+            return -ERR_TIMEOUT;
+        }
+        now: i64 = csr_read(TIME);
+        if deadline != 0 && now >= deadline {
+            return -ERR_TIMEOUT;
+        }
+        until: i64 = soon();
+        if deadline != 0 && deadline < until {
+            until = deadline;
+        }
+        sleep_until(&d.stopped as i64, until);
+    }
+    return d.reason;
+}
+
+// ask: the debugger's request, done by the stopped program -> its result.
+fn ask(d: *Debug, op: i64, address: i64, value: i64) -> i64 {
+    pid: i64 = d.pid;
+    d.address = address;
+    d.value = value;
+    d.result = 0;
+    d.op = op;
+    wakeup(&d.op as i64);
+    while d.op != 0 {
+        if proc_slot_of(pid) < 0 || d.pid != pid {
+            return -ERR_NO_CHILD;
+        }
+        sleep_until(&d.stopped as i64, soon());
+    }
+    return d.result;
+}
+
+// debug_spawned: (spawn.hob) a program was just spawned, not running
+// yet. If its parent asked for it (DEBUG_NEXT), it's debugged.
+fn debug_spawned(pid: i64) {
+    t: *Debugs = table();
+    me: i64 = proc_number();
+    if t.next[me] != proc_pid() {
+        return;
+    }
+    t.next[me] = 0;
+    slot: i64 = proc_slot_of(pid);
+    if slot < 0 {
+        return;
+    }
+    d: *Debug = &t.of[slot];
+    d.pid = pid;
+    d.debugger = proc_pid();
+    d.stopped = false;
+    d.reason = 0;
+    d.op = 0;
+    proc_unshared(slot);
+}
+
+// debugged: is the running program debugged?
+fn debugged() -> bool {
+    d: *Debug = &table().of[proc_number()];
+    return d.pid == proc_pid() && d.pid != 0;
+}
+
+// debug_first_run: (proc.s) a program is about to run its first
+// instruction. Debugged: it stops there first.
+fn debug_first_run(f: i64) {
+    if debugged() {
+        debug_stop(f, STOP_START);
+    }
+}
+
+// debug_trap: (traps.hob) an ebreak, or a fault the kernel can't fix ->
+// true if the program is debugged: it stopped, and its debugger let it go
+// on. (A fault: the caller kills it anyway, then.)
+fn debug_trap(f: i64, reason: i64) -> bool {
+    if !debugged() {
+        return false;
+    }
+    debug_stop(f, reason);
+    return true;
+}
+
+// debug_stop: the program stops, until its debugger says continue (or
+// it's gone, or the program's killed). Meanwhile, it does what the
+// debugger asks of its memory.
+fn debug_stop(f: i64, reason: i64) {
+    d: *Debug = &table().of[proc_number()];
+    d.frame = f;
+    d.reason = reason;
+    d.op = 0;
+    d.stopped = true;
+    wakeup(&d.stopped as i64);
+    while true {
+        op: i64 = d.op;
+        if op == DEBUG_CONTINUE {
+            d.op = 0;
+            break;
+        }
+        if op == DEBUG_READ {
+            d.result = peek(d);
+        } else if op == DEBUG_WRITE {
+            d.result = poke(d.address, d.value);
+        }
+        if op != 0 {
+            d.op = 0;
+            wakeup(&d.stopped as i64);
+            continue;
+        }
+        if proc_killed() != 0 || proc_slot_of(d.debugger) < 0 {
+            break;
+        }
+        sleep_until(&d.op as i64, soon());
+    }
+    d.stopped = false;
+    wakeup(&d.stopped as i64);
+    code_written();                     // Its code may have changed.
+}
+
+// peek: a word of the running program's memory, for its debugger.
+fn peek(d: *Debug) -> i64 {
+    if !user_word(d.address) {
+        return -ERR_BAD_ADDRESS;
+    }
+    d.value = *(d.address as *i64);
+    return 0;
+}
+
+// user_word: is there a word of the program's at that address, mapped
+// now? (Its file's, its stack's: check_user_range maps them.)
+fn user_word(address: i64) -> bool {
+    return check_user_range(address, 8) != 0;
+}
+
+// poke: write a word of the running program's memory, even its code.
+// Through the page's address in memory: the program may not write there,
+// but the kernel can. A page it may not write, that another program has
+// too (a copy of the program, before it was debugged): its own copy
+// first, with the same rights. (One it may write is its own, or memory
+// it shares on purpose: written there, as the program would.)
+fn poke(address: i64, value: i64) -> i64 {
+    if !user_word(address) {
+        return -ERR_BAD_ADDRESS;
+    }
+    root: i64 = proc_pagetable();
+    page: i64 = address & ~(PAGE - 1);
+    entry: *i64 = vm_walk(root, page, 0) as *i64;
+    memory: i64 = (*entry >> 10) << 12;
+    if (*entry & PTE_W) == 0 && sharers(root, page, memory) > 0 {
+        copy: i64 = page_alloc();
+        if copy == 0 {
+            return -ERR_NO_MEMORY;
+        }
+        for i: i64 in 0..PAGE / 8 {
+            *((copy + 8 * i) as *i64) = *((memory + 8 * i) as *i64);
+        }
+        memory = copy;
+        *entry = (memory >> 12) << 10 | (*entry & 0x3ff);
+        vm_flush();
+    }
+    *((memory + (address & (PAGE - 1))) as *i64) = value;
+    return 0;
+}

@@ -2119,7 +2119,7 @@ def term_memory(m, name, seen=0):
             if hit:
                 found[:] = [int(hit.group(1)), found[1] + 1]
         return found[1] > seen
-    until(look, 5)
+    until(look, 10)                     # (4 harts, busy: it can be slow.)
     return found[0], found[1]
 
 

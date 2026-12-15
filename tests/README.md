@@ -626,6 +626,15 @@ shows Processes' Graphs: a graph for each hart, its number on it; the
 last bars add up to a hart's worth (hang moves between harts); List, the
 table again; then hang is ended, or it would spin on.
 
+Step 153 ([docs/153-breakpoints.md](../docs/153-breakpoints.md)):
+`tests/programs/debug_break.hob` debugs a copy of itself with system
+call 46: the copy starts stopped, runs to an `ebreak` written over
+`target`'s first instruction, and there its pc, its a0 (42) and its
+variable (7) are read; 100 written into the variable makes `target` give
+142. A copy that stores at address 16 stops with its pc in `crasher`
+before the kernel kills it (exit code 255). Someone else's program gets
+-21, and `debug_wait` on one that ended says 0.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -49,6 +49,7 @@
 .include "trap.inc"
 .include "hart.inc"
 .include "share.inc"            # Shares.SIZE: hobc -k writes it (step 98)
+.include "debug.inc"            # Debugs.SIZE (step 153)
 
 .equ PAGE_SIZE,     4096
 .equ PTE_R,         1 << 1      # (Same values as in vm.s.)
@@ -190,6 +191,10 @@
 .global proc_poll_channel
 .global hart_scheduler
 .global proc_print_slot
+.global proc_slot_of
+.global proc_unshared
+.global debug_table_address
+.global code_written
 
 # -----------------------------------------------------------------------------
 # proc_init: make the code running now (the boot code, soon the shell) the
@@ -654,10 +659,14 @@ locked_fork:
     ret
 
 # A new process starts here, on its first turn, with sp = its trap frame.
-# Its floating-point registers first: 0 (step 72).
+# Its floating-point registers first: 0 (step 72). Then, if it's debugged
+# (step 153), it stops before its first instruction (debug.hob): it may
+# sleep there, its registers all saved.
 proc_first_run:
     ld      a0, H_PROC(tp)
     call    fregs_load
+    mv      a0, sp
+    call    debug_first_run
     j       trap_return
 
 # -----------------------------------------------------------------------------
@@ -1721,6 +1730,50 @@ proc_number:
     divu    a0, t0, t1
     ret
 
+# proc_slot_of: a0 = a PID -> a0 = its slot's number, if it's running,
+# ready to or asleep; -1 if not: no such process, or a zombie (step 153:
+# debug.hob)
+proc_slot_of:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    call    find_pid
+    ld      ra, 8(sp)
+    addi    sp, sp, 16
+    beqz    a0, 1f
+    ld      t0, P_STATE(a0)
+    li      t1, ZOMBIE
+    beq     t0, t1, 1f
+    la      t1, proc_table
+    sub     t0, a0, t1
+    li      t1, PROC_SIZE
+    divu    a0, t0, t1
+    ret
+1:  li      a0, -1
+    ret
+
+# proc_unshared: a0 = a slot's number: the program there shares its pages
+# with no other copy of it (step 153: a debugger may write to its code).
+# As if it had forked: proc_slot says it has no file.
+proc_unshared:
+    li      t0, PROC_SIZE
+    mul     t0, a0, t0
+    la      t1, proc_table
+    add     t1, t1, t0
+    li      t0, 1
+    sd      t0, P_FORKED(t1)
+    ret
+
+# debug_table_address: -> a0 = debug.hob's table (step 153)
+debug_table_address:
+    la      a0, debug_table
+    ret
+
+# code_written: instructions were written (a breakpoint, step 153): this
+# hart fetches them anew.
+code_written:
+    fence.i
+    ret
+
 # proc_files: -> a0 = the address of the running process's 32 file
 # descriptors (for file.hob, step 35)
 proc_files:
@@ -2120,6 +2173,7 @@ state_names:    .dword state_unused, state_ready, state_sleeping, state_zombie
 .balign 8
 proc_table:     .space PROC_SIZE * MAX_PROCS
 share_table:    .space Shares.SIZE  # Memory processes share (share.hob)
+debug_table:    .space Debugs.SIZE  # Programs debugged (debug.hob, step 153)
 sched_last:     .dword 0        # The slot that got the last turn
 next_pid:       .dword 0        # PID for the next process
 fg_group:       .dword 0        # The foreground group, 0 if none

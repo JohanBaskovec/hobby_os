@@ -30,6 +30,8 @@ const IRQ_S_TIMER: i64 = 5;             // the timer
 const IRQ_S_EXTERNAL: i64 = 9;          // a device
 const INTERRUPT: i64 = 1 << 63;         // scause's top bit: an interrupt
 
+const STOP_BREAKPOINT: i64 = 2;         // why a debugged program stops
+const STOP_FAULT: i64 = 3;              // (debug.hob, step 153)
 const FAULT_FIXED: i64 = 0;             // page_fault's answers (fault.hob)
 const FAULT_STACK_OVERFLOW: i64 = 2;
 const FAULT_NO_MEMORY: i64 = 3;
@@ -52,6 +54,7 @@ fn proc_exit(code: i64);
 fn proc_print_current();
 fn syscall_handle(frame: *TrapFrame);   // (syscall.s)
 fn page_fault(cause: i64, address: i64) -> i64;     // (fault.hob)
+fn debug_trap(f: *TrapFrame, reason: i64) -> bool;  // (debug.hob)
 fn device_interrupt() -> i64;           // (trap.s)
 fn trap_panic(cause: i64, pc: i64, value: i64);
 fn exception_name(cause: i64) -> i64;
@@ -87,11 +90,15 @@ fn trap_handler(cause: i64, pc: i64, value: i64, f: *TrapFrame) {
         if cause == CAUSE_USER_ECALL {
             f.sepc = pc + 4;            // A system call: resume after the
             syscall_handle(f);          // ecall (4 bytes), or it runs again.
+        } else if cause == CAUSE_BREAKPOINT && debug_trap(f, STOP_BREAKPOINT) {
+            // A breakpoint, debugged (step 153): it stopped, and its
+            // debugger let it go on, at f.sepc (the instruction back).
         } else {                        // A fault: a page it may have, now
             why: i64 = page_fault(cause, value);    // (step 73: fault.hob)?
             if why != FAULT_FIXED {     // If so, it runs its instruction
-                crash(cause, pc, value, why);   // again, and goes on.
-            }
+                _ = debug_trap(f, STOP_FAULT);  // again, and goes on. If
+                crash(cause, pc, value, why);   // not, its debugger looks
+            }                           // first (step 153).
         }
     } else if cause == CAUSE_BREAKPOINT {
         breakpoint(pc, f);

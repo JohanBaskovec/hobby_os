@@ -127,6 +127,8 @@
 #   44  tone        a0 = Hz, a1 = ms             0, or < 0 (sound.s, 142)
 #   45  nice        a0 = PID (0: the caller),    0, or < 0 (proc_nice,
 #                   a1 = 0 to 9                  step 149)
+#   46  debug       a0 = what, a1 = PID,         0, or < 0 (debug.hob,
+#                   a2, a3: see debug.hob        step 153)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -155,7 +157,7 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         46
+.equ SYS_COUNT,         47
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         72      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -1038,7 +1040,7 @@ syscall_table:
     .dword proc_fork, display_mouse, sys_clock, sys_power
     .dword sys_share, sys_unshare, sys_try_write, sys_rename
     .dword sys_terminal, sys_network, sys_system, sys_sound
-    .dword sys_tone, proc_nice
+    .dword sys_tone, proc_nice, sys_debug
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

@@ -1,0 +1,99 @@
+import "std";
+// Breakpoints (step 153): this program debugs a copy of itself. The copy
+// starts stopped; an ebreak goes over target's first instruction; the
+// copy runs, and stops there; its registers and a variable are read, the
+// variable changed; the instruction goes back, and the copy goes on.
+// Then a copy that crashes: its debugger sees it first.
+
+counter: i64 = 0;
+
+fn target(n: i64) -> i64 {
+    return n + counter;
+}
+
+fn crasher() -> i64 {
+    low: i64 = 16;                      // (Not 0: Hob checks for null.)
+    *(low as *i64) = 1;                 // a store at address 16: a fault
+    return 0;
+}
+
+fn child() -> i64 {
+    counter = 7;
+    got: i64 = target(42);
+    print("child: target gave ");
+    print_int(got);
+    print("\n");
+    return got;
+}
+
+fn show(what: []const u8, n: i64) {
+    print(what);
+    print_int(n);
+    print("\n");
+}
+
+fn stopped(pid: i64) -> i64 {
+    why: i64 = debug_wait(pid, 5000);
+    if why == STOP_START {
+        print("stopped: at the start\n");
+    } else if why == STOP_BREAKPOINT {
+        print("stopped: a breakpoint\n");
+    } else if why == STOP_FAULT {
+        print("stopped: a fault\n");
+    } else {
+        show("debug_wait: ", why);
+    }
+    return why;
+}
+
+fn main(args: []u8) -> i64 {
+    if equal(args, "child") {
+        return child();
+    } else if equal(args, "crash") {
+        return crasher();
+    }
+    regs: Registers;
+    show("not ours: ", debug_regs(1, &regs));
+
+    debug_next();
+    pid: i64 = spawn("debug_break child", STDIN, STDOUT);
+    _ = stopped(pid);
+    at: fn(i64) -> i64 = target;
+    address: i64 = at as i64;
+    word: i64 = 0;
+    show("read: ", debug_read(pid, address & ~7, &word));
+    shift: i64 = (address & 7) * 8;
+    mask: i64 = 0xffffffff << shift;
+    show("write: ", debug_write(pid, address & ~7, (word & ~mask) | (EBREAK << shift)));
+    show("continue: ", debug_continue(pid));
+    _ = stopped(pid);
+
+    show("regs: ", debug_regs(pid, &regs));
+    if regs.pc == address {
+        print("pc: target's first instruction\n");
+    }
+    show("a0: ", register(&regs, 10));
+    there: i64 = 0;
+    _ = debug_read(pid, &counter as i64, &there);
+    show("its counter: ", there);
+    show("ours: ", counter);
+    _ = debug_write(pid, &counter as i64, 100);
+    _ = debug_write(pid, address & ~7, word);
+    _ = debug_continue(pid);
+    show("ended: ", debug_wait(pid, 5000));
+    show("exit code: ", wait(pid));
+
+    debug_next();
+    pid = spawn("debug_break crash", STDIN, STDOUT);
+    _ = stopped(pid);
+    _ = debug_continue(pid);
+    _ = stopped(pid);
+    _ = debug_regs(pid, &regs);
+    bad: fn() -> i64 = crasher;
+    if regs.pc >= bad as i64 && regs.pc < bad as i64 + 64 {
+        print("pc: in crasher\n");
+    }
+    _ = debug_continue(pid);
+    show("exit code: ", wait(pid));
+    return 0;
+}

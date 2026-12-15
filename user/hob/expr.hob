@@ -1218,8 +1218,9 @@ fn compile_as() -> (i64, bool, i64) {
                     } else {                // ...or with instructions.
                         emit_cut(storage_type(to), A0);
                     }
-                } else if is_enum(to) || !is_pointer(type) || to != TY_I64 && to != TY_U64 {
-                    cant_convert(type, to, line, col);
+                } else if is_enum(to) || !is_pointer(type) && !is_func(type)
+                        || to != TY_I64 && to != TY_U64 {   // (A function's
+                    cant_convert(type, to, line, col);      // address: step 153.)
                 }
             } else {                        // To a pointer: from a pointer,
                 if !is_pointer(to) {        // null, an i64, a u64 or a number.
