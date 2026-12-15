@@ -268,6 +268,7 @@ struct Window {
     fixed: bool,                        // ... it can't change size
     bar: i64,                           // ... the menus in its menu bar
                                         // (step 102): 0, no bar
+    space: i64,                         // the desktop it's on (step 179)
 }
 
 struct DeskIcon {                       // An icon on the desktop (step 129)
@@ -321,6 +322,7 @@ about: [_][]const u8 = {
 windows: [MAX_WINDOWS]Window;           // bottom first: the last is in front
 count: i64;
 opened: i64;                            // windows ever opened: the next id
+space: i64;                             // the desktop shown (step 179)
 sans: *Font;
 bold: *Font;
 held: [KEY_COUNT]bool;
@@ -710,7 +712,16 @@ fn press_taskbar() {
         open_history();                 // The clock: the notifications (177).
         return;
     }
+    for k: i64 in 0..SPACES {           // The pager: that desktop (179).
+        if inside(mouse_x, mouse_y, pager_x(k), screen_height - TASKBAR_H + 4, 18, TASKBAR_H - 6) {
+            go_space(k, false);
+            return;
+        }
+    }
     for i: i64 in 0..count {
+        if windows[i].space != space {
+            continue;
+        }
         x: i64, y: i64, w: i64, h: i64 = task_button(i);
         if inside(mouse_x, mouse_y, x, y, w, h) {
             if i == active() {
@@ -781,7 +792,7 @@ fn open_window(program: i64, x: i64, y: i64, w: i64, h: i64, title: []const u8, 
         event: event, min_w: MIN_W, min_h: MIN_H,
         id: opened, minimized: false, maximized: false, normal: GfxRect { x: x, y: y, w: w, h: h },
         client: -1, number: 0, pixels: no_pixels[0..0], pw: 0, ph: 0, max_w: 0, max_h: 0, told_w: 0, told_h: 0,
-        fixed: false, bar: 0 };
+        fixed: false, bar: 0, space: space };
     count += 1;
     opened += 1;
 }
@@ -792,6 +803,7 @@ fn show_window(program: i64, x: i64, y: i64, w: i64, h: i64, title: []const u8, 
     for i: i64 in 0..count {
         if windows[i].program == program {
             windows[i].minimized = false;
+            windows[i].space = space;   // (From another desktop: here.)
             raise(i);
             paint_window(count - 1);
             paint_taskbar();
@@ -807,13 +819,18 @@ fn show_window(program: i64, x: i64, y: i64, w: i64, h: i64, title: []const u8, 
     paint_taskbar();
 }
 
+// shown: is it on the screen? Not minimized, and on the desktop shown.
+fn shown(w: *Window) -> bool {
+    return !w.minimized && w.space == space;
+}
+
 // window_at: the front-most window under (x, y), or -1. Minimized ones
-// aren't there.
+// aren't there, nor those on other desktops.
 fn window_at(x: i64, y: i64) -> i64 {
     i: i64 = count - 1;
     while i >= 0 {
         w: *Window = &windows[i];
-        if !w.minimized && inside(x, y, w.x, w.y, w.w, w.h) {
+        if shown(w) && inside(x, y, w.x, w.y, w.w, w.h) {
             return i;
         }
         i -= 1;
@@ -821,11 +838,11 @@ fn window_at(x: i64, y: i64) -> i64 {
     return -1;
 }
 
-// active: the window that has the blue title: the front-most one that
-// isn't minimized. -1 if there's none.
+// active: the window that has the blue title: the front-most one shown
+// (on this desktop, not minimized). -1 if there's none.
 fn active() -> i64 {
     i: i64 = count - 1;
-    while i >= 0 && windows[i].minimized {
+    while i >= 0 && !shown(&windows[i]) {
         i -= 1;
     }
     return i;
@@ -1000,14 +1017,18 @@ fn edges_at(w: *Window, x: i64, y: i64) -> i64 {
 // the windows opened, not the order on the screen: a button doesn't jump
 // when its window comes to the front.
 fn task_button(i: i64) -> (i64, i64, i64, i64) {
-    place: i64 = 0;
+    place: i64 = 0;                     // (Among this desktop's: 179.)
+    here: i64 = 0;
     for j: i64 in 0..count {
-        if windows[j].id < windows[i].id {
-            place += 1;
+        if windows[j].space == windows[i].space {
+            here += 1;
+            if windows[j].id < windows[i].id {
+                place += 1;
+            }
         }
     }
-    room: i64 = screen_width - 108 - TASK_X;   // (The clock, its badge.)
-    w: i64 = min(TASK_W, room / max(count, 1));
+    room: i64 = pager_x(0) - 4 - TASK_X;    // (The pager, the badge, the clock.)
+    w: i64 = min(TASK_W, room / max(here, 1));
     return TASK_X + place * w, screen_height - TASKBAR_H + 4, w - 4, TASKBAR_H - 6;
 }
 
@@ -1083,6 +1104,7 @@ fn show_program(command: []const u8) {
         w: *Window = &windows[i];
         if w.client >= 0 && equal(clients[w.client].command, command) {
             w.minimized = false;
+            w.space = space;            // (From another desktop: here.)
             raise(i);
             paint_window(count - 1);
             paint_taskbar();
@@ -1242,7 +1264,7 @@ fn request(c: i64) {
         if pw >= 0 && ph >= 0 && pw <= w.max_w && ph <= w.max_h {
             w.pw = pw;
             w.ph = ph;
-            if !w.minimized {
+            if shown(w) {
                 repaint(w, m.args[0], m.args[1], m.args[2], m.args[3]);
             }
         }
@@ -1714,6 +1736,14 @@ fn desk_key(key: i64) -> bool {
         switch_step(shift);
         return true;
     }
+    if (key == KEY_LEFT || key == KEY_RIGHT) && alt && held[KEY_LEFTCTRL] {
+        step: i64 = 1;                  // Ctrl-Alt-arrows: the desktop
+        if key == KEY_LEFT {            // next to this one (179); with
+            step = SPACES - 1;          // Shift, the window in front
+        }                               // taken along.
+        go_space((space + step) % SPACES, shift);
+        return true;
+    }
     if switching && key == KEY_ESC {    // (Changed its mind.)
         switching = false;
         paint_switcher();
@@ -1853,6 +1883,42 @@ fn bar_step(step: i64) {
     light_first(PROGRAM_MENU);
 }
 
+// --- Several desktops (step 179) ---------------------------------------------------
+//
+// Four desktops, each with its windows. A window is on the one it was
+// opened on (Window.space); only the shown desktop's windows are drawn,
+// can be clicked, and have taskbar buttons. Ctrl-Alt-Left and -Right go
+// to the one before, after; with Shift, the window in front comes along.
+// The pager, left of the clock, shows them: the one shown white, those
+// with windows in black. Alt-Tab lists every window, and goes to its
+// desktop.
+
+const SPACES: i64 = 4;
+
+// pager_x: where desktop k's number is, on the taskbar.
+fn pager_x(k: i64) -> i64 {
+    return screen_width - 104 - (SPACES - k) * 20;
+}
+
+// go_space: desktop k shown; taking: the active window comes along.
+fn go_space(k: i64, taking: bool) {
+    if depth > 0 {
+        close_menus();
+    }
+    if k == space {
+        return;
+    }
+    f: i64 = active();
+    if taking && f >= 0 {
+        windows[f].space = k;
+    }
+    space = k;
+    if taking && f >= 0 {               // (In front there too.)
+        raise(f);
+    }
+    paint(0, 0, screen_width, screen_height);
+}
+
 // switch_step: Alt-Tab, once more: the next window in the list (Shift:
 // the one before). The first time, the list shows, the window behind the
 // front one chosen.
@@ -1885,6 +1951,9 @@ fn switch_done() {
     }
     j: i64 = count - 1 - switch_pick;
     windows[j].minimized = false;
+    if windows[j].space != space {      // (On another desktop: there.)
+        go_space(windows[j].space, false);
+    }
     raise(j);
     paint_window(count - 1);
     paint_taskbar();
@@ -2314,7 +2383,7 @@ fn keep_note(from: []const u8, what: []const u8) {
     kept_time[k] = clock();
     kept_count += 1;
     for i: i64 in 0..count {            // The list open: it shows it.
-        if windows[i].program == DO_HISTORY && !windows[i].minimized {
+        if windows[i].program == DO_HISTORY && shown(&windows[i]) {
             paint_window(i);
             return;
         }
@@ -2479,7 +2548,7 @@ fn paint(x: i64, y: i64, w: i64, h: i64) {
     }
     for i: i64 in 0..count {
         win: *Window = &windows[i];
-        if !win.minimized && overlaps(win.x, win.y, win.w, win.h, x, y, w, h) {
+        if shown(win) && overlaps(win.x, win.y, win.w, win.h, x, y, w, h) {
             draw_window(win, i == active());
         }
     }
@@ -2682,7 +2751,10 @@ fn draw_taskbar() {
     _ = bold.draw(11 + d, y + 9 + d, "h", WHITE);   // square, an h.
     _ = bold.draw(26 + d, y + 9 + d, "Start", BLACK);
     front: i64 = active();              // A button for each window: pressed
-    for i: i64 in 0..count {            // in for the active one.
+    for i: i64 in 0..count {            // in for the active one. (This
+        if windows[i].space != space {  // desktop's: step 179.)
+            continue;
+        }
         bx: i64, by: i64, bw: i64, bh: i64 = task_button(i);
         down: bool = i == front;
         button(bx, by, bw, bh, down);
@@ -2696,6 +2768,24 @@ fn draw_taskbar() {
             _ = sans.draw(bx + 6, by + 5, windows[i].title, BLACK);
         }
         gfx_pop_clip();
+    }
+    for k: i64 in 0..SPACES {           // The pager (step 179): 1 to 4,
+        px: i64 = pager_x(k);           // the one shown sunk in, white.
+        digit: [1]u8;
+        digit[0] = '1' + k as u8;
+        color: u32 = SHADOW;            // (Grey: no windows on it.)
+        for i: i64 in 0..count {
+            if windows[i].space == k {
+                color = BLACK;
+            }
+        }
+        if k == space {
+            sunken(px, y + 5, 18, TASKBAR_H - 8);
+            gfx_rect(px + 2, y + 7, 14, TASKBAR_H - 12, WHITE);
+            _ = bold.draw(px + (18 - bold.width(digit[..])) / 2, y + 9, digit[..], BADGE);
+        } else {
+            _ = sans.draw(px + (18 - sans.width(digit[..])) / 2, y + 9, digit[..], color);
+        }
     }
     cx: i64 = screen_width - 70;        // The clock, sunk in.
     sunken(cx, y + 4, 66, TASKBAR_H - 6);
@@ -3499,7 +3589,7 @@ fn measure_about() {
 fn about_again() {
     for i: i64 in 0..count {
         w: *Window = &windows[i];
-        if w.program == DO_ABOUT && !w.minimized {
+        if w.program == DO_ABOUT && shown(w) {
             measure_about();
             ix: i64, iy: i64, iw: i64, ih: i64 = inner(w);
             repaint(w, 0, 98, iw, ih - 98);

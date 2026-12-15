@@ -1718,6 +1718,54 @@ def test_calendar(m):
     m.command("rm /events.txt")
 
 
+def pager_lit(m, k):
+    """The taskbar's pager (step 179): desktop k's number, white: shown."""
+    return soon(lambda: pixel(m, 1024 - 104 - (4 - k) * 20 + 3, 768 - 30 + 8) == D_WHITE)
+
+
+def test_desktops(m):
+    """Several desktops (step 179): the Clock on the first; Ctrl-Alt-Right,
+    the second, without it or its taskbar button; the Calendar there;
+    Ctrl-Alt-Left, back; Ctrl-Alt-Shift-Right, the Clock taken along; the
+    pager's 4th, empty; Alt-Tab to a window on the second: there."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Clock")
+
+    def clock_title():
+        return shown_now(m, bold, CLOCK[0] + 3, CLOCK[1] - 17, "Clock", D_WHITE)
+
+    def calendar_title():
+        return shown_now(m, bold, AGENDA_AT[0] + 3, AGENDA_AT[1] - 17, "Calendar", D_WHITE)
+
+    check("desktops: the Clock, on the first", soon(clock_title) and pager_lit(m, 0))
+    m.press("ctrl", "alt", "right")
+    check("desktops: Ctrl-Alt-Right, the second: no Clock, nor its taskbar button",
+          pager_lit(m, 1) and soon(lambda: not clock_title()
+                                   and not shown_now(m, bold, 74, 768 - 30 + 9, "Clock", D_BLACK)))
+    open_program(m, "Calendar")
+    check("desktops: the Calendar, on the second", soon(calendar_title))
+    m.press("ctrl", "alt", "left")
+    check("desktops: Ctrl-Alt-Left, the first again: the Clock, not the Calendar",
+          pager_lit(m, 0) and soon(lambda: clock_title() and not calendar_title()))
+    m.press("ctrl", "alt", "shift", "right")
+    check("desktops: Ctrl-Alt-Shift-Right, the Clock taken along, in front",
+          pager_lit(m, 1) and soon(clock_title))
+    m.press("ctrl", "alt", "left")
+    check("...the first: empty now", pager_lit(m, 0) and soon(lambda: not clock_title()))
+    m.click(1024 - 104 - 20 + 9, 768 - 15)  # The pager's 4.
+    check("desktops: the pager's 4: empty too", pager_lit(m, 3))
+    m.key("alt")
+    m.press("tab")
+    m.key("alt", down=False)
+    check("desktops: Alt-Tab, to a window on the second: there",
+          pager_lit(m, 1) and soon(lambda: calendar_title() or clock_title()))
+    leave_desk(m, start)
+
+
 def settings_item(m, y):
     """Start, Settings, and the item whose middle is at y."""
     m.click(30, 752)
@@ -3541,6 +3589,7 @@ def main():
         test_notifications(m)
         test_clock(m)
         test_calendar(m)
+        test_desktops(m)
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)

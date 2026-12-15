@@ -806,6 +806,12 @@ and desk's notification; this month, today framed with its dot; `>` and
 `<`; the 1st picked, two events typed, sorted, one's x; `/events.txt`
 sorted.
 
+Step 179 ([docs/179-desktops.md](../docs/179-desktops.md)):
+`screen.py`'s desktops test: the Clock on the first; Ctrl-Alt-Right, the
+second, without it or its taskbar button; the Calendar there; back;
+Ctrl-Alt-Shift-Right takes the Clock along; the pager's 4; Alt-Tab to a
+window on the second.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
