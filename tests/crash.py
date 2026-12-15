@@ -174,11 +174,12 @@ CHANGES = [
     ("rm hobbyfs.txt", 6, 3, 2,
      lambda made: (set(), {"hobbyfs.txt"}) if made else ({"hobbyfs.txt"}, set())),
     # The old one deleted, the new one written: the same folder block,
-    # and two blocks of the FAT, the old block's and the new one's (since
-    # step 162 the contents start at 210: the first free block, after
-    # these few files, is past 255, in the FAT's second block): each
-    # twice, once in the journal.
-    ("write hello.txt bye", 9, 5, 3,
+    # and the FAT's block of the old block and the new one: the same one
+    # since step 165, the contents starting at 596, in the FAT's third
+    # block, which holds 768 at most. (From step 162 to 164, 210: the
+    # first free block was past 255, in the FAT's second block, a change
+    # of 3.)
+    ("write hello.txt bye", 7, 4, 2,
      lambda made: ({"hello.txt"}, set())),
     # A program, mv (step 110): the old entry cleared, the new one
     # written, in the same folder block: 1 into the journal.
@@ -356,6 +357,72 @@ def after_a_cut(base, tmp):
         m.stop()
 
 
+def a_big_change(tmp):
+    """Step 165: a change of more than 127 blocks, whose header takes more
+    than one block (128 numbers in one). Its other blocks are written
+    before the first, which says how many there are: a cut between them
+    leaves the old file system."""
+    print("-- a change of 255 blocks: a header of 2 blocks")
+    image = os.path.join(tmp, "big.img")
+    big = os.path.join(tmp, "big")
+    room = tool.BLOCK_COUNT - tool.DATA_START - os.path.getsize(KERNEL) // 512 - 20
+    open(big, "wb").write(b"x" * room * 512)
+    subprocess.check_call([sys.executable, MKFS, "--new", image, FILES[0], "kernel=" + KERNEL,
+                           big], stdout=subprocess.DEVNULL)
+    os.remove(big)
+    disk = tool.Disk(image)
+    blocks = 1 + len({b // 256 for b in disk.chain(disk.find(disk.root, "big")[3])})
+    check(f"  rm big: a change of {blocks} blocks, the root's and the FAT's", blocks > 128,
+          blocks)
+    m = Machine(copy(image, tmp, "count.img"))
+    try:
+        before = writes(m)
+        m.command("rm big")
+        after = writes(m)
+        out = m.command("journal")
+    finally:
+        m.stop()
+    # Into the journal; the header's second block, its first; in place;
+    # the header cleared.
+    check(f"  ...{2 * blocks + 3} writes", None not in (before, after)
+          and after - before == 2 * blocks + 3, (before, after))
+    check("  ...journal says so", f"the last one, {blocks} blocks" in (out or ""), out)
+    got = cut(copy(image, tmp, "cut.img"), blocks + 1, "rm big")
+    check("  a cut before the header's first block: nothing happened",
+          not isinstance(got, str) and got[:2] == (0, "") and "big" in got[2], got)
+    cutting = copy(image, tmp, "cut.img")
+    got = cut(cutting, blocks + 2, "rm big")
+    check(f"  a cut after it: the change, finished at boot ({blocks} blocks)",
+          not isinstance(got, str) and got[:2] == (blocks, "") and "big" not in got[2], got)
+    cutting = copy(image, tmp, "cut.img")
+    m = Machine(cutting)
+    try:
+        m.command(f"powercut {blocks + 2}")
+        m.send("rm big\r")
+        m.p.wait(timeout=TIMEOUT)
+    finally:
+        stopped(m)
+    loaded = copy(cutting, tmp, "loaded.img")
+    m = Machine(loaded, boot=LOADER)
+    try:
+        text = m.boot_text or ""
+        check("  ...the loader reads its header's 2 blocks, and finds kernel",
+              f"Loading kernel ({os.path.getsize(KERNEL)} bytes)" in text, text)
+        found = FINISHED.search(text)
+        check("  ...and the kernel it loaded finishes the change",
+              found and found.group(1) == str(blocks), text)
+    finally:
+        m.stop()
+    out = subprocess.run([sys.executable, MKFS, cutting, "other.txt=" + FILES[0]],
+                         capture_output=True, text=True).stdout
+    check(f"  mkfs.py too: it finishes the change ({blocks} blocks)",
+          f"finished from the journal ({blocks} blocks)" in out, out)
+    disk = tool.Disk(cutting)
+    check("  ...big is gone", disk.find(disk.root, "big") is None, disk.find(disk.root, "big"))
+    for name in ("big.img", "count.img", "cut.img", "loaded.img"):
+        os.remove(os.path.join(tmp, name))
+
+
 def everything_written(base, tmp):
     """Only the FAT's blocks that changed are written (step 55): if a change
     to the FAT in memory missed being marked, the disk's FAT would be out of
@@ -493,7 +560,7 @@ def main():
             check("  ...a file written: 93 to go", out == "powercut: after 93 more disk writes\n", out)
             out = m.command("journal")
             check("  journal: where it is, a change of 2 blocks",
-                  out == "Journal: blocks 129 to 209, room for a change of 80 blocks\n"
+                  out == "Journal: blocks 321 to 595, room for a change of 272 blocks\n"
                          "Changes: 1 since the boot, 2 blocks; the last one, 2 blocks\n", out)
         finally:
             m.stop()
@@ -501,6 +568,7 @@ def main():
         pulled(base, tmp)
         after_a_cut(base, tmp)
         everything_written(base, tmp)
+        a_big_change(tmp)
         broken_on_purpose(base, tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

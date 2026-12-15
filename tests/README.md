@@ -721,6 +721,14 @@ Step 164 ([docs/164-shared-sketch.md](../docs/164-shared-sketch.md)):
 beta's; C on beta clears alpha's page too; Esc on both brings the shells
 back.
 
+Step 165 ([docs/165-a-bigger-disk.md](../docs/165-a-bigger-disk.md)):
+`fs.py` fills the disk, then removes the file: a change of 255 blocks;
+disks of steps 44-121, 137-161 and 162-164 are read and written with
+their own journals, then made 32 MiB. `crash.py` cuts the power during a
+change of 254 blocks, after the header's second block (nothing happened)
+and after its first (the kernel, the kernel the boot loader found and
+mkfs.py each finish it).
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

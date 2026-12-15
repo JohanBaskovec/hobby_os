@@ -11,12 +11,14 @@
 // written here (journal_read): the change sees itself. When it's done
 // (the last fs_unlock, fs.s), journal_commit writes it, in four steps:
 //
-//   1. the blocks, into the journal on the disk: blocks 82, 83... (the
+//   1. the blocks, into the journal on the disk, after its header (the
 //      superblock says where);
 //   2. the journal's first block, its HEADER: how many blocks, and where
 //      each one goes. This one write is the change: before it, the disk
 //      holds the old file system, whole; after it, the new one, whole,
-//      once the journal is copied to its places;
+//      once the journal is copied to its places. (Since step 165 the
+//      header may take 3 blocks, for a change of up to 272: the others
+//      are written before the first, which says how many there are.)
 //   3. the blocks, to their places;
 //   4. the header again, with 0 blocks: done.
 //
@@ -39,18 +41,24 @@
 // The Journal lives in fs.s, which passes it: kernel code in Hob has no
 // globals. (docs/54-journal.md)
 
-const SLOTS: i64 = 80;                  // blocks in a change, at most
-                                        // (64 before step 122: the FAT
-                                        // grew to 64 blocks, all of which
-                                        // one change could touch)
+const SLOTS: i64 = 272;                 // blocks in a change, at most:
+                                        // the FAT's 256 (step 165), all
+                                        // of which one change can touch,
+                                        // and folders' (80 from step 122,
+                                        // 64 before)
 const SECTOR: i64 = 512;
+const HEAD_MAX: i64 = 3;                // the header's blocks, at most
+const FOLDER_ROOM: i64 = 16;            // a change's folder blocks, at most
 
 struct Journal {
     start: i64,                         // the header's block (0: no journal)
+    head: i64,                          // the header's blocks (step 165)
+    slots: i64,                         // the blocks a change may have: SLOTS,
+                                        // or fewer on an older disk
     used: i64,                          // the blocks of the change being made:
     target: [SLOTS]i64,                 // where each one goes,
-    data: [40960]u8,                    // and what (SLOTS x 512 bytes)
-    header: [512]u8,                    // the header, read or about to be written
+    data: [139264]u8,                   // and what (SLOTS x 512 bytes)
+    header: [1536]u8,                   // the header, read or about to be written
     changes: i64,                       // changes written through it,
     blocks: i64,                        // and their blocks,
     last: i64,                          // the last one's (step 55)
@@ -70,27 +78,39 @@ fn print_dec(n: i64);
 fn journal_init(j: *Journal, start: i64, blocks: i64, count: i64) -> i64 {
     j.used = 0;
     j.start = 0;
-    if blocks < SLOTS + 1 {             // No journal, or a smaller one than
-        return 0;                       // we need: write directly.
+    head: i64 = journal_head(blocks);   // (Its header: a number for each
+    if blocks == 0 || head > HEAD_MAX { // block, and the count.)
+        return 0;                       // No journal: write directly.
     }
-    j.start = start;
+    j.slots = blocks - head;
+    if j.slots > SLOTS {
+        j.slots = SLOTS;
+    }
+    if j.slots >= (count + 255) / 256 + FOLDER_ROOM {   // Room for a change
+        j.start = start;                // to the whole FAT, and folders:
+    }                                   // ours. (If not, from a disk older
+    j.head = head;                      // than step 122, its change is
+                                        // finished, then we write directly.)
     disk_read(start, &j.header as i64);
     n: i64 = journal_get(j, 0);
     if n == 0 {
         return 0;
     }
-    if n > SLOTS {
+    if n > j.slots {
         return -1;
+    }
+    for k: i64 in 1..journal_head_used(n) {     // The rest of the header.
+        disk_read(start + k, &j.header as i64 + k * SECTOR);
     }
     for i: i64 in 0..n {
         target: i64 = journal_get(j, i + 1);
-        if target == 0 || target >= count || (target >= start && target <= start + SLOTS) {
+        if target == 0 || target >= count || (target >= start && target < start + blocks) {
             return -1;
         }
     }
     for i: i64 in 0..n {                // Step 3 again: each block in its
         target: i64 = journal_get(j, i + 1);    // place.
-        disk_read(start + 1 + i, &j.data as i64);
+        disk_read(start + head + i, &j.data as i64);
         disk_write(target, &j.data as i64);
     }
     journal_put(j, 0, 0);               // Step 4: done.
@@ -108,7 +128,7 @@ fn journal_write(j: *Journal, block: i64, buf: i64) -> bool {
     }
     slot: i64 = journal_find(j, block);
     if slot < 0 {
-        if j.used == SLOTS {
+        if j.used == j.slots {
             return false;
         }
         slot = j.used;
@@ -138,12 +158,15 @@ fn journal_commit(j: *Journal) {
         return;
     }
     for i: i64 in 0..n {                // 1. Into the journal.
-        disk_write(j.start + 1 + i, journal_data(j, i));
+        disk_write(j.start + j.head + i, journal_data(j, i));
     }
     journal_put(j, 0, n);               // 2. The header: the change is made.
     for i: i64 in 0..n {
         journal_put(j, i + 1, j.target[i]);
     }
+    for k: i64 in 1..journal_head_used(n) {     // (Its other blocks first:
+        disk_write(j.start + k, &j.header as i64 + k * SECTOR);  // the first
+    }                                           // one makes it the change.)
     disk_write(j.start, &j.header as i64);
     for i: i64 in 0..n {                // 3. In their places.
         disk_write(j.target[i], journal_data(j, i));
@@ -157,7 +180,7 @@ fn journal_commit(j: *Journal) {
 }
 
 // journal_command: the shell's "journal" (step 55).
-//     Journal: blocks 81 to 161, room for a change of 80 blocks
+//     Journal: blocks 321 to 595, room for a change of 272 blocks
 //     Changes: 12 since the boot, 31 blocks; the last one, 2 blocks
 fn journal_command(j: *Journal) {
     if j.start == 0 {
@@ -167,9 +190,9 @@ fn journal_command(j: *Journal) {
     journal_print("Journal: blocks ");
     print_dec(j.start);
     journal_print(" to ");
-    print_dec(j.start + SLOTS);
+    print_dec(j.start + j.head + j.slots - 1);
     journal_print(", room for a change of ");
-    print_dec(SLOTS);
+    print_dec(j.slots);
     journal_print(" blocks\nChanges: ");
     print_dec(j.changes);
     journal_print(" since the boot, ");
@@ -195,6 +218,18 @@ fn journal_find(j: *Journal, block: i64) -> i64 {
 
 fn journal_data(j: *Journal, slot: i64) -> i64 {
     return &j.data as i64 + slot * SECTOR;
+}
+
+// journal_head: the header's blocks, for a journal of that many blocks:
+// room for a number for each of them, and the count (step 165). 1 for
+// the journals of steps 54-164 (81 blocks), 3 for today's (275).
+fn journal_head(blocks: i64) -> i64 {
+    return ((blocks + 1) * 4 + SECTOR - 1) / SECTOR;
+}
+
+// journal_head_used: the header's blocks a change of n blocks fills.
+fn journal_head_used(n: i64) -> i64 {
+    return ((n + 1) * 4 + SECTOR - 1) / SECTOR;
 }
 
 // The header: 32-bit numbers. The first, how many blocks; then where

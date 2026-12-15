@@ -5,11 +5,11 @@
 # The disk is a row of 512-byte blocks (one block = one sector):
 #
 #   block 0          superblock: "HOBBYFS2", then where everything else is
-#   blocks 1-64      FAT (File Allocation Table): a 16-bit number per block
+#   blocks 1-256     FAT (File Allocation Table): a 16-bit number per block
 #                        0      = free
 #                        0xFFFF = last block of a file (or reserved)
 #                        n      = the file continues in block n
-#   blocks 65-128    the root folder: 512 entries of 64 bytes (step 162)
+#   blocks 257-320   the root folder: 512 entries of 64 bytes (step 162)
 #                        name (48 bytes, zero-terminated; "" = a free entry)
 #                        first block (16 bits, 0 if the file is empty)
 #                        type (8 bits): 0 = a file, 1 = a folder
@@ -17,8 +17,8 @@
 #                        size in bytes (32 bits; 0 for a folder)
 #                        when it was changed (64 bits, step 138): seconds
 #                        since 1970 (UTC), 0 if it isn't known
-#   blocks 129-16383 file contents, and the other folders (since step 54:
-#                    the journal first, see below)
+#   blocks 321-65534 file contents, and the other folders (since step 54:
+#                    the journal first, 321-595, see below)
 #
 # A file is a CHAIN of blocks: its entry gives the first one, and the FAT
 # says which one comes next, until 0xFFFF:
@@ -28,15 +28,16 @@
 #
 # A FOLDER (step 29) is a chain of blocks too, holding entries like the
 # root's: 8 per block. It starts with one block, and gets one more when
-# it's full. Only the root has a fixed size, and fixed blocks (65-128, not a
-# chain). A folder is known by its first block: the root's is 65.
+# it's full. Only the root has a fixed size, and fixed blocks (257-320, not
+# a chain). A folder is known by its first block: the root's is 257.
 #
 # Before step 137 an entry was 32 bytes, with names of 23 characters at
 # most, and the magic was "HOBBYFS" and a zero byte. That older disk is
 # refused with a message: tools/mkfs.py makes it again, keeping its files.
 #
-# Those are the numbers of tools/mkfs.py's disks since step 162: 8 MiB,
-# and a root of 64 blocks. (Steps 137-161: a root of 32 blocks, 256
+# Those are the numbers of tools/mkfs.py's disks since step 165: 32 MiB
+# less a block, 65535 blocks, as many as 16-bit entries can number. (Steps
+# 162-164: 8 MiB, a FAT of 64 blocks, the root at 65-128. Steps 137-161: a root of 32 blocks, 256
 # entries. Steps 122-136: the root at 65-80. Steps 44 to 121: 4 MiB, a FAT of 32 blocks, the root at 33-48. Until
 # then: 2 MiB, a FAT of 16 blocks, a root of 8: 128 entries.) The kernel
 # reads them in the superblock, so it reads any of them.
@@ -50,7 +51,7 @@
 # find "kernel.s" in it. ".." never reaches the disk: folders don't know
 # their parent, the text does.
 #
-# The FAT is small (32 KiB), so we keep a copy in memory, and write it back
+# The FAT is small (128 KiB), so we keep a copy in memory, and write it back
 # after every change. Folders are read from the disk when needed, a block at
 # a time (into fs_dirbuf).
 #
@@ -105,9 +106,10 @@
 
 .equ PATH_MAX,          127     # A normalized path: 128 bytes with its 0
                                 # (proc.s keeps the current folder in as many)
-.equ MAX_FAT_BLOCKS,    64      # Room we reserve for the in-memory FAT:
-                                # disks of 16384 blocks (8 MiB) at most.
-                                # (No more: fs_fat_dirty has 64 bits.)
+.equ MAX_FAT_BLOCKS,    256     # Room we reserve for the in-memory FAT:
+                                # disks of 65535 blocks (32 MiB) at most,
+                                # the most a FAT of 16-bit entries can
+                                # number (step 165; 64 and 8 MiB before).
 
 # Error codes returned by the functions below (system calls return them
 # negated: -1 for "no such file")
@@ -222,7 +224,7 @@ fs_unlock:
     la      a0, journal         # (With the lock still: the disk wants it.)
     call    journal_commit
     la      t0, fs_freed        # The blocks freed by the change are free
-    li      t1, MAX_FAT_BLOCKS * BLOCK_SIZE / 16  # now. (2 KiB: one bit
+    li      t1, MAX_FAT_BLOCKS * BLOCK_SIZE / 16  # now. (8 KiB: one bit
     add     t1, t0, t1                            # per block.)
 1:  sd      zero, 0(t0)
     addi    t0, t0, 8
@@ -420,22 +422,32 @@ fs_flush:
     sd      ra, 24(sp)
     sd      s0, 16(sp)
     sd      s1, 8(sp)
-    la      t0, fs_fat_dirty    # s0 = a bit for each block that changed
-    ld      s0, 0(t0)
-    sd      zero, 0(t0)
     li      s1, 0               # s1 = which block of the FAT
-1:  beqz    s0, 3f
-    andi    t0, s0, 1
-    beqz    t0, 2f
-    la      t0, fs_fat_start    # This one: block fat_start + s1, from
+1:  la      t0, fs_fat_blocks
+    ld      t0, 0(t0)
+    bgeu    s1, t0, 3f
+    srli    t0, s1, 3           # Its bit in fs_fat_dirty: changed?
+    la      t1, fs_fat_dirty
+    add     t0, t0, t1
+    lbu     t1, 0(t0)
+    andi    t2, s1, 7
+    srl     t1, t1, t2
+    andi    t1, t1, 1
+    beqz    t1, 2f
+    li      t1, 1               # Yes: not any more,
+    sll     t1, t1, t2
+    lbu     t2, 0(t0)
+    xori    t1, t1, -1
+    and     t2, t2, t1
+    sb      t2, 0(t0)
+    la      t0, fs_fat_start    # and written: block fat_start + s1, from
     ld      a0, 0(t0)           # fs_fat + 512 x s1.
     add     a0, a0, s1
     slli    a1, s1, 9
     la      t0, fs_fat
     add     a1, a1, t0
     call    fs_meta_write
-2:  srli    s0, s0, 1
-    addi    s1, s1, 1
+2:  addi    s1, s1, 1
     j       1b
 3:  ld      ra, 24(sp)
     ld      s0, 16(sp)
@@ -574,13 +586,23 @@ fat_set:
     slli    t1, a0, 1
     add     t0, t0, t1
     sh      a1, 0(t0)
-    srli    t1, a0, 8           # 256 entries per block of the FAT
+    # Fall through: its block of the FAT changed.
+
+# fat_dirty: a0 = block -> the block of the FAT that holds its entry
+# changed (256 entries per block of the FAT). A bit for each, in
+# fs_fat_dirty: 32 bytes for 256 (step 165; a dword of 64 before).
+# Leaves a0 as it is.
+fat_dirty:
+    srli    t1, a0, 8           # Which block of the FAT,
+    srli    t0, t1, 3           # which byte of fs_fat_dirty,
+    andi    t1, t1, 7           # which bit.
     li      t2, 1
     sll     t2, t2, t1
-    la      t0, fs_fat_dirty
-    ld      t1, 0(t0)
+    la      t1, fs_fat_dirty
+    add     t0, t0, t1
+    lbu     t1, 0(t0)
     or      t1, t1, t2
-    sd      t1, 0(t0)
+    sb      t1, 0(t0)
     ret
 
 # is_data_block: a0 = block -> a0 = 1 if it's a valid block for file
@@ -654,14 +676,7 @@ alloc_block:
 3:  li      t4, FAT_END
     sh      t4, 0(t3)
     mv      a0, t0
-    srli    t1, t0, 8           # Its block of the FAT changed (step 55).
-    li      t2, 1
-    sll     t2, t2, t1
-    la      t3, fs_fat_dirty
-    ld      t1, 0(t3)
-    or      t1, t1, t2
-    sd      t1, 0(t3)
-    ret
+    j       fat_dirty           # Its block of the FAT changed (step 55).
 2:  li      a0, 0
     ret
 
@@ -2022,8 +2037,8 @@ fs_super:       .space BLOCK_SIZE
 fs_buf:         .space BLOCK_SIZE               # For one block of a file
 fs_dirbuf:      .space BLOCK_SIZE               # For one block of a folder
 fs_fat:         .space MAX_FAT_BLOCKS * BLOCK_SIZE   # In-memory copy of the FAT
-fs_fat_dirty:   .dword 0        # A bit per block of the FAT: changed, not
-                                # written yet (step 55)
+fs_fat_dirty:   .space MAX_FAT_BLOCKS / 8  # A bit per block of the FAT:
+                                # changed, not written yet (step 55)
 fs_freed:       .space MAX_FAT_BLOCKS * BLOCK_SIZE / 16  # A bit per block: freed
                                                 # by the change being made (step 54)
 journal:        .space Journal.SIZE             # journal.hob's Journal (step 54)

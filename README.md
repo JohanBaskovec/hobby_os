@@ -270,6 +270,7 @@ Each step has a lesson in `docs/`:
 | 162 | Files sent from one machine to the other: `fileserve` shares `/public` on TCP port 7778 (LIST, GET, PUT, a line each); `fetch` and `send`, with `netfiles.hob` finding a machine by its name; the root folder holds 512 entries | [docs/162-files-between-machines.md](docs/162-files-between-machines.md) |
 | 163 | The other machine's folders in Files: Up from `/` is the Network (`//`), the machines `machines` finds; a machine's `/public` listed, a file opened from there comes into `/downloads`, Paste sends a file there | [docs/163-network-in-files.md](docs/163-network-in-files.md) |
 | 164 | A shared Sketch: `sketch -share` serves the page on TCP, `sketch alpha` joins it from the other machine; each stroke, colour change and clear goes to the other side | [docs/164-shared-sketch.md](docs/164-shared-sketch.md) |
+| 165 | A 32 MiB disk, as big as 16-bit FAT entries can number: a FAT of 256 blocks in memory, a journal of 272 blocks whose header takes 3, older disks keeping their journals | [docs/165-a-bigger-disk.md](docs/165-a-bigger-disk.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -731,6 +732,26 @@ assembled.
   - [x] 162. Files sent from one to the other
   - [x] 163. The other machine's folders in Files
   - [x] 164. A shared Sketch
+- [ ] 165-168. Room to grow
+  - [x] 165. A 32 MiB disk
+  - [ ] 166. Compressed pictures (RLE BMPs)
+  - [ ] 167. Local time
+  - [ ] 168. Every key
+- [ ] 169-172. Hob, smoother
+  - [ ] 169. String constants
+  - [ ] 170. return f() for several values
+  - [ ] 171. Programs may reuse std's names
+  - [ ] 172. Clearer errors when a name is taken
+- [ ] 173-176. More machines
+  - [ ] 173. Machines by name
+  - [ ] 174. A remote shell: on beta ls
+  - [ ] 175. Folders in /public, and files dragged to a machine
+  - [ ] 176. Three machines
+- [ ] 177-180. The desktop, further
+  - [ ] 177. Notification history
+  - [ ] 178. A calendar
+  - [ ] 179. Several desktops
+  - [ ] 180. Themes
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

@@ -33,15 +33,17 @@ const NAME: i64 = 48;                   // bytes for its name, with its 0
 const FAT_END: i64 = 0xFFFF;
 const T_FILE: i64 = 0;
 const T_FOLDER: i64 = 1;
-const MAX_BLOCKS: i64 = 16384;          // fs.s: a FAT of 64 blocks at most
+const MAX_BLOCKS: i64 = 65536;          // fs.s: a FAT of 256 blocks at most
+const PAGE_BITS: i64 = 32768;           // the blocks a page of bits holds
 const MAX_FOLDERS: i64 = 128;           // folders waiting to be read
 const SHOWN: i64 = 20;                  // problems shown at most
 const LOST_SHOWN: i64 = 8;              // lost blocks shown at most
 const MAX_PROCS: i64 = 32;               // the process table's slots (proc.s)
 
-// The work: one page (size_of(Work) is under 4096).
+// The work: one page (size_of(Work) is under 4096), and two of bits.
 struct Work {
-    seen: [2048]u8,                     // a bit per block: in a chain already?
+    seen: [2]i64,                       // a bit per block: in a chain already?
+                                        // (2 pages: 65536 bits, step 165)
     buf: [512]u8,                       // a block of a folder
     folders: [128]i64,                  // folders to read: their first blocks
     waiting: i64,                       // how many
@@ -83,6 +85,14 @@ fn check_command(args: i64) -> i64 {
         return 0;
     }
     w: *Work = page as *Work;
+    for i: i64 in 0..2 {
+        w.seen[i] = page_alloc();       // (Zeros too.)
+        if w.seen[i] == 0 {
+            check_print("check: no memory\n");
+            check_free(w);
+            return 0;
+        }
+    }
     w.blocks = blocks;
     w.data_start = data_start;
 
@@ -122,8 +132,18 @@ fn check_command(args: i64) -> i64 {
         check_print("check: ");
         check_count(w.problems, " problem\n", " problems\n");
     }
-    page_free(page);
+    check_free(w);
     return 0;
+}
+
+// check_free: its pages back.
+fn check_free(w: *Work) {
+    for i: i64 in 0..2 {
+        if w.seen[i] != 0 {
+            page_free(w.seen[i]);
+        }
+    }
+    page_free(w as i64);
 }
 
 // check_folder: read a folder's blocks, along its chain (checked already).
@@ -312,11 +332,13 @@ fn check_problem(w: *Work, e: i64, length: i64) -> bool {
 }
 
 fn check_seen(w: *Work, b: i64) -> bool {
-    return ((w.seen[b / 8] as i64 >> (b % 8)) & 1) != 0;
+    p: i64 = w.seen[b / PAGE_BITS] + b % PAGE_BITS / 8;
+    return ((*(p as *u8) as i64 >> (b % 8)) & 1) != 0;
 }
 
 fn check_mark(w: *Work, b: i64) {
-    w.seen[b / 8] = (w.seen[b / 8] as i64 | (1 << (b % 8))) as u8;
+    p: i64 = w.seen[b / PAGE_BITS] + b % PAGE_BITS / 8;
+    *(p as *u8) = (*(p as *u8) as i64 | (1 << (b % 8))) as u8;
 }
 
 // check_count: "1 file", "2 files".

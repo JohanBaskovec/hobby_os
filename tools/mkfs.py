@@ -24,12 +24,12 @@ the disk, and the folders on the way are created ("src/boot.s=src/boot.s").
 HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
 
     block 0          superblock: magic "HOBBYFS2", then the layout below
-    blocks 1-64      FAT: one 16-bit entry per block of the disk
+    blocks 1-256     FAT: one 16-bit entry per block of the disk
                          0      = the block is free
                          0xFFFF = last block of a file (or reserved)
                          n      = the file continues in block n
-    blocks 65-128    the root folder: 512 entries of 64 bytes (256 until
-                     step 162: blocks 65-96)
+    blocks 257-320   the root folder: 512 entries of 64 bytes (256 until
+                     step 162)
                          name (48 bytes, zero-terminated, so 47 chars max)
                          first block (16 bits, 0 for an empty file)
                          type (8 bits): 0 = file, 1 = folder; then 8 bits, 0
@@ -38,9 +38,12 @@ HobbyFS layout (one block = one 512-byte sector, all numbers little-endian):
                          since 1970, UTC; 0 if it isn't known. A file added
                          gets the time of the file it's copied from
                      an entry whose name starts with a 0 byte is free
-    blocks 129-209   the journal (step 54): a header (how many blocks,
-                     and where each goes: 32-bit numbers), then 80 blocks
-    blocks 210-16383 file contents, and the other folders: chains of
+    blocks 321-595   the journal (step 54): a header of 3 blocks (how
+                     many blocks, and where each goes: 32-bit numbers),
+                     then 272 blocks. (The header has room for a number
+                     for each block of the journal, and the count: 1
+                     block for the journals of 81 blocks before step 165.)
+    blocks 596-65534 file contents, and the other folders: chains of
                      blocks of entries like the root's (see src/fs.s)
 
 The superblock: "HOBBYFS2", then 32-bit numbers: the number of blocks,
@@ -51,7 +54,10 @@ Until step 137 an entry was 32 bytes, its name 24 (23 characters), and
 the magic "HOBBYFS\0": the OLD FORMAT. The old layout (--old-layout) is
 always of the old format.
 
-The disk is 8 MiB since step 122 (4 MiB from step 44: a FAT of 32 blocks,
+The disk is 32 MiB since step 165, less a block: 65535 blocks, as many as
+16-bit FAT entries can number, 0xFFFF being the end of a chain. (8 MiB
+from step 122: a FAT of 64 blocks, the root at 65, a journal of 81
+blocks from 129, or from 97 until step 162; 4 MiB from step 44: a FAT of 32 blocks,
 the root at 33-48, a journal of 65 blocks; 2 MiB before, with a root of
 128 entries: blocks 1-16, 17-24, 25-4095), with a journal since step 54. The kernel
 and the boot loader read the layout from the superblock, so they read
@@ -71,14 +77,14 @@ import time
 import sys
 
 BLOCK_SIZE = 512
-BLOCK_COUNT = 16384                                 # 8 MiB disk
+BLOCK_COUNT = 65535                                 # 32 MiB disk, less a block
 FAT_START = 1
-FAT_BLOCKS = BLOCK_COUNT * 2 // BLOCK_SIZE          # 64
-DIR_START = FAT_START + FAT_BLOCKS                  # 65
+FAT_BLOCKS = -(-BLOCK_COUNT * 2 // BLOCK_SIZE)      # 256
+DIR_START = FAT_START + FAT_BLOCKS                  # 257
 DIR_BLOCKS = 64                                     # 512 entries of 64
-LOG_START = DIR_START + DIR_BLOCKS                  # 129: the journal
-LOG_BLOCKS = 81                                     # its header, 80 blocks
-DATA_START = LOG_START + LOG_BLOCKS                 # 210
+LOG_START = DIR_START + DIR_BLOCKS                  # 321: the journal
+LOG_BLOCKS = 275                                    # its header, 272 blocks
+DATA_START = LOG_START + LOG_BLOCKS                 # 596
 LAYOUT = (BLOCK_COUNT, FAT_START, FAT_BLOCKS, DIR_START, DIR_BLOCKS, DATA_START,
           LOG_START, LOG_BLOCKS)
 OLD_LAYOUT = (4096, 1, 16, 17, 8, 25, 0, 0)         # 2 MiB, until step 44
@@ -94,6 +100,12 @@ OLD_ENTRY = "<24sHBxI"
 OLD_NAME_MAX = 23
 END_OF_CHAIN = 0xFFFF
 FILE, FOLDER = 0, 1
+
+
+def log_head(log_blocks):
+    """The journal's header, in blocks: room for a 32-bit number for each
+    of its blocks, and the count (src/journal.hob's journal_head)."""
+    return -(-(log_blocks + 1) * 4 // BLOCK_SIZE)
 
 
 class Disk:
@@ -136,14 +148,15 @@ class Disk:
         """A change in the journal (src/journal.hob): put its blocks in their
         places, as hobby_os does when it boots, and clear the header."""
         header = self.log_start * BLOCK_SIZE
+        head = log_head(self.log_blocks)            # (Its blocks: 1 or 3.)
         n = struct.unpack_from("<I", self.image, header)[0]
         if n == 0:
             return
-        if n >= self.log_blocks:
+        if n > self.log_blocks - head:
             sys.exit(f"{path}: its journal's header makes no sense")
         targets = struct.unpack_from(f"<{n}I", self.image, header + 4)
         for i, target in enumerate(targets):
-            at = (self.log_start + 1 + i) * BLOCK_SIZE
+            at = (self.log_start + head + i) * BLOCK_SIZE
             self.image[target * BLOCK_SIZE:(target + 1) * BLOCK_SIZE] = \
                 self.image[at:at + BLOCK_SIZE]
         struct.pack_into("<I", self.image, header, 0)

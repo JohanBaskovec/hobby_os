@@ -236,20 +236,21 @@ def main():
         check("a folder isn't limited", m.command("write d/x y"), "Wrote 2 bytes to d/x\n")
         m.stop()
 
-        # A full disk: one block left. (Contents from tool.DATA_START: 210
-        # since step 162, after the journal.)
+        # A full disk: one block left. (Contents from tool.DATA_START: 596
+        # since step 165, after the journal; 32 MiB of x.)
         big = os.path.join(tmp, "big")
         open(big, "wb").write(b"x" * (tool.BLOCK_COUNT - tool.DATA_START - 1) * 512)
         mkfs(image, [big])
         m = Machine(image)
         check("mkdir on a full disk", m.command("mkdir d"), "Not enough free space on the disk.\n")
         check("write on a full disk", m.command("write a b"), "Not enough free space on the disk.\n")
-        # Deleting it frees a block in each of the FAT's 64 blocks: a
-        # change of 65 blocks with the root's, more than the journal held
-        # until step 122 (64). It takes 80 now.
+        # Deleting it frees a block in each of the FAT's blocks but the
+        # first two (blocks 0 to 511 aren't for contents): a change of
+        # 255 blocks with the root's, more than the journal held until
+        # step 165 (80). It takes 272 now.
         check("rm a file as big as the disk", m.command("rm big"), "")
-        check("...a change of 65 blocks", m.command("journal").splitlines()[-1],
-              "Changes: 1 since the boot, 65 blocks; the last one, 65 blocks")
+        check("...a change of 255 blocks", m.command("journal").splitlines()[-1],
+              "Changes: 1 since the boot, 255 blocks; the last one, 255 blocks")
         check("...the disk is whole", m.command("check").splitlines()[0],
               f"check: 0 files, 0 folders, {tool.BLOCK_COUNT - tool.DATA_START} blocks free")
         m.stop()
@@ -343,7 +344,7 @@ def main():
         upgrade = subprocess.run([sys.executable, MKFS, image], capture_output=True, text=True)
         check("mkfs.py upgrades it", upgrade.stdout.splitlines()[0],
               f"{image}: an older layout: copying its files to a new one")
-        check("8 MiB", os.path.getsize(image), 8 * 1024 * 1024)
+        check("32 MiB, less a block", os.path.getsize(image), 32 * 1024 * 1024 - 512)
         m = Machine(image)
         check("upgraded: cat", m.command("cat a/b/f19.txt"), "file 19\n")
         check("upgraded: ls a/b", m.command("ls a/b"), free_line(20, 0))
@@ -351,9 +352,10 @@ def main():
         m.stop()
 
         # A disk of the layout of steps 44 to 121 (4 MiB, a FAT of 32 blocks,
-        # a journal of 65), but of today's format: the kernel reads it,
-        # without its journal (80 blocks a change now), and mkfs.py makes it
-        # an 8 MiB one.
+        # a journal of 65), but of today's format: the kernel reads it, and
+        # uses its journal (since step 165: it has room for a change to the
+        # whole of its FAT, 32 blocks, and folders), and mkfs.py makes it a
+        # 32 MiB one.
         step44 = tool.Disk(layout=(8192, 1, 32, 33, 16, 114, 49, 65))
         step44.add("hello.txt", open(HELLO_TXT, "rb").read())
         step44.add("cat", open(os.path.join(BUILD, "cat"), "rb").read())
@@ -361,14 +363,14 @@ def main():
         step44.save(image)
         m = Machine(image)
         check("a 4 MiB disk: ls", m.command("ls"), free_line(2, 1))
-        check("a 4 MiB disk: journal", m.command("journal"),
-              "Journal: none on this disk (changes go to their places directly)\n")
+        check("a 4 MiB disk: journal", m.command("journal").splitlines()[0],
+              "Journal: blocks 49 to 113, room for a change of 64 blocks")
         check("a 4 MiB disk: write", m.command("write a/new.txt hi"), "Wrote 3 bytes to a/new.txt\n")
         m.stop()
         upgrade = subprocess.run([sys.executable, MKFS, image], capture_output=True, text=True)
         check("mkfs.py upgrades a 4 MiB disk", upgrade.stdout.splitlines()[0],
               f"{image}: an older layout: copying its files to a new one")
-        check("now 8 MiB", os.path.getsize(image), 8 * 1024 * 1024)
+        check("now 32 MiB", os.path.getsize(image), 32 * 1024 * 1024 - 512)
         m = Machine(image)
         check("upgraded: cat a/b/f.txt", m.command("cat a/b/f.txt"), "deep\n")
         check("upgraded: cat a/new.txt", m.command("cat a/new.txt"), "hi\n")
@@ -395,6 +397,31 @@ def main():
         check("...its layout today's", tool.Disk(image).layout, tool.LAYOUT)
         m = Machine(image)
         check("...with its files", m.command("cat hello.txt"), open(HELLO_TXT).read())
+        m.stop()
+
+        # A disk of steps 162 to 164: 8 MiB, a root of 512 entries. The
+        # kernel reads it, its journal too (room for the 64 blocks of its
+        # FAT, and folders); mkfs.py makes it 32 MiB.
+        step162 = tool.Disk(layout=(16384, 1, 64, 65, 64, 210, 129, 81))
+        step162.add("hello.txt", open(HELLO_TXT, "rb").read())
+        step162.add("cat", open(os.path.join(BUILD, "cat"), "rb").read())
+        step162.add("a/b/f.txt", b"deep\n")
+        step162.save(image)
+        m = Machine(image)
+        check("an 8 MiB disk of steps 162-164: read", m.command("cat a/b/f.txt"), "deep\n")
+        check("...its journal where it is", m.command("journal").splitlines()[0],
+              "Journal: blocks 129 to 209, room for a change of 80 blocks")
+        check("...written", m.command("write a/new.txt hi"), "Wrote 3 bytes to a/new.txt\n")
+        check("...check", m.command("check").splitlines()[-1], "check: no problems")
+        m.stop()
+        upgrade = subprocess.run([sys.executable, MKFS, image], capture_output=True, text=True)
+        check("mkfs.py makes it 32 MiB", upgrade.stdout.splitlines()[0],
+              f"{image}: an older layout: copying its files to a new one")
+        check("...its layout today's", tool.Disk(image).layout, tool.LAYOUT)
+        m = Machine(image)
+        check("...with its files", m.command("cat a/new.txt"), "hi\n")
+        check("...and room: check", m.command("check").splitlines()[0],
+              re.compile(r"check: 4 files, 2 folders, 6\d{4} blocks free"))
         m.stop()
     finally:
         shutil.rmtree(tmp)

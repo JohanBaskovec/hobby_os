@@ -46,8 +46,9 @@
 .equ BUFFER,    HIGH + 0x2000   # One block, for the superblock, root, FAT
 .equ HEADER,    HIGH + 0x2200   # A request's header (16 bytes)
 .equ STATUS,    HIGH + 0x2210   # A request's status byte
-.equ JOURNAL,   HIGH + 0x2400   # The journal's header (one block), and
-.equ JOURNAL_AT, HIGH + 0x2600  # where the journal starts (8 bytes)
+.equ JOURNAL_AT, HIGH + 0x2400  # Where the journal's blocks start, less
+                                # one (8 bytes), and its header (3 blocks
+.equ JOURNAL,   HIGH + 0x2800   # at most, step 165)
 .equ STACK_TOP, HIGH + 0x4000
 
 # --- The virtio disk (see src/disk.s for the whole story) --------------------
@@ -81,7 +82,8 @@
 .equ SB_DIR_BLOCKS, 24
 .equ SB_LOG_START,  32          # The journal (step 54): its first block,
 .equ SB_LOG_BLOCKS, 36          # and how many (0: none)
-.equ LOG_SLOTS,     80          # A change in it: 80 blocks at most
+.equ LOG_SLOTS,     272         # A change in it: 272 blocks at most
+.equ LOG_HEAD_MAX,  3           # Its header: 3 blocks at most (step 165)
 .equ ENTRY_SIZE,    64          # An entry: name (48 bytes, "" for
 .equ E_FIRST,       48          # a free entry), first block (16 bits),
 .equ E_TYPE,        50          # type (8 bits: 0 = file, 1 = folder),
@@ -137,18 +139,42 @@ moved:                          # From here on, we run at HIGH.
     lwu     s3, SB_DIR_START(t0)    # s3 = the root block being read
     lwu     s4, SB_DIR_BLOCKS(t0)
     add     s4, s4, s3              # s4 = the block after the root
-    lwu     a0, SB_LOG_START(t0)    # The journal's header, if there's one.
-    lwu     t1, SB_LOG_BLOCKS(t0)
-    beqz    t1, 1f
-    li      t2, JOURNAL_AT
-    sd      a0, 0(t2)
+    lwu     s6, SB_LOG_START(t0)    # The journal's header, if there's one:
+    lwu     s7, SB_LOG_BLOCKS(t0)   # s6 = its first block, s7 = its blocks.
+    beqz    s7, 1f
+    addi    s8, s7, 1           # s8 = the header's blocks: room for a
+    slli    s8, s8, 2           # number for each block of the journal,
+    addi    s8, s8, 511         # and the count. (1 until step 164, 3 now.)
+    srli    s8, s8, 9
+    li      t2, LOG_HEAD_MAX
+    bgtu    s8, t2, 1f
+    add     t2, s6, s8          # The journal's blocks: 1, 2... from there.
+    addi    t2, t2, -1
+    li      t3, JOURNAL_AT
+    sd      t2, 0(t3)
+    mv      a0, s6
     li      a1, JOURNAL
     call    read_block
     li      t0, JOURNAL         # (A header that makes no sense: ignored.
     lwu     t1, 0(t0)           # The kernel will stop on it.)
     li      t2, LOG_SLOTS
+    bgtu    t1, t2, 2f
+    sub     t2, s7, s8
+    bgtu    t1, t2, 2f
+    li      s9, 1               # Its other blocks, as many as the
+3:  lwu     t1, 0(t0)           # count needs: 128 numbers in each.
+    addi    t1, t1, 1
+    slli    t2, s9, 7
     bleu    t1, t2, 1f
-    sw      zero, 0(t0)
+    add     a0, s6, s9
+    slli    a1, s9, 9
+    li      t0, JOURNAL
+    add     a1, a1, t0
+    call    read_block
+    li      t0, JOURNAL
+    addi    s9, s9, 1
+    j       3b
+2:  sw      zero, 0(t0)
 1:
 
 .Lnext_dir_block:
@@ -335,7 +361,7 @@ read_buffer:
     lwu     t3, 0(t3)           # Where it goes...
     bne     t3, a0, 1b
     li      t0, JOURNAL_AT      # ...ours: read it from the journal, block
-    ld      a0, 0(t0)           # start + its number (1, 2...).
+    ld      a0, 0(t0)           # start + head - 1 + its number (1, 2...).
     add     a0, a0, t2
 read_block:
     li      t0, HEADER          # The header: type 0 = read, a reserved
