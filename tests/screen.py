@@ -1766,6 +1766,58 @@ def test_right_click(m):
     m.command("rm /trash")
 
 
+def test_keys(m):
+    """desk by the keyboard (step 146): Alt-Tab, its list, the window
+    chosen in front when Alt is let go; Alt-F4 closes the front one; the
+    logo key opens the start menu, the arrows and Enter choose in it; F10
+    opens the front window's menu bar, Right its next menu."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("rm /desk.txt")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Calculator")
+    open_program(m, "Editor")           # (In front: it hides the Calculator's
+    check("keys: the Editor, in front",  # title.)
+          until(lambda: text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE), 10)
+          and not shown_now(m, bold, 607, 306, "Calculator", D_WHITE))
+    top = (768 - 30 - (12 + 4 * 24)) // 2   # (The list's box: 4 windows.)
+    m.key("alt")
+    m.press("tab")                      # The list: the Editor, the
+    time.sleep(0.3)                     # Calculator (chosen), ...
+    check("keys: Alt-Tab, a list, the Calculator chosen",
+          wait_pixel(m, 512 - 180 + 4, top + 3, D_FACE)
+          and text_shown(m, sans, 512 - 180 + 36, top + 6 + 24 + 6, "Calculator", D_WHITE))
+    m.key("alt", False)
+    check("keys: Alt let go: the Calculator in front",
+          text_shown(m, bold, 607, 306, "Calculator", D_WHITE))
+    m.press("alt", "f4")
+    check("keys: Alt-F4: the Calculator closed, the Editor in front",
+          soon(lambda: not shown_now(m, bold, 607, 306, "Calculator", D_WHITE))
+          and text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE))
+    m.press("meta_l")                   # Start: Programs lit; Settings,
+    time.sleep(0.3)                     # About, Enter.
+    m.press("down")
+    m.press("down")
+    m.press("ret")
+    check("keys: the logo key, the arrows, Enter: About",
+          text_shown(m, bold, 307, 226, "About hobby_os", D_WHITE))
+    m.press("alt", "f4")                # (desk's own window.)
+    text_shown(m, bold, 127, 86, "Untitled - Editor", D_WHITE)
+    m.type_text("abc")
+    m.press("f10")                      # File; Right: Edit, Undo lit;
+    time.sleep(0.3)                     # Cut, Copy, Paste, Select All.
+    m.press("right")
+    for _ in range(4):
+        m.press("down")
+    m.press("ret")
+    m.type_text("x")
+    check("keys: F10, Edit, Select All: what's typed replaces it",
+          soon(lambda: editor_line(m, sans, 0, "x") and not editor_line(m, sans, 0, "xbc")))
+    leave_desk(m, start)
+
+
 def big_line(m, big, row, text):
     """The Editor, with Bigger text: row's text, its lines 19 pixels apart."""
     return text_shown(m, big, 130, 128 + row * 19, text, D_BLACK)
@@ -2879,6 +2931,7 @@ def main():
         test_several_files(m)
         test_trash(m)
         test_right_click(m)
+        test_keys(m)
         test_bigger_text(m)
         test_about(m)
         test_big_file(m)

@@ -56,6 +56,10 @@
 // the desktop's, an icon's, a window's (its title, its taskbar button),
 // or the program's own, inside its window (EVENT_CONTEXT, then the menu
 // it gave: window_context_menu). (docs/145-right-click-menus.md)
+//
+// Since step 146, the keyboard: Alt-Tab goes through the windows, Alt-F4
+// closes the front one, the logo key opens the start menu, F10 a menu
+// bar; the arrows and Enter choose in menus. (docs/146-keys.md)
 
 import "std";
 import "gfx";
@@ -184,6 +188,8 @@ const CLIENTS: i64 = 12;                // programs in windows (step 100):
 const KEYS: i64 = 0x6465736b0000;       // their memory's keys: "desk", then
                                         // WINS for each program it starts
 const BAR_H: i64 = 20;                  // a window's menu bar (step 102)
+const SWITCH_W: i64 = 360;              // Alt-Tab's list (step 146), a row
+const SWITCH_ROW: i64 = 24;             // for each window
 const BAR_MENUS: i64 = 4;               // menus in it, at most; the next,
                                         // MENU_CONTEXT, is the window's
                                         // right-click menu (step 145)
@@ -321,6 +327,9 @@ menu_bar: i64;                          // which of its bar's menus,
 menu_choice: i64 = -1;                  // the item chosen
 context_window: i64;                    // a right-click menu's (145): the
 context_icon: i64;                      // window's id, or the icon
+switching: bool;                        // Alt-Tab (step 146): its list shown,
+switch_pick: i64;                       // the window chosen in it, from the
+                                        // front (0) back
 clients: [CLIENTS]Client;               // (step 100)
 started: i64;                           // programs ever started: their keys
 no_pixels: [1]u32;                      // (desk's own windows' pixels)
@@ -459,6 +468,8 @@ fn frame() {
                 press();
             } else if key == BTN_RIGHT {    // (Step 145.)
                 right_press();
+            } else if desk_key(key) {       // (Step 146: desk's own keys,
+                key_window[key] = 0;        // not the window's.)
             } else if key == KEY_ESC && depth > 0 {
                 close_menus();
             } else if (key < BTN_LEFT || key == BTN_WHEEL_UP || key == BTN_WHEEL_DOWN) && depth == 0 && active() >= 0 {
@@ -470,6 +481,9 @@ fn frame() {
             }
         } else {
             held[-key] = false;
+            if switching && (-key == KEY_LEFTALT || -key == KEY_RIGHTALT) {
+                switch_done();          // (Alt let go: step 146.)
+            }
             if -key == BTN_LEFT {
                 release();
             } else if key_window[-key] > 0 {
@@ -1520,6 +1534,214 @@ fn retitle_client(c: i64) {
     }
 }
 
+// --- desk's keys (step 146) ----------------------------------------------------
+
+// desk_key: a key desk keeps for itself -> true; false: it's the window's
+// (or Esc for a menu). Alt-Tab and Shift-Alt-Tab go through the windows,
+// Alt-F4 closes the one in front, the logo key (or Ctrl-Esc) opens the
+// start menu, F10 the front window's menu bar; with a menu open, the
+// arrows and Enter.
+fn desk_key(key: i64) -> bool {
+    alt: bool = held[KEY_LEFTALT] || held[KEY_RIGHTALT];
+    shift: bool = held[KEY_LEFTSHIFT] || held[KEY_RIGHTSHIFT];
+    if key == KEY_TAB && alt {
+        switch_step(shift);
+        return true;
+    }
+    if switching && key == KEY_ESC {    // (Changed its mind.)
+        switching = false;
+        paint_switcher();
+        return true;
+    }
+    if key == KEY_F4 && alt {
+        if depth > 0 {
+            close_menus();
+        }
+        i: i64 = active();
+        if i >= 0 {
+            context_window = windows[i].id;
+            window_action(DO_CLOSE);    // (As its close button: step 145.)
+        }
+        return true;
+    }
+    if key == KEY_LEFTMETA || key == KEY_RIGHTMETA || (key == KEY_ESC && held[KEY_LEFTCTRL]) {
+        if depth > 0 {
+            close_menus();
+        } else {
+            open_start_menu();
+            light_first(START_MENU);
+        }
+        return true;
+    }
+    if key == KEY_F10 && depth == 0 {
+        f: i64 = active();
+        if f < 0 || windows[f].bar == 0 || windows[f].client < 0 {
+            return false;
+        }
+        open_bar_menu(&windows[f], 0);
+        light_first(PROGRAM_MENU);
+        return true;
+    }
+    if depth > 0 && (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT
+                     || key == KEY_ENTER) {
+        menu_key(key);
+        return true;
+    }
+    return false;
+}
+
+// light_first: an open menu's first item lit (opened by a key).
+fn light_first(menu: i64) {
+    m: *Menu = &menus[menu];
+    m.hot = 0;
+    while m.hot < m.count - 1 && m.items[m.hot].label.len == 0 {
+        m.hot += 1;
+    }
+    paint(m.x, m.y, m.w, m.h);
+}
+
+// menu_key: an arrow or Enter, in the deepest menu open. Up and down
+// light the item before or after, past the lines across; Right opens
+// the lit item's submenu (or the menu bar's next menu), Left closes it
+// (or the bar's menu before); Enter does what the item does.
+fn menu_key(key: i64) {
+    level: i64 = depth - 1;
+    menu: i64 = open[level];
+    m: *Menu = &menus[menu];
+    on_bar: bool = menu == PROGRAM_MENU && menu_bar < MENU_CONTEXT;
+    if key == KEY_UP || key == KEY_DOWN {
+        i: i64 = m.hot;
+        tries: i64 = 0;
+        while tries < m.count {
+            tries += 1;
+            if key == KEY_DOWN {
+                i = (i + 1) % m.count;
+            } else if i <= 0 {
+                i = m.count - 1;
+            } else {
+                i -= 1;
+            }
+            if m.items[i].label.len > 0 {
+                break;
+            }
+        }
+        m.hot = i;
+        close_from(level + 1);
+        paint(m.x, m.y, m.w, m.h);
+        return;
+    }
+    if key == KEY_LEFT {
+        if level > 0 {
+            close_from(level);
+        } else if on_bar {
+            bar_step(-1);
+        }
+        return;
+    }
+    if m.hot < 0 {
+        if key == KEY_RIGHT && on_bar {
+            bar_step(1);
+        }
+        return;
+    }
+    it: *Item = &m.items[m.hot];
+    if it.submenu >= 0 {                // Right or Enter: it opens.
+        close_from(level + 1);
+        ix: i64, iy: i64, iw: i64, _: i64 = item_place(menu, m.hot);
+        open_submenu(level + 1, it.submenu, ix, iy, iw);
+        light_first(it.submenu);
+    } else if key == KEY_ENTER {
+        action: i64 = it.action;
+        if menu == PROGRAM_MENU {
+            menu_choice = m.hot;
+        }
+        close_menus();
+        act(action);
+    } else if on_bar {
+        bar_step(1);
+    }
+}
+
+// bar_step: the menu bar's next menu (or the one before), open instead.
+fn bar_step(step: i64) {
+    i: i64 = client_window(menu_client, menu_window);
+    if i < 0 {
+        return;
+    }
+    w: *Window = &windows[i];
+    k: i64 = (menu_bar + step + w.bar) % w.bar;
+    close_menus();
+    open_bar_menu(w, k);
+    light_first(PROGRAM_MENU);
+}
+
+// switch_step: Alt-Tab, once more: the next window in the list (Shift:
+// the one before). The first time, the list shows, the window behind the
+// front one chosen.
+fn switch_step(back: bool) {
+    if count == 0 {
+        return;
+    }
+    if depth > 0 {
+        close_menus();
+    }
+    if !switching {
+        switching = true;
+        switch_pick = 0;
+    }
+    if back {
+        switch_pick = (switch_pick + count - 1) % count;
+    } else {
+        switch_pick = (switch_pick + 1) % count;
+    }
+    paint_switcher();
+}
+
+// switch_done: Alt let go: the window chosen comes to the front (back on
+// the screen, if it was minimized).
+fn switch_done() {
+    switching = false;
+    paint_switcher();
+    if switch_pick >= count {
+        return;
+    }
+    j: i64 = count - 1 - switch_pick;
+    windows[j].minimized = false;
+    raise(j);
+    paint_window(count - 1);
+    paint_taskbar();
+}
+
+// switcher_place: the list's box, in the middle of the screen.
+fn switcher_place() -> (i64, i64, i64, i64) {
+    h: i64 = 12 + count * SWITCH_ROW;
+    return (screen_width - SWITCH_W) / 2, (screen_height - TASKBAR_H - h) / 2, SWITCH_W, h;
+}
+
+fn paint_switcher() {
+    x: i64, y: i64, w: i64, h: i64 = switcher_place();
+    paint(x, y, w, h);
+}
+
+// draw_switcher: each window's title, the front one first; the one
+// chosen, lit.
+fn draw_switcher() {
+    x: i64, y: i64, w: i64, h: i64 = switcher_place();
+    raised(x, y, w, h, LIGHT, BLACK, WHITE, SHADOW);
+    gfx_rect(x + 2, y + 2, w - 4, h - 4, FACE);
+    for k: i64 in 0..count {
+        win: *Window = &windows[count - 1 - k];
+        ry: i64 = y + 6 + k * SWITCH_ROW;
+        color: u32 = BLACK;
+        if k == switch_pick {
+            gfx_rect(x + 6, ry, w - 12, SWITCH_ROW, ACTIVE_LEFT);
+            color = WHITE;
+        }
+        draw_icon(ICON_WINDOW, x + 12, ry + 4, DO_NOTHING);
+        _ = sans.draw(x + 36, ry + (SWITCH_ROW - sans.height) / 2 + 1, win.title, color);
+    }
+}
+
 // --- Right-click menus (step 145) ---------------------------------------------
 
 // right_press: the right button went down. A menu opens where the
@@ -1816,6 +2038,12 @@ fn paint(x: i64, y: i64, w: i64, h: i64) {
             draw_menu(open[level]);
         }
     }
+    if switching {                      // Alt-Tab's list (step 146).
+        sx: i64, sy: i64, sw: i64, sh: i64 = switcher_place();
+        if overlaps(sx, sy, sw, sh, x, y, w, h) {
+            draw_switcher();
+        }
+    }
     gfx_unclip();
     gfx_damage(x, y, w, h);
 }
@@ -1917,25 +2145,32 @@ fn press_bar(w: *Window) {
     for k: i64 in 0..w.bar {
         tx: i64, tw: i64 = bar_title_place(w, k);
         if mouse_x >= tx && mouse_x < tx + tw {
-            m: *Menu = &menus[PROGRAM_MENU];
-            m.count = 0;
-            _: []const u8, items: []const u8 = first_line_of(bar_lines(w, k));
-            while items.len > 0 && m.count < ITEMS {
-                item: []const u8, rest: []const u8 = first_line_of(items);
-                add(PROGRAM_MENU, item, ICON_NONE, -1, DO_NOTHING);
-                items = rest;
-            }
-            menu_size(PROGRAM_MENU);
-            menu_client = w.client;
-            menu_window = w.number;
-            menu_bar = k;
-            menu_choice = -1;
-            _: i64, iy: i64, _: i64, _: i64 = inner(w);
-            open_menu(PROGRAM_MENU, tx, iy - 1);
-            paint(w.x, w.y, w.w, EDGE + TITLE_H + 1 + BAR_H);
+            open_bar_menu(w, k);
             return;
         }
     }
+}
+
+// open_bar_menu: menu k of a window's bar, open under its title (a
+// click, or F10 and the arrows: step 146).
+fn open_bar_menu(w: *Window, k: i64) {
+    tx: i64, _: i64 = bar_title_place(w, k);
+    m: *Menu = &menus[PROGRAM_MENU];
+    m.count = 0;
+    _: []const u8, items: []const u8 = first_line_of(bar_lines(w, k));
+    while items.len > 0 && m.count < ITEMS {
+        item: []const u8, rest: []const u8 = first_line_of(items);
+        add(PROGRAM_MENU, item, ICON_NONE, -1, DO_NOTHING);
+        items = rest;
+    }
+    menu_size(PROGRAM_MENU);
+    menu_client = w.client;
+    menu_window = w.number;
+    menu_bar = k;
+    menu_choice = -1;
+    _: i64, iy: i64, _: i64, _: i64 = inner(w);
+    open_menu(PROGRAM_MENU, tx, iy - 1);
+    paint(w.x, w.y, w.w, EDGE + TITLE_H + 1 + BAR_H);
 }
 
 // draw_title_button: a raised button with its picture, drawn black: an X,

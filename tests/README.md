@@ -589,6 +589,10 @@ Step 145 ([docs/145-right-click-menus.md](../docs/145-right-click-menus.md)):
 title (Minimize) and its taskbar button (Restore), a row in Files
 (chosen; Delete from Files' own menu) and the Trash's icon (Empty
 Trash: Files asks first).
+Step 146 ([docs/146-keys.md](../docs/146-keys.md)): `screen.py`
+presses Alt-Tab (the list, the Calculator chosen, in front when Alt is
+let go), Alt-F4 (closed), the logo key, Down twice and Enter (About),
+and F10, Right and Down to Select All in the Editor's Edit menu.
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
