@@ -83,7 +83,7 @@ hobc3: hobc2 hobc.hob std.hob lexer.hob emit.hob runtime.hob symbols.hob types.h
 
 # --- The programs -----------------------------------------------------
 
-programs: hello upper wc cp cmp spin ticker edit tokens asm sketch rally cat grep head sort uniq tee host udp get serve nc chat time ls mkdir rm echo pwd sh ps remote login burn bench desk date greeter calculator editor processes terminal clear files mv talk view mk dhcp pictures wave beep play nice top dbg prof notify clock machines hostname fileserve fetch send evil fregs
+programs: hello upper wc cp cmp spin ticker edit tokens asm sketch rally cat grep head sort uniq tee host udp get serve nc chat time ls mkdir rm echo pwd sh ps remote login burn bench desk date greeter calculator editor processes terminal clear files mv talk view mk dhcp pictures wave beep play nice top dbg prof notify clock machines hostname fileserve fetch send zone evil fregs
 
 hello: hello.hob std.hob
     hobc hello.hob
@@ -193,7 +193,7 @@ burn: burn.hob std.hob
 bench: bench.hob std.hob
     hobc bench.hob
 
-desk: desk.hob std.hob gfx.hob window.hob widgets.hob bmp.hob
+desk: desk.hob std.hob gfx.hob window.hob widgets.hob calendar.hob bmp.hob
     hobc desk.hob
 
 date: date.hob std.hob calendar.hob
@@ -279,6 +279,9 @@ fetch: fetch.hob std.hob netfiles.hob
 
 send: send.hob std.hob netfiles.hob
     hobc send.hob
+
+zone: zone.hob std.hob calendar.hob
+    hobc zone.hob
 
 evil: lib.s evil.s user.ld
     asm evil lib.s evil.s

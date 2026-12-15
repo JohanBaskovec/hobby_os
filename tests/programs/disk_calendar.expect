@@ -4,4 +4,9 @@ ok   to the minute
 ok   leap days
 ok   the last second of a year
 ok   before 1970
-6/6 tests passed
+ok   days_of: date_of's other way
+ok   zones: read
+ok   summer time in Europe
+ok   summer time in the United States
+ok   zones: shown
+11/11 tests passed

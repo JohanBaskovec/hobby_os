@@ -13,6 +13,22 @@
 // seconds); what's hard is the calendar: months of 28 to 31 days, a leap
 // year every 4, but not every 100, but every 400. date_of counts in eras
 // of 400 years, which all have the same 146,097 days. (docs/93-desktop.md)
+//
+// Local time (step 167): /zone.txt says where the machine is, in a line:
+//
+//     +01:00 eu        Paris, Berlin: UTC + 1 hour, and summer time as
+//                      the European Union has it (+2 from the last Sunday
+//                      of March to the last Sunday of October)
+//     -05:00 us        New York: UTC - 5, and summer time as the United
+//                      States have it (-4 from the second Sunday of March
+//                      to the first of November)
+//     +05:30           Mumbai: no summer time
+//
+// No file: UTC, as before step 167.
+//
+//     z: Zone = zone_load();
+//     d: Date = local_of(&z, clock());    // the date and time here
+//     n: i64 = format_zone(text[..], &z, clock());    // "UTC+01:00"
 
 struct Date {
     year: i64,
@@ -22,6 +38,16 @@ struct Date {
     minute: i64,
     second: i64,
     weekday: i64,                       // 0 Sunday, 1 Monday... 6 Saturday
+}
+
+const SUMMER_NONE: i64 = 0;             // Zone.summer: no summer time,
+const SUMMER_EU: i64 = 1;               // the European Union's,
+const SUMMER_US: i64 = 2;               // the United States'
+const ZONE_MOST: i64 = 14 * 3600;       // an offset, at most (Kiribati's)
+
+struct Zone {
+    offset: i64,                        // seconds east of UTC, in winter
+    summer: i64,                        // SUMMER_...: an hour more when?
 }
 
 // date_of: the date and time, in UTC, t seconds after 1970-01-01 00:00.
@@ -73,6 +99,146 @@ fn format_date(to: []u8, d: *Date) -> i64 {
     n = two(to, n, ':', d.minute);
     n = two(to, n, ':', d.second);
     return n;
+}
+
+// days_of: the day, counted from 1970-01-01 (0): date_of's other way.
+fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    y: i64 = year;
+    if month <= 2 {                     // (From March, as date_of.)
+        y -= 1;
+    }
+    era: i64 = y / 400;
+    if y < 0 && y % 400 != 0 {
+        era -= 1;
+    }
+    year_of_era: i64 = y - era * 400;
+    m: i64 = month - 3;                 // 0 March... 11 February
+    if month <= 2 {
+        m = month + 9;
+    }
+    day_of_year: i64 = (153 * m + 2) / 5 + day - 1;
+    return era * 146097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100
+        + day_of_year - 719468;
+}
+
+// weekday_of: 0 Sunday... 6 Saturday, of a day counted as days_of does.
+fn weekday_of(days: i64) -> i64 {
+    return ((days + 4) % 7 + 7) % 7;
+}
+
+// zone_load: /zone.txt's zone; UTC if there's none, or it makes no sense.
+fn zone_load() -> Zone {
+    z: Zone;
+    z.offset = 0;
+    z.summer = SUMMER_NONE;
+    fd: i64 = std.open("/zone.txt", OPEN_READ);    // (std's: desk has an
+    if fd < 0 {                                     // open of its own.)
+        return z;
+    }
+    room: [64]u8;
+    n: i64 = std.read(fd, room[..]);
+    _ = std.close(fd);
+    found: Zone;
+    if n > 0 && zone_parse(room[0..n], &found) {
+        return found;
+    }
+    return z;
+}
+
+// zone_parse: "+01:00 eu", "-05:00 us", "+05:30", "utc" (a newline after
+// it or not) -> whether the text is one; if it is, z is it.
+fn zone_parse(text: []const u8, z: *Zone) -> bool {
+    z.offset = 0;
+    z.summer = SUMMER_NONE;
+    t: []const u8 = text;
+    while t.len > 0 && (t[t.len - 1] == '\n' || t[t.len - 1] == ' ') {
+        t = t[0..t.len - 1];
+    }
+    if equal(t, "utc") || equal(t, "UTC") {
+        return true;
+    }
+    if t.len < 6 || t[0] != '+' && t[0] != '-' || t[3] != ':' {
+        return false;
+    }
+    hours: i64 = 0;
+    minutes: i64 = 0;
+    ok: bool = false;
+    hours, ok = parse_int(t[1..3]);
+    if !ok {
+        return false;
+    }
+    minutes, ok = parse_int(t[4..6]);
+    if !ok || minutes >= 60 {
+        return false;
+    }
+    z.offset = hours * 3600 + minutes * 60;
+    if z.offset > ZONE_MOST {
+        return false;
+    }
+    if t[0] == '-' {
+        z.offset = -z.offset;
+    }
+    rest: []const u8 = t[6..t.len];
+    if equal(rest, " eu") {
+        z.summer = SUMMER_EU;
+    } else if equal(rest, " us") {
+        z.summer = SUMMER_US;
+    } else if rest.len != 0 {
+        return false;
+    }
+    return true;
+}
+
+// zone_offset: the seconds to add to t (UTC) for the time here: the
+// zone's, and an hour more in summer.
+fn zone_offset(z: *Zone, t: i64) -> i64 {
+    if z.summer == SUMMER_NONE {
+        return z.offset;
+    }
+    year: i64 = date_of(t + z.offset).year;
+    start: i64 = 0;
+    end: i64 = 0;
+    if z.summer == SUMMER_EU {          // The last Sundays of March and
+        start = days_of(year, 3, 31);   // October, 01:00 UTC: all of the
+        start -= weekday_of(start);     // Union at once.
+        end = days_of(year, 10, 31);
+        end -= weekday_of(end);
+        start = start * 86400 + 3600;
+        end = end * 86400 + 3600;
+    } else {                            // The second Sunday of March and
+        start = days_of(year, 3, 1);    // the first of November, 02:00
+        start += (7 - weekday_of(start)) % 7 + 7;   // here: each zone in
+        end = days_of(year, 11, 1);                 // turn.
+        end += (7 - weekday_of(end)) % 7;
+        start = start * 86400 + 7200 - z.offset;
+        end = end * 86400 + 7200 - z.offset - 3600;
+    }
+    if t >= start && t < end {
+        return z.offset + 3600;
+    }
+    return z.offset;
+}
+
+// local_of: the date and time here, at t (seconds since 1970, UTC).
+fn local_of(z: *Zone, t: i64) -> Date {
+    return date_of(t + zone_offset(z, t));
+}
+
+// format_zone: "UTC", "UTC+01:00", "UTC-04:00": at t, here. Into to (9
+// bytes). -> its length.
+fn format_zone(to: []u8, z: *Zone, t: i64) -> i64 {
+    copy(to[0..3], "UTC");
+    offset: i64 = zone_offset(z, t);
+    if offset == 0 {
+        return 3;
+    }
+    sign: u8 = '+';
+    if offset < 0 {
+        sign = '-';
+        offset = -offset;
+    }
+    n: i64 = two(to, 3, sign, offset / 3600);
+    return two(to, n, ':', offset / 60 % 60);
 }
 
 // format_minute: "2026-12-13 10:42": no weekday, no seconds; when a file
@@ -135,4 +301,68 @@ test "the last second of a year" {
 test "before 1970" {
     d: Date = date_of(-1);
     expect(d.year == 1969 && d.month == 12 && d.day == 31 && d.second == 59 && d.weekday == 3);
+}
+
+test "days_of: date_of's other way" {
+    expect(days_of(1970, 1, 1) == 0);
+    expect(days_of(2026, 12, 13) == 1797157327 / 86400);
+    expect(days_of(2000, 2, 29) == 951782400 / 86400);
+    expect(days_of(1969, 12, 31) == -1);
+    expect(weekday_of(days_of(2026, 12, 13)) == 0);     // a Sunday
+}
+
+test "zones: read" {
+    z: Zone;
+    expect(zone_parse("+01:00 eu\n", &z) && z.offset == 3600 && z.summer == SUMMER_EU);
+    expect(zone_parse("-05:00 us", &z) && z.offset == -18000 && z.summer == SUMMER_US);
+    expect(zone_parse("+05:30", &z) && z.offset == 19800 && z.summer == SUMMER_NONE);
+    expect(zone_parse("utc", &z) && z.offset == 0);
+    expect(!zone_parse("+1", &z));
+    expect(!zone_parse("+01:00 mars", &z));
+    expect(!zone_parse("+15:00", &z));
+}
+
+test "summer time in Europe" {
+    z: Zone;
+    z.offset = 3600;
+    z.summer = SUMMER_EU;
+    march: i64 = days_of(2026, 3, 29) * 86400 + 3600;   // the last Sunday
+    expect(zone_offset(&z, march - 1) == 3600);         // 01:59:59 here
+    expect(zone_offset(&z, march) == 7200);             // 03:00 here
+    d: Date = local_of(&z, march);
+    expect(d.month == 3 && d.day == 29 && d.hour == 3 && d.minute == 0);
+    october: i64 = days_of(2026, 10, 25) * 86400 + 3600;
+    expect(zone_offset(&z, october - 1) == 7200);       // 02:59:59 here,
+    expect(zone_offset(&z, october) == 3600);           // then 02:00 again
+    d = local_of(&z, 1797157327);                       // December: winter
+    expect(d.hour == 11 && d.minute == 22);
+}
+
+test "summer time in the United States" {
+    z: Zone;
+    z.offset = -18000;
+    z.summer = SUMMER_US;
+    march: i64 = days_of(2026, 3, 8) * 86400 + 7200 + 18000;    // 02:00 here
+    expect(zone_offset(&z, march - 1) == -18000);
+    expect(zone_offset(&z, march) == -14400);           // 03:00 here
+    november: i64 = days_of(2026, 11, 1) * 86400 + 7200 + 14400;
+    expect(zone_offset(&z, november - 1) == -14400);    // 01:59:59, summer
+    expect(zone_offset(&z, november) == -18000);        // 01:00, winter
+    d: Date = local_of(&z, 1797157327);
+    expect(d.day == 13 && d.hour == 5 && d.minute == 22);
+}
+
+test "zones: shown" {
+    z: Zone;
+    z.offset = 0;
+    z.summer = SUMMER_NONE;
+    text: [16]u8;
+    expect(equal(text[0..format_zone(text[..], &z, 0)], "UTC"));
+    z.offset = 19800;
+    expect(equal(text[0..format_zone(text[..], &z, 0)], "UTC+05:30"));
+    z.offset = -18000;
+    z.summer = SUMMER_US;
+    expect(equal(text[0..format_zone(text[..], &z, 1797157327)], "UTC-05:00"));
+    expect(equal(text[0..format_zone(text[..], &z, days_of(2026, 7, 1) * 86400)],
+                 "UTC-04:00"));
 }

@@ -134,6 +134,8 @@ row_held: bool;                         // a row pressed, the button held:
 held_x: i64;                            // where; moved far enough from
 held_y: i64;                            // there, it's dragged (step 130)
 
+local_zone: Zone;
+
 fn main(args: []u8) -> i64 {
     if !window_start() {
         print("files: start it from desk (Start, Programs, Files)\n");
@@ -147,6 +149,7 @@ fn main(args: []u8) -> i64 {
     widget_font = sans;
     list_font = sans;
     set_list_font();
+    local_zone = zone_load();           // (The times: here's, step 167.)
     start: []const u8 = args;           // ("files /docs": that folder.)
     if equal(start, "-empty") {         // (Step 145: desk's Empty Trash.)
         _ = mkdir("/trash");
@@ -660,8 +663,8 @@ fn draw_row(i: i64, x: i64, y: i64, w: i64) {
         _ = list_font.draw(x + 26, y + 3, row_name(r), ink);
     }
     gfx_pop_clip();
-    if cw > 0 && r.time != 0 {          // "2026-12-14 09:30" (UTC)
-        d: Date = date_of(r.time);
+    if cw > 0 && r.time != 0 {          // "2026-12-14 09:30", here
+        d: Date = local_of(&local_zone, r.time);
         text: [32]u8;
         _ = list_font.draw(x + w - SIZE_W - cw + 6, y + 3,
                            text[0..format_minute(text[..], &d)], ink);

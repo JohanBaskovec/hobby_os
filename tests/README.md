@@ -736,6 +736,13 @@ skip, RLE4's two colours in turn, runs past the edge, a file cut short,
 and what it can't read. `screen.py`: a7.bmp, compressed (RLE8), shows
 the same 4 quadrants as the others.
 
+Step 167 ([docs/167-local-time.md](../docs/167-local-time.md)):
+`calendar.hob`'s tests: `days_of`, zones read, both summer rules a
+second before and at each change, the zone written. `shell.py`: `zone
++05:30`, then `date` and `ls -l` 5 hours 30 after UTC; `zone -05:00 us`;
+what isn't a zone; `zone utc`. `screen.py`: the Clock at UTC+05:30, its
+zone after the date, and the taskbar's clock.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

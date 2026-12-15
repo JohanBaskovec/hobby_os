@@ -22,6 +22,7 @@ checks what they print and the files they write:
   holders of a key; freed when the last one ends, killed or not.
 """
 
+import calendar
 import datetime
 import os
 import re
@@ -37,7 +38,8 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof")]
+                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
+                      "date", "zone")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -391,6 +393,31 @@ def main():
         tool("/ls -l box/moved.txt", long_line("moved.txt", "67 bytes", copied),
              "...its time stays: moved isn't changed")
         tool("/mv box/moved.txt hello.txt", "", "...and back")
+
+        # Step 167: the time here. zone +05:30 (no summer time there):
+        # date and ls -l, 5 hours 30 after UTC; kept in /zone.txt.
+        out = m.command("/zone +05:30") or ""
+        check("zone +05:30: said, with the time here", re.fullmatch(
+            r"\+05:30: \w{3} \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\+05:30\n", out), out)
+        tool("cat /zone.txt", "+05:30\n", "...kept in /zone.txt")
+        out = m.command("/date") or ""
+        try:
+            shown = calendar.timegm(time.strptime(out, "%a %Y-%m-%d %H:%M:%S UTC+05:30\n"))
+        except ValueError:
+            shown = 0
+        check("date: the time here, and its zone", abs(shown - 19800 - time.time()) < 10, out)
+        tool("/ls -l hello.txt", long_line("hello.txt", "67 bytes",
+                                            minute(os.path.getmtime(HELLO_TXT) + 19800)),
+             "ls -l: when it was changed, here")
+        out = m.command("/zone -05:00 us") or ""
+        check("zone -05:00 us: summer time or not, as the date says", re.fullmatch(
+            r"-05:00 us: .* UTC-0[45]:00\n", out), out)
+        tool("/zone +1", "usage: zone [+HH:MM [eu | us] | utc]\n[exited with code 1]\n",
+             "zone: what isn't a zone")
+        out = m.command("/zone utc") or ""
+        check("zone utc: back to UTC", re.fullmatch(r"UTC: .* UTC\n", out), out)
+        tool("cat /zone.txt", "cat: /zone.txt: no such file or folder\n[exited with code 1]\n",
+             "...no /zone.txt")
         tool("/pwd", "/\n", "pwd: the root")
         m.command("cd box/in")
         tool("/pwd", "/box/in\n", "pwd: where the shell is")

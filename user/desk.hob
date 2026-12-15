@@ -82,6 +82,7 @@ import "std";
 import "gfx";
 import "window";
 import "widgets";
+import "calendar";                      // (The clock: the time here.)
 import "bmp";                           // (Step 147: a picture, the
                                         // desktop's.)
 
@@ -343,6 +344,7 @@ menus: [MENUS]Menu;
 open: [LEVELS]i64;                      // the menus open: the start menu,
 depth: i64;                             // then submenus. 0: none
 minute: i64 = -1;                       // the clock's, on the screen
+local_zone: Zone;                       // and where we are (step 167)
 menu_client: i64 = -1;                  // the program whose menu is open
 menu_window: i64;                       // (step 102): its window's number,
 menu_bar: i64;                          // which of its bar's menus,
@@ -538,6 +540,7 @@ fn frame() {
     t: i64 = clock();                   // Once a minute, the clock.
     if t / 60 != minute {
         minute = t / 60;
+        local_zone = zone_load();       // (zone may have changed it.)
         paint(screen_width - 72, screen_height - TASKBAR_H, 72, TASKBAR_H);
     }
     if !gfx_pointer_on {
@@ -2554,11 +2557,13 @@ fn draw_taskbar() {
     cx: i64 = screen_width - 70;        // The clock, sunk in.
     sunken(cx, y + 4, 66, TASKBAR_H - 6);
     text: [5]u8;
-    clock_text(clock(), text[..]);
+    now: i64 = clock();
+    clock_text(now + zone_offset(&local_zone, now), text[..]);
     _ = sans.draw(cx + (66 - sans.width(text[..])) / 2, y + 9, text[..], BLACK);
 }
 
-// clock_text: "14:05", the hours and minutes of t (seconds since 1970, UTC).
+// clock_text: "14:05", the hours and minutes of t (seconds since 1970;
+// the time here, step 167: UTC and the zone's offset).
 fn clock_text(t: i64, text: []u8) {
     minutes: i64 = t / 60 % (24 * 60);
     text[0] = '0' + (minutes / 600) as u8;

@@ -101,6 +101,7 @@ VIEW, SERVE = (os.path.join(ROOT, "build", "user", p) for p in ("view", "serve")
 PICTURES = os.path.join(ROOT, "build", "user", "pictures")     # step 128
 NOTIFY = os.path.join(ROOT, "build", "user", "notify")         # step 159
 CLOCK_PROGRAM = os.path.join(ROOT, "build", "user", "clock")   # step 160
+ZONE = os.path.join(ROOT, "build", "user", "zone")              # step 167
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
@@ -971,7 +972,7 @@ def test_files(m):
           and text_shown(m, sans, 192, 150, "Name", D_BLACK))
     m.press("end")
     check("files: End, the last file chosen, the list scrolled",
-          soon(lambda: files_status(m, sans, "window.hob: a text"))
+          soon(lambda: files_status(m, sans, "zone: a program"))  # (step 167)
           and pixel(m, 595, 425) == (0xc0, 0xc0, 0xc0))     # (The thumb.)
     m.click(200, 103)                   # File, New Folder.
     m.click(240, 148)
@@ -1580,8 +1581,11 @@ def clock_time(m):
 def test_clock(m):
     """The Clock (step 160): its digits show the time (UTC); an alarm
     typed, Enter: in the list and in /alarms.txt; its x takes it away; the
-    timer: +10 s, counting down, then at 0 a notification."""
+    timer: +10 s, counting down, then at 0 a notification. And since step
+    167, the time here: in Mumbai (UTC+05:30), the Clock and the taskbar
+    say so."""
     sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("zone +05:30")
     start = len(m.out)
     m.type_text("desk")
     m.press("ret")
@@ -1589,9 +1593,15 @@ def test_clock(m):
     open_program(m, "Clock")
     def near_now():
         t = clock_time(m)
-        now = int(time.time()) % 86400
+        now = (int(time.time()) + 19800) % 86400
         return t is not None and min((t - now) % 86400, (now - t) % 86400) <= 3
-    check("clock: its digits, the time", soon(near_now))
+    check("clock: its digits, the time here (UTC+05:30, step 167)", soon(near_now))
+    day = time.strftime("%a %Y-%m-%d", time.gmtime(time.time() + 19800))
+    _, day_w = font_pixels(sans, 0, 0, day)
+    check("...its zone after the date", text_shown(m, sans, CLOCK[0] + 16 + day_w + 6,
+                                                   CLOCK[1] + 104, "UTC+05:30", (0x80, 0x80, 0x80)))
+    check("...and the taskbar's clock", any(clock_shown(m, sans, time.time() + 19800 - back)
+                                            for back in (0, 60)))
     cx, cy = CLOCK
     def alarm_row(i, text):
         return text_shown(m, sans, cx + 24, cy + 150 + 26 + i * 20 + 3, text, D_BLACK)
@@ -1614,6 +1624,7 @@ def test_clock(m):
     check("clock: the alarms kept in /alarms.txt",
           (m.command("cat /alarms.txt") or "").strip() == "21:05")
     m.command("rm /alarms.txt")
+    m.command("zone utc")
 
 
 def settings_item(m, y):
@@ -3126,7 +3137,8 @@ def slide(m, *points):
 
 
 def clock_shown(m, sans, t):
-    """The taskbar's clock shows t's hours and minutes, in UTC."""
+    """The taskbar's clock shows t's hours and minutes (t: UTC, and the
+    zone's offset since step 167)."""
     text = time.strftime("%H:%M", time.gmtime(t))
     _, end = font_pixels(sans, 0, 0, text)
     return text_shown(m, sans, 954 + (66 - end) // 2, 747, text, D_BLACK)
@@ -3168,7 +3180,7 @@ def main():
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
                      TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers, big,
-                     PICTURES, pics, NOTIFY, CLOCK_PROGRAM] + test_pictures_files(tmp))
+                     PICTURES, pics, NOTIFY, CLOCK_PROGRAM, ZONE] + test_pictures_files(tmp))
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]

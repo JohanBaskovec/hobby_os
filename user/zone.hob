@@ -1,0 +1,69 @@
+// zone - this machine's time zone (step 167)
+//
+//     hobby> zone
+//     UTC: Sun 2026-12-13 10:42:07 UTC
+//     hobby> zone +01:00 eu
+//     +01:00 eu: Sun 2026-12-13 11:42:07 UTC+01:00
+//     hobby> zone -05:00 us
+//     hobby> zone +05:30
+//     hobby> zone utc
+//
+// An offset from UTC, in winter, and when summer time is: eu (the
+// European Union's), us (the United States'), or never. Kept in
+// /zone.txt, which calendar.hob's zone_load reads: date, ls -l, Files,
+// the Clock and the taskbar's clock show the time here. (docs/167-local-
+// time.md)
+
+import "std";
+import "calendar";
+
+fn main(args: []u8) -> i64 {
+    text: []const u8 = args;
+    while text.len > 0 && (text[text.len - 1] == ' ' || text[text.len - 1] == '\n') {
+        text = text[0..text.len - 1];
+    }
+    if text.len > 0 {
+        z: Zone;
+        if !zone_parse(text, &z) {
+            print("usage: zone [+HH:MM [eu | us] | utc]\n");
+            return 1;
+        }
+        if z.offset == 0 && z.summer == SUMMER_NONE {
+            _ = remove("/zone.txt");    // UTC: as with no file.
+        } else {
+            line: [32]u8;                 // (9 bytes at most: parsed.)
+            copy(line[0..text.len], text);
+            line[text.len] = '\n';
+            if write_file("/zone.txt", line[0..text.len + 1]) < 0 {
+                print("zone: can't write /zone.txt\n");
+                return 1;
+            }
+        }
+    }
+    show();
+    return 0;
+}
+
+// show: the zone, as /zone.txt says, and the time here.
+fn show() {
+    z: Zone = zone_load();
+    now: i64 = clock();
+    d: Date = local_of(&z, now);
+    room: [64]u8;
+    fd: i64 = open("/zone.txt", OPEN_READ);
+    if fd < 0 {
+        print("UTC");
+    } else {
+        n: i64 = read(fd, room[..]);
+        _ = close(fd);
+        while n > 0 && room[n - 1] == '\n' {
+            n -= 1;
+        }
+        print(room[0..max(n, 0)]);
+    }
+    print(": ");
+    print(room[0..format_date(room[..], &d)]);
+    print(" ");
+    print(room[0..format_zone(room[..], &z, now)]);
+    print("\n");
+}

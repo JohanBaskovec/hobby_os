@@ -45,6 +45,8 @@ timer_left: i64;                        // ms), and what's left; 0: none
 buttons: [4]Button;                     // Add Alarm, +1 min, +10 s, Stop
 note: []const u8;                       // under the alarms: what went wrong
 shown_second: i64 = -1;
+local_zone: Zone;                       // where we are (step 167): read
+zone_minute: i64 = -1;                  // again each minute
 
 fn main() -> i64 {
     if !window_start() {
@@ -85,9 +87,13 @@ fn main() -> i64 {
 // if its second changed.
 fn tick() {
     now: i64 = clock();
-    d: Date = date_of(now);
+    if now / 60 != zone_minute {        // (zone may have changed it.)
+        zone_minute = now / 60;
+        local_zone = zone_load();
+    }
+    d: Date = local_of(&local_zone, now);
     minute: i64 = d.hour * 60 + d.minute;
-    today: i64 = now / 86400;
+    today: i64 = local_day();
     for i: i64 in 0..alarm_count {
         if alarms[i] == minute && rang[i] != today {
             rang[i] = today;
@@ -194,7 +200,7 @@ fn add_alarm() {
         note = "6 alarms at most";
     } else {
         alarms[alarm_count] = minute;
-        rang[alarm_count] = clock() / 86400;    // (Not at once: today's
+        rang[alarm_count] = local_day();        // (Not at once: today's
         if minute > date_minute() {             // minute is past, or
             rang[alarm_count] = 0;              // still to come.)
         }
@@ -207,8 +213,14 @@ fn add_alarm() {
 }
 
 fn date_minute() -> i64 {
-    d: Date = date_of(clock());
+    d: Date = local_of(&local_zone, clock());
     return d.hour * 60 + d.minute;
+}
+
+// local_day: today, here: days since 1970, counted in the time here.
+fn local_day() -> i64 {
+    now: i64 = clock();
+    return (now + zone_offset(&local_zone, now)) / 86400;
 }
 
 fn delete_alarm(i: i64) {
@@ -300,7 +312,7 @@ fn draw() {
     h: i64 = win.h;
     gfx_rect(0, 0, w, h, FACE);
     now: i64 = clock();
-    d: Date = date_of(now);
+    d: Date = local_of(&local_zone, now);
     gfx_rect(12, 12, w - 24, 84, FACE_BACK);    // The time.
     x: i64 = 12 + (w - 24 - 8 * DIGIT_W + 12) / 2;
     draw_pair(x, 20, d.hour);
@@ -311,7 +323,7 @@ fn draw() {
     room: [32]u8;                       // The date.
     n: i64 = format_date(room[..], &d);
     e: i64 = sans.draw(16, 104, room[0..14], BLACK);
-    _ = sans.draw(e + 6, 104, "UTC", SHADOW);
+    _ = sans.draw(e + 6, 104, room[0..format_zone(room[..], &local_zone, now)], SHADOW);
     _ = n;
     _ = bold.draw(16, LIST_Y + 3, "Alarms", BLACK);     // The alarms.
     raised(84, LIST_Y - 1, 64, 22, SHADOW, WHITE, BLACK, LIGHT);
