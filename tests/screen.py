@@ -1718,6 +1718,48 @@ def test_calendar(m):
     m.command("rm /events.txt")
 
 
+def test_themes(m):
+    """Themes (step 180): Settings, Theme: Forest, the front window's
+    title green, the start button's mark gold, kept in /desk.txt; three
+    more times, back to Classic, which /desk.txt doesn't need to say."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("rm /desk.txt")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Clock")
+    title = (CLOCK[0] - 1, CLOCK[1] - 19)   # (Its title's left end.)
+    check("themes: Classic, the title dark blue", soon(lambda: pixel(m, *title) == (0, 0, 0x80)))
+    m.click(30, 752)
+    slide(m, (100, 650), (250, 650), (250, THEME_Y), (330, THEME_Y))
+    check("themes: Settings' first item, Theme: Classic",
+          text_shown(m, sans, 222, THEME_Y - 6, "Theme: Classic", D_WHITE))
+    m.click(330, THEME_Y)
+    check("themes: Forest, the title dark green",
+          soon(lambda: pixel(m, *title) == (0x0c, 0x4a, 0x1c)))
+    check("...and the start button's mark gold", pixel(m, 9, 768 - 30 + 10) == (0xd8, 0xa0, 0x20))
+    leave_desk(m, start)
+    out = m.command("cat /desk.txt") or ""
+    check("themes: kept in /desk.txt", "theme forest\n" in out, out)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Clock")
+    check("themes: read again", soon(lambda: pixel(m, *title) == (0x0c, 0x4a, 0x1c)))
+    settings_item(m, THEME_Y)
+    check("themes: Plum", soon(lambda: pixel(m, *title) == (0x4a, 0x10, 0x50)))
+    settings_item(m, THEME_Y)
+    check("themes: Slate", soon(lambda: pixel(m, *title) == (0x30, 0x38, 0x40)))
+    settings_item(m, THEME_Y)
+    check("themes: Classic again", soon(lambda: pixel(m, *title) == (0, 0, 0x80)))
+    leave_desk(m, start)
+    out = m.command("cat /desk.txt") or ""
+    check("themes: Classic isn't written down", "theme" not in out, out)
+    m.command("rm /desk.txt")
+
+
 def pager_lit(m, k):
     """The taskbar's pager (step 179): desktop k's number, white: shown."""
     return soon(lambda: pixel(m, 1024 - 104 - (4 - k) * 20 + 3, 768 - 30 + 8) == D_WHITE)
@@ -1777,6 +1819,7 @@ NIGHT_Y, KEEP_Y, START_THESE_Y, EDIT_SETTINGS_Y = 554, 628, 650, 672    # (Setti
 NO_PICTURE_Y = 598                      # (step 147: Night, 22 higher)
 BIG_TEXT_Y = 702                                                        # (step 131)
 SOUNDS_Y = 724                          # (step 144: the menu, 22 higher)
+THEME_Y = NIGHT_Y - 44                  # (step 180: first, the menu grows up)
 D_NIGHT = (0x20, 0x28, 0x48)
 
 
@@ -3590,6 +3633,7 @@ def main():
         test_clock(m)
         test_calendar(m)
         test_desktops(m)
+        test_themes(m)
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)

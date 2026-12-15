@@ -285,6 +285,7 @@ Each step has a lesson in `docs/`:
 | 177 | Notifications kept: the last 16, a badge by the taskbar's clock says how many weren't seen, a click on the clock lists them (Clear, Close) | [docs/177-notification-history.md](docs/177-notification-history.md) |
 | 178 | A calendar: Start, Programs, Calendar (user/agenda.hob): a month's grid, today framed, events typed on a day, kept in /events.txt; desk turns them into notifications at their minute | [docs/178-calendar.md](docs/178-calendar.md) |
 | 179 | Several desktops: four, each with its windows; Ctrl-Alt-Left and -Right go from one to the next (with Shift, the window in front comes along), a pager on the taskbar, Alt-Tab goes to a window's desktop | [docs/179-desktops.md](docs/179-desktops.md) |
+| 180 | Themes: Settings' first item goes through Classic, Forest, Plum and Slate, which colour the window titles and the start button's mark; kept in /desk.txt | [docs/180-themes.md](docs/180-themes.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -776,11 +777,11 @@ assembled.
   - [x] 174. A remote shell: on beta ls
   - [x] 175. Folders in /public, and files dragged to a machine
   - [x] 176. Three machines
-- [ ] 177-180. The desktop, further
+- [x] 177-180. The desktop, further
   - [x] 177. Notification history
   - [x] 178. A calendar
   - [x] 179. Several desktops
-  - [ ] 180. Themes
+  - [x] 180. Themes
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

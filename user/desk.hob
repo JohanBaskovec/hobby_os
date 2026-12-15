@@ -93,11 +93,11 @@ const NIGHT: u32 = 0x202848;
 const SAND: u32 = 0xb8a070;
                                         // (FACE, LIGHT, WHITE, SHADOW and
                                         // BLACK: widgets.hob's, step 101)
-const ACTIVE_LEFT: u32 = 0x000080;      // the front window's title: a
-const ACTIVE_RIGHT: u32 = 0x1084d0;     // gradient, dark blue to blue
-const INACTIVE_LEFT: u32 = 0x808080;
-const INACTIVE_RIGHT: u32 = 0xb5b5b5;
-const LOGO: u32 = 0xe8743b;             // the start button's mark
+active_left: u32 = 0x000080;            // the front window's title: a
+active_right: u32 = 0x1084d0;           // gradient, dark blue to blue
+inactive_left: u32 = 0x808080;          // (The theme's: step 180.)
+inactive_right: u32 = 0xb5b5b5;
+logo: u32 = 0xe8743b;                   // the start button's mark
 const ABOUT_BAR: i64 = 100;             // About's bars (step 132)
 
 const TASKBAR_H: i64 = 30;
@@ -178,11 +178,11 @@ const DO_START_THESE: i64 = 26;         // places, programs at the start,
 const DO_EDIT_SETTINGS: i64 = 27;       // and the file, in the Editor
 const PLACES: i64 = 12;                 // window places kept, at most
 const SETTINGS_SIZE: i64 = 4096;        // the file, at most
-const KEEP_ITEM: i64 = 5;               // Settings' item that says it
+const KEEP_ITEM: i64 = 6;               // Settings' item that says it
 const DO_BIG_TEXT: i64 = 31;            // Settings: Bigger text (step 131),
-const TEXT_ITEM: i64 = 9;               // its item
+const TEXT_ITEM: i64 = 10;              // its item
 const DO_SOUNDS: i64 = 33;              // Settings: sounds on, off (144),
-const SOUNDS_ITEM: i64 = 10;            // its item
+const SOUNDS_ITEM: i64 = 11;            // its item
 const DO_OPEN_ICON: i64 = 34;           // Right-click menus (step 145): an
 const DO_EMPTY_TRASH: i64 = 35;         // icon's, the Trash's,
 const DO_RESTORE: i64 = 36;             // a window's (its title, its
@@ -193,6 +193,8 @@ const DO_NO_PICTURE: i64 = 40;          // Settings: the picture, gone (147)
 const DO_CLOCK: i64 = 41;               // (step 160)
 const DO_HISTORY: i64 = 42;             // the notifications kept (177)
 const DO_CALENDAR: i64 = 43;            // (step 178)
+const DO_THEME: i64 = 44;               // Settings: the next theme (180),
+const THEME_ITEM: i64 = 0;              // its item
 const WALL_MOST: i64 = 8 * 1024 * 1024; // a picture's file, at most (147)
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
@@ -1981,7 +1983,7 @@ fn draw_switcher() {
         ry: i64 = y + 6 + k * SWITCH_ROW;
         color: u32 = BLACK;
         if k == switch_pick {
-            gfx_rect(x + 6, ry, w - 12, SWITCH_ROW, ACTIVE_LEFT);
+            gfx_rect(x + 6, ry, w - 12, SWITCH_ROW, active_left);
             color = WHITE;
         }
         draw_icon(ICON_WINDOW, x + 12, ry + 4, DO_NOTHING);
@@ -2584,9 +2586,9 @@ fn draw_window(w: *Window, front: bool) {
     ty: i64 = w.y + 3;
     tw: i64 = w.w - 6;
     if front {
-        gradient(tx, ty, tw, TITLE_H, ACTIVE_LEFT, ACTIVE_RIGHT);
+        gradient(tx, ty, tw, TITLE_H, active_left, active_right);
     } else {
-        gradient(tx, ty, tw, TITLE_H, INACTIVE_LEFT, INACTIVE_RIGHT);
+        gradient(tx, ty, tw, TITLE_H, inactive_left, inactive_right);
     }
     title_color: u32 = WHITE;
     if !front {
@@ -2621,7 +2623,7 @@ fn draw_bar(w: *Window, x: i64, y: i64, width: i64) {
         color: u32 = BLACK;
         if depth > 0 && open[0] == PROGRAM_MENU && menu_client == w.client
            && menu_window == w.number && menu_bar == k {
-            gfx_rect(tx, y + 1, tw, BAR_H - 2, ACTIVE_LEFT);
+            gfx_rect(tx, y + 1, tw, BAR_H - 2, active_left);
             color = WHITE;
         }
         _ = sans.draw(tx + 7, y + 4, bar_title(w, k), color);
@@ -2747,7 +2749,7 @@ fn draw_taskbar() {
     if start_down {
         d = 1;
     }
-    gfx_rect(8 + d, y + 9 + d, 14, 14, LOGO);   // Our mark: an orange
+    gfx_rect(8 + d, y + 9 + d, 14, 14, logo);   // Our mark: an orange
     _ = bold.draw(11 + d, y + 9 + d, "h", WHITE);   // square, an h.
     _ = bold.draw(26 + d, y + 9 + d, "Start", BLACK);
     front: i64 = active();              // A button for each window: pressed
@@ -2859,6 +2861,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Pictures", ICON_PICTURE, -1, DO_PICTURES);
     add(PROGRAMS_MENU, "Clock", ICON_WINDOW, -1, DO_CLOCK);
     add(PROGRAMS_MENU, "Calendar", ICON_WINDOW, -1, DO_CALENDAR);
+    add(SETTINGS_MENU, "Theme: Classic", ICON_COLOR, -1, DO_THEME);     // (180)
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -3110,6 +3113,12 @@ fn act(action: i64) {
         keep_label();
         tell_text_size();
         save_settings();
+    } else if action == DO_THEME {      // (Step 180.)
+        theme = (theme + 1) % THEMES;
+        use_theme();
+        keep_label();
+        paint(0, 0, screen_width, screen_height);
+        save_settings();
     } else if action == DO_SOUNDS {     // (Step 144.)
         quiet = !quiet;
         keep_label();
@@ -3178,7 +3187,7 @@ fn draw_menu(menu: i64) {
     raised(m.x, m.y, m.w, m.h, LIGHT, BLACK, WHITE, SHADOW);
     gfx_rect(m.x + 2, m.y + 2, m.w - 4, m.h - 4, FACE);
     if menu == START_MENU {
-        vgradient(m.x + 3, m.y + 3, BAND, m.h - 6, ACTIVE_RIGHT, ACTIVE_LEFT);
+        vgradient(m.x + 3, m.y + 3, BAND, m.h - 6, active_right, active_left);
         draw_up(bold, m.x + 7, m.y + m.h - 8, "hobby_os", WHITE);
     }
     for i: i64 in 0..m.count {
@@ -3191,7 +3200,7 @@ fn draw_menu(menu: i64) {
         }
         color: u32 = BLACK;
         if i == m.hot {
-            gfx_rect(x, y, w, h, ACTIVE_LEFT);
+            gfx_rect(x, y, w, h, active_left);
             color = WHITE;
         }
         text_x: i64 = x + 8;
@@ -3235,7 +3244,7 @@ fn draw_icon(kind: i64, x: i64, y: i64, action: i64) {
     } else if kind == ICON_WINDOW {
         icon_rect(x, y, 0, 1, 16, 14, BLACK);              // a small window
         icon_rect(x, y, 1, 2, 14, 12, WHITE);
-        icon_rect(x, y, 1, 2, 14, 3, ACTIVE_LEFT);
+        icon_rect(x, y, 1, 2, 14, 3, active_left);
     } else if kind == ICON_COLOR {
         icon_rect(x, y, 1, 1, 14, 14, BLACK);          // a swatch
         icon_rect(x, y, 2, 2, 12, 12, action_color(action));
@@ -3363,7 +3372,7 @@ fn draw_desk_icon(k: i64) {
     tx: i64 = d.x + (CELL_W - w) / 2;
     ty: i64 = d.y + 40;
     if k == chosen_icon {
-        gfx_rect(tx - 2, ty - 1, w + 4, 16, ACTIVE_LEFT);
+        gfx_rect(tx - 2, ty - 1, w + 4, 16, active_left);
     } else {
         _ = sans.draw(tx + 1, ty + 1, d.label, BLACK);
     }
@@ -3469,7 +3478,7 @@ fn paint_welcome(w: *Window, x: i64, y: i64, width: i64, height: i64) {
 // at the last measure: a row for each thing, a bar for what's used.
 fn paint_about(w: *Window, x: i64, y: i64, width: i64, height: i64) {
     gfx_rect(x, y, width, height, FACE);
-    gfx_rect(x + 16, y + 16, 40, 40, LOGO);
+    gfx_rect(x + 16, y + 16, 40, 40, logo);
     _ = bold.draw(x + 30, y + 29, "h", WHITE);
     _ = bold.draw(x + 72, y + 16, "hobby_os", BLACK);
     for i: i64 in 0..about.len {
@@ -3538,7 +3547,7 @@ fn about_row(x: i64, y: i64, width: i64, label: []const u8, text: []const u8, us
     sunken(bx, y - 1, ABOUT_BAR, 16);
     gfx_rect(bx + 2, y + 1, ABOUT_BAR - 4, 12, WHITE);
     filled: i64 = clamp(used * (ABOUT_BAR - 4) / all, 0, ABOUT_BAR - 4);
-    gfx_rect(bx + 2, y + 1, filled, 12, ACTIVE_LEFT);
+    gfx_rect(bx + 2, y + 1, filled, 12, active_left);
 }
 
 // add_size: KiB, as MiB with a decimal from 1 MiB on: "512 KiB", "21.4 MiB".
@@ -3671,6 +3680,13 @@ fn setting(text: []const u8) {
         keep_places = equal(after, "on");
     } else if equal(word, "text") {     // (Step 131.)
         big_text = equal(after, "big");
+    } else if equal(word, "theme") {    // (Step 180.)
+        for k: i64 in 0..THEMES {
+            if equal(after, THEME_WORDS[k]) {
+                theme = k;
+                use_theme();
+            }
+        }
     } else if equal(word, "sounds") {   // (Step 144.)
         quiet = equal(after, "off");
     } else if equal(word, "wallpaper") { // (Step 147.)
@@ -3723,6 +3739,10 @@ fn add_start(command: []const u8) {
 // keep_label: Settings' items say what they will do (Keep window
 // places, Bigger text, Turn sounds off).
 fn keep_label() {
+    t: Builder = builder(theme_label[..]);      // "Theme: Forest" (180)
+    t.add("Theme: ");
+    t.add(THEME_NAMES[theme]);
+    menus[SETTINGS_MENU].items[THEME_ITEM].label = t.text();
     label: []const u8 = "Keep window places";
     if keep_places {
         label = "Forget window places";
@@ -3738,6 +3758,36 @@ fn keep_label() {
         label = "Turn sounds on";
     }
     menus[SETTINGS_MENU].items[SOUNDS_ITEM].label = label;
+}
+
+// --- Themes (step 180) --------------------------------------------------------------
+//
+// A theme is the colours of desk's own marks: the front window's title
+// (a gradient), the others', and so the lit menu item, the start menu's
+// band, Alt-Tab's choice; and the start button's square. Settings, Theme
+// goes to the next one; /desk.txt keeps it, "theme forest". The desktop's
+// colour (or picture) is its own setting, as before.
+
+const THEMES: i64 = 4;
+THEME_NAMES: [_][]const u8 = { "Classic", "Forest", "Plum", "Slate" };
+THEME_WORDS: [_][]const u8 = { "classic", "forest", "plum", "slate" };
+THEME_COLORS: [_]u32 = {                // active, left and right; the
+    0x000080, 0x1084d0, 0x808080, 0xb5b5b5, 0xe8743b,  // others'; the mark
+    0x0c4a1c, 0x3c9a50, 0x7a8a7a, 0xb8c4b8, 0xd8a020,
+    0x4a1050, 0xa050b0, 0x8a7a8a, 0xc4b8c4, 0x40b0a0,
+    0x303840, 0x708090, 0x888888, 0xc0c0c0, 0xe05050
+};
+
+theme: i64;                             // 0: Classic, as before step 180
+theme_label: [32]u8;
+
+fn use_theme() {
+    k: i64 = theme * 5;
+    active_left = THEME_COLORS[k];
+    active_right = THEME_COLORS[k + 1];
+    inactive_left = THEME_COLORS[k + 2];
+    inactive_right = THEME_COLORS[k + 3];
+    logo = THEME_COLORS[k + 4];
 }
 
 // tell_text_size: Bigger text, changed (step 131): each program running
@@ -3768,6 +3818,11 @@ fn save_settings() {
         t.add("sand\n");
     } else {
         t.add("teal\n");
+    }
+    if theme != 0 {                     // (Step 180.)
+        t.add("theme ");
+        t.add(THEME_WORDS[theme]);
+        t.add_char('\n');
     }
     if keep_places {
         t.add("places on\n");

@@ -812,6 +812,13 @@ second, without it or its taskbar button; the Calendar there; back;
 Ctrl-Alt-Shift-Right takes the Clock along; the pager's 4; Alt-Tab to a
 window on the second.
 
+Step 180 ([docs/180-themes.md](../docs/180-themes.md)): test_themes
+opens the Clock and goes through the four themes from Settings: the
+front window's title takes each theme's colour and the start button's
+mark turns gold with Forest; the theme is kept in /desk.txt and read
+again when desk starts, and Classic, the one desk starts with, isn't
+written down.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
