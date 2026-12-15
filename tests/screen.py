@@ -1919,6 +1919,46 @@ def test_processes_further(m):
     check("processes: no notice, desk left as usual", "exited" not in out, out)
 
 
+GRAPH_FILL = (0, 192, 0)                # Processes' graphs (step 152)
+
+
+def test_cpu_graphs(m):
+    """Processes' graphs (step 152): Graphs, a graph for each hart, its
+    number on it; hang, spinning: a hart's worth of bars, on the right
+    (the last second); List, the table again."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    x, y, w, h = PROC_INSIDE
+    harts = int(os.environ.get("HOBBY_SMP") or 1)     # (machine.py: QEMU -smp)
+    box_h = (h - 34 - 6 - harts * 6) // harts
+    box_top = lambda k: y + 6 + k * (box_h + 6)
+    m.command("rm /desk.txt")
+    start = len(m.out)
+    m.type_text("desk hang")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    until(lambda: text_shown(m, sans, x + 50, y + 28 + 48, "hang", D_BLACK), 8)
+    m.click(440, 500)                   # hang: it spins.
+    m.click(x + w - 164 + 30, y + h - 34 + 17)     # Graphs.
+    check("graphs: one for each hart, its number on it",
+          until(lambda: all(text_shown(m, bold, x + 12, box_top(k) + 3, f"Hart {k}:", D_WHITE)
+                            for k in range(harts)), 5))
+    def bar(k):                         # The last second's bar, its height.
+        n = 0
+        while n < box_h and pixel(m, x + w - 10, box_top(k) + box_h - 1 - n) == GRAPH_FILL:
+            n += 1
+        return n / box_h
+    full = lambda: sum(bar(k) for k in range(harts)) >= 0.8     # (It can go
+    check("graphs: hang spinning: a hart's worth, on the right",   # from hart to
+          until(full, 8))                                           # hart.)
+    m.click(x + w - 164 + 30, y + h - 34 + 17)     # List.
+    check("graphs: List, the table again",
+          until(lambda: text_shown(m, sans, x + 50, y + 28 + 48, "hang", D_BLACK), 3))
+    m.click(x + 60, y + 28 + 48 + 6)    # hang, ended: it spins, it
+    m.click(x + w - 60, y + h - 34 + 17)    # wouldn't see desk leave.
+    until(lambda: not shown_now(m, sans, x + 50, y + 28 + 48, "hang", D_BLACK), 5)
+    leave_desk(m, start)
+
+
 def big_line(m, big, row, text):
     """The Editor, with Bigger text: row's text, its lines 19 pixels apart."""
     return text_shown(m, big, 130, 128 + row * 19, text, D_BLACK)
@@ -3036,6 +3076,7 @@ def main():
         test_wallpaper(m)
         test_task_manager(m)
         test_processes_further(m)
+        test_cpu_graphs(m)
         test_bigger_text(m)
         test_about(m)
         test_big_file(m)

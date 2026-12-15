@@ -20,6 +20,10 @@
 // menu: End Process, End Process Tree (it and every process it started,
 // and so on down), and its priority, Normal, Low or Lowest (desk sets
 // it: nice). (docs/151-processes-further.md)
+//
+// Since step 152, Graphs (a button) shows each hart's load over the last
+// minute instead, a second a bar; List, the table again.
+// (docs/152-cpu-graphs.md)
 
 import "std";
 import "gfx";
@@ -43,6 +47,11 @@ const BY_STATE: i64 = 2;                // lists them
 const BY_NICE: i64 = 3;
 const BY_CPU: i64 = 4;
 const BY_MEMORY: i64 = 5;
+const GRAPH_SECONDS: i64 = 60;          // the graphs (step 152): a minute,
+const HARTS_MOST: i64 = 8;              // for each hart
+const GRAPH_BACK: u32 = 0x000000;
+const GRAPH_GRID: u32 = 0x004000;       // lines at 25, 50 and 75%
+const GRAPH_FILL: u32 = 0x00c000;
 const NORMAL_NICE: i64 = 0;             // the priorities its menu sets
 const LOW_NICE: i64 = 4;
 const LOWEST_NICE: i64 = 9;
@@ -69,7 +78,13 @@ ending_waits: i64;                      // measures since
 message: [64]u8;                        // the status, if not the totals
 more_text: [24]u8;                      // " and 2 more" (step 151)
 message_len: i64;
-buttons: [1]Button;                     // End Process
+buttons: [2]Button;                     // End Process, Graphs (152)
+graphs: bool;                           // the graphs shown (step 152)
+hart_now: [HARTS_MOST]Hart;             // the harts, now and a second ago
+hart_was: [HARTS_MOST]Hart;
+loads: [HARTS_MOST][GRAPH_SECONDS]i64;  // each hart's load, %, each second:
+loads_next: i64;                        // a ring, the next one goes here
+loads_count: i64;                       // (how many there are)
 
 fn main() -> i64 {
     if !window_start() {
@@ -147,6 +162,26 @@ fn measure() {
     was_count = count;
     measured = now;
     sort();
+    measure_harts();
+}
+
+// measure_harts: each hart's load in the last second (its busy time over
+// its time, step 49), at the end of its graph.
+fn measure_harts() {
+    known: i64 = min(harts(hart_now[..]), HARTS_MOST);
+    for k: i64 in 0..known {
+        up: i64 = hart_now[k].up - hart_was[k].up;
+        load: i64 = 0;
+        if hart_was[k].up > 0 && up > 0 {
+            load = clamp((hart_now[k].busy - hart_was[k].busy) * 100 / up, 0, 100);
+        }
+        loads[k][loads_next] = load;
+        hart_was[k] = hart_now[k];
+    }
+    if hart_was[0].up > 0 && hart_now[0].up > 0 && loads_count < GRAPH_SECONDS {
+        loads_count += 1;
+    }
+    loads_next = (loads_next + 1) % GRAPH_SECONDS;
     if ending == 0 {
         return;
     }
@@ -185,7 +220,14 @@ fn press(m: *Message) {
         end_chosen(false);
         return;
     }
+    if acted == 1 {                     // Graphs, or List (step 152).
+        graphs = !graphs;
+        return;
+    }
     if m.kind != EVENT_PRESS || button_at(buttons[..], m.args[0], m.args[1]) >= 0 {
+        return;
+    }
+    if graphs {                         // (No rows: step 152.)
         return;
     }
     if m.args[1] < TOP - 4 {            // A column's title (step 151).
@@ -397,6 +439,11 @@ fn draw() {
     width: i64 = win.w;
     height: i64 = win.h;
     gfx_clear(WHITE);
+    if graphs {                         // (Step 152.)
+        draw_graphs(width, height - BOTTOM_H);
+        draw_bottom(width, height);
+        return;
+    }
     for k: i64 in 0..6 {
         title: []const u8, place: i64 = column(k);
         e: i64 = bold.draw(place, 6, title, BLACK);
@@ -407,7 +454,6 @@ fn draw() {
     gfx_rect(4, 22, width - 8, 1, SHADOW);
     buffer: [24]u8;
     gfx_push_clip(0, 0, width, height - BOTTOM_H);
-    total: i64 = 0;
     for r: i64 in 0..count {
         i: i64 = order[r];
         p: *Process = &table[i];
@@ -430,12 +476,58 @@ fn draw() {
         if busy[i] >= 0 {
             pe: i64 = sans.draw(COL_CPU, row, buffer[0..format_int(buffer[..], busy[i])], color);
             _ = sans.draw(pe, row, "%", color);
-            total += busy[i];
         }
         e: i64 = sans.draw(COL_MEMORY, row, buffer[0..format_int(buffer[..], p.memory)], color);
         _ = sans.draw(e, row, " KiB", color);
     }
     gfx_pop_clip();
+    draw_bottom(width, height);
+}
+
+// draw_graphs: a graph for each hart, one above the other, in the
+// height above the status: its load each second, a green bar, the last
+// on the right; lines across at 25, 50 and 75%; its number and its load
+// now.
+fn draw_graphs(width: i64, height: i64) {
+    n: i64 = clamp(harts_count, 1, HARTS_MOST);
+    gap: i64 = 6;
+    box_h: i64 = (height - gap - n * gap) / n;
+    box_w: i64 = width - 16;
+    for k: i64 in 0..n {
+        bx: i64 = 8;
+        by: i64 = gap + k * (box_h + gap);
+        gfx_rect(bx, by, box_w, box_h, GRAPH_BACK);
+        for q: i64 in 1..4 {
+            gfx_rect(bx, by + box_h * q / 4, box_w, 1, GRAPH_GRID);
+        }
+        for s: i64 in 0..loads_count {  // The oldest first, from the left
+            age: i64 = loads_count - 1 - s;     // of the last ones.
+            slot: i64 = (loads_next - 1 - age + 2 * GRAPH_SECONDS) % GRAPH_SECONDS;
+            col: i64 = GRAPH_SECONDS - 1 - age;
+            x0: i64 = bx + box_w * col / GRAPH_SECONDS;
+            x1: i64 = bx + box_w * (col + 1) / GRAPH_SECONDS;
+            bar: i64 = box_h * loads[k][slot] / 100;
+            gfx_rect(x0, by + box_h - bar, x1 - x0, bar, GRAPH_FILL);
+        }
+        label: [32]u8;
+        t: Builder = builder(label[..]);
+        t.add("Hart ");
+        t.add_int(k);
+        t.add(": ");
+        if loads_count > 0 {
+            t.add_int(loads[k][(loads_next - 1 + GRAPH_SECONDS) % GRAPH_SECONDS]);
+            t.add("%");
+        }
+        _ = bold.draw(bx + 4, by + 3, t.text(), WHITE);
+    }
+}
+
+// draw_bottom: the status, End Process and Graphs (or List).
+fn draw_bottom(width: i64, height: i64) {
+    total: i64 = 0;                     // (The processes' CPU, in all.)
+    for i: i64 in 0..count {
+        total += max(busy[i], 0);
+    }
     y: i64 = height - BOTTOM_H;         // The status, the button.
     gfx_rect(0, y, width, BOTTOM_H, FACE);
     gfx_rect(0, y, width, 1, WHITE);
@@ -449,9 +541,14 @@ fn draw() {
         t.add_int(total / harts_count);
         t.add("%");
     }
-    gfx_push_clip(0, y, width - 120, BOTTOM_H);
+    gfx_push_clip(0, y, width - 168, BOTTOM_H);
     _ = sans.draw(8, y + 10, t.text(), BLACK);
     gfx_pop_clip();
-    buttons[0] = Button { x: width - 112, y: y + 4, w: 104, h: 26, label: "End Process", key: 0, color: BLACK };
+    buttons[0] = Button { x: width - 100, y: y + 4, w: 92, h: 26, label: "End Process", key: 0, color: BLACK };
+    view: []const u8 = "Graphs";        // (Step 152.)
+    if graphs {
+        view = "List";
+    }
+    buttons[1] = Button { x: width - 164, y: y + 4, w: 60, h: 26, label: view, key: 0, color: BLACK };
     draw_buttons(0, buttons[..], 0, 0);
 }

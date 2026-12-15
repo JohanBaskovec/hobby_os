@@ -619,6 +619,13 @@ from Processes' right-click menu (its NI: 9), sorts by NI (hang first)
 and back (the kernel's order), then ends the Terminal's whole tree: it
 and its sh, "Ended terminal and 1 more". `test_task_manager`'s CPU
 column moved.
+
+Step 152 ([docs/152-cpu-graphs.md](../docs/152-cpu-graphs.md)):
+`screen.py`'s `test_cpu_graphs` starts `desk hang`, makes hang spin, and
+shows Processes' Graphs: a graph for each hart, its number on it; the
+last bars add up to a hart's worth (hang moves between harts); List, the
+table again; then hang is ended, or it would spin on.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -257,6 +257,7 @@ Each step has a lesson in `docs/`:
 | 149 | Priorities: a process's niceness, 0 to 9 (it lets that many turns go by for each one it takes, when others are ready); the nice system call, inherited by spawn and fork; the nice program; Process.nice | [docs/149-nice.md](docs/149-nice.md) |
 | 150 | top: the processes every second in the Terminal or at the console, the busiest first (s: by PID), with NI, CPU and each hart's load; drawn over the last frame with ESC [ H, K and J | [docs/150-top.md](docs/150-top.md) |
 | 151 | Processes, further: sorted by a click on a column's title (again: as the kernel lists them), and a right-click menu: End Process, End Process Tree (it and everything it started), and its priority (normal, low, lowest: nice through desk) | [docs/151-processes-further.md](docs/151-processes-further.md) |
+| 152 | A CPU graph for each hart: Processes' Graphs button shows each hart's load over the last minute, a green bar a second; List, the table again | [docs/152-cpu-graphs.md](docs/152-cpu-graphs.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -685,11 +686,11 @@ assembled.
   - [x] 146. Alt-Tab, and keys for windows
   - [x] 147. A picture as wallpaper
   - [x] 148. A task manager
-- [ ] 149-152. Processes and scheduling
+- [x] 149-152. Processes and scheduling
   - [x] 149. Priorities: `nice`
   - [x] 150. `top` in the Terminal
   - [x] 151. Processes: sorted, a whole tree ended, a priority set
-  - [ ] 152. A CPU graph for each hart
+  - [x] 152. A CPU graph for each hart
 - [ ] 153-156. Debugging inside hobby_os
   - [ ] 153. Breakpoints: one process stops and looks at another
   - [ ] 154. A debugger, `dbg`: by Hob line, step, variables, the stack
