@@ -124,7 +124,7 @@ const TASK_W: i64 = 160;
 const MENUS: i64 = 6;                   // the start menu and its submenus,
                                         // the Editor's File menu, desk's
                                         // right-click menus (step 145)
-const ITEMS: i64 = 12;                  // items in a menu, at most
+const ITEMS: i64 = 16;                  // items in a menu, at most
 const LEVELS: i64 = 3;                  // menus open at once, at most
 const BAND: i64 = 22;                   // the start menu's band, on its left
 const START_W: i64 = 190;               // the start menu: wide, tall items
@@ -189,6 +189,7 @@ const DO_MINIMIZE: i64 = 37;            // taskbar button)
 const DO_MAXIMIZE: i64 = 38;
 const DO_CLOSE: i64 = 39;
 const DO_NO_PICTURE: i64 = 40;          // Settings: the picture, gone (147)
+const DO_CLOCK: i64 = 41;               // (step 160)
 const WALL_MOST: i64 = 8 * 1024 * 1024; // a picture's file, at most (147)
 const DO_SKETCH: i64 = 21;              // (step 108)
 const DO_RALLY: i64 = 22;
@@ -2611,6 +2612,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Chat", ICON_WINDOW, -1, DO_CHAT);
     add(PROGRAMS_MENU, "Page Viewer", ICON_PAGE, -1, DO_VIEW);
     add(PROGRAMS_MENU, "Pictures", ICON_PICTURE, -1, DO_PICTURES);
+    add(PROGRAMS_MENU, "Clock", ICON_WINDOW, -1, DO_CLOCK);
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
     add(SETTINGS_MENU, "Sand desktop", ICON_COLOR, -1, DO_SAND);
@@ -2833,6 +2835,8 @@ fn act(action: i64) {
         start_program("view");          // (step 117)
     } else if action == DO_PICTURES {
         start_program("pictures");      // (step 128)
+    } else if action == DO_CLOCK {
+        start_program("clock");         // (step 160)
     } else if action == DO_CHAT {
         start_program("talk");          // (step 116)
     } else if action == DO_FILES {

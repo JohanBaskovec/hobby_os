@@ -1,0 +1,396 @@
+// clock - a clock, alarms and a timer (step 160)
+//
+// Start, Programs, Clock. The time, big, in segments as on a clock
+// radio, and the date (UTC: hobby_os knows no time zones). Under it:
+//
+//   - alarms: type a time, 07:30, then Add Alarm (or Enter). At that
+//     minute, a notification (step 159) and a tune. A click on one's x
+//     takes it away. They're kept in /alarms.txt, a line each: they're
+//     there the next time.
+//   - a timer: +1 min and +10 s add to it, and it counts down at once;
+//     at 0, a notification and a tune. Stop: back to 0.
+//
+// It wakes up 4 times a second (window_wait): the time drawn again
+// when its second changes. (docs/160-clock.md)
+
+import "std";
+import "gfx";
+import "window";
+import "widgets";
+import "calendar";
+
+const ALARMS: i64 = 6;                  // at most
+alarms_file: []const u8 = "/alarms.txt";
+const SEG: i64 = 22;                    // a digit's segments: this long,
+const THICK: i64 = 5;                   // this thick
+const DIGIT_W: i64 = 34;                // a digit, with its gap
+const LIT: u32 = 0x30e060;              // the segments: on, off
+const UNLIT: u32 = 0x103018;
+const FACE_BACK: u32 = 0x081008;        // behind them
+const ROW_H: i64 = 20;                  // an alarm's row
+const LIST_Y: i64 = 150;
+const RING: u32 = 0xc00000;
+
+win: *Win;
+sans: *Font;
+bold: *Font;
+alarms: [ALARMS]i64;                    // minutes after midnight
+alarm_count: i64;
+rang: [ALARMS]i64;                      // the day (clock() / 86400) each
+                                        // last rang, so once a day
+typed: [5]u8;                           // "07:30", as it's typed
+typed_len: i64;
+timer_end: i64;                         // when the timer ends (uptime's
+timer_left: i64;                        // ms), and what's left; 0: none
+buttons: [4]Button;                     // Add Alarm, +1 min, +10 s, Stop
+note: []const u8;                       // under the alarms: what went wrong
+shown_second: i64 = -1;
+
+fn main() -> i64 {
+    if !window_start() {
+        print("clock: start it from desk (Start, Programs, Clock)\n");
+        return 1;
+    }
+    s: ?*Font = window_text_font(false);
+    b: ?*Font = window_text_font(true);
+    if s == null || b == null {
+        return 1;
+    }
+    sans = s;
+    bold = b;
+    widget_font = sans;
+    load_alarms();
+    w: ?*Win = window_open("Clock", 640, 60, 320, 300, false);
+    if w == null {
+        return 1;
+    }
+    win = w;
+    while true {
+        m: Message = window_wait(250);
+        if m.kind == EVENT_END || m.kind == EVENT_CLOSE {
+            return 0;
+        } else if m.kind == EVENT_SIZE {
+            redraw();
+        } else if m.kind == EVENT_KEY {
+            key(m.args[1] as u8);
+        } else if m.kind == EVENT_PRESS || m.kind == EVENT_MOVE || m.kind == EVENT_RELEASE {
+            press(m.kind, m.args[0], m.args[1]);
+        }
+        tick();
+    }
+    return 0;
+}
+
+// tick: an alarm's minute, the timer's end? And the time drawn again,
+// if its second changed.
+fn tick() {
+    now: i64 = clock();
+    d: Date = date_of(now);
+    minute: i64 = d.hour * 60 + d.minute;
+    today: i64 = now / 86400;
+    for i: i64 in 0..alarm_count {
+        if alarms[i] == minute && rang[i] != today {
+            rang[i] = today;
+            room: [32]u8;
+            t: Builder = builder(room[..]);
+            t.add("Alarm: ");
+            add_minute(&t, alarms[i]);
+            _ = notify("Clock", t.text());
+            ring();
+        }
+    }
+    if timer_end != 0 {
+        timer_left = max(timer_end - uptime(), 0);
+        if timer_left == 0 {
+            timer_end = 0;
+            _ = notify("Clock", "Time's up: the timer is done");
+            ring();
+            shown_second = -1;
+        }
+    }
+    if now != shown_second {
+        shown_second = now;
+        redraw();
+    }
+}
+
+// ring: a tune, as an alarm clock's: high, high, high, a rest, again.
+fn ring() {
+    for k: i64 in 0..2 {
+        for j: i64 in 0..3 {
+            _ = tone(1568, 90);
+            _ = tone(0, 60);
+        }
+        _ = tone(0, 250);
+    }
+}
+
+fn add_minute(t: *Builder, minute: i64) {
+    t.add_char('0' + (minute / 600) as u8);
+    t.add_char('0' + (minute / 60 % 10) as u8);
+    t.add_char(':');
+    t.add_char('0' + (minute % 60 / 10) as u8);
+    t.add_char('0' + (minute % 10) as u8);
+}
+
+// --- Alarms -----------------------------------------------------------------------
+
+fn load_alarms() {
+    room: [ALARMS * 8]u8;
+    fd: i64 = open(alarms_file, OPEN_READ);
+    if fd < 0 {
+        return;
+    }
+    n: i64 = read(fd, room[..]);
+    _ = close(fd);
+    rest: []const u8 = room[0..max(n, 0)];
+    while rest.len >= 5 && alarm_count < ALARMS {
+        minute: i64 = parse_minute(rest[0..5]);
+        if minute >= 0 {
+            alarms[alarm_count] = minute;
+            alarm_count += 1;
+        }
+        cut: i64 = 0;
+        while cut < rest.len && rest[cut] != '\n' {
+            cut += 1;
+        }
+        rest = rest[min(cut + 1, rest.len)..];
+    }
+}
+
+fn save_alarms() {
+    room: [ALARMS * 8]u8;
+    t: Builder = builder(room[..]);
+    for i: i64 in 0..alarm_count {
+        add_minute(&t, alarms[i]);
+        t.add_char('\n');
+    }
+    _ = write_file(alarms_file, t.text());
+}
+
+// parse_minute: "07:30" -> minutes after midnight; -1 if it isn't a time.
+fn parse_minute(s: []const u8) -> i64 {
+    if s.len != 5 || s[2] != ':' {
+        return -1;
+    }
+    for i: i64 in 0..5 {
+        if i != 2 && (s[i] < '0' || s[i] > '9') {
+            return -1;
+        }
+    }
+    h: i64 = (s[0] - '0') as i64 * 10 + (s[1] - '0') as i64;
+    m: i64 = (s[3] - '0') as i64 * 10 + (s[4] - '0') as i64;
+    if h > 23 || m > 59 {
+        return -1;
+    }
+    return h * 60 + m;
+}
+
+fn add_alarm() {
+    minute: i64 = parse_minute(typed[0..typed_len]);
+    if minute < 0 {
+        note = "A time, as 07:30";
+    } else if alarm_count == ALARMS {
+        note = "6 alarms at most";
+    } else {
+        alarms[alarm_count] = minute;
+        rang[alarm_count] = clock() / 86400;    // (Not at once: today's
+        if minute > date_minute() {             // minute is past, or
+            rang[alarm_count] = 0;              // still to come.)
+        }
+        alarm_count += 1;
+        typed_len = 0;
+        note = "";
+        save_alarms();
+    }
+    redraw();
+}
+
+fn date_minute() -> i64 {
+    d: Date = date_of(clock());
+    return d.hour * 60 + d.minute;
+}
+
+fn delete_alarm(i: i64) {
+    for j: i64 in i..alarm_count - 1 {
+        alarms[j] = alarms[j + 1];
+        rang[j] = rang[j + 1];
+    }
+    alarm_count -= 1;
+    save_alarms();
+    redraw();
+}
+
+// --- Keys and clicks --------------------------------------------------------------
+
+// key: digits and ":" go in the time typed; Backspace; Enter adds it.
+fn key(c: u8) {
+    if c == '\r' {
+        add_alarm();
+        return;
+    }
+    if c == 127 && typed_len > 0 {
+        typed_len -= 1;
+    } else if ((c >= '0' && c <= '9') || c == ':') && typed_len < 5 {
+        typed[typed_len] = c;
+        typed_len += 1;
+        if typed_len == 2 && c != ':' {     // (07 -> 07:)
+            typed[2] = ':';
+            typed_len = 3;
+        }
+    } else {
+        return;
+    }
+    note = "";
+    redraw();
+}
+
+fn press(kind: i64, x: i64, y: i64) {
+    layout();
+    acted: i64, again: i64 = button_event(0, buttons[..], kind, x, y);
+    if again >= 0 {
+        redraw();
+    }
+    if acted == 0 {
+        add_alarm();
+    } else if acted == 1 || acted == 2 {
+        more: i64 = 60000;
+        if acted == 2 {
+            more = 10000;
+        }
+        if timer_end == 0 {
+            timer_end = uptime();
+        }
+        timer_end += more;
+        timer_left = timer_end - uptime();
+        redraw();
+    } else if acted == 3 {
+        timer_end = 0;
+        timer_left = 0;
+        redraw();
+    } else if kind == EVENT_PRESS && acted < 0 && again < 0 {
+        for i: i64 in 0..alarm_count {  // An alarm's x?
+            ry: i64 = LIST_Y + 26 + i * ROW_H;
+            if x >= win.w - 40 && x < win.w - 16 && y >= ry && y < ry + ROW_H {
+                delete_alarm(i);
+                return;
+            }
+        }
+    }
+}
+
+// --- Drawing ----------------------------------------------------------------------
+
+fn layout() {
+    w: i64 = win.w;
+    buttons[0] = Button { x: w - 112, y: LIST_Y - 2, w: 96, h: 24, label: "Add Alarm", key: 0, color: BLACK };
+    buttons[1] = Button { x: 96, y: win.h - 34, w: 64, h: 24, label: "+1 min", key: 0, color: BLACK };
+    buttons[2] = Button { x: 164, y: win.h - 34, w: 64, h: 24, label: "+10 s", key: 0, color: BLACK };
+    buttons[3] = Button { x: 232, y: win.h - 34, w: 72, h: 24, label: "Stop", key: 0, color: BLACK };
+}
+
+fn redraw() {
+    window_draw_on(win);
+    draw();
+    window_show(win, 0, 0, win.w, win.h);
+}
+
+fn draw() {
+    w: i64 = win.w;
+    h: i64 = win.h;
+    gfx_rect(0, 0, w, h, FACE);
+    now: i64 = clock();
+    d: Date = date_of(now);
+    gfx_rect(12, 12, w - 24, 84, FACE_BACK);    // The time.
+    x: i64 = 12 + (w - 24 - 8 * DIGIT_W + 12) / 2;
+    draw_pair(x, 20, d.hour);
+    draw_colon(x + 2 * DIGIT_W, 20);
+    draw_pair(x + 3 * DIGIT_W - 12, 20, d.minute);
+    draw_colon(x + 5 * DIGIT_W - 12, 20);
+    draw_pair(x + 6 * DIGIT_W - 24, 20, d.second);
+    room: [32]u8;                       // The date.
+    n: i64 = format_date(room[..], &d);
+    e: i64 = sans.draw(16, 104, room[0..14], BLACK);
+    _ = sans.draw(e + 6, 104, "UTC", SHADOW);
+    _ = n;
+    _ = bold.draw(16, LIST_Y + 3, "Alarms", BLACK);     // The alarms.
+    raised(84, LIST_Y - 1, 64, 22, SHADOW, WHITE, BLACK, LIGHT);
+    gfx_rect(86, LIST_Y + 1, 60, 18, WHITE);
+    end: i64 = sans.draw(90, LIST_Y + 4, typed[0..typed_len], BLACK);
+    gfx_rect(end, LIST_Y + 3, 1, 14, BLACK);
+    for i: i64 in 0..alarm_count {
+        ry: i64 = LIST_Y + 26 + i * ROW_H;
+        t: Builder = builder(room[..]);
+        add_minute(&t, alarms[i]);
+        _ = sans.draw(24, ry + 3, t.text(), BLACK);
+        _ = sans.draw(w - 34, ry + 3, "x", RING);
+    }
+    if alarm_count == 0 {
+        _ = sans.draw(24, LIST_Y + 29, "(none)", SHADOW);
+    }
+    if note.len > 0 {
+        _ = sans.draw(160, LIST_Y + 29, note, RING);
+    }
+    t: Builder = builder(room[..]);     // The timer.
+    t.add("Timer ");
+    left: i64 = (timer_left + 999) / 1000;
+    t.add_int(left / 60);
+    t.add_char(':');
+    t.add_char('0' + (left % 60 / 10) as u8);
+    t.add_char('0' + (left % 10) as u8);
+    _ = bold.draw(16, h - 28, t.text(), BLACK);
+    layout();
+    draw_buttons(0, buttons[..], 0, 0);
+}
+
+fn draw_pair(x: i64, y: i64, n: i64) {
+    draw_digit(x, y, n / 10);
+    draw_digit(x + DIGIT_W, y, n % 10);
+}
+
+fn draw_colon(x: i64, y: i64) {
+    gfx_rect(x + 2, y + SEG - 6, THICK, THICK, LIT);
+    gfx_rect(x + 2, y + 2 * SEG - 4, THICK, THICK, LIT);
+}
+
+// draw_digit: 7 segments, a to g: lit as the digit says.
+fn draw_digit(x: i64, y: i64, digit: i64) {
+    lit: i64 = segments(digit);
+    for s: i64 in 0..7 {
+        color: u32 = UNLIT;
+        if lit & (1 << s) != 0 {
+            color = LIT;
+        }
+        sx: i64, sy: i64, sw: i64, sh: i64 = segment(s);
+        gfx_rect(x + sx, y + sy, sw, sh, color);
+    }
+}
+
+// segments: which are lit, a bit each: a (top) b (top right) c (bottom
+// right) d (bottom) e (bottom left) f (top left) g (middle).
+fn segments(digit: i64) -> i64 {
+    switch digit {
+        case 0 { return 0x3f; }
+        case 1 { return 0x06; }
+        case 2 { return 0x5b; }
+        case 3 { return 0x4f; }
+        case 4 { return 0x66; }
+        case 5 { return 0x6d; }
+        case 6 { return 0x7d; }
+        case 7 { return 0x07; }
+        case 8 { return 0x7f; }
+    }
+    return 0x6f;
+}
+
+fn segment(s: i64) -> (i64, i64, i64, i64) {
+    switch s {
+        case 0 { return THICK, 0, SEG, THICK; }
+        case 1 { return SEG + THICK, THICK, THICK, SEG; }
+        case 2 { return SEG + THICK, 2 * THICK + SEG, THICK, SEG; }
+        case 3 { return THICK, 2 * SEG + 2 * THICK, SEG, THICK; }
+        case 4 { return 0, 2 * THICK + SEG, THICK, SEG; }
+        case 5 { return 0, THICK, THICK, SEG; }
+    }
+    return THICK, SEG + THICK, SEG, THICK;
+}

@@ -100,6 +100,7 @@ TALK, CHAT = (os.path.join(ROOT, "build", "user", p) for p in ("talk", "chat")) 
 VIEW, SERVE = (os.path.join(ROOT, "build", "user", p) for p in ("view", "serve"))  # step 117
 PICTURES = os.path.join(ROOT, "build", "user", "pictures")     # step 128
 NOTIFY = os.path.join(ROOT, "build", "user", "notify")         # step 159
+CLOCK_PROGRAM = os.path.join(ROOT, "build", "user", "clock")   # step 160
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
@@ -859,7 +860,7 @@ def test_terminal(m):
 # The Programs menu's items, in order (step 107): it sits on the taskbar,
 # so each one more moves the others up.
 PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files",
-            "Sketch", "Rally", "Chat", "Page Viewer", "Pictures"]
+            "Sketch", "Rally", "Chat", "Page Viewer", "Pictures", "Clock"]
 
 
 def program_y(name):
@@ -1551,6 +1552,68 @@ def test_notifications(m):
           soon(lambda: all(toast_gone(m, k) for k in range(3))))
     leave_desk(m, start)
     m.command("rm /screenshots/screen1.bmp")
+
+
+CLOCK = (644, 83)                       # the Clock's inside (step 160)
+CLOCK_LIT = (0x30, 0xe0, 0x60)          # a segment, lit
+SEGMENT_AT = [(16, 2), (29, 16), (29, 43), (16, 56), (2, 43), (2, 16), (16, 29)]
+DIGITS = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f]
+
+
+def clock_time(m):
+    """The Clock's time, read back from its segments: seconds after
+    midnight, or None if a digit isn't one."""
+    width, _, rgb = m.screenshot()
+    def digit(x):
+        lit = 0
+        for bit, (sx, sy) in enumerate(SEGMENT_AT):
+            at = ((CLOCK[1] + 20 + sy) * width + CLOCK[0] + x + sx) * 3
+            if tuple(rgb[at:at + 3]) == CLOCK_LIT:
+                lit |= 1 << bit
+        return DIGITS.index(lit) if lit in DIGITS else None
+    d = [digit(x) for x in (30, 64, 120, 154, 210, 244)]
+    if None in d:
+        return None
+    return (d[0] * 10 + d[1]) * 3600 + (d[2] * 10 + d[3]) * 60 + d[4] * 10 + d[5]
+
+
+def test_clock(m):
+    """The Clock (step 160): its digits show the time (UTC); an alarm
+    typed, Enter: in the list and in /alarms.txt; its x takes it away; the
+    timer: +10 s, counting down, then at 0 a notification."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Clock")
+    def near_now():
+        t = clock_time(m)
+        now = int(time.time()) % 86400
+        return t is not None and min((t - now) % 86400, (now - t) % 86400) <= 3
+    check("clock: its digits, the time", soon(near_now))
+    cx, cy = CLOCK
+    def alarm_row(i, text):
+        return text_shown(m, sans, cx + 24, cy + 150 + 26 + i * 20 + 3, text, D_BLACK)
+    check("clock: no alarms yet", text_shown(m, sans, cx + 24, cy + 179, "(none)", (0x80, 0x80, 0x80)))
+    m.type_text("0730")                 # (07, then the ":" comes itself.)
+    m.press("ret")
+    m.type_text("2105")
+    m.press("ret")
+    check("clock: two alarms typed, in the list",
+          alarm_row(0, "07:30") and alarm_row(1, "21:05"))
+    m.click(cx + 320 - 32, cy + 150 + 26 + 10)
+    check("clock: an alarm's x takes it away", alarm_row(0, "21:05"))
+    m.click(cx + 164 + 32, cy + 300 - 34 + 12)
+    check("clock: the timer, +10 s", text_shown(m, bold, cx + 16, cy + 300 - 28, "Timer 0:1", D_BLACK))
+    check("clock: counting down",
+          until(lambda: text_shown(m, bold, cx + 16, cy + 300 - 28, "Timer 0:0", D_BLACK), 10))
+    check("clock: at 0, a notification",
+          until(lambda: toast_shows(m, sans, bold, 0, "Clock", "Time's up: the timer is done"), 15))
+    leave_desk(m, start)
+    check("clock: the alarms kept in /alarms.txt",
+          (m.command("cat /alarms.txt") or "").strip() == "21:05")
+    m.command("rm /alarms.txt")
 
 
 def settings_item(m, y):
@@ -3079,7 +3142,7 @@ def main():
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
                      TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers, big,
-                     PICTURES, pics, NOTIFY] + test_pictures_files(tmp))
+                     PICTURES, pics, NOTIFY, CLOCK_PROGRAM] + test_pictures_files(tmp))
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -3325,6 +3388,7 @@ def main():
         test_file_dialogs(m)
         test_print_screen(m)
         test_notifications(m)
+        test_clock(m)
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)

@@ -680,6 +680,13 @@ box at the bottom right, from whom, on two lines; a click puts it away;
 four more, the fourth in the oldest's place; Print Screen's box with the
 picture's name; after 5 seconds, none. `notify` is on the test disk.
 
+Step 160 ([docs/160-clock.md](../docs/160-clock.md)): `screen.py`'s
+`test_clock` reads the Clock's digits back from their segments and
+compares them with the host's time, adds two alarms by keyboard and
+removes one with its x, runs the timer to 0 and looks for its
+notification, then checks `/alarms.txt`. The Clock is on the test disk
+and in the Programs menu's list.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
