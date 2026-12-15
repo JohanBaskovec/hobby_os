@@ -16,15 +16,21 @@
 // Mkfile says what to make, and hobc's errors, in any of the files it
 // compiles, are listed the same way. Since step 130, a file dropped on
 // it (from Files) opens. Since step 131, its text is bigger with desk's
-// Bigger text. (docs/97-editor.md,
+// Bigger text. Since step 156, a .hob file can be debugged: F9 puts a
+// breakpoint on the cursor's line, Debug (F5) builds it with hobc -g and
+// runs it to one; then F6 goes to the next line, F11 into a function,
+// Shift-F11 out of it, F5 on, Shift-F5 stops it. Under the text: where
+// it stopped, the locals' values, what it wrote last. (docs/97-editor.md,
 // docs/102-editor-and-processes.md, docs/106-clipboard.md,
-// docs/113-undo-and-find.md, docs/114-build.md, docs/124-make-and-restart.md)
+// docs/113-undo-and-find.md, docs/114-build.md, docs/124-make-and-restart.md,
+// docs/156-debug-in-the-editor.md)
 
 import "std";
 import "gfx";
 import "window";
 import "widgets";
 import "text";
+import "debugger";
 
 const STATUS_H: i64 = 22;               // its status bar, at the bottom
 const LINE_H: i64 = 16;                 // a line of the errors' list
@@ -58,6 +64,17 @@ const OUTPUT_MAX: i64 = 16384;          // hobc's output (or mk's), kept
 const ERRORS_MAX: i64 = 32;             // errors listed, at most
 const LIST_ROWS: i64 = 4;               // the list shows this many
 const SELECTED: u32 = 0xb4d0f4;         // behind the selected text
+const DO_DEBUG: i64 = 0;                // the Debug menu's (step 156)
+const DO_NEXT_LINE: i64 = 1;
+const DO_STEP_IN: i64 = 2;
+const DO_STEP_OUT: i64 = 3;
+const DO_STOP: i64 = 4;
+const DO_BREAKPOINT: i64 = 6;           // (5: a line)
+const BREAKS_MAX: i64 = 32;             // breakpoints, at most
+const BREAK_BACK: u32 = 0xf4c4c4;       // behind a breakpoint's line
+const HERE_BACK: u32 = 0xfff0a0;        // behind the line it stopped at
+const PANEL_ROWS: i64 = 3;              // under the text, debugging
+const PANEL_TEXT: i64 = 200;            // a row's text, at most
 const EDITOR: i64 = 0;                  // our windows' numbers
 const DIALOG: i64 = 1;
 
@@ -103,6 +120,19 @@ error_start: [ERRORS_MAX]i64;           // its line, in output
 error_len: [ERRORS_MAX]i64;
 current: i64;                           // the error gone to last
 list_top: i64;                          // the first one the list shows
+debugged: Debugger;                     // the program debugged (step 156)
+debug_on: bool;                         // there's one...
+debug_running: bool;                    // ...and it runs (not stopped)
+debug_after: bool;                      // Debug: built, then debugged
+from_program: i64 = -1;                 // what it writes: our end
+program_said: [80]u8;                   // its last line, so far
+program_said_len: i64;
+said_ended: bool;                       // (its last line ended)
+break_lines: [BREAKS_MAX]i64;           // the breakpoints: their lines
+breaks_count: i64;                      // (from 0)
+here_line: i64 = -1;                    // the line it stopped at, or -1
+panel: [PANEL_ROWS][PANEL_TEXT]u8;      // what the panel says
+panel_len: [PANEL_ROWS]i64;
 
 fn main(args: []u8) -> i64 {
     said = builder(message[..]);
@@ -129,19 +159,45 @@ fn main(args: []u8) -> i64 {
     window_menu(editor, 0, "File\nNew\nOpen...\nSave\nSave As...\n\nExit");
     window_menu(editor, 1, "Edit\nUndo\n\nCut\nCopy\nPaste\n\nSelect All\n\nFind...\nFind Next");
     window_menu(editor, 2, "Build\nBuild\nRun\nMake\n\nNext Error");
+    window_menu(editor, 3, "Debug\nStart or Continue\nNext Line\nStep In\nStep Out\nStop\n\nBreakpoint");
     window_context_menu(editor, "Undo\n\nCut\nCopy\nPaste\n\nSelect All");    // (Step 145:
                                         // the Edit menu's first items.)
     if args.len > 0 && args.len <= NAME_MAX {   // "editor notes.txt": that
         load(args);                             // file (step 107: Files).
     }
     while running {
-        if building > 0 {               // hobc runs (step 114): what it
-            fds: [2]i64;                // writes, and desk's messages.
-            fds[0] = STDIN;
-            fds[1] = from_build;
-            ready: i64 = poll(fds[..], -1);
-            if ready & 2 != 0 {
-                take_output();
+        if building > 0 || debug_on {   // hobc runs (step 114): what it
+            fds: [3]i64;                // writes, and desk's messages. A
+            from: [3]i64;               // program debugged (step 156):
+            fds[0] = STDIN;             // what it writes, and has it
+            n: i64 = 1;                 // stopped? (A look every 50 ms.)
+            if building > 0 {
+                fds[n] = from_build;
+                from[n] = 1;
+                n += 1;
+            }
+            if from_program >= 0 {
+                fds[n] = from_program;
+                from[n] = 2;
+                n += 1;
+            }
+            wait_ms: i64 = -1;
+            if debug_running {
+                wait_ms = 50;
+            }
+            ready: i64 = poll(fds[0..n], wait_ms);
+            for i: i64 in 1..n {
+                if ready & (1 << i) != 0 && from[i] == 1 {
+                    take_output();
+                } else if ready & (1 << i) != 0 && from[i] == 2 {
+                    take_program_output();
+                }
+            }
+            if debug_running {
+                why: i64 = debugged.check(0);
+                if why != GOING_ON {
+                    debug_stopped(why);
+                }
             }
             if ready & 1 == 0 {
                 continue;
@@ -150,6 +206,7 @@ fn main(args: []u8) -> i64 {
         m: Message = window_next();
         if m.kind == EVENT_END {
             stop_build();
+            debug_quit();
             return 0;
         } else if m.window == DIALOG && dialog_open {
             dialog_event(&m);
@@ -176,6 +233,7 @@ fn act(action: i64) {
         save();
     } else if action == DO_EXIT {
         stop_build();
+        debug_quit();
         if dialog_open {
             window_close(dialog);
         }
@@ -389,10 +447,14 @@ fn text_box(iw: i64, ih: i64) -> (i64, i64, i64, i64) {
 
 // error_list: hobc's errors, under the text (step 114): as high as up to
 // LIST_ROWS of them; none, if there are none.
+// Debugging (step 156): the panel, there instead.
 fn error_list(iw: i64, ih: i64) -> (i64, i64, i64, i64) {
     h: i64 = 0;
     if errors > 0 {
         h = min(errors, LIST_ROWS) * LINE_H + 6;
+    }
+    if debug_on {
+        h = PANEL_ROWS * LINE_H + 6;
     }
     return 0, ih - STATUS_H - h, iw, h;
 }
@@ -466,6 +528,12 @@ fn draw_text(x: i64, y: i64, width: i64, height: i64, ih: i64) {
     from: i64, to: i64 = selected();
     for row: i64 in 0..rows(ih) + 1 {
         end: i64 = doc.line_end(at);
+        if is_break_line(first_line + row) {        // A breakpoint's, the
+            gfx_rect(x, y + 2 + row * line_h, width, line_h, BREAK_BACK);
+        }                                           // one it stopped at
+        if first_line + row == here_line {          // (step 156).
+            gfx_rect(x, y + 2 + row * line_h, width, line_h, HERE_BACK);
+        }
         if from < to && from <= end && to > at {    // Selected, in this
             a: i64 = max(from, at);                 // line (its newline:
             b: i64 = min(to, end);                  // a little more).
@@ -518,6 +586,8 @@ fn editor_event(m: *Message) {
                                         // menu (145), the same items
     } else if m.kind == EVENT_MENU && a == 2 {
         build_menu(b);                  // Build (step 114)
+    } else if m.kind == EVENT_MENU && a == 3 {
+        debug_menu(b);                  // Debug (step 156)
     } else if m.kind == EVENT_MENU {
         act(b);                         // File
     } else if m.kind == EVENT_CLOSE {
@@ -536,7 +606,7 @@ fn editor_event(m: *Message) {
         lx: i64, ly: i64, lw: i64, lh: i64 = error_list(iw, ih);
         if inside(a, b, sx, sy, sw, sh) {
             scroll_press(b, iw, ih);
-        } else if errors > 0 && inside(a, b, lx, ly, lw, lh) {
+        } else if errors > 0 && !debug_on && inside(a, b, lx, ly, lw, lh) {
             k: i64 = list_top + (b - ly - 3) / LINE_H;      // An error:
             if b >= ly + 3 && k < errors {                  // go there.
                 go_to_error(k);
@@ -670,6 +740,10 @@ fn editor_key(code: i64, c: u8, mods: i64, ih: i64) {
     }
     if code == KEY_F7 {                 // (Step 124.)
         build_menu(DO_MAKE);
+        return;
+    }
+    if code == KEY_F5 || code == KEY_F6 || code == KEY_F9 || code == KEY_F11 {
+        debug_key(code, mods & MOD_SHIFT != 0);     // (Step 156.)
         return;
     }
     // Undo's groups: a word typed (with the space after it), a run of
@@ -932,12 +1006,17 @@ fn build(run: bool) {
     if !saved() {
         return;
     }
-    command: [NAME_MAX + 8]u8;
+    command: [NAME_MAX + 12]u8;
     copy(command[..], "hobc ");
-    copy(command[5..], name);
+    n: i64 = 5;
+    if debug_after {                    // Debug: and its .dbg (156).
+        copy(command[..], "hobc -g ");
+        n = 8;
+    }
+    copy(command[n..], name);
     run_after = run;
     making = false;
-    start_build(command[0..5 + name.len], "Building ", name);
+    start_build(command[0..n + name.len], "Building ", name);
 }
 
 // make: Make (step 124): mk, in the folder of the file being edited (ours,
@@ -1044,6 +1123,8 @@ fn take_output() {
 // program, its last line ("hobc: wrote hello (1234 bytes)"), and Run
 // runs it.
 fn built(code: i64) {
+    to_debug: bool = debug_after;       // (Step 156.)
+    debug_after = false;
     find_errors();
     last: []const u8 = last_line(output[0..output_len]);
     if errors > 0 {
@@ -1066,6 +1147,9 @@ fn built(code: i64) {
     say(last, "", "", "");
     if run_after {
         run_program();
+    }
+    if to_debug {
+        debug_start();
     }
     editor_changed();
 }
@@ -1251,6 +1335,13 @@ fn draw_errors(iw: i64, ih: i64) {
     sunken(lx, ly, lw, lh);
     gfx_rect(lx + 2, ly + 2, lw - 4, lh - 4, WHITE);
     gfx_push_clip(lx + 2, ly + 2, lw - 4, lh - 4);
+    if debug_on {                       // Debugging: the panel (156).
+        for p: i64 in 0..PANEL_ROWS {
+            _ = sans.draw(lx + 6, ly + 4 + p * LINE_H, panel[p][0..panel_len[p]], BLACK);
+        }
+        gfx_pop_clip();
+        return;
+    }
     for row: i64 in 0..LIST_ROWS {
         k: i64 = list_top + row;
         if k >= errors {
@@ -1276,4 +1367,249 @@ fn has_newline(text: []const u8) -> bool {
 
 fn inside(px: i64, py: i64, x: i64, y: i64, w: i64, h: i64) -> bool {
     return px >= x && px < x + w && py >= y && py < y + h;
+}
+
+// --- Debugging (step 156) -------------------------------------------------------
+//
+// disk/debugger.hob does it, as for dbg (step 154). The Editor can't wait
+// for the program to stop: desk's messages keep coming. So it lets it go
+// on (resume), and looks every 50 ms (check, in main's loop). The
+// program's output comes through a pipe, as hobc's does: its last line
+// is shown under the text.
+
+// debug_key: F5 (Shift: Stop), F6, F11 (Shift: Step Out), F9.
+fn debug_key(code: i64, shift: bool) {
+    if code == KEY_F5 && shift {
+        debug_menu(DO_STOP);
+    } else if code == KEY_F5 {
+        debug_menu(DO_DEBUG);
+    } else if code == KEY_F6 {
+        debug_menu(DO_NEXT_LINE);
+    } else if code == KEY_F11 && shift {
+        debug_menu(DO_STEP_OUT);
+    } else if code == KEY_F11 {
+        debug_menu(DO_STEP_IN);
+    } else if code == KEY_F9 {
+        debug_menu(DO_BREAKPOINT);
+    }
+}
+
+fn debug_menu(action: i64) {
+    if action == DO_BREAKPOINT {
+        toggle_break();
+    } else if action == DO_STOP {
+        if debug_on {
+            debug_quit();
+            say("Stopped", "", "", "");
+        }
+    } else if !debug_on && action == DO_DEBUG {
+        debug_after = true;             // Built (with -g), then debugged.
+        build(false);
+        if building == 0 {
+            debug_after = false;
+        }
+    } else if !debug_on {
+        say("Nothing to debug: Debug, Start (F5)", "", "", "");
+    } else if debug_running {
+        say("It's running: wait for a breakpoint, or Stop (Shift-F5)", "", "", "");
+    } else if action == DO_DEBUG {
+        debug_go(Go.run);
+    } else if action == DO_NEXT_LINE {
+        debug_go(Go.next);
+    } else if action == DO_STEP_IN {
+        debug_go(Go.step);
+    } else if action == DO_STEP_OUT {
+        debug_go(Go.out);
+    }
+    editor_changed();
+}
+
+fn is_break_line(line: i64) -> bool {
+    for i: i64 in 0..breaks_count {
+        if break_lines[i] == line {
+            return true;
+        }
+    }
+    return false;
+}
+
+// toggle_break: a breakpoint on the cursor's line, or none any more.
+fn toggle_break() {
+    line: i64, _: i64 = doc.where();
+    for i: i64 in 0..breaks_count {
+        if break_lines[i] == line {
+            break_lines[i] = break_lines[breaks_count - 1];
+            breaks_count -= 1;
+            say("No breakpoint on this line any more", "", "", "");
+            return;
+        }
+    }
+    if breaks_count < BREAKS_MAX {
+        break_lines[breaks_count] = line;
+        breaks_count += 1;
+        say("A breakpoint on this line: Debug (F5) stops there", "", "", "");
+    }
+}
+
+// debug_start: built: the program, started, stopped at its start; then
+// it runs to a breakpoint.
+fn debug_start() {
+    name: []const u8 = file_name[0..file_name_len];
+    program: []const u8 = name[0..name.len - 4];
+    if !debugger_load(&debugged, program) {
+        say("No debug information: hobc -g didn't write it", "", "", "");
+        return;
+    }
+    out: [2]i64;
+    nothing: [2]i64;                    // (Its input: as hobc's, empty.)
+    if pipe(&out) != 0 {
+        say("Can't debug: no pipe", "", "", "");
+        return;
+    }
+    if pipe(&nothing) != 0 {
+        _ = close(out[0]);
+        _ = close(out[1]);
+        say("Can't debug: no pipe", "", "", "");
+        return;
+    }
+    started: bool = debugged.start_with(program, nothing[0], out[1]);
+    _ = close(nothing[0]);
+    _ = close(nothing[1]);
+    _ = close(out[1]);
+    if !started {
+        _ = close(out[0]);
+        say("Can't start ", program, "", "");
+        return;
+    }
+    from_program = out[0];
+    program_said_len = 0;
+    said_ended = false;
+    debug_on = true;
+    debug_go(Go.run);
+}
+
+// debug_go: it goes on: to a breakpoint, a line...
+fn debug_go(how: Go) {
+    debugged.breaks_count = 0;          // The breakpoints, as they are now.
+    for i: i64 in 0..breaks_count {
+        _ = debugged.break_line(0, break_lines[i] + 1);
+    }
+    debugged.resume(how);
+    debug_running = true;
+    here_line = -1;
+    set_panel(0, "Running...");
+    set_panel(1, "");
+    show_said();
+    say("Running: Stop with Shift-F5", "", "", "");
+    editor_changed();
+}
+
+// debug_stopped: it stopped (why: STOP_...), or ended (0).
+fn debug_stopped(why: i64) {
+    debug_running = false;
+    if why == 0 {
+        room: [80]u8;
+        b: Builder = builder(room[..]);
+        b.add("The program ended, exit code ");
+        b.add_int(debugged.exit_code);
+        say(b.text(), "", "", "");
+        debug_end();
+        editor_changed();
+        return;
+    }
+    pc: i64 = debugged.regs.pc;
+    k: i64 = debugged.line_at(pc);
+    if k >= 0 && debugged.lines[k].file == 0 {      // In our file: there.
+        here_line = debugged.lines[k].line - 1;
+        anchor = -1;
+        doc.move_to(here_line, 0);
+        goal_x = -1;
+        in_sight(editor.h);
+    }
+    room: [PANEL_TEXT]u8;
+    b: Builder = builder(room[..]);
+    b.add("Stopped: ");
+    _ = debugged.add_place(&b, pc);
+    if why == STOP_FAULT {
+        b.add(" (a fault: it ends when it goes on)");
+    } else if debugged.is_break(pc) {
+        b.add(" (a breakpoint)");
+    }
+    set_panel(0, b.text());
+    say(b.text(), "", "", "");
+    b.clear();                          // The locals: "n = 3   sum = 1"
+    names: [16][]const u8;
+    n: i64 = debugged.locals(pc, names[..]);
+    for i: i64 in 0..n {
+        if i > 0 {
+            b.add("   ");
+        }
+        _ = debugged.value(names[i], 0, &b);
+    }
+    if n == 0 {
+        b.add("(no locals here)");
+    }
+    set_panel(1, b.text());
+    show_said();
+    editor_changed();
+}
+
+// debug_quit: the program ends, if one is debugged.
+fn debug_quit() {
+    if debug_on {
+        debugged.stop();
+        debug_end();
+    }
+}
+
+fn debug_end() {
+    debug_on = false;
+    debug_running = false;
+    here_line = -1;
+    if from_program >= 0 {
+        _ = close(from_program);
+        from_program = -1;
+    }
+}
+
+// take_program_output: what it wrote: its last line kept, for the panel.
+fn take_program_output() {
+    some: [256]u8;
+    n: i64 = read(from_program, some[..]);
+    if n <= 0 {                         // Its end (it ended, or closed it).
+        _ = close(from_program);
+        from_program = -1;
+        return;
+    }
+    for c: u8 in some[0..n] {
+        if c == '\n' {
+            said_ended = true;          // (The next character starts
+        } else {                        // another.)
+            if said_ended {
+                program_said_len = 0;
+                said_ended = false;
+            }
+            if program_said_len < program_said.len {
+                program_said[program_said_len] = c;
+                program_said_len += 1;
+            }
+        }
+    }
+    show_said();
+    editor_changed();
+}
+
+// show_said: the panel's last row: what it wrote last.
+fn show_said() {
+    room: [PANEL_TEXT]u8;
+    b: Builder = builder(room[..]);
+    b.add("Output: ");
+    b.add(program_said[0..program_said_len]);
+    set_panel(2, b.text());
+}
+
+fn set_panel(row: i64, text: []const u8) {
+    n: i64 = min(text.len, PANEL_TEXT);
+    copy(panel[row][..], text[0..n]);
+    panel_len[row] = n;
 }

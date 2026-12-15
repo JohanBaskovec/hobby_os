@@ -652,6 +652,15 @@ busy's own output and exit code come through, with at least 20 samples;
 total is more than twice `quick`'s, `main`'s at least 95%; and the
 busiest line is in `work`.
 
+Step 156 ([docs/156-debug-in-the-editor.md](../docs/156-debug-in-the-
+editor.md)): `test_editor_debug` in `tests/screen.py` types a short
+program in the Editor and saves it; F9 puts a breakpoint on line 4 (its
+line red); F5 builds it with `hobc -g` and stops there: the line lit
+yellow, the panel under the text saying where, the locals (`n = 5`) and
+its output so far; F6 goes to line 5 (`n = 10`, the yellow line lower),
+F6 again shows what it printed; F5 runs it to the end: its exit code on
+the status bar, the yellow line gone, the breakpoint's still there.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

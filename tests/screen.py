@@ -1299,6 +1299,77 @@ def test_build(m):
     check("build: the program, in the shell", "built here" in out, out)
 
 
+HERE_BACK, BREAK_BACK = (0xff, 0xf0, 0xa0), (0xf4, 0xc4, 0xc4)     # (step 156)
+
+
+def backed(m, color):
+    """The Editor's text, a line's background in this colour, on its
+    right (x 600): its y, or None."""
+    width, _, rgb = m.screenshot()
+    for y in range(140, LIST_Y - 40):
+        i = (y * width + 600) * 3
+        if tuple(rgb[i:i + 3]) == color:
+            return y
+    return None
+
+
+def test_editor_debug(m):
+    """Debug from the Editor (step 156): F9 puts a breakpoint on the
+    cursor's line; F5 builds with hobc -g and runs to it; the line it
+    stopped at lit, the panel under the text says where and the locals'
+    values; F6 the next line; its output in the panel; F5 to the end."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Editor")
+    for line in ['import "std";', "fn main(args: []u8) -> i64 {",
+                 "    n: i64 = 5;", "    n = n * 2;", '    print("ten\\n");',
+                 "    return n;", "}"]:
+        m.type_text(line)
+        m.press("ret")
+    m.press("ctrl", "s")                # Save As: its name.
+    text_shown(m, bold, 237, 146, "Save As", D_WHITE)
+    m.type_text("dbg1.hob")
+    m.press("ret")
+    until(lambda: editor_status(m, sans, None, "Ln 8, Col 1"), 5)
+    for _ in range(4):
+        m.press("up")
+    m.press("f9")
+    check("debug: F9, a breakpoint on line 4",
+          until(lambda: editor_status(m, sans, "A breakpoint on this line", "Ln 4, Col 1"), 5)
+          and backed(m, BREAK_BACK) is not None)
+    m.press("ctrl", "home")
+    m.press("f5")
+    check("debug: F5 builds it (-g), runs it, stops at the breakpoint",
+          until(lambda: editor_status(m, sans, "Stopped: main, dbg1.hob:4 (a breakpoint)",
+                                      "Ln 4, Col 1"), 40))
+    lit = backed(m, HERE_BACK)
+    check("debug: the line it stopped at, lit", lit is not None, str(lit))
+    check("debug: the panel: where, the locals, its output (nothing yet)",
+          text_shown(m, sans, 130, LIST_Y - 32, "Stopped: main, dbg1.hob:4 (a breakpoint)", D_BLACK)
+          and text_shown(m, sans, 130, LIST_Y - 16, 'args = ""   n = 5', D_BLACK)
+          and text_shown(m, sans, 130, LIST_Y, "Output:", D_BLACK))
+    m.press("f6")
+    check("debug: F6, the next line, n changed",
+          until(lambda: editor_status(m, sans, "Stopped: main, dbg1.hob:5", "Ln 5, Col 1"), 10)
+          and text_shown(m, sans, 130, LIST_Y - 16, 'args = ""   n = 10', D_BLACK)
+          and lit is not None and (backed(m, HERE_BACK) or 0) > lit)     # (lower)
+    m.press("f6")
+    check("debug: F6 again: what it printed, in the panel",
+          until(lambda: editor_status(m, sans, "Stopped: main, dbg1.hob:6", "Ln 6, Col 1"), 10)
+          and text_shown(m, sans, 130, LIST_Y, "Output: ten", D_BLACK))
+    m.press("f5")
+    check("debug: F5, on to the end: its exit code",
+          until(lambda: editor_status(m, sans, "The program ended, exit code 10", None), 10)
+          and backed(m, HERE_BACK) is None and backed(m, BREAK_BACK) is not None)
+    m.click(140, 113)                   # File, Exit.
+    m.click(180, 232)
+    wait_pixel(m, 400, 300, D_DESKTOP)
+    leave_desk(m, start)
+
+
 def settings_item(m, y):
     """Start, Settings, and the item whose middle is at y."""
     m.click(30, 752)
@@ -1901,7 +1972,8 @@ def test_processes_further(m):
     check("processes: NI again: the kernel's order",
           until(lambda: text_shown(m, sans, x + 50, row(0), "shell (kernel)", D_BLACK), 3))
     open_program(m, "Terminal")         # (Then Processes in front again:
-    time.sleep(1)                       # its taskbar button.)
+    term_shows(m, ["sh>"])              # its taskbar button. The Terminal
+    time.sleep(0.5)                     # first, or it may come after.)
     m.click(305, 752)
     check("processes: the Terminal, and its sh",
           until(lambda: text_shown(m, sans, x + 50, row(4), "terminal", D_BLACK)
@@ -3066,6 +3138,7 @@ def main():
         test_scrollback(m)
         test_full_screen(m)
         test_build(m)
+        test_editor_debug(m)
         test_settings(m)
         test_desktop_icons(m)
         test_drag_and_drop(m)
