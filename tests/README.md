@@ -709,6 +709,12 @@ disk of steps 137 to 161 (a root of 256) is read, then upgraded by
 mkfs.py; `crash.py`'s "write hello.txt bye" touches two FAT blocks now
 (9 writes): the contents start at 210.
 
+Step 163 ([docs/163-network-in-files.md](../docs/163-network-in-
+files.md)): `two.py` gives alpha a screen and desk: Files, Up from `/`
+to the Network, beta in it; beta's `/public` with what alpha sent it;
+Delete refused there; Paste sends `cat`; a file opened from beta comes
+into `/downloads` and the Editor. `cmp` then checks both copies.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

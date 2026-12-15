@@ -268,6 +268,7 @@ Each step has a lesson in `docs/`:
 | 160 | A Clock: the time in 7 segments, alarms kept in `/alarms.txt` and a timer, both ringing with a notification | [docs/160-clock.md](docs/160-clock.md) |
 | 161 | Two hobby_os's on one network: `tests/two.py` relays frames between two QEMUs; an address from the card's MAC, `hostname` (system call 47), `machines`: a broadcast every kernel answers | [docs/161-two-machines.md](docs/161-two-machines.md) |
 | 162 | Files sent from one machine to the other: `fileserve` shares `/public` on TCP port 7778 (LIST, GET, PUT, a line each); `fetch` and `send`, with `netfiles.hob` finding a machine by its name; the root folder holds 512 entries | [docs/162-files-between-machines.md](docs/162-files-between-machines.md) |
+| 163 | The other machine's folders in Files: Up from `/` is the Network (`//`), the machines `machines` finds; a machine's `/public` listed, a file opened from there comes into `/downloads`, Paste sends a file there | [docs/163-network-in-files.md](docs/163-network-in-files.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -725,7 +726,7 @@ assembled.
 - [ ] 161-164. Two machines
   - [x] 161. Two hobby_os's on one network
   - [x] 162. Files sent from one to the other
-  - [ ] 163. The other machine's folders in Files
+  - [x] 163. The other machine's folders in Files
   - [ ] 164. A shared Sketch
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

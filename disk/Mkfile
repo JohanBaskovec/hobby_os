@@ -217,7 +217,7 @@ terminal: terminal.hob std.hob gfx.hob window.hob
 clear: clear.hob std.hob
     hobc clear.hob
 
-files: files.hob std.hob gfx.hob window.hob widgets.hob calendar.hob
+files: files.hob std.hob gfx.hob window.hob widgets.hob netfiles.hob calendar.hob
     hobc files.hob
 
 mv: mv.hob std.hob

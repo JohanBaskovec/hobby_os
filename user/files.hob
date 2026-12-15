@@ -44,6 +44,7 @@ import "std";
 import "gfx";
 import "window";
 import "widgets";
+import "netfiles";
 import "calendar";
 
 const MAX_ROWS: i64 = 256;              // a folder's files, shown at most
@@ -180,8 +181,9 @@ fn main(args: []u8) -> i64 {
             list_event(&m);
         }
         if uptime() >= next {           // Each second: the folder again.
-            next = uptime() + 1000;     // Drawn again if it changed.
-            if read_folder() && shown {
+            next = uptime() + 1000;     // Drawn again if it changed. (Not
+            if !remote() && read_folder() && shown {    // another machine's:
+                                        // each look is a second, or more.)
                 if renaming && (chosen < 0 || !equal(row_name(&rows[chosen]),
                                                      old_name[0..old_len])) {
                     renaming = false;   // (Gone, or renamed elsewhere.)
@@ -199,7 +201,12 @@ fn main(args: []u8) -> i64 {
 // changed. The chosen row stays chosen, by its name.
 fn read_folder() -> bool {
     found: [MAX_ROWS]Entry;
-    n: i64 = list(folder[0..folder_len], found[..]);
+    n: i64 = 0;
+    if remote() {                       // Another machine's (step 163).
+        n = read_remote(found[..]);
+    } else {
+        n = list(folder[0..folder_len], found[..]);
+    }
     if n < 0 {                          // (Gone, or not a folder: empty.)
         n = 0;
     }
@@ -278,6 +285,9 @@ fn read_folder() -> bool {
 fn kind_of(e: *Entry, name: []const u8) -> i64 {
     if e.folder {
         return KIND_FOLDER;
+    }
+    if remote() {                       // (Not read: a text, to the eye.)
+        return KIND_TEXT;
     }
     i: i64 = find(name);
     if i >= 0 && rows[i].size == e.size {
@@ -362,8 +372,14 @@ fn go_into(name: []const u8) {
 
 // go_up: the folder above, the one we were in chosen.
 fn go_up() {
-    if folder_len <= 1 {
-        return;                         // ("/": none above.)
+    if folder_len == 2 && remote() {
+        return;                         // (The Network: none above.)
+    }
+    if folder_len <= 1 {                // "/": the Network above it (163).
+        copy(folder[..], "//");
+        folder_len = 2;
+        moved("");
+        return;
     }
     cut: i64 = folder_len - 1;
     while cut > 0 && folder[cut] != '/' {
@@ -373,6 +389,9 @@ fn go_up() {
     n: i64 = min(folder_len - cut - 1, 48);
     copy(name[..], folder[cut + 1..cut + 1 + n]);
     folder_len = max(cut, 1);
+    if remote() {                       // ("//beta": the Network, above.)
+        folder_len = max(cut, 2);
+    }
     moved(name[0..n]);
 }
 
@@ -415,7 +434,18 @@ fn open_chosen() {
         go_into(copied[0..name.len]);
         return;
     }
-    command: [PATH_MAX + 48]u8;
+    local: [PATH_MAX + 48]u8;           // Where it is, here.
+    local_len: i64 = 0;
+    if remote() {                       // Another machine's: fetched into
+        local_len = download(name, local[..]);  // /downloads (step 163).
+        if local_len == 0 {
+            draw_and_show();
+            return;
+        }
+    } else {
+        local_len = path_of(name, local[..]);
+    }
+    command: [PATH_MAX + 64]u8;
     n: i64 = 0;
     if ends(name, ".bmp") || ends(name, ".BMP") {   // (Step 128.)
         copy(command[..], "pictures ");
@@ -433,7 +463,8 @@ fn open_chosen() {
         copy(command[..], "terminal ");
         n = 9;
     }
-    n += path_of(name, command[n..]);
+    copy(command[n..], local[0..local_len]);
+    n += local_len;
     start_command(command[0..n], name);
 }
 
@@ -471,8 +502,8 @@ fn act(action: i64) {
         delete_chosen(false);
     } else if action == DO_EMPTY_TRASH {
         ask_empty();
-    } else if action == DO_TERMINAL {   // A Terminal, its sh in this folder.
-        command: [PATH_MAX + 16]u8;
+    } else if action == DO_TERMINAL && !local_only() {  // A Terminal, its
+        command: [PATH_MAX + 16]u8;     // sh in this folder.
         copy(command[..], "terminal cd ");
         copy(command[12..], folder[0..folder_len]);
         start_command(command[0..12 + folder_len], "a Terminal");
@@ -487,6 +518,9 @@ fn act(action: i64) {
 
 // new_folder: "new-folder", or "new-folder-2" if that's taken... chosen.
 fn new_folder() {
+    if local_only() {                   // (Step 163.)
+        return;
+    }
     name: [48]u8;
     err: i64 = 0;
     for k: i64 in 1..10 {
@@ -950,7 +984,8 @@ fn press(x: i64, y: i64, mods: i64) {
             }
             last_row = i;
             last_click = uptime();
-            row_held = true;            // (It may be dragged: step 130.)
+            row_held = !remote();       // (It may be dragged: step 130.
+                                        // Not another machine's: 163.)
             held_x = x;
             held_y = y;
         }
@@ -1047,6 +1082,9 @@ fn jump(c: u8) {
 // come back from there. In the Trash, or with Shift, it's deleted for
 // good, after a dialog.
 fn delete_chosen(for_good: bool) {
+    if local_only() {                   // (Step 163.)
+        return;
+    }
     if picked_count() == 0 {
         say("Choose what to delete first", "", "", "");
         draw_and_show();
@@ -1288,6 +1326,9 @@ fn dialog_done(ok: bool) {
 
 // start_rename: the chosen row's name, in a box, to edit.
 fn start_rename() {
+    if local_only() {                   // (Step 163.)
+        return;
+    }
     if chosen < 0 {
         say("Choose what to rename first", "", "", "");
         draw_and_show();
@@ -1370,6 +1411,9 @@ fn edit(action: i64) {
         message_len = 0;
         draw_and_show();
         return;
+    }
+    if local_only() {                   // Cut, Copy: not another
+        return;                         // machine's (step 163).
     }
     several: i64 = picked_count();
     if several == 0 {
@@ -1551,6 +1595,9 @@ fn bring(text: []const u8, moving: bool, pasting: bool, brought: []u8) -> i64 {
     if name.len == 0 || name.len > NAME_MAX {
         say("Nothing to paste: Copy a file first", "", "", "");
         return 0;
+    }
+    if remote() {                       // To another machine (step 163).
+        return send_there(source, name, moving, brought);
     }
     to: [PATH_MAX + 48]u8;
     if moving {
@@ -1762,4 +1809,180 @@ fn copy_file(from: []const u8, to: []const u8) -> i64 {
 
 fn inside(px: i64, py: i64, x: i64, y: i64, w: i64, h: i64) -> bool {
     return px >= x && px < x + w && py >= y && py < y + h;
+}
+
+// --- Other machines (step 163) ---------------------------------------------------
+//
+// Up from "/" is the Network, "//": the machines that answer "hobby?"
+// (step 161), each a folder. In one, "//beta", its /public as fileserve
+// shares it (step 162): "//beta/photos" is beta's /public/photos. A
+// folder there is read with LIST; a file opened is fetched first (GET)
+// into /downloads, and opened from there; Paste sends files there (PUT).
+// Nothing else: no Rename, Delete, Cut... on another machine's files.
+
+// remote: the folder shown is the Network, or another machine's.
+fn remote() -> bool {
+    return folder_len >= 2 && folder[0] == '/' && folder[1] == '/';
+}
+
+// remote_place: "//beta/photos" -> "beta", "/photos"; "//beta" -> "beta",
+// "/".
+fn remote_place() -> ([]const u8, []const u8) {
+    place: []const u8 = folder[2..folder_len];
+    for i: i64 in 0..place.len {
+        if place[i] == '/' {
+            return place[0..i], place[i..];
+        }
+    }
+    return place, "/";
+}
+
+// local_only: on another machine, what Files can't do there is said ->
+// true then.
+fn local_only() -> bool {
+    if remote() {
+        say("On another machine: only Open, and Paste", "", "", "");
+        draw_and_show();
+        return true;
+    }
+    return false;
+}
+
+// read_remote: the Network's machines, or a folder of another machine's,
+// as list would give them -> how many, or an error.
+fn read_remote(found: []Entry) -> i64 {
+    if folder_len == 2 {                // The Network: its machines.
+        them: [32]NetMachine;
+        n: i64 = min(find_machines(them[..]), found.len);
+        for i: i64 in 0..n {
+            e: *Entry = &found[i];
+            for j: i64 in 0..e.name.len {
+                e.name[j] = 0;
+            }
+            copy(e.name[..], them[i].name[0..them[i].name_len]);
+            e.size = 0;
+            e.folder = true;
+            e.time = 0;
+        }
+        return n;
+    }
+    machine: []const u8, path: []const u8 = remote_place();
+    ip: i64 = find_machine(machine);
+    if ip == 0 {
+        return -1;
+    }
+    room: [NF_LINE]u8;
+    t: Builder = builder(room[..]);
+    t.add("LIST ");
+    t.add(path);
+    t.add("\n");
+    fd: i64 = ask(ip, t.text());
+    if fd < 0 {
+        return fd;
+    }
+    defer _ = close(fd);
+    r: Reader = reader(fd);
+    ok: bool, _: []const u8 = answer_of(&r, room[..]);
+    if !ok {
+        return -1;
+    }
+    n: i64 = 0;
+    said: [NF_LINE]u8;
+    while n < found.len {               // "d photos", "f 412 notes.txt"
+        k: i64 = r.line(said[..]);
+        if k < 0 {
+            break;
+        }
+        kind: []const u8, rest: []const u8 = split_word(said[0..k]);
+        e: *Entry = &found[n];
+        for j: i64 in 0..e.name.len {
+            e.name[j] = 0;
+        }
+        e.time = 0;
+        e.size = 0;
+        e.folder = equal(kind, "d");
+        name: []const u8 = rest;
+        if !e.folder {
+            size_text: []const u8 = "";
+            size_text, name = split_word(rest);
+            size: i64, good: bool = parse_int(size_text);
+            if good {
+                e.size = size;
+            }
+        }
+        if name.len > 0 && name.len < e.name.len {
+            copy(e.name[..], name);
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// download: a file of the folder shown, another machine's, fetched into
+// /downloads -> its path here, in to (its length), or 0 (said why).
+fn download(name: []const u8, to: []u8) -> i64 {
+    machine: []const u8, path: []const u8 = remote_place();
+    ip: i64 = find_machine(machine);
+    if ip == 0 {
+        say("No machine called ", machine, " now", "");
+        return 0;
+    }
+    there: [PATH_MAX + 48]u8;
+    t: Builder = builder(there[..]);
+    t.add(path);
+    if path[path.len - 1] != '/' {
+        t.add("/");
+    }
+    t.add(name);
+    _ = mkdir("/downloads");            // (There already: fine.)
+    b: Builder = builder(to);
+    b.add("/downloads/");
+    b.add(name);
+    room: [NF_LINE]u8;
+    size: i64, why: []const u8 = get_file(ip, t.text(), b.text(), room[..]);
+    if size < 0 {
+        say("Can't fetch ", name, ": ", why);
+        return 0;
+    }
+    return b.text().len;
+}
+
+// send_there: Paste, in another machine's folder: the file source sent
+// there -> its name's length, in brought, or 0 (said why).
+fn send_there(source: []const u8, name: []const u8, moving: bool, brought: []u8) -> i64 {
+    if folder_len == 2 {
+        say("Paste in a machine's folder: open one first", "", "", "");
+        return 0;
+    }
+    if moving {
+        say("Cut doesn't move to another machine: Copy, then Paste", "", "", "");
+        return 0;
+    }
+    one: [1]Entry;
+    if list(source, one[..]) >= 0 {
+        say("Folders aren't sent: only files", "", "", "");
+        return 0;
+    }
+    machine: []const u8, path: []const u8 = remote_place();
+    ip: i64 = find_machine(machine);
+    if ip == 0 {
+        say("No machine called ", machine, " now", "");
+        return 0;
+    }
+    there: [PATH_MAX + 48]u8;
+    t: Builder = builder(there[..]);
+    t.add(path);
+    if path[path.len - 1] != '/' {
+        t.add("/");
+    }
+    t.add(name);
+    room: [NF_LINE + 32]u8;
+    size: i64, why: []const u8 = put_file(ip, t.text(), source, room[..]);
+    if size < 0 {
+        say("Can't send ", name, ": ", why);
+        return 0;
+    }
+    say("Sent ", name, " to ", machine);
+    copy(brought, name);
+    return name.len;
 }

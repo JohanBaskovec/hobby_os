@@ -14,6 +14,8 @@ their own, 52:54:00:00:00:0b and ...:0c: hobby_os takes 10.0.2.11 and
   to the other.
 - step 162: beta shares /public (fileserve); alpha sends a file there,
   lists it, fetches it back.
+- step 163: Files on alpha: the Network, beta's /public; Paste sends a
+  file there, a file opened from there comes into /downloads.
 """
 
 import os
@@ -24,15 +26,22 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from machine import Machine, MKFS                 # tools/machine.py
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+from screen import (read_hob_font, text_shown, files_row, files_status,    # (step 163)
+                    editor_status, open_program, leave_desk, wait_pixel, until,
+                    SANS, SANS_BOLD, D_DESKTOP, D_WHITE)
 
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("machines", "hostname", "cat", "ls", "fileserve", "fetch", "send",
-                      "cmp")]
+                      "cmp", "desk", "files", "editor", "terminal", "sh")] + [
+    os.path.join(ROOT, "disk", f) for f in ("sans.font", "sans_bold.font", "sans_big.font",
+                                             "sans_bold_big.font")]
 
 failed = 0
 
@@ -90,7 +99,7 @@ def main():
             image = os.path.join(tmp, f"disk{k}.img")
             subprocess.check_call([sys.executable, MKFS, "--new", image, HELLO_TXT] + PROGRAMS,
                                   stdout=subprocess.DEVNULL)
-            machines.append(Machine(image, netdev=hub.netdev(k), mac=mac))
+            machines.append(Machine(image, netdev=hub.netdev(k), mac=mac, screen=True))
         a, b = machines
         check("two machines: 10.0.2.11 and 10.0.2.12, from their MACs",
               "52:54:00:00:00:0b, 10.0.2.11" in (a.boot_text or "")
@@ -139,6 +148,46 @@ def main():
         check("fetch: a path that goes up, refused", out.startswith("fetch: beta: "), out)
         out = a.command("fetch gamma:/hello.txt") or ""
         check("fetch: a machine that isn't there", out == "fetch: no machine called gamma\n[exited with code 1]\n", out)
+
+        # Step 163: Files on alpha: Up from / is the Network, beta in it;
+        # beta's /public, a file pasted there, a file opened from there.
+        sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+        start = len(a.out)
+        a.type_text("desk")
+        a.press("ret")
+        wait_pixel(a, 5, 5, D_DESKTOP)
+        open_program(a, "Files")
+        a.type_text("c")                # "cat", chosen; its path, copied.
+        a.press("ctrl", "c")
+        a.press("backspace")            # Up, from /: the Network.
+        check("files: up from /, the Network: beta in it",
+              until(lambda: text_shown(a, bold, 187, 76, "Files - //", D_WHITE)
+                    and files_row(a, sans, 0, "beta"), 10))
+        a.press("home")
+        a.press("ret")
+        check("files: beta's /public: what alpha sent it",
+              until(lambda: text_shown(a, bold, 187, 76, "Files - //beta", D_WHITE)
+                    and files_row(a, sans, 0, "hello.txt"), 10))
+        a.press("delete")
+        check("files: no Delete on another machine",
+              until(lambda: files_status(a, sans, "On another machine: only Open, and Paste"), 5))
+        a.press("ctrl", "v")
+        check("files: Paste: cat sent to beta",
+              until(lambda: files_status(a, sans, "Sent cat to beta")
+                    and files_row(a, sans, 0, "cat", D_WHITE), 10))     # (chosen)
+        a.press("end")                  # hello.txt: fetched, opened.
+        a.press("ret")
+        check("files: a file of beta's, fetched into /downloads, in the Editor",
+              until(lambda: editor_status(a, sans, "Opened /downloads/hello.txt", None), 15))
+        a.press("alt", "f4")            # The Editor, then Files, closed.
+        time.sleep(0.5)
+        a.press("alt", "f4")
+        time.sleep(0.5)
+        leave_desk(a, start)
+        out = b.command("cmp cat /public/cat") or ""
+        check("...beta's /public/cat is alpha's", re.search(r"the same \(\d+ bytes\)\n$", out), out)
+        out = a.command("cmp hello.txt /downloads/hello.txt") or ""
+        check("...alpha's /downloads/hello.txt is beta's", re.search(r"the same \(\d+ bytes\)\n$", out), out)
     finally:
         for m in machines:
             m.stop()

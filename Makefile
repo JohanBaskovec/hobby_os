@@ -216,7 +216,7 @@ $(BUILD)/user/prof: disk/debugger.hob disk/math.hob disk/order.hob
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob
 $(BUILD)/user/terminal: disk/gfx.hob disk/window.hob
-$(BUILD)/user/files: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calendar.hob
+$(BUILD)/user/files: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calendar.hob disk/netfiles.hob
 $(BUILD)/user/talk: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/view: disk/gfx.hob disk/window.hob disk/widgets.hob disk/dns.hob disk/http.hob disk/bmp.hob
 $(BUILD)/user/pictures: disk/gfx.hob disk/window.hob disk/widgets.hob disk/bmp.hob
