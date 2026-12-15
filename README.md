@@ -278,6 +278,7 @@ Each step has a lesson in `docs/`:
 | 170 | return f(x) in a function giving several results: the call's results passed on as they are, in registers and past a7; errors that say how many results | [docs/170-return-call.md](docs/170-return-call.md) |
 | 171 | Programs may reuse std's names: a plain name looks first in the files the current file imports, so a library gets std's print and open whatever the program declares; calendar.hob imports std, and its std.open is plain open again | [docs/171-reuse-std-names.md](docs/171-reuse-std-names.md) |
 | 172 | Clearer errors when a name is taken: what has it already (a parameter, a variable, a global, a function...) and on which line, then what to do | [docs/172-name-taken.md](docs/172-name-taken.md) |
+| 173 | Machines by name wherever an address goes: ping beta (the kernel asks "hobby?"), udp beta, nc beta, chat beta (dns.hob tries the machines on the network for a name without a dot) | [docs/173-machines-by-name.md](docs/173-machines-by-name.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -758,7 +759,7 @@ assembled.
   - [x] 171. Programs may reuse std's names
   - [x] 172. Clearer errors when a name is taken
 - [ ] 173-176. More machines
-  - [ ] 173. Machines by name
+  - [x] 173. Machines by name
   - [ ] 174. A remote shell: on beta ls
   - [ ] 175. Folders in /public, and files dragged to a machine
   - [ ] 176. Three machines

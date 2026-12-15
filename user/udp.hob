@@ -1,12 +1,14 @@
 // udp: send lines in UDP datagrams, and print the answers.
 //
-//     udp 10.0.2.2 7777       each line you type goes to 10.0.2.2, port 7777;
+//     udp 10.0.2.2 7777       each line you type goes to 10.0.2.2, port 7777
+//                             (or a name: udp beta 7777, step 173);
 //                             the answer (if one comes in 2 s) is printed
 //     udp -l 7777             listen on port 7777: print each datagram that
 //                             arrives, and send it back (an "echo server")
 //
 // Ctrl-D ends the first, Ctrl-C the second. (docs/41-udp.md)
 import "std";
+import "dns";
 
 fn main(args: []u8) -> i64 {
     first: []const u8 = "";
@@ -23,10 +25,19 @@ fn main(args: []u8) -> i64 {
     }
     ip: i64 = 0;
     ip_ok: bool = false;
-    ip, ip_ok = parse_ip(first);
-    if !ip_ok || !ok {
+    if first.len == 0 || !ok {
         print_error("Usage: udp <address> <port>, or udp -l <port>\n");
         return 2;
+    }
+    why: []const u8 = "";
+    ip, why = dns_resolve(first);       // (Or a name: step 173.)
+    if why.len > 0 {
+        print_error("udp: ");
+        print_error(first);
+        print_error(": ");
+        print_error(why);
+        print_error("\n");
+        return 1;
     }
     fd: i64 = udp_connect(ip, port);
     if fd < 0 {

@@ -16,6 +16,7 @@
 // an address: 10.0.2.12. (docs/162-files-between-machines.md)
 
 import "std";
+import "dns";
 
 const FILES_PORT: i64 = 7778;           // fileserve's
 const NF_HELLO_PORT: i64 = 7777;        // the kernels' (step 161)
@@ -90,38 +91,13 @@ fn Reader.bytes(r: *Reader, to: []u8) -> i64 {
 // text) -> 0 if nobody answered to that name in a second.
 fn find_machine(name: []const u8) -> i64 {
     ip: i64, ok: bool = parse_ip(name);
-    if ok {
-        return ip;
+    if !ok {
+        ip, ok = dns_machine(name);     // (In dns.hob since step 173.)
     }
-    fd: i64 = udp_open(NF_EVERYONE, NF_HELLO_PORT, NF_ASK_PORT);
-    if fd < 0 {
+    if !ok {
         return 0;
     }
-    defer _ = close(fd);
-    _ = write(fd, "hobby?");
-    until: i64 = uptime() + NF_WAIT_MS;
-    while uptime() < until {
-        fds: [1]i64;
-        fds[0] = fd;
-        if poll(fds[..], max(until - uptime(), 1)) == 0 {
-            return 0;
-        }
-        answer: [64]u8;
-        got: i64 = read(fd, answer[..]);
-        if got <= 0 {
-            continue;
-        }
-        word: []const u8, rest: []const u8 = split_word(answer[0..got]);
-        its_name: []const u8, more: []const u8 = split_word(rest);
-        address: []const u8, _: []const u8 = split_word(more);
-        if equal(word, "hobby") && equal(its_name, name) {
-            found: i64, good: bool = parse_ip(address);
-            if good {
-                return found;
-            }
-        }
-    }
-    return 0;
+    return ip;
 }
 
 // split_place: "beta:/notes.txt" -> "beta", "/notes.txt"; "beta" ->

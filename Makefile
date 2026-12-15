@@ -204,26 +204,26 @@ $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
 $(BUILD)/user/tokens: user/hob/lexer.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/desk: disk/gfx.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally: disk/window.hob
-$(BUILD)/user/sketch: disk/bmp.hob disk/netfiles.hob
+$(BUILD)/user/sketch: disk/bmp.hob disk/netfiles.hob disk/dns.hob
 $(BUILD)/user/desk: disk/window.hob disk/widgets.hob disk/bmp.hob disk/calendar.hob
 $(BUILD)/user/editor: disk/gfx.hob disk/window.hob disk/widgets.hob disk/text.hob disk/debugger.hob disk/math.hob
 $(BUILD)/user/dbg: disk/debugger.hob disk/math.hob
 $(BUILD)/user/editor $(BUILD)/user/pictures: disk/filedialog.hob
 $(BUILD)/user/notify: disk/gfx.hob disk/window.hob
 $(BUILD)/user/clock: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calendar.hob
-$(BUILD)/user/fileserve $(BUILD)/user/fetch $(BUILD)/user/send: disk/netfiles.hob
+$(BUILD)/user/fileserve $(BUILD)/user/fetch $(BUILD)/user/send: disk/netfiles.hob disk/dns.hob
 $(BUILD)/user/prof: disk/debugger.hob disk/math.hob disk/order.hob
 $(BUILD)/user/processes: disk/gfx.hob disk/window.hob disk/widgets.hob
 $(BUILD)/user/greeter: disk/gfx.hob disk/window.hob
 $(BUILD)/user/terminal: disk/gfx.hob disk/window.hob
-$(BUILD)/user/files: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calendar.hob disk/netfiles.hob
-$(BUILD)/user/talk: disk/gfx.hob disk/window.hob disk/widgets.hob
+$(BUILD)/user/files: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calendar.hob disk/netfiles.hob disk/dns.hob
+$(BUILD)/user/talk: disk/gfx.hob disk/window.hob disk/widgets.hob disk/dns.hob
 $(BUILD)/user/view: disk/gfx.hob disk/window.hob disk/widgets.hob disk/dns.hob disk/http.hob disk/bmp.hob
 $(BUILD)/user/pictures: disk/gfx.hob disk/window.hob disk/widgets.hob disk/bmp.hob
 $(BUILD)/user/calculator: disk/gfx.hob disk/window.hob disk/widgets.hob disk/calc.hob disk/math.hob
 $(BUILD)/user/date $(BUILD)/user/ls $(BUILD)/user/zone: disk/calendar.hob
 $(BUILD)/user/wave: disk/math.hob
-$(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc: disk/dns.hob
+$(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc $(BUILD)/user/udp: disk/dns.hob
 $(BUILD)/user/get: disk/http.hob
 $(BUILD)/user/sort: disk/order.hob
 

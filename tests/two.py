@@ -17,6 +17,8 @@ their own, 52:54:00:00:00:0b and ...:0c: hobby_os takes 10.0.2.11 and
 - step 163: Files on alpha: the Network, beta's /public; Paste sends a
   file there, a file opened from there comes into /downloads.
 - step 164: Sketch, shared: alpha's page and beta's, the same lines.
+- step 173: names wherever an address goes: ping beta (the kernel asks),
+  udp beta, nc beta (dns.hob asks).
 """
 
 import os
@@ -41,7 +43,8 @@ from screen import (read_hob_font, text_shown, files_row, files_status,    # (st
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("machines", "hostname", "cat", "ls", "fileserve", "fetch", "send",
-                      "cmp", "desk", "files", "editor", "terminal", "sh", "sketch")] + [
+                      "cmp", "desk", "files", "editor", "terminal", "sh", "sketch",
+                      "udp", "nc", "echo")] + [
     os.path.join(ROOT, "disk", f) for f in ("sans.font", "sans_bold.font", "sans_big.font",
                                              "sans_bold_big.font")]
 
@@ -129,9 +132,29 @@ def main():
             r"(reply from 10\.0\.2\.12: seq [12], ttl \d+, \d+\.\d\d\d ms\n){2}2 sent, 2 received\n",
             out or ""), out)
 
+        # Step 173: a machine's name, where an address goes.
+        out = a.command("ping beta 1")
+        check("ping beta: the kernel finds its address (step 173)", re.fullmatch(
+            r"reply from 10\.0\.2\.12: seq 1, ttl \d+, \d+\.\d\d\d ms\n1 sent, 1 received\n",
+            out or ""), out)
+        out = a.command("ping alpha 1")
+        check("ping alpha: its own name, its own address", re.fullmatch(
+            r"reply from 10\.0\.2\.11: seq 1, .*\n1 sent, 1 received\n", out or ""), out)
+        out = a.command("ping gamma 1")
+        check("ping gamma: no such machine", out == "ping: no machine called gamma\n", out)
+        out = b.command("udp -l 5000 &") or ""
+        check("udp -l 5000: in the background on beta", "[started in the background" in out, out)
+        a.command("echo hello beta > line.txt")
+        out = a.command("udp beta 5000 < line.txt")
+        check("udp beta 5000: a name, found by dns.hob; the echo back", out == "hello beta\n", out)
+        out = a.command("udp gamma 5000 < line.txt") or ""
+        check("udp gamma: no such machine, said", out.startswith("udp: gamma: "), out)
+
         # Step 162: fileserve on beta; send, fetch on alpha.
         out = b.command("fileserve &") or ""
         check("fileserve: in the background on beta", "[started in the background" in out, out)
+        if "sharing /public" not in out:    # (Listening: it says so, maybe
+            b.expect(rb"sharing /public")   # after the prompt.)
         out = a.command("send hello.txt beta") or ""
         check("send hello.txt beta: its bytes there", out == "send: 67 bytes to beta:/hello.txt\n", out)
         out = b.command("cmp hello.txt /public/hello.txt") or ""
@@ -148,6 +171,10 @@ def main():
         check("fetch: a file that isn't there, said", out.startswith("fetch: beta: "), out)
         out = a.command("fetch beta:/../hello.txt x.txt") or ""
         check("fetch: a path that goes up, refused", out.startswith("fetch: beta: "), out)
+        a.command("echo LIST / > list.txt")
+        out = a.command("nc beta 7778 < list.txt") or ""
+        check("nc beta 7778: fileserve's LIST, by hand (step 173)",
+              out.startswith("OK\n") and "hello.txt" in out, out)
         out = a.command("fetch gamma:/hello.txt") or ""
         check("fetch: a machine that isn't there", out == "fetch: no machine called gamma\n[exited with code 1]\n", out)
 

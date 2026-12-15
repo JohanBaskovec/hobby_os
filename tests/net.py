@@ -327,7 +327,7 @@ def user_network(image, www):
                               ("ping 10.0.2.2 101", "101 times"), ("ping 10.0.2.2 x", "x times")]:
             out = m.command(line)
             check(f"{line}: {message}",
-                  out == "Usage: ping <address> [count], for example: ping 10.0.2.2\n", out)
+                  out == "Usage: ping <address or machine> [count], for example: ping 10.0.2.2\n", out)
         out = m.command("ping 10.0.2.99 1")
         check("ping 10.0.2.99: nobody to send it to",
               out == "seq 1: can't send it (no answer to ARP)\n1 sent, 0 received\n", out)

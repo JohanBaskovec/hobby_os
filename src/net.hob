@@ -219,6 +219,9 @@ struct Net {
     looping: bool,                      // being received now
     name: [NAME_MAX + 1]u8,             // the machine's (step 161):
     name_len: i64,                      // "hobby" until hostname says
+    seek: [NAME_MAX + 1]u8,             // a machine asked for (step 173:
+    seek_len: i64,                      // ping beta), 0: none; and its
+    seek_ip: i64,                       // address, when it answers
 }
 
 // The kernel's functions.
@@ -707,6 +710,10 @@ fn udp_receive(n: *Net, from: []const u8, sender: i64, to: i64, d: []u8) {
         hello_answer(n, from, sender, from_port);   // (Step 161.)
         return;
     }
+    if port == HELLO_PORT && from_port == HELLO_PORT && n.seek_len > 0 {
+        hello_heard(n, d[UDP_HEADER..]);            // (Step 173.)
+        return;
+    }
     for i: i64 in 0..SOCKETS {          // Whose is it?
         s: *Socket = &n.sockets[i];
         if s.protocol == IP_UDP && s.local_port == port && (s.remote_ip == 0
@@ -778,6 +785,69 @@ fn hello_answer(n: *Net, mac: []const u8, to: i64, port: i64) {
     net_put16(a[..], 4, at);
     net_put16(a[..], 6, 0);             // (No checksum: IPv4 allows it.)
     _ = ip_send_to(n, mac, to, IP_UDP, a[0..at]);
+}
+
+// --- Machines by name (step 173) ------------------------------------------------
+// ping beta: the kernel asks "hobby?" itself, from port 7777 to everyone's
+// 7777, and the answers come back to its 7777: "hobby beta 10.0.2.12".
+// The one with the name asked for gives the address. (One question at a
+// time: the shell asks them, a command after another.)
+
+// machine_ip: the address of the machine called name: ours, or the one
+// that says so within a second. May sleep. -> 0: none.
+fn machine_ip(n: *Net, name: []const u8) -> i64 {
+    if name.len == 0 || name.len > NAME_MAX {
+        return 0;
+    }
+    if same_text(name, n.name[0..n.name_len]) {
+        return n.ip;
+    }
+    for i: i64 in 0..name.len {
+        n.seek[i] = name[i];
+    }
+    n.seek_ip = 0;
+    n.seek_len = name.len;              // (Answers are looked at from now.)
+    start: i64 = time_ms();
+    if udp_send(n, HELLO_PORT, BROADCAST_IP, HELLO_PORT, "hobby?") {
+        while n.seek_ip == 0 && time_ms() - start < 1000 {
+            _ = proc_sleep_ms(10);
+        }
+    }
+    n.seek_len = 0;
+    return n.seek_ip;
+}
+
+// hello_heard: an answer to our "hobby?", in the interrupt handler: the
+// address, if it's the machine asked for.
+fn hello_heard(n: *Net, data: []const u8) {
+    prefix: []const u8 = "hobby ";
+    if data.len <= prefix.len || !same_text(data[0..prefix.len], prefix) {
+        return;
+    }
+    rest: []const u8 = data[prefix.len..];
+    space: i64 = 0;
+    while space < rest.len && rest[space] != ' ' {
+        space += 1;
+    }
+    if space >= rest.len || !same_text(rest[0..space], n.seek[0..n.seek_len]) {
+        return;
+    }
+    ip: i64, ok: bool = net_parse_ip(rest[space + 1..]);
+    if ok {
+        n.seek_ip = ip;
+    }
+}
+
+fn same_text(a: []const u8, b: []const u8) -> bool {
+    if a.len != b.len {
+        return false;
+    }
+    for i: i64 in 0..a.len {
+        if a[i] != b[i] {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn put_text(to: []u8, at: i64, text: []const u8) -> i64 {
@@ -2046,7 +2116,8 @@ fn arp_command(n: *Net, args: i64) {
     net_print(" ms)\n");
 }
 
-// ping_command: "ping 10.0.2.2 [count]": echo requests, one a second.
+// ping_command: "ping 10.0.2.2 [count]": echo requests, one a second. Or
+// "ping beta": a machine's name (step 173).
 fn ping_command(n: *Net, args: i64) {
     text: []const u8 = net_string(args);
     space: i64 = 0;
@@ -2054,12 +2125,22 @@ fn ping_command(n: *Net, args: i64) {
         space += 1;
     }
     to: i64, ok: bool = net_parse_ip(text[0..space]);
+    if !ok && space > 0 && (text[0] < '0' || text[0] > '9') {
+        to = machine_ip(n, text[0..space]);
+        if to == 0 {
+            net_print("ping: no machine called ");
+            net_print(text[0..space]);
+            net_print("\n");
+            return;
+        }
+        ok = true;
+    }
     count: i64 = 4;
     if space < text.len {
         count, ok = net_parse_count(text[space + 1..], ok);
     }
     if !ok {
-        net_print("Usage: ping <address> [count], for example: ping 10.0.2.2\n");
+        net_print("Usage: ping <address or machine> [count], for example: ping 10.0.2.2\n");
         return;
     }
     received: i64 = 0;

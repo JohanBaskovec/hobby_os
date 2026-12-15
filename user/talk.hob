@@ -8,6 +8,7 @@
 //     talk                     the server on this computer: 127.0.0.1,
 //                              port 7000 (run chat in a Terminal first)
 //     talk 10.0.2.2 7000       another one
+//     talk beta                another machine's (step 173)
 //
 // Since step 116 the kernel delivers packets to our own address itself
 // (loopback), so a server here can be talked to from here. One loop, as
@@ -18,6 +19,7 @@ import "std";
 import "gfx";
 import "window";
 import "widgets";
+import "dns";
 
 const PORT: i64 = 7000;
 const LINES: i64 = 100;                 // the lines kept
@@ -48,9 +50,13 @@ fn main(args: []u8) -> i64 {
     port: i64 = PORT;
     address: []const u8, rest: []const u8 = split_word(args);
     if address.len > 0 {
-        a: i64, ok: bool = parse_ip(address);
-        if !ok {
-            print_error("Usage: talk [address [port]]\n");
+        a: i64, why: []const u8 = dns_resolve(address);  // (talk beta:
+        if why.len > 0 {                                // step 173)
+            print_error("talk: ");
+            print_error(address);
+            print_error(": ");
+            print_error(why);
+            print_error("\n");
             return 2;
         }
         ip = a;

@@ -115,7 +115,7 @@ tokens: tokens.hob std.hob lexer.hob
 asm: asm.hob std.hob
     hobc asm.hob
 
-sketch: sketch.hob std.hob gfx.hob window.hob bmp.hob netfiles.hob
+sketch: sketch.hob std.hob gfx.hob window.hob bmp.hob netfiles.hob dns.hob
     hobc sketch.hob
 
 rally: rally.hob std.hob gfx.hob window.hob
@@ -142,7 +142,7 @@ tee: tee.hob std.hob
 host: host.hob std.hob dns.hob
     hobc host.hob
 
-udp: udp.hob std.hob
+udp: udp.hob std.hob dns.hob
     hobc udp.hob
 
 get: get.hob std.hob dns.hob http.hob
@@ -217,13 +217,13 @@ terminal: terminal.hob std.hob gfx.hob window.hob
 clear: clear.hob std.hob
     hobc clear.hob
 
-files: files.hob std.hob gfx.hob window.hob widgets.hob netfiles.hob calendar.hob
+files: files.hob std.hob gfx.hob window.hob widgets.hob netfiles.hob dns.hob calendar.hob
     hobc files.hob
 
 mv: mv.hob std.hob
     hobc mv.hob
 
-talk: talk.hob std.hob gfx.hob window.hob widgets.hob
+talk: talk.hob std.hob gfx.hob window.hob widgets.hob dns.hob
     hobc talk.hob
 
 view: view.hob std.hob gfx.hob window.hob widgets.hob dns.hob http.hob bmp.hob
@@ -271,13 +271,13 @@ machines: machines.hob std.hob
 hostname: hostname.hob std.hob
     hobc hostname.hob
 
-fileserve: fileserve.hob std.hob netfiles.hob
+fileserve: fileserve.hob std.hob netfiles.hob dns.hob
     hobc fileserve.hob
 
-fetch: fetch.hob std.hob netfiles.hob
+fetch: fetch.hob std.hob netfiles.hob dns.hob
     hobc fetch.hob
 
-send: send.hob std.hob netfiles.hob
+send: send.hob std.hob netfiles.hob dns.hob
     hobc send.hob
 
 zone: zone.hob std.hob calendar.hob

@@ -771,6 +771,12 @@ seven errors that said "already used" or "already declared" say what has
 the name and where now; `local_hides_function` and `same_struct` are
 new.
 
+Step 173
+([docs/173-machines-by-name.md](../docs/173-machines-by-name.md)):
+`two.py`: `ping beta`, `ping alpha` (itself), `ping gamma` (nobody);
+`udp -l 5000` on beta and `udp beta 5000` from alpha; `nc beta 7778`
+speaking fileserve's LIST by hand.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

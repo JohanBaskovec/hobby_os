@@ -47,7 +47,8 @@ fn dns_server() -> i64 {
 
 // dns_resolve: name's IP address, from the DNS server (or name itself,
 // if it's an address already, like "10.0.2.2"; or the file /hosts, step
-// 127) -> it, and ""; or 0 and why not.
+// 127; or a hobby_os on our network, step 173) -> it, and ""; or 0 and
+// why not.
 fn dns_resolve(name: []const u8) -> (i64, []const u8) {
     ip: i64, ok: bool = parse_ip(name);
     if ok {
@@ -56,6 +57,12 @@ fn dns_resolve(name: []const u8) -> (i64, []const u8) {
     ip, ok = dns_hosts(name);
     if ok {
         return ip, "";
+    }
+    if !has_dot(name) {                 // beta: a machine here?
+        ip, ok = dns_machine(name);
+        if ok {
+            return ip, "";
+        }
     }
     answer: [512]u8;
     size: i64 = try dns_ask(name, dns_server(), DNS_PORT, answer[..]);  // (step 59)
@@ -72,6 +79,71 @@ fn dns_resolve(name: []const u8) -> (i64, []const u8) {
         at += 10 + dns_get16(a, at + 8);
     }
     return 0, "no address";
+}
+
+// --- Machines (step 173) ------------------------------------------------------
+//
+// A name without a dot may be a hobby_os's on our network (step 161):
+// everyone is asked "hobby?", and the one with that name says its
+// address. netfiles.hob (fetch, send, Files) asked this way since step
+// 162; now every program that finds addresses here does: nc beta 7000,
+// get http://beta/, talk beta.
+
+const DNS_HELLO_PORT: i64 = 7777;       // the kernels'
+const DNS_ASK_PORT: i64 = 7775;         // where their answers come
+const DNS_EVERYONE: i64 = 0xffffffff;
+const DNS_MACHINE_MS: i64 = 1000;       // how long they may take
+
+// dns_machine: the address of the machine called name (this one's too)
+// -> it, and true; or false if none answered in a second.
+fn dns_machine(name: []const u8) -> (i64, bool) {
+    info: NetInfo;
+    if name.len == 0 || network_info(&info) != 0 {
+        return 0, false;
+    }
+    ours: [32]u8;
+    n: i64 = hostname(ours[..]);
+    if n > 0 && equal(ours[0..n], name) {   // (We don't hear our own
+        return info.ip, true;               // question.)
+    }
+    fd: i64 = udp_open(DNS_EVERYONE, DNS_HELLO_PORT, DNS_ASK_PORT);
+    if fd < 0 {
+        return 0, false;
+    }
+    defer _ = close(fd);
+    _ = write(fd, "hobby?");
+    until: i64 = uptime() + DNS_MACHINE_MS;
+    while uptime() < until {
+        fds: [1]i64;
+        fds[0] = fd;
+        if poll(fds[..], max(until - uptime(), 1)) == 0 {
+            return 0, false;
+        }
+        answer: [64]u8;
+        got: i64 = read(fd, answer[..]);
+        if got <= 0 {
+            continue;
+        }
+        word: []const u8, rest: []const u8 = split_word(answer[0..got]);
+        its_name: []const u8, more: []const u8 = split_word(rest);
+        address: []const u8, _: []const u8 = split_word(more);
+        if equal(word, "hobby") && equal(its_name, name) {
+            found: i64, good: bool = parse_ip(address);
+            if good {
+                return found, true;
+            }
+        }
+    }
+    return 0, false;
+}
+
+fn has_dot(name: []const u8) -> bool {
+    for c: u8 in name {
+        if c == '.' {
+            return true;
+        }
+    }
+    return false;
 }
 
 // dns_hosts: name's address, if the file /hosts has it (step 127), as
