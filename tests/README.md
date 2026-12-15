@@ -743,6 +743,12 @@ second before and at each change, the zone written. `shell.py`: `zone
 what isn't a zone; `zone utc`. `screen.py`: the Clock at UTC+05:30, its
 zone after the date, and the taskbar's clock.
 
+Step 168 ([docs/168-every-key.md](../docs/168-every-key.md)): Step 168
+([docs/168-every-key.md](../docs/168-every-key.md)): screen.py's keys
+test types 42-1.5/+* on the keypad at the shell, 7 * 6 Enter in the
+Calculator, which the Calculator key opened, and Home opens the Page
+Viewer.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

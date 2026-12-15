@@ -111,6 +111,14 @@ const KEY_PAGEDOWN: i64 = 109;
 const KEY_DELETE: i64 = 111;
 const KEY_LEFTMETA: i64 = 125;  // the logo keys (step 146: Start)
 const KEY_RIGHTMETA: i64 = 126;
+const KEY_KP7: i64 = 71;        // The keypad (step 168): 7 8 9 - 4 5 6
+const KEY_KPPLUS: i64 = 78;     // + 1 2 3 0 . from 71 to 83, Enter and
+const KEY_KPDOT: i64 = 83;      // / further on. gfx_key gives them as
+const KEY_KPENTER: i64 = 96;    // the main keys, but +.
+const KEY_KPSLASH: i64 = 98;
+const KEY_CALC: i64 = 140;      // Keys past 127 (step 168): Calculator,
+const KEY_HOMEPAGE: i64 = 172;  // Home (a browser's home page),
+const KEY_PRINT: i64 = 210;     // Print (some keyboards' Print Screen)
 const BTN_LEFT: i64 = 272;      // The mouse's buttons, as keys (91)
 const BTN_RIGHT: i64 = 273;
 const BTN_MIDDLE: i64 = 274;
@@ -329,9 +337,31 @@ fn gfx_flush_rect(x: i64, y: i64, w: i64, h: i64) {
 }
 
 // gfx_key: the next key event: +code (a key went down), -code (it went
-// up), or 0 (nothing happened).
+// up), or 0 (nothing happened). The keypad's digits, '.', '-', '/' and
+// Enter come as the main keyboard's (step 168), as if Num Lock were
+// always on: a program that knows KEY_ENTER knows the keypad's too.
 fn gfx_key() -> i64 {
-    return syscall(SYS_KEY_EVENT, 0, 0, 0, 0);
+    key: i64 = syscall(SYS_KEY_EVENT, 0, 0, 0, 0);
+    if key < 0 {
+        return -gfx_main_key(-key);
+    }
+    return gfx_main_key(key);
+}
+
+// gfx_main_key: a keypad key's twin on the main keyboard (its + and *
+// have none: they stay as they are); any other key, itself.
+fn gfx_main_key(code: i64) -> i64 {
+    if code >= KEY_KP7 && code <= KEY_KPDOT {           // 7 8 9 - 4 5 6 +
+        twins: []const u8 = "\x08\x09\x0a\x0c\x05\x06\x07\x4e\x02\x03\x04\x0b\x34";
+        return twins[code - KEY_KP7] as i64;
+    }                                                   // 1 2 3 0 .
+    if code == KEY_KPENTER {
+        return KEY_ENTER;
+    }
+    if code == KEY_KPSLASH {
+        return 53;                                      // (KEY_SLASH)
+    }
+    return code;
 }
 
 // gfx_char_of: the character a key types, with Shift or without (step
@@ -342,6 +372,9 @@ fn gfx_char_of(key: i64, shift: bool) -> u8 {
     keys: []const u8 = "\0\x1b1234567890-=\x7f\tqwertyuiop[]\r\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
     if shift {
         keys = "\0\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+    }
+    if key == KEY_KPPLUS {              // (The keypad's: step 168.)
+        return '+';
     }
     if key < 0 || key >= keys.len {
         return 0;

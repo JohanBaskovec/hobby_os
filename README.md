@@ -273,6 +273,7 @@ Each step has a lesson in `docs/`:
 | 165 | A 32 MiB disk, as big as 16-bit FAT entries can number: a FAT of 256 blocks in memory, a journal of 272 blocks whose header takes 3, older disks keeping their journals | [docs/165-a-bigger-disk.md](docs/165-a-bigger-disk.md) |
 | 166 | Compressed pictures: bmp.hob reads RLE8 and RLE4 BMPs (runs, ends of rows, skips, pixels as they are), for Pictures, the Page Viewer and the wallpaper; bmp.hob gets tests of its own | [docs/166-compressed-pictures.md](docs/166-compressed-pictures.md) |
 | 167 | Local time: `zone +01:00 eu` writes /zone.txt (an offset, and the EU's or the US's summer time, or none); calendar.hob's zone_load, zone_offset, local_of; date, ls -l, Files, the Clock and the taskbar show the time here | [docs/167-local-time.md](docs/167-local-time.md) |
+| 168 | Every key: the kernel follows key codes up to 511, the keypad types (at the shell and in programs, as the main keys), the Calculator key opens the Calculator, Home the Page Viewer, Print takes a screenshot | [docs/168-every-key.md](docs/168-every-key.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -737,11 +738,11 @@ assembled.
   - [x] 162. Files sent from one to the other
   - [x] 163. The other machine's folders in Files
   - [x] 164. A shared Sketch
-- [ ] 165-168. Room to grow
+- [x] 165-168. Room to grow
   - [x] 165. A 32 MiB disk
   - [x] 166. Compressed pictures (RLE BMPs)
   - [x] 167. Local time
-  - [ ] 168. Every key
+  - [x] 168. Every key
 - [ ] 169-172. Hob, smoother
   - [ ] 169. String constants
   - [ ] 170. return f() for several values

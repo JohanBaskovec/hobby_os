@@ -422,7 +422,14 @@ const KEY_DOWN: i64 = 108;
 const KEY_PAGEDOWN: i64 = 109;
 const KEY_DELETE: i64 = 111;
 const KEY_C: i64 = 46;
-const KEY_COUNT: i64 = 128;             // The codes we follow
+const KEY_COUNT: i64 = 512;             // The codes we follow: all the
+                                        // keys (128 until step 168: the
+                                        // Calculator key is 140), as
+                                        // gfx.hob's
+const KEY_KP7: i64 = 71;                // The keypad (step 168): 7 8 9 -
+const KEY_KPDOT: i64 = 83;              // 4 5 6 + 1 2 3 0 . from 71 to 83,
+const KEY_KPENTER: i64 = 96;            // Enter and / further on.
+const KEY_KPSLASH: i64 = 98;
 const EVENTS: i64 = 64;                 // Key events kept for a program
 
 struct InputEvent {
@@ -555,10 +562,10 @@ fn kbd_event(k: *Keyboard, type: i64, code: i64, value: i64) {
     } else {
         shift: bool = k.down[KEY_LEFTSHIFT] || k.down[KEY_RIGHTSHIFT];
         keys: []const u8 = kbd_layout(shift);
-        if code >= keys.len {
-            return;
+        c: u8 = kbd_keypad(code);
+        if c == 0 && code < keys.len {
+            c = keys[code];
         }
-        c: u8 = keys[code];
         if c >= 'a' && c <= 'z' && k.caps {     // Caps Lock: letters only.
             c -= 32;
         } else if c >= 'A' && c <= 'Z' && k.caps {
@@ -628,6 +635,23 @@ fn kbd_send(k: *Keyboard, text: []const u8) {
 // kbd_layout: the character of each key code, from 0 to 57 (the space
 // bar), without and with Shift: an American keyboard. 0: no character
 // (Ctrl, Shift, Alt...). Enter sends \r and Backspace 127, as a terminal.
+// kbd_keypad: what a key of the keypad types, as if Num Lock were on
+// (step 168): its digits, '.', '-', '+', '/', and Enter ('\r'). Its '*'
+// is in the layout already (55). 0: not one of them.
+fn kbd_keypad(code: i64) -> u8 {
+    if code >= KEY_KP7 && code <= KEY_KPDOT {
+        pad: []const u8 = "789-456+1230.";
+        return pad[code - KEY_KP7];
+    }
+    if code == KEY_KPENTER {
+        return '\r';
+    }
+    if code == KEY_KPSLASH {
+        return '/';
+    }
+    return 0;
+}
+
 fn kbd_layout(shift: bool) -> []const u8 {
     if shift {
         return "\0\x1b!@#$%^&*()_+\x7f\tQWERTYUIOP{}\r\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";

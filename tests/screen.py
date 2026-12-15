@@ -2099,9 +2099,19 @@ def test_keys(m):
     """desk by the keyboard (step 146): Alt-Tab, its list, the window
     chosen in front when Alt is let go; Alt-F4 closes the front one; the
     logo key opens the start menu, the arrows and Enter choose in it; F10
-    opens the front window's menu bar, Right its next menu."""
+    opens the front window's menu bar, Right its next menu. And since
+    step 168, every key: the keypad, at the shell and in the Calculator;
+    the Calculator key, and Home, past 127."""
     sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
     m.command("rm /desk.txt")
+    start = len(m.out)
+    m.type_text("echo ")                # The keypad at the shell: its digits,
+    for k in ["kp_4", "kp_2", "kp_subtract", "kp_1", "kp_decimal", "kp_5",
+              "kp_divide", "kp_add", "kp_multiply", "kp_enter"]:   # . - / + *,
+        m.press(k)                                                  # Enter.
+    out = m.wait_prompt(start) or b""
+    check("keys: the keypad at the shell (step 168), Enter too",
+          out.count(b"42-1.5/+*") >= 2, out)
     start = len(m.out)
     m.type_text("desk")
     m.press("ret")
@@ -2144,6 +2154,18 @@ def test_keys(m):
     m.type_text("x")
     check("keys: F10, Edit, Select All: what's typed replaces it",
           soon(lambda: editor_line(m, sans, 0, "x") and not editor_line(m, sans, 0, "xbc")))
+    m.press("calculator")               # Keys past 127 (step 168).
+    check("keys: the Calculator key (140): the Calculator",
+          until(lambda: text_shown(m, bold, 607, 306, "Calculator", D_WHITE), 10))
+    for k in ["kp_7", "kp_multiply", "kp_6", "kp_enter"]:
+        m.press(k)
+    check("keys: the keypad in the Calculator: 7 * 6, Enter", soon(lambda: calc_shows(m, sans, "42")))
+    m.press("alt", "f4")
+    m.press("ac_home")
+    check("keys: Home (172): the Page Viewer",
+          until(lambda: any(text_shown(m, bold, 147, 66, t + " - Page Viewer", D_WHITE)
+                            for t in ["http://127.0.0.1/", "hobby_os"]), 10))   # (served, or not)
+    m.press("alt", "f4")
     leave_desk(m, start)
 
 

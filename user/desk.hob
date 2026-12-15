@@ -1706,8 +1706,16 @@ fn desk_key(key: i64) -> bool {
         paint_switcher();
         return true;
     }
-    if key == KEY_SYSRQ {
+    if key == KEY_SYSRQ || key == KEY_PRINT {
         print_screen(alt);              // (Step 158.)
+        return true;
+    }
+    if key == KEY_CALC {                // Keys of their own (step 168).
+        act(DO_CALCULATOR);
+        return true;
+    }
+    if key == KEY_HOMEPAGE {
+        act(DO_VIEW);
         return true;
     }
     if key == KEY_F4 && alt {
