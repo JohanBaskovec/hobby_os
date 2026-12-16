@@ -304,6 +304,7 @@ Each step has a lesson in `docs/`:
 | 196 | A screensaver, in desk: after 5 minutes without a key or the mouse (the `saver` setting; 0 is never), or at once from Programs, a ring of dots following a curve that turns (sines from math.hob), drawn over everything, the taskbar too; the mouse or a key brings the desktop back; desk's menus hold 24 items now | [docs/196-screensaver.md](docs/196-screensaver.md) |
 | 197 | Scripts: `sh greet.sh ada grace` runs a file's lines one after another, as typed, then ends with the last one's code; a command named `*.sh` is run that way; `$0` to `$9`, `$#`, `$@`; `#` starts a comment; a mistake says the script and the line; an unquoted word that comes out empty is no word | [docs/197-scripts.md](docs/197-scripts.md) |
 | 198 | `if`, `elif`, `else` and `end` in sh, on a command's exit code (0: it worked), nested in each other, in scripts or typed (sh asks for the lines up to the `end`); `test` and `[ ]`, sh's own: `-e -f -d` a path, `-z -n` a text, `= !=`, numbers with `-eq -ne -lt -le -gt -ge`, `!`; a condition that fails says nothing | [docs/198-if.md](docs/198-if.md) |
+| 199 | while and for in sh: loops in scripts or typed, break and continue, $(( )) arithmetic, true and false; Ctrl-C stops a loop | [docs/199-loops.md](docs/199-loops.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -842,7 +843,7 @@ assembled.
 - [ ] 197-200. Shell scripts
   - [x] 197. Scripts, with arguments
   - [x] 198. if, else and end
-  - [ ] 199. while and for
+  - [x] 199. while and for
   - [ ] 200. Jobs in the background
 - [ ] 201-204. Comparing and changing text
   - [ ] 201. diff

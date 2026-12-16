@@ -943,6 +943,13 @@ with `[ ]`, `!`, `-z` and `-n` of an empty variable, `=` and `!=`, and
 `[` without its `]`; an `if` typed, its lines asked for up to its `end`;
 `end` alone, and an `if` without its `end`.
 
+Step 199 ([docs/199-loops.md](../docs/199-loops.md)): `tests/shell.py`
+runs a script with a while loop counting with $(( )), and a for loop
+with continue and break; arithmetic's order, parentheses, variables and
+its mistakes; true and false; a for typed at the prompt; a name that
+isn't one; Ctrl-C at the > prompt, which drops the block, and in a loop
+running a program, which stops both.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -48,6 +48,19 @@
 //
 // Typed at the prompt, sh asks for the lines up to the end ("> ").
 //
+// Step 199: loops, and arithmetic:
+//
+//     i=1
+//     while test $i -le 3         as long as the command works
+//         echo $i
+//         i=$((i + 1))            + - * / %, and ( )
+//     end
+//     for f in *.txt              once for each word, f each in turn
+//         wc $f
+//     end
+//
+// break leaves the loop, continue goes on with the next turn.
+//
 // It does what the kernel's shell does with a line (src/cmdline.hob), but
 // with system calls, as any program could: it opens the files of < and >
 // (open), makes the pipes (pipe), starts the programs (spawn_job) and
@@ -178,6 +191,10 @@ fn run_typed_block(line: []const u8, input: *Input) -> i64 {
         n: i64 = 0;
         if typing {
             n = edit_line(text[..]);
+            if ctrl_c {                 // (It said ^C.)
+                ok = false;
+                break;
+            }
             if n >= 0 {
                 remember(text[0..n]);
             }
@@ -442,8 +459,10 @@ const BACKSPACE: i64 = 127;
 const DELETE: i64 = 1003;               // (ESC [ 3 ~)
 
 // edit_line: a line typed, into buf -> its length, or -1 at the end of
-// the input (Ctrl-D on an empty line).
+// the input (Ctrl-D on an empty line). Ctrl-C: an empty line, and ctrl_c.
+ctrl_c: bool;
 fn edit_line(buf: []u8) -> i64 {
+    ctrl_c = false;
     n: i64 = 0;                         // the line: buf[0..n]
     at: i64 = 0;                        // the cursor: before buf[at]
     back: i64 = kept_count;             // which line Up and Down show:
@@ -461,6 +480,7 @@ fn edit_line(buf: []u8) -> i64 {
             return n;
         } else if c == CTRL_C {
             print("^C\n");
+            ctrl_c = true;
             return 0;
         } else if c == CTRL_D {
             if n == 0 {
@@ -870,15 +890,34 @@ fn run_lines(lines: [][]const u8, first: i64) -> i64 {
     while i < lines.len {
         script_line = first + i + 1;
         word: []const u8 = first_word(lines[i]);
-        if equal(word, "if") {
+        if stopping() {                 // break, continue (step 199)
+            break;
+        }
+        if opens_block(lines[i]) {
             end: i64 = block_end(lines, i);
             if end < 0 {
-                return mistake("if without its end");
+                return mistake2(word, " without its end");
             }
-            run_if(lines, first, i, end);
+            if equal(word, "if") {
+                run_if(lines, first, i, end);
+            } else if equal(word, "while") {
+                run_while(lines, first, i, end);
+            } else {
+                run_for(lines, first, i, end);
+            }
             i = end + 1;
-        } else if equal(word, "else") || equal(word, "elif") || equal(word, "end") {
+        } else if equal(word, "else") || equal(word, "elif") {
             return mistake2(word, " without its if");
+        } else if equal(word, "end") {
+            return mistake("end without its if, while or for");
+        } else if equal(word, "break") || equal(word, "continue") {
+            if loops == 0 {
+                return mistake2(word, " outside a loop");
+            }
+            breaking = equal(word, "break");
+            continuing = !breaking;
+            last_code = 0;
+            break;
         } else {
             _ = run_line(lines[i]);
             i += 1;
@@ -920,7 +959,7 @@ fn after_first_word(line: []const u8) -> []const u8 {
 // opens_block: does the line start a block, that an end closes?
 fn opens_block(line: []const u8) -> bool {
     word: []const u8 = first_word(line);
-    return equal(word, "if");
+    return equal(word, "if") || equal(word, "while") || equal(word, "for");
 }
 
 // block_end: the end of the block that starts at lines[start] -> its
@@ -978,6 +1017,9 @@ fn run_if(lines: [][]const u8, first: i64, start: i64, end: i64) {
             _ = run_lines(lines[at + 1..branch], first + at + 1);
             return;
         }
+        if stopping() {                 // (Ctrl-C in the condition.)
+            return;
+        }
         at = branch;
     }
     last_code = 0;                      // (No branch ran.)
@@ -1007,6 +1049,264 @@ fn mistake2(what: []const u8, more: []const u8) -> i64 {
     print_error("\n");
     last_code = 2;
     return 2;
+}
+
+// --- Loops (step 199) -----------------------------------------------------------
+//
+// A loop runs its lines again and again, through run_lines. break and
+// continue can come from deep inside them (in an if, in the loop's
+// lines): they set a flag, and every run_lines on the way out stops at
+// it (stopping), up to the loop, which takes the flag down: break ends
+// the loop, continue goes on with its next turn.
+
+loops: i64;                             // loops we're in: break needs one
+breaking: bool;
+continuing: bool;
+
+fn stopping() -> bool {
+    return breaking || continuing;
+}
+
+// run_while: while a; ...; end: the lines again, as long as a works.
+fn run_while(lines: [][]const u8, first: i64, start: i64, end: i64) {
+    condition: []const u8 = after_first_word(lines[start]);
+    if blank(condition) {
+        _ = mistake("while needs a command");
+        return;
+    }
+    loops += 1;
+    code: i64 = 0;
+    while true {
+        script_line = first + start + 1;
+        if check(condition) != 0 || stopped() {
+            break;
+        }
+        code = run_lines(lines[start + 1..end], first + start + 1);
+        if breaking {
+            breaking = false;
+            break;
+        }
+        continuing = false;
+        if stopped() {
+            break;
+        }
+    }
+    loops -= 1;
+    last_code = code;                   // (The last of the lines'; 0 if
+}                                       // they never ran.)
+
+// run_for: for name in words; ...; end: the lines once for each word,
+// the variable set to it. The words are a command's: with $ and
+// wildcards ("for f in *.txt": the names).
+fn run_for(lines: [][]const u8, first: i64, start: i64, end: i64) {
+    rest: []const u8 = after_first_word(lines[start]);
+    name: []const u8 = "";
+    is_in: []const u8 = "";
+    name, rest = split_word(rest);
+    is_in, rest = split_word(rest);
+    if name.len == 0 || !equal(is_in, "in") {
+        _ = mistake("for name in words...");
+        return;
+    }
+    if find_bad_name(name) {
+        _ = mistake2("for: not a name: ", name);
+        return;
+    }
+    l: Line;
+    words: []const u8 = "";
+    if !blank(rest) {
+        err: []const u8 = parse(&l, rest);
+        if err.len > 0 || l.count != 1 {
+            _ = mistake("for name in words...: only words");
+            return;
+        }
+        words = l.commands[0].words[0..l.commands[0].words_len];
+    }
+    loops += 1;
+    code: i64 = 0;
+    while words.len > 0 {
+        word: []const u8 = "";
+        word, words = split_word(words);
+        if word.len == 0 {
+            continue;
+        }
+        set: [VAR_NAME + 1 + TEXT]u8;   // "name=word", as typed
+        b: Builder = builder(set[..]);
+        b.add(name);
+        b.add_char('=');
+        b.add(word);
+        if assign(b.text()) != 0 {
+            break;
+        }
+        code = run_lines(lines[start + 1..end], first + start + 1);
+        if breaking {
+            breaking = false;
+            break;
+        }
+        continuing = false;
+        if stopped() {
+            break;
+        }
+    }
+    loops -= 1;
+    last_code = code;
+}
+
+// find_bad_name: is it not a variable's name?
+fn find_bad_name(name: []const u8) -> bool {
+    for i: i64 in 0..name.len {
+        if !name_char(name[i], i == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+const STOPPED_CODE: i64 = 255;          // a program Ctrl-C (or kill) stopped
+
+// stopped: Ctrl-C, while a loop ran a program: the loop ends too (or
+// "while true" could never be stopped).
+fn stopped() -> bool {
+    return last_code == STOPPED_CODE;
+}
+
+// true and false: commands that work, and don't, for while true.
+fn true_command(rest: []const u8) -> i64 {
+    return 0;
+}
+
+fn false_command(rest: []const u8) -> i64 {
+    return 1;
+}
+
+// --- Arithmetic (step 199) -----------------------------------------------------
+//
+// $((i + 1)) in a word is the number it works out to: whole numbers, + -
+// * / % (the remainder), ( ), and variables by their names (i, or $i: an
+// empty one is 0). * / % go before + -, as in Hob.
+
+struct Sum {
+    text: []const u8,
+    at: i64,
+    wrong: []const u8,                  // "" if it's right, else what isn't
+}
+
+// arithmetic: text, worked out -> the number, and "" or what's wrong.
+fn arithmetic(text: []const u8) -> (i64, []const u8) {
+    s: Sum = Sum { text: text, at: 0, wrong: "" };
+    v: i64 = s.terms();
+    s.spaces();
+    if s.wrong.len == 0 && s.at < text.len {
+        s.wrong = "something after the end";
+    }
+    return v, s.wrong;
+}
+
+fn Sum.spaces(s: *Sum) {
+    while s.at < s.text.len && (s.text[s.at] == ' ' || s.text[s.at] == '\t') {
+        s.at += 1;
+    }
+}
+
+// terms: a + b - c ...
+fn Sum.terms(s: *Sum) -> i64 {
+    v: i64 = s.factors();
+    while s.wrong.len == 0 {
+        s.spaces();
+        if s.at == s.text.len || s.text[s.at] != '+' && s.text[s.at] != '-' {
+            break;
+        }
+        op: u8 = s.text[s.at];
+        s.at += 1;
+        w: i64 = s.factors();
+        if op == '+' {
+            v += w;
+        } else {
+            v -= w;
+        }
+    }
+    return v;
+}
+
+// factors: a * b / c % d ...
+fn Sum.factors(s: *Sum) -> i64 {
+    v: i64 = s.one();
+    while s.wrong.len == 0 {
+        s.spaces();
+        if s.at == s.text.len || s.text[s.at] != '*' && s.text[s.at] != '/' && s.text[s.at] != '%' {
+            break;
+        }
+        op: u8 = s.text[s.at];
+        s.at += 1;
+        w: i64 = s.one();
+        if op == '*' {
+            v *= w;
+        } else if w == 0 {
+            s.wrong = "division by zero";
+        } else if op == '/' {
+            v /= w;
+        } else {
+            v %= w;
+        }
+    }
+    return v;
+}
+
+// one: a number, a variable, -x, or ( ... ).
+fn Sum.one(s: *Sum) -> i64 {
+    s.spaces();
+    if s.at == s.text.len {
+        s.wrong = "a number is missing";
+        return 0;
+    }
+    c: u8 = s.text[s.at];
+    if c == '-' {
+        s.at += 1;
+        return -s.one();
+    }
+    if c == '(' {
+        s.at += 1;
+        v: i64 = s.terms();
+        s.spaces();
+        if s.at == s.text.len || s.text[s.at] != ')' {
+            if s.wrong.len == 0 {
+                s.wrong = "a ) is missing";
+            }
+            return 0;
+        }
+        s.at += 1;
+        return v;
+    }
+    if c >= '0' && c <= '9' {
+        v: i64 = 0;
+        while s.at < s.text.len && s.text[s.at] >= '0' && s.text[s.at] <= '9' {
+            v = v * 10 + (s.text[s.at] - '0') as i64;
+            s.at += 1;
+        }
+        return v;
+    }
+    if c == '$' {                       // $i, as i.
+        s.at += 1;
+    }
+    start: i64 = s.at;
+    while s.at < s.text.len && name_char(s.text[s.at], s.at == start) {
+        s.at += 1;
+    }
+    if s.at == start {
+        s.wrong = "a number is missing";
+        return 0;
+    }
+    value: []const u8 = get_var(s.text[start..s.at]);
+    if value.len == 0 {
+        return 0;
+    }
+    v: i64 = 0;
+    ok: bool = false;
+    v, ok = parse_int(value);
+    if !ok {
+        s.wrong = "a variable that isn't a number";
+    }
+    return v;
 }
 
 // --- test (step 198) -----------------------------------------------------------
@@ -1276,6 +1576,27 @@ fn parse(l: *Line, text: []const u8) -> []const u8 {
                     quoted = true;
                 } else if quote == 0 && (d == ' ' || d == '\t' || special(d)) {
                     break;              // The end of the word.
+                } else if quote != '\'' && d == '$' && i + 2 < text.len
+                          && text[i + 1] == '(' && text[i + 2] == '(' {
+                    close: i64 = arithmetic_end(text, i + 3);   // $((i + 1))
+                    if close < 0 {                              // (step 199)
+                        return "$(( is missing its ))";
+                    }
+                    v: i64 = 0;
+                    wrong: []const u8 = "";
+                    v, wrong = arithmetic(text[i + 3..close]);
+                    if wrong.len > 0 {
+                        sum_wrong = wrong;
+                        return sum_wrong;
+                    }
+                    digits: [24]u8;
+                    for e: u8 in digits[0..format_int(digits[..], v)] {
+                        if n < TEXT {
+                            word[n] = e;
+                            n += 1;
+                        }
+                    }
+                    i = close + 1;      // (And on, after the "))".)
                 } else if quote != '\'' && d == '$' && i + 1 < text.len
                           && (one_char_var(text[i + 1]) || name_char(text[i + 1], true)) {
                     j: i64 = i + 1;     // $name, $?: its value (184).
@@ -1343,6 +1664,28 @@ fn parse(l: *Line, text: []const u8) -> []const u8 {
         }
     }
     return "";
+}
+
+sum_wrong: []const u8;                  // (What $(( )) said was wrong.)
+
+// arithmetic_end: where the )) that closes $(( is, from text[from..]
+// (the ( ) inside counted) -> the index of its first ), or -1.
+fn arithmetic_end(text: []const u8, from: i64) -> i64 {
+    depth: i64 = 0;
+    for i: i64 in from..text.len {
+        if text[i] == '(' {
+            depth += 1;
+        } else if text[i] == ')' {
+            if depth == 0 {
+                if i + 1 < text.len && text[i + 1] == ')' {
+                    return i;
+                }
+                return -1;
+            }
+            depth -= 1;
+        }
+    }
+    return -1;
 }
 
 // add_word: a word of the command: after a space, if it's not the first.
@@ -1613,6 +1956,8 @@ builtins: [_]Builtin = {
     { "unset", unset_vars },
     { "test", test_command },           // (step 198)
     { "[", bracket_command },
+    { "true", true_command },           // (step 199)
+    { "false", false_command },
 };
 
 // exit_shell: exit [code]

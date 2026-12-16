@@ -723,10 +723,55 @@ def main():
         check("if: typed, the lines up to its end asked for, then run", out is not None and
               out.endswith(b"end\r\n" + open(HELLO_TXT, "rb").read().replace(b"\n", b"\r\n")
                            + b"grep worked\r\n"), repr(out))
-        tool("end", "sh: end without its if\n", "if: end, without an if")
+        tool("end", "sh: end without its if, while or for\n", "if: end, without an if")
         tool("echo 'if true' > u.sh; u.sh",
              "sh: u.sh:1: if without its end\n[exited with code 2]\n", "if: without its end")
         tool("rm t.sh u.sh", "", "if: (gone)")
+
+        # Step 199: while and for; break and continue; $(( )).
+        tool("echo $((1 + 2 * 3)) $(( (1 + 2) * 3 )) $((7 / 2)) $((7 % 2)) $((-3 + 1))",
+             "7 9 3 1 -2\n", "$(( )): * before +, ( ), / and %, a minus")
+        tool("n=5; echo $((n * 2)) $(($n + 1)) $((nothing + 1))", "10 6 1\n",
+             "$(( )): variables, with or without $; an empty one is 0")
+        tool("echo $((1 / 0))", "sh: division by zero\n", "$(( )): division by zero")
+        tool("echo $((2 * (3 + 1))", "sh: $(( is missing its ))\n", "$(( )): without its ))")
+        for line in ["i=0", "while test $i -lt 3", "echo i is $i", "i=$((i + 1))", "end",
+                     "for f in a b c d", "if test $f = b", "continue", "end",
+                     "if [ $f = d ]", "break", "end", "echo f is $f", "end"]:
+            tool(f"echo '{line}' >> w.sh", "", "loops: (a script's line)")
+        tool("w.sh", "i is 0\ni is 1\ni is 2\nf is a\nf is c\n",
+             "loops: while, for, continue and break")
+        tool("true; echo $?; false; echo $?", "0\n1\n", "true and false")
+        tool("break", "sh: break outside a loop\n", "break, outside a loop")
+        start = len(m.out)
+        m.send("for w in one two\r")
+        m.expect(rb"\r\n> ")
+        m.send("echo word $w\r")
+        m.expect(rb"\r\n> ")
+        m.send("end\r")
+        out = m.wait_prompt(start)
+        check("for: typed", out is not None and out.endswith(b"end\r\nword one\r\nword two\r\n"),
+              repr(out))
+        tool("echo 'for 1x in a' > b.sh; echo end >> b.sh; b.sh",
+             "sh: b.sh:1: for: not a name: 1x\n[exited with code 2]\n", "for: not a name")
+        start = len(m.out)
+        m.send("while true\r")
+        m.expect(rb"\r\n> ")
+        m.send(CTRL_C)
+        out = m.wait_prompt(start)
+        check("Ctrl-C at > drops the block", out == b"^C\r\n", repr(out))
+        start = len(m.out)
+        m.send("while true\r")
+        m.expect(rb"\r\n> ")
+        m.send("nap 50\r")
+        m.expect(rb"\r\n> ")
+        m.send("end\r")
+        time.sleep(1)
+        m.send(CTRL_C)
+        out = m.wait_prompt(start)
+        check("Ctrl-C stops the program, and the loop", out is not None and
+              out.endswith(b"[exited with code 255]\r\n"), repr(out))
+        tool("rm w.sh b.sh", "", "loops: (gone)")
 
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")
