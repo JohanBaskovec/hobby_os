@@ -104,6 +104,7 @@ NOTIFY = os.path.join(ROOT, "build", "user", "notify")         # step 159
 CLOCK_PROGRAM = os.path.join(ROOT, "build", "user", "clock")   # step 160
 ZONE = os.path.join(ROOT, "build", "user", "zone")              # step 167
 AGENDA = os.path.join(ROOT, "build", "user", "agenda")          # step 178
+DRIFT = os.path.join(ROOT, "build", "user", "drift")            # step 194
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
@@ -878,7 +879,7 @@ def test_terminal(m):
 # The Programs menu's items, in order (step 107): it sits on the taskbar,
 # so each one more moves the others up.
 PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files",
-            "Sketch", "Rally", "Chat", "Page Viewer", "Pictures", "Clock", "Calendar"]
+            "Sketch", "Rally", "Chat", "Page Viewer", "Pictures", "Clock", "Calendar", "Drift"]
 
 
 def program_y(name):
@@ -893,6 +894,9 @@ def open_program(m, name):
     slide(m, (170, 620), (330, 620), (330, y))
     m.click(330, y)
     time.sleep(1.5)
+    m.move(330, 735)                    # Out of the way, above the taskbar
+    time.sleep(0.1)                     # (where it clicked moves with the
+                                        # menu), once the click is taken.
 
 
 def test_clipboard(m):
@@ -3204,6 +3208,54 @@ def held(m, key, seconds):
     m.key(key, down=False)
 
 
+# drift's colours, and where its board is in a window of desk's: at (200,
+# 60), its inside at (204, 83), 460 x 560; squares of 54 from (14, 67).
+DRIFT_GOLD, DRIFT_FLOOR, DRIFT_RING, DRIFT_PAGE = (0xe9, 0xc4, 0x6a), (0xf7, 0xf4, 0xea), \
+    (0xe7, 0x6f, 0x51), (0xe9, 0xe4, 0xd8)
+
+
+def drift_square(x, y):
+    """The middle of drift's square (x, y), on the screen."""
+    return 204 + 14 + 54 * x + 27, 83 + 67 + 54 * y + 27
+
+
+def test_drift(m):
+    """drift (step 194), a puzzle of our own: an arrow tilts the board, the
+    stones slide until something stops them; the gold one has to stop on
+    the ring. U undoes a tilt; N, the next level."""
+    sans = read_hob_font(SANS)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Drift")
+    m.move(600, 760)                    # (The pointer: off the board.)
+    bar = lambda text: text_shown(m, sans, 204 + 70, 83 + 13, text, DRIFT_PAGE)
+    gold, ring = drift_square(4, 4), drift_square(4, 5)
+    check("drift: the first level, the gold stone, the ring",
+          soon(lambda: bar("level 1 of 8     tilts 0     par 3"))
+          and pixel(m, *gold) == DRIFT_GOLD and pixel(m, *ring) == DRIFT_FLOOR
+          and pixel(m, ring[0] + 20, ring[1]) == DRIFT_RING)
+    m.press("right")
+    check("drift: Right, it slides to the wall",
+          wait_pixel(m, *drift_square(6, 4), DRIFT_GOLD) and pixel(m, *gold) == DRIFT_FLOOR
+          and soon(lambda: bar("level 1 of 8     tilts 1     par 3")))
+    m.press("u")
+    check("drift: U, the tilt undone",
+          wait_pixel(m, *gold, DRIFT_GOLD) and soon(lambda: bar("level 1 of 8     tilts 0     par 3")))
+    for key in ("right", "down", "left"):
+        m.press(key)
+        time.sleep(0.6)
+    check("drift: on the ring, solved, in par",
+          wait_pixel(m, *ring, DRIFT_GOLD)
+          and soon(lambda: bar("solved in 3 tilts (par 3)     n: the next level")))
+    m.press("n")
+    check("drift: N, the next level", soon(lambda: bar("level 2 of 8     tilts 0     par 5")))
+    m.press("esc")
+    check("drift: Esc, it ends, its window goes", wait_pixel(m, 300, 400, D_DESKTOP))
+    leave_desk(m, start)
+
+
 def test_games_in_windows(m):
     """sketch and rally in windows (step 108): window.hob's frames turn
     desk's events into keys, EVENT_KEY_UP included, and show what they
@@ -3460,7 +3512,8 @@ def main():
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
                      TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers, big,
-                     PICTURES, pics, NOTIFY, CLOCK_PROGRAM, ZONE, AGENDA] + test_pictures_files(tmp))
+                     PICTURES, pics, NOTIFY, CLOCK_PROGRAM, ZONE, AGENDA, DRIFT]
+                     + test_pictures_files(tmp))
 
         m = Machine(image, screen=True)
         serial = [l.rstrip() for l in (m.boot_text or "").replace("\r\n", "\n").split("\n")]
@@ -3767,6 +3820,7 @@ def main():
         test_chat_window(m)
         test_page_viewer(m)
         test_games_in_windows(m)
+        test_drift(m)
         test_pictures(m)
         test_memory_comes_back(m)
         test_start_menu(m)              # (It powers the machine off.)

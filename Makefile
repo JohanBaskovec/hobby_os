@@ -84,7 +84,7 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               remote login burn bench desk date greeter calculator editor \
               processes terminal clear files mv talk view mk dhcp pictures wave beep \
               play nice top dbg prof notify clock machines hostname fileserve \
-              fetch send zone agenda on ln find df du
+              fetch send zone agenda on ln find df du drift
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -202,8 +202,8 @@ $(HOB_BINS): $(BUILD)/user/%: user/%.hob $(HOBC) disk/std.hob | $(SEED_KERNEL)
 
 # The files a program imports, besides std.hob.
 $(BUILD)/user/tokens: user/hob/lexer.hob
-$(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/desk: disk/gfx.hob
-$(BUILD)/user/sketch $(BUILD)/user/rally: disk/window.hob
+$(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/drift $(BUILD)/user/desk: disk/gfx.hob
+$(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/drift: disk/window.hob
 $(BUILD)/user/sketch: disk/bmp.hob disk/netfiles.hob disk/dns.hob
 $(BUILD)/user/desk: disk/window.hob disk/widgets.hob disk/bmp.hob disk/calendar.hob
 $(BUILD)/user/editor: disk/gfx.hob disk/window.hob disk/widgets.hob disk/text.hob disk/debugger.hob disk/math.hob

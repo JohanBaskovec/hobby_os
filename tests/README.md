@@ -908,6 +908,15 @@ it was let go with nothing left where the drag passed, a fill inside the
 box and not outside, an oval in the box a drag made, a line, and a box
 shown while the button is held that Esc takes away.
 
+Step 194 ([docs/194-drift.md](../docs/194-drift.md)): tests/screen.py
+(`test_drift`) opens Drift from the Programs menu: the first level with
+the gold stone and the ring; Right slides the stone to the wall; U
+undoes the tilt; the shortest tilts put it on the ring, solved in par; N
+goes to the next level; Esc ends it and its window goes. `open_program`
+now moves the pointer to the bottom of the screen after its click: each
+item added to the Programs menu moves the others up, and the pointer
+left there had come to cover the Editor's status bar.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

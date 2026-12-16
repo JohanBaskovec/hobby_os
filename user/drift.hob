@@ -1,0 +1,324 @@
+// drift.hob - a puzzle: tilt the board (step 194)
+//
+//     hobby> drift            from the first level
+//     hobby> drift 4          from the fourth
+//
+// The board is a box of 8 x 8 squares, with walls in it, grey stones and
+// one gold stone. An arrow tilts the board that way: every stone slides
+// until a wall or another stone stops it. Get the gold stone to stop on
+// the ring. It may pass over the ring, but it has to stop there.
+//
+//     U undoes a tilt, R starts the level again, N goes to the next one,
+//     Esc quits.
+//
+// Each level says its par: the fewest tilts that solve it. A computer
+// found them, trying every order of tilts, the shortest first (docs:
+// 194-drift.md). The levels are ours, made for hobby_os: walls, stones
+// and the ring placed at random, kept when they made a good puzzle.
+//
+// It runs in frames, as sketch and rally do (steps 33, 34): in a window
+// of desk's (Start, Programs, Drift), or on the whole screen. A tilt is
+// shown as it happens: each frame, every stone that can moves a square.
+// (docs/194-drift.md)
+
+import "std";
+import "gfx";
+import "window";
+
+const PAGE: u32 = 0xe9e4d8;             // sand
+const BAR: u32 = 0x3d405b;              // the bar, and the walls: slate
+const FLOOR: u32 = 0xf7f4ea;
+const GRID: u32 = 0xe2ddd0;             // between the squares
+const STONE: u32 = 0x8d99ae;            // a grey stone
+const STONE_EDGE: u32 = 0x5c677d;
+const GOLD: u32 = 0xe9c46a;             // the gold one
+const GOLD_EDGE: u32 = 0xa67c00;
+const RING: u32 = 0xe76f51;             // where it has to stop
+const INK: u32 = 0x2b2d42;              // text
+const BAR_H: i64 = 40;
+const HELP_H: i64 = 34;                 // the help, under the board
+const SIDE: i64 = 8;                    // squares across, and down
+const FRAME_MS: i64 = 30;
+const KEY_U: i64 = 22;                  // (gfx.hob has the others)
+
+struct Board {                          // what changes as it's played
+    cells: [64]u8,                      // '#' a wall, 'o' a stone, '*' the
+}                                       // gold one, '.' nothing
+
+// The levels: 8 rows of 8, and 'x' the ring (under nothing, at first).
+levels: [_][]const u8 = {
+    "#########..##.o##.##..###......###..*..###.#x..##.....##########",
+    "##########.##.####*.x.###.....###..#...##.....o##.....##########",
+    "##########....###..o#ox##.#....##o.#.o.##......##*#....#########",
+    "#########......####.#.o##..xo..##..#.o.##.....*##.#..o.#########",
+    "#########......###.....##..#o#.##.#....##*#.o..####..#x#########",
+    "#########.o..#.##.o....##...#..##....x.##..#..o##.*...o#########",
+    "#########...#..##....x.##...#..##.....*##.#..o.##.o..#.#########",
+    "##########.....##o....*##.....###.o#..###.#.x..##...o..#########",
+};
+pars: [_]i64 = { 3, 5, 6, 7, 9, 10, 12, 14 };
+
+board: Board;
+level: i64;                             // 0 for the first
+ring: i64;                              // its square: y * 8 + x
+history: List[Board];                   // before each tilt: U takes it back
+dx: i64;                                // a tilt, being shown: its way
+dy: i64;
+sliding: bool;
+solved: bool;
+sans: ?*Font;
+bold: ?*Font;
+
+fn main(args: []u8) -> i64 {
+    word: []const u8, _: []const u8 = split_word(args);
+    if word.len > 0 {
+        n: i64, ok: bool = parse_int(word);
+        if !ok || n < 1 || n > levels.len {
+            print("Usage: drift [level, 1 to 8]\n");
+            return 2;
+        }
+        level = n - 1;
+    }
+    if !frame_open("Drift", 200, 60, 460, 560, true) {
+        print("drift: no screen (make screen has one)\n");
+        return 1;
+    }
+    sans = gfx_font_load("/sans.font");
+    bold = gfx_font_load("/sans_bold.font");
+    start_level();
+    next: i64 = uptime();
+    while read_keys() {
+        if sliding {
+            slide_once();
+        }
+        _ = frame_resized();            // (A new size: drawn for it.)
+        draw();
+        frame_show();
+        next += FRAME_MS;
+        pause: i64 = next - uptime();
+        if pause > 0 {
+            sleep(pause);
+        } else {
+            next = uptime();
+        }
+    }
+    history.free();
+    return 0;
+}
+
+// start_level: the level as it starts: the ring is taken out of the
+// board, and kept apart.
+fn start_level() {
+    text: []const u8 = levels[level];
+    for i: i64 in 0..64 {
+        c: u8 = text[i];
+        if c == 'x' {
+            ring = i;
+            c = '.';
+        }
+        board.cells[i] = c;
+    }
+    history.clear();
+    sliding = false;
+    solved = false;
+}
+
+// read_keys: the keys since the last frame -> false for Esc.
+fn read_keys() -> bool {
+    while true {
+        key: i64 = frame_key();
+        if key == 0 {
+            return true;
+        }
+        if key == KEY_ESC {
+            return false;
+        }
+        if key < 0 || sliding {         // (Up; or a tilt still going.)
+            continue;
+        }
+        if key == KEY_LEFT {
+            tilt(-1, 0);
+        } else if key == KEY_RIGHT {
+            tilt(1, 0);
+        } else if key == KEY_UP {
+            tilt(0, -1);
+        } else if key == KEY_DOWN {
+            tilt(0, 1);
+        } else if key == KEY_U && history.count > 0 {
+            board = history.pop();
+            solved = false;
+        } else if key == KEY_R {
+            start_level();
+        } else if key == KEY_N && level + 1 < levels.len {
+            level += 1;
+            start_level();
+        }
+    }
+    return true;
+}
+
+// tilt: the board tilted that way: kept first (for U), then shown, a
+// square a frame. A tilt that moves nothing isn't one: not counted.
+fn tilt(x: i64, y: i64) {
+    if solved {
+        return;
+    }
+    dx = x;
+    dy = y;
+    was: Board = board;
+    if !moves() {
+        return;
+    }
+    history.push(was);
+    sliding = true;
+}
+
+// moves: can any stone move that way?
+fn moves() -> bool {
+    for i: i64 in 0..64 {
+        if stone(board.cells[i]) && open_at(i % SIDE + dx, i / SIDE + dy) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn stone(c: u8) -> bool {
+    return c == 'o' || c == '*';
+}
+
+fn open_at(x: i64, y: i64) -> bool {
+    return x >= 0 && x < SIDE && y >= 0 && y < SIDE && board.cells[y * SIDE + x] == '.';
+}
+
+// slide_once: every stone that can moves a square, those in front first
+// (so a row of stones moves together, each into the square the one
+// before it left). When none can, the tilt is over: is the gold one on
+// the ring?
+fn slide_once() {
+    moved: bool = false;
+    for k: i64 in 0..64 {
+        i: i64 = front(k);
+        x: i64 = i % SIDE;
+        y: i64 = i / SIDE;
+        if stone(board.cells[i]) && open_at(x + dx, y + dy) {
+            board.cells[(y + dy) * SIDE + x + dx] = board.cells[i];
+            board.cells[i] = '.';
+            moved = true;
+        }
+    }
+    if !moved {
+        sliding = false;
+        solved = board.cells[ring] == '*';
+        if solved {
+            _ = tone(784, 90);          // (Step 142: a G, then a C.)
+            _ = tone(1047, 180);
+        }
+    }
+}
+
+// front: the k-th square, from the side the stones slide to: for a tilt
+// to the right, the right column first.
+fn front(k: i64) -> i64 {
+    a: i64 = k / SIDE;                  // a line across the way they go,
+    b: i64 = k % SIDE;                  // and a place on it
+    if dx > 0 {
+        return b * SIDE + SIDE - 1 - a;
+    } else if dx < 0 {
+        return b * SIDE + a;
+    } else if dy > 0 {
+        return (SIDE - 1 - a) * SIDE + b;
+    }
+    return a * SIDE + b;
+}
+
+// --- Drawing ------------------------------------------------------------------
+
+// cell_size: the squares' size, and where the board's top left corner
+// is: as big as the page allows.
+fn cell_size() -> (i64, i64, i64) {
+    room: i64 = min(screen_width - 24, screen_height - BAR_H - HELP_H - 16);
+    cell: i64 = max(room / SIDE, 8);
+    left: i64 = (screen_width - cell * SIDE) / 2;
+    top: i64 = BAR_H + (screen_height - BAR_H - HELP_H - cell * SIDE) / 2;
+    return cell, left, top;
+}
+
+fn draw() {
+    gfx_clear(PAGE);
+    draw_bar();
+    cell: i64, left: i64, top: i64 = cell_size();
+    for i: i64 in 0..64 {
+        x: i64 = left + i % SIDE * cell;
+        y: i64 = top + i / SIDE * cell;
+        c: u8 = board.cells[i];
+        if c == '#' {
+            gfx_rect(x, y, cell, cell, BAR);
+            continue;
+        }
+        gfx_rect(x, y, cell, cell, GRID);
+        gfx_rect(x + 1, y + 1, cell - 2, cell - 2, FLOOR);
+        if i == ring {
+            disc(x, y, cell, cell * 44 / 100, RING);
+            disc(x, y, cell, cell * 30 / 100, FLOOR);
+        }
+        if c == 'o' {
+            disc(x, y, cell, cell * 38 / 100, STONE_EDGE);
+            disc(x, y, cell, cell * 38 / 100 - 2, STONE);
+        } else if c == '*' {
+            disc(x, y, cell, cell * 38 / 100, GOLD_EDGE);
+            disc(x, y, cell, cell * 38 / 100 - 2, GOLD);
+        }
+    }
+    help: []const u8 = "arrows: tilt     u: undo     r: again     n: next     esc: quit";
+    text_at(sans, 12, screen_height - HELP_H + 8, help, INK);
+}
+
+// disc: a round stone, of radius r, in the middle of the square at (x, y):
+// a row of pixels for each dy, half as wide as sqrt(r^2 - dy^2).
+fn disc(x: i64, y: i64, cell: i64, r: i64, color: u32) {
+    cx: i64 = x + cell / 2;
+    cy: i64 = y + cell / 2;
+    for d: i64 in -r..r + 1 {
+        half: i64 = sqrt((r * r - d * d) as f64) as i64;
+        gfx_rect(cx - half, cy + d, half * 2 + 1, 1, color);
+    }
+}
+
+// draw_bar: "drift", and how it's going: "level 2 of 8   tilts 3   par 5".
+fn draw_bar() {
+    gfx_rect(0, 0, screen_width, BAR_H, BAR);
+    text_at(bold, 12, 12, "drift", PAGE);
+    room: [80]u8;
+    b: Builder = builder(room[..]);
+    if solved && level + 1 == levels.len {
+        f: Format = b.format("all {} solved: the last in {} tilts (par {})");
+        f.int(levels.len);
+        f.int(history.count);
+        f.int(pars[level]);
+        _ = f.done();
+    } else if solved {
+        g: Format = b.format("solved in {} tilts (par {})     n: the next level");
+        g.int(history.count);
+        g.int(pars[level]);
+        _ = g.done();
+    } else {
+        h: Format = b.format("level {} of {}     tilts {}     par {}");
+        h.int(level + 1);
+        h.int(levels.len);
+        h.int(history.count);
+        h.int(pars[level]);
+        _ = h.done();
+    }
+    text_at(sans, 70, 13, b.text(), PAGE);
+}
+
+// text_at: text in the font, if it's on the disk; in gfx's own, if not.
+fn text_at(font: ?*Font, x: i64, y: i64, text: []const u8, color: u32) {
+    f: ?*Font = font;
+    if f != null {
+        _ = f.draw(x, y, text, color);
+    } else {
+        gfx_text(x, y, text, color, 1);
+    }
+}
