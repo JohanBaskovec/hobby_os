@@ -294,6 +294,7 @@ Each step has a lesson in `docs/`:
 | 186 | Formatted strings in std: `b.format("Ln {}, Col {}")` gives a Format that fills a Builder's text, hole by hole: `.int`, `.str`, `.char`, then `.done()` says whether every hole had its value; holes take a width (`{5}`), `-` for the left, `0` to pad with zeros, `x` for hexadecimal; `{{` and `}}`; top rewritten with them | [docs/186-format.md](docs/186-format.md) |
 | 187 | A list that grows, in std: `List[T]` keeps its items on the heap and doubles its room when it's full (8 at first): push, append, pop, get, set, insert, remove, all (a slice, for `for`), clear, free; sort reads its lines into Lists | [docs/187-list.md](docs/187-list.md) |
 | 188 | Enumerations by name: hobc's built-in `name_of(value)` gives a value's name as a text (a constant's at compile time, else a chain of compares made for that enum), and `values_of(T)`, all of an enum's values as a slice, kept in the constant pool (aligned to 8 when it holds them); std's `value_named[T](name)` goes the other way | [docs/188-enum-names.md](docs/188-enum-names.md) |
+| 189 | Symbolic links: a third kind of entry (type 2), whose contents are a path; `ln -s target link` (system call 48, `symlink`), `read_link` (49); links.hob's `fs_follow` follows them in any path, a name at a time, from the link's folder when the target is relative, at most 8 ("too many links"); rm, mv and `ls` act on the link itself, ls shows where it points | [docs/189-symbolic-links.md](docs/189-symbolic-links.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -810,7 +811,7 @@ assembled.
   - [x] 187. A list that grows
   - [x] 188. Enumerations by name
 - [ ] 189-192. Files, further
-  - [ ] 189. Symbolic links
+  - [x] 189. Symbolic links
   - [ ] 190. find
   - [ ] 191. df and du
   - [ ] 192. Search in Files

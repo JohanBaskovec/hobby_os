@@ -1234,6 +1234,8 @@ fn error_text(err: i64) -> []const u8 {
         case -24 { return "shut down for writing"; }
         case -25 { return "no sound card"; }
         case -26 { return "it isn't stopped"; }
+        case -27 { return "too many links (a loop?)"; }
+        case -28 { return "not a link"; }
     }
     return "error";
 }
@@ -1582,6 +1584,7 @@ struct Entry {                          // What list gives, for each file
     name: [48]u8,                       // its name, then zeros
     size: i64,                          // in bytes (0 for a folder)
     folder: bool,
+    link: bool,                         // a symbolic link (step 189)
     time: i64,                          // when it was changed (step 138):
 }                                       // clock()'s seconds; 0: not known
 
@@ -1625,6 +1628,25 @@ fn remove(path: []const u8) -> i64 {
 }
 
 const SYS_RENAME: i64 = 39;
+const SYS_SYMLINK: i64 = 48;
+const SYS_READ_LINK: i64 = 49;
+
+// symlink: a symbolic link at path, pointing to target (step 189): a
+// path, from the link's folder if it doesn't start with "/". Opening the
+// link opens what target names, then; remove and rename work on the link
+// itself -> 0, or an error: -10 if path is taken. target needn't exist.
+fn symlink(target: []const u8, path: []const u8) -> i64 {
+    return syscall(SYS_SYMLINK, target.ptr as i64, target.len, path.ptr as i64,
+                   path.len);
+}
+
+// read_link: where the link at path points, into buf -> its length (if
+// more than buf.len, only what fits is there), or an error: -28, not a
+// link.
+fn read_link(path: []const u8, buf: []u8) -> i64 {
+    return syscall(SYS_READ_LINK, path.ptr as i64, path.len, buf.ptr as i64,
+                   buf.len);
+}
 
 // rename: give a file or a folder another name, or move it to another
 // folder: rename("a.txt", "work/b.txt") (step 110) -> 0, or an error:

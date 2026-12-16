@@ -33,6 +33,7 @@ const NAME: i64 = 48;                   // bytes for its name, with its 0
 const FAT_END: i64 = 0xFFFF;
 const T_FILE: i64 = 0;
 const T_FOLDER: i64 = 1;
+const T_LINK: i64 = 2;                  // its contents: a path (step 189)
 const MAX_BLOCKS: i64 = 65536;          // fs.s: a FAT of 256 blocks at most
 const PAGE_BITS: i64 = 32768;           // the blocks a page of bits holds
 const MAX_FOLDERS: i64 = 128;           // folders waiting to be read
@@ -206,7 +207,7 @@ fn check_entry(w: *Work, e: i64) {
         w.waiting += 1;
         return;
     }
-    if kind != T_FILE {
+    if kind != T_FILE && kind != T_LINK {
         if check_problem(w, e, length) {
             check_print("type ");
             print_dec(kind);

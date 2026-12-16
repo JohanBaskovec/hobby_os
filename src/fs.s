@@ -12,7 +12,8 @@
 #   blocks 257-320   the root folder: 512 entries of 64 bytes (step 162)
 #                        name (48 bytes, zero-terminated; "" = a free entry)
 #                        first block (16 bits, 0 if the file is empty)
-#                        type (8 bits): 0 = a file, 1 = a folder
+#                        type (8 bits): 0 = a file, 1 = a folder,
+#                            2 = a link (step 189: links.hob)
 #                        (8 bits unused, 0)
 #                        size in bytes (32 bits; 0 for a folder)
 #                        when it was changed (64 bits, step 138): seconds
@@ -103,6 +104,7 @@
                                 # name pushes them, by one space)
 .equ T_FILE,            0
 .equ T_FOLDER,          1
+.equ T_LINK,            2       # Its contents: a path (step 189)
 
 .equ PATH_MAX,          127     # A normalized path: 128 bytes with its 0
                                 # (proc.s keeps the current folder in as many)
@@ -124,7 +126,9 @@
 .equ FS_IS_FOLDER,      8       # reading or writing a folder as a file
 .equ FS_NOT_EMPTY,      9       # deleting a folder that holds something
 .equ FS_EXISTS,         10      # mkdir with a name that's taken
-                                # (file.hob adds 11 to 13: open files)
+                                # (file.hob adds 11 to 14: open files)
+.equ FS_TOO_MANY_LINKS, 27      # links.hob: a loop of links? (step 189)
+.equ FS_NOT_A_LINK,     28      # read_link on a file or a folder
 
 .section .text
 .global fs_init
@@ -153,6 +157,12 @@
 .global fs_journal              # and "journal" (step 55)
 .global fs_layout
 .global fs_space                # System call 42 (step 132)
+.global fs_symlink              # System calls 48 and 49 (step 189), and
+.global fs_read_link            # for links.hob:
+.global fs_walk
+.global fs_normalize
+.global fs_lookup_link
+.global check_ready
 .global journal                 # For disk.s (step 54)
 
 # -----------------------------------------------------------------------------
@@ -333,6 +343,12 @@ fs_journal:                     # The shell's "journal" (step 55; journal.hob
     j       journal_command
 fs_check:                       # check.hob reads the whole file system:
     la      t6, check_command   # nothing may change meanwhile.
+    j       fs_locked
+fs_symlink:
+    la      t6, locked_symlink
+    j       fs_locked
+fs_read_link:
+    la      t6, link_read       # (links.hob)
     j       fs_locked
 
 # fs_space: for system call 42 (step 132). -> a0 = the blocks for files'
@@ -1034,26 +1050,45 @@ fs_walk:
     addi    sp, sp, 32
     ret
 
-# fs_lookup: find what a path names.
-#   a0 = the path -> as fs_walk (or FS_BAD_NAME)
+# fs_lookup: find what a path names, through the links on the way
+# (links.hob's fs_follow), its last name too.
+#   a0 = the path -> as fs_walk (or FS_BAD_NAME, FS_TOO_MANY_LINKS)
+# fs_lookup_link: the same, but a link at the end is found itself, not
+# where it points: to delete it, rename it, read it (step 189).
+fs_lookup_link:
+    li      a1, 0
+    j       1f
 fs_lookup:
-    addi    sp, sp, -16
+    li      a1, 1
+1:  addi    sp, sp, -16
     sd      ra, 8(sp)
+    sd      a1, 0(sp)
     call    fs_normalize
-    bnez    a0, 1f
+    bnez    a0, 2f
+    la      a0, fs_path
+    ld      a1, 0(sp)
+    call    fs_follow
+    bnez    a0, 2f
     la      a0, fs_path
     call    fs_walk
-1:  ld      ra, 8(sp)
+2:  ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
 
 # fs_parent: find the folder a path's last name goes in, to create it.
-#   a0 = the path -> a0 = FS_OK (or an error), a1 = the folder.
+#   a0 = the path, a1 = 1 to follow a link at its end (writing a file
+#   through a link writes where it points), 0 not to (step 189)
+#   -> a0 = FS_OK (or an error), a1 = the folder.
 #   The last name is copied into fs_last.
 fs_parent:
     addi    sp, sp, -16
     sd      ra, 8(sp)
+    sd      a1, 0(sp)
     call    fs_normalize
+    bnez    a0, .Lparent_return
+    la      a0, fs_path         # The links on the way (links.hob).
+    ld      a1, 0(sp)
+    call    fs_follow
     bnez    a0, .Lparent_return
     la      t0, fs_path
     lbu     t1, 0(t0)
@@ -1274,7 +1309,8 @@ print_entry:
     li      s1, LIST_COLUMN     # (s1 = the spaces to the next column)
     sub     s1, s1, a0
     lbu     t0, E_TYPE(s0)
-    beqz    t0, 1f
+    li      t1, T_FOLDER
+    bne     t0, t1, 1f
     li      a0, '/'             # with a "/" if it's a folder,
     call    uart_putc
     addi    s1, s1, -1
@@ -1283,7 +1319,8 @@ print_entry:
     addi    s1, s1, -1
     bgtz    s1, 1b
     lbu     t0, E_TYPE(s0)
-    beqz    t0, 2f
+    li      t1, T_FOLDER
+    bne     t0, t1, 2f
     la      a0, msg_folder      # ...then "folder",
     call    uart_puts
     j       3f
@@ -1312,8 +1349,9 @@ print_entry:
 #           -error (-FS_NOT_FOLDER for a file: it's in its folder's list).
 #
 # A copied entry is LIST_SIZE bytes, std.hob's Entry: the name (48 bytes,
-# zeros after it), the size (64 bits), 1 if it's a folder (64 bits), when
-# it was changed (64 bits, seconds since 1970; 0: not known). Not
+# zeros after it), the size (64 bits), 1 if it's a folder (a byte), 1 if
+# it's a link (a byte, step 189: its size is its path's), then zeros to 64
+# bits, when it was changed (64 bits, seconds since 1970; 0: not known). Not
 # the disk's own format: Hob has no 16- or 32-bit numbers, and where a
 # file starts on the disk is none of a program's business.
 # -----------------------------------------------------------------------------
@@ -1390,8 +1428,14 @@ entries_put:
     bltu    t0, t1, 1b
     lwu     t0, E_SIZE(a0)      # The size,
     sd      t0, 48(s0)          # (after the 48 bytes of the name)
-    lbu     t0, E_TYPE(a0)      # and folder or not,
-    sd      t0, 56(s0)
+    sd      zero, 56(s0)        # and folder or not, link or not,
+    lbu     t0, E_TYPE(a0)
+    xori    t1, t0, T_FOLDER
+    seqz    t1, t1
+    sb      t1, 56(s0)
+    xori    t1, t0, T_LINK
+    seqz    t1, t1
+    sb      t1, 57(s0)
     ld      t0, E_TIME(a0)      # and when it was changed (step 138).
     sd      t0, 64(s0)
     addi    s0, s0, LIST_SIZE
@@ -1593,7 +1637,7 @@ locked_delete:
     call    check_ready
     bnez    a0, .Ldel_return
     mv      a0, s0
-    call    fs_lookup
+    call    fs_lookup_link      # (A link: itself, not where it points.)
     bnez    a0, .Ldel_return
     li      a0, FS_BAD_NAME     # Not the root!
     beqz    a2, .Ldel_return
@@ -1601,7 +1645,8 @@ locked_delete:
     la      t0, fs_dirbuf
     sub     s1, a1, t0          # s1 = where it is in the block
     lbu     t0, E_TYPE(a1)
-    beqz    t0, 1f
+    li      t1, T_FOLDER
+    bne     t0, t1, 1f          # (A file, or a link.)
     lhu     a0, E_FIRST(a1)     # A folder: only if it's empty. (That reads
     call    folder_is_empty     # its blocks into fs_dirbuf: read the
     mv      t0, a0              # entry's block again after.)
@@ -1651,7 +1696,7 @@ locked_rename:
     call    check_ready
     bnez    a0, .Lren_return
     mv      a0, s0
-    call    fs_lookup
+    call    fs_lookup_link      # (A link moves, not where it points.)
     bnez    a0, .Lren_return
     li      a0, FS_BAD_NAME     # Not the root!
     beqz    a2, .Lren_return
@@ -1674,6 +1719,7 @@ locked_rename:
     bnez    t2, 1b
 
     mv      a0, s1
+    li      a1, 0               # (A link there isn't followed.)
     call    fs_parent           # The new folder, and the new name in fs_last.
     bnez    a0, .Lren_return
     mv      s1, a1              # s1 = the new folder
@@ -1780,6 +1826,9 @@ locked_write:
     call    check_ready
     bnez    a0, .Lwrite_return
     mv      a0, s0
+    la      t0, fs_write_type   # Through a link at the end, unless this
+    lbu     t0, 0(t0)           # makes one (step 189).
+    seqz    a1, t0
     call    fs_parent           # The folder, and the name in fs_last.
     bnez    a0, .Lwrite_return
     mv      s0, a1
@@ -1789,8 +1838,9 @@ locked_write:
     call    find_in_folder
     beqz    a0, 1f
     lbu     t0, E_TYPE(a0)
+    li      t2, T_FOLDER
     li      t1, FS_IS_FOLDER    # (Not a folder!)
-    bnez    t0, .Lwrite_error
+    beq     t0, t2, .Lwrite_error
     call    delete_entry        # (a0, a1: the entry and its block)
 
 1:  call    count_free_blocks   # Enough room? Blocks needed: (size + 511)
@@ -1847,7 +1897,8 @@ locked_write:
     mv      a0, s3
     mv      a1, s6
     mv      a2, s5
-    li      a3, T_FILE
+    la      t0, fs_write_type   # T_FILE, or T_LINK for fs_symlink.
+    lbu     a3, 0(t0)
     ld      a4, 8(sp)           # The size.
     li      a5, 0               # Changed now.
     call    fill_entry
@@ -1870,6 +1921,49 @@ locked_write:
     ret
 
 # -----------------------------------------------------------------------------
+# fs_symlink: make a link (step 189): an entry of type T_LINK whose
+# contents are a path, where it points. fs_write does it, told so by
+# fs_write_type: it then doesn't follow a link at the path's end, and
+# writes T_LINK in the entry.
+#   a0 = where it points (0-terminated, 1 to 127 characters), a1 = the
+#   path of the link -> a0 = FS_OK or an error code: FS_EXISTS if the
+#   path is taken, by a file, a folder or a link (nothing is replaced).
+# -----------------------------------------------------------------------------
+locked_symlink:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    mv      s0, a0              # s0 = where it points
+    mv      s1, a1              # s1 = the link's path
+    call    check_ready
+    bnez    a0, 2f
+    lbu     t0, 0(s0)
+    li      a0, FS_BAD_NAME     # Pointing nowhere: "".
+    beqz    t0, 2f
+    mv      a0, s1
+    call    fs_lookup_link
+    mv      t0, a0
+    li      a0, FS_EXISTS
+    beqz    t0, 2f              # Found: taken.
+    mv      a0, s0
+    call    str_len
+    mv      a2, a0
+    la      t0, fs_write_type
+    li      t1, T_LINK
+    sb      t1, 0(t0)
+    mv      a0, s1
+    mv      a1, s0
+    call    locked_write        # (We hold the lock already.)
+    la      t0, fs_write_type
+    sb      zero, 0(t0)
+2:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
+# -----------------------------------------------------------------------------
 # fs_mkdir: create a folder, empty: one block of free entries.
 #   a0 = the path
 #   returns a0 = FS_OK or an error code
@@ -1884,6 +1978,7 @@ locked_mkdir:
     call    check_ready
     bnez    a0, .Lmkdir_return
     mv      a0, s0
+    li      a1, 0
     call    fs_parent
     bnez    a0, .Lmkdir_return
     mv      s0, a1              # s0 = the folder it goes in
@@ -1970,10 +2065,17 @@ locked_chdir:
 fs_print_error:
     addi    sp, sp, -16
     sd      ra, 8(sp)
+    li      t0, FS_TOO_MANY_LINKS   # (Past the table: step 189.)
+    la      t1, err_too_many_links
+    beq     a0, t0, 1f
+    li      t0, FS_NOT_A_LINK
+    la      t1, err_not_a_link
+    beq     a0, t0, 1f
     la      t0, error_messages
     slli    a0, a0, 3
     add     t0, t0, a0
-    ld      a0, 0(t0)
+    ld      t1, 0(t0)
+1:  mv      a0, t1
     call    uart_puts
     ld      ra, 8(sp)
     addi    sp, sp, 16
@@ -2007,6 +2109,8 @@ err_not_folder:     .asciz "Not a folder.\r\n"
 err_is_folder:      .asciz "That's a folder.\r\n"
 err_not_empty:      .asciz "The folder isn't empty.\r\n"
 err_exists:         .asciz "That name is taken.\r\n"
+err_too_many_links: .asciz "Too many links (a loop?).\r\n"
+err_not_a_link:     .asciz "Not a link.\r\n"
 .balign 8
 error_messages:     .dword err_ok, err_not_found, err_bad_name
                     .dword err_dir_full, err_disk_full, err_no_fs
@@ -2025,6 +2129,8 @@ fs_root_entry:                          # The root's made-up entry:
 .section .bss
 .balign 8
 fs_ready:       .dword 0        # 1 once a HobbyFS disk has been loaded
+fs_write_type:  .dword 0        # fs_write's entries: T_FILE, or T_LINK
+                                # for fs_symlink (step 189)
 fs_owner:       .dword 0        # The lock's holder (a process slot), or 0
 fs_depth:       .dword 0        # How many times it took it
 fs_block_count: .dword 0        # Copied from the superblock

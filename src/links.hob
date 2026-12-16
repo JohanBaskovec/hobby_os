@@ -1,0 +1,178 @@
+// links.hob - symbolic links (step 189): fs_follow, which fs.s calls on
+// every path, and link_read, for system call 49.
+//
+// A LINK is an entry of type 2 whose contents are a path: where it points.
+//
+//     ln -s /disk/notes.txt notes          notes: a link, "/disk/notes.txt"
+//     cat notes                            /disk/notes.txt's lines
+//
+// fs.s normalizes a path first ("/a/../b/./c" -> "/b/c", as text), then
+// walks it from the root. fs_follow sits between the two: it walks the
+// path a name at a time, and when a name is a link, it puts the link's
+// path in its place, normalizes again, and starts over. So a path through
+// links becomes the path without them, and the walk after it finds no
+// link at all. Its last name is followed too, unless the caller says not
+// to: rm and mv work on the link itself, as does ln, which makes it.
+//
+// A link that points to a link is followed again; one that points to
+// itself, or two to each other, would be forever: after LINKS_MOST links
+// the path is refused, with "too many links".
+//
+// A part of the kernel, in Hob (hobc -k). It runs with the file system's
+// lock held: fs_walk reads the folders into fs.s's fs_dirbuf, which nobody
+// else may change meanwhile. (docs/189-symbolic-links.md)
+
+const FS_OK: i64 = 0;                   // fs.s's codes
+const FS_NOT_FOUND: i64 = 1;
+const FS_BAD_NAME: i64 = 2;
+const FS_NO_MEMORY: i64 = 14;           // (file.hob's)
+const FS_TOO_MANY_LINKS: i64 = 27;      // (new: step 189)
+const FS_NOT_A_LINK: i64 = 28;
+
+const E_FIRST: i64 = 48;                // An entry: its first block (16
+const E_TYPE: i64 = 50;                 // bits), its type (8: 0 a file, 1 a
+const E_SIZE: i64 = 52;                 // folder, 2 a link), its size (32)
+const T_LINK: i64 = 2;
+const PATH_MOST: i64 = 127;             // fs.s's PATH_MAX
+const LINKS_MOST: i64 = 8;
+
+// The kernel's functions.
+fn fs_walk(path: i64) -> (i64, i64, i64);       // code, entry, its block
+fn fs_normalize(path: i64) -> i64;              // into fs_path
+fn fs_lookup_link(path: i64) -> (i64, i64, i64);
+fn check_ready() -> i64;
+fn disk_read(block: i64, buf: i64);
+fn page_alloc() -> i64;
+fn page_free(page: i64);
+
+// fs_follow: the links in a normalized path (fs.s's fs_path), replaced by
+// where they point; last: 1 to follow its last name too, 0 not to -> FS_OK,
+// or an error: FS_TOO_MANY_LINKS, FS_BAD_NAME (the path got too long).
+//
+// A name that isn't there, or a file on the way, isn't an error here:
+// the walk after says so, for the whole path.
+fn fs_follow(path: i64, last: i64) -> i64 {
+    text: []u8 = (path as *u8)[0..PATH_MOST + 1];
+    page: i64 = 0;                      // (Taken at the first link.)
+    links: i64 = 0;
+    at: i64 = 0;                        // text[0..at]: walked, no link
+    while text[at] != 0 {               // text[at]: a "/"
+        end: i64 = at + 1;
+        while text[end] != 0 && text[end] != '/' {
+            end += 1;
+        }
+        is_last: bool = text[end] == 0;
+        cut: u8 = text[end];
+        text[end] = 0;                  // The path up to this name.
+        code: i64 = 0;
+        entry: i64 = 0;
+        block: i64 = 0;
+        code, entry, block = fs_walk(path);
+        text[end] = cut;
+        if code != FS_OK {
+            break;
+        }
+        kind: i64 = (*((entry + E_TYPE) as *u8)) as i64;
+        if kind != T_LINK || (is_last && last == 0) {
+            at = end;
+            continue;
+        }
+        links += 1;                     // A link: where does it point?
+        if links > LINKS_MOST {
+            link_free(page);
+            return FS_TOO_MANY_LINKS;
+        }
+        if page == 0 {
+            page = page_alloc();
+            if page == 0 {
+                return FS_NO_MEMORY;
+            }
+        }
+        size: i64 = (*((entry + E_SIZE) as *u32)) as i64;
+        first: i64 = (*((entry + E_FIRST) as *u16)) as i64;
+        if size == 0 || size > PATH_MOST || first == 0 {
+            link_free(page);
+            return FS_NOT_FOUND;        // (Not made by ln: broken.)
+        }
+        disk_read(first, page);
+        target: []u8 = (page as *u8)[0..size];
+        fresh: []u8 = (page as *u8)[512..1024];     // The new path:
+        n: i64 = 0;
+        if target[0] != '/' {           // relative: from the link's folder,
+            n = link_put(fresh, n, text[0..at]);
+        }
+        n = link_put(fresh, n, "/");         // then where it points,
+        n = link_put(fresh, n, target);
+        rest: i64 = end;                // then the rest of the path.
+        while text[rest] != 0 {
+            rest += 1;
+        }
+        n = link_put(fresh, n, text[end..rest]);
+        if n >= fresh.len {
+            link_free(page);
+            return FS_BAD_NAME;
+        }
+        fresh[n] = 0;
+        code = fs_normalize(fresh.ptr as i64);      // into fs_path: text.
+        if code != FS_OK {
+            link_free(page);
+            return code;
+        }
+        at = 0;                         // And from the root again.
+    }
+    link_free(page);
+    return FS_OK;
+}
+
+// link_put: bytes at to[n..], as many as fit -> where the next go. (More than
+// fit: past to.len, which the caller sees.)
+fn link_put(to: []u8, n: i64, bytes: []const u8) -> i64 {
+    for i: i64 in 0..bytes.len {
+        if n + i < to.len {
+            to[n + i] = bytes[i];
+        }
+    }
+    return n + bytes.len;
+}
+
+fn link_free(page: i64) {
+    if page != 0 {
+        page_free(page);
+    }
+}
+
+// link_read: where the link at path points, into buf (128 bytes) -> its
+// length, or -error: -FS_NOT_A_LINK for a file or a folder. Its last name
+// isn't followed: the link itself. (System call 49, through fs_locked.)
+fn link_read(path: i64, buf: i64) -> i64 {
+    code: i64 = check_ready();
+    if code != FS_OK {
+        return -code;
+    }
+    entry: i64 = 0;
+    block: i64 = 0;
+    code, entry, block = fs_lookup_link(path);
+    if code != FS_OK {
+        return -code;
+    }
+    if block == 0 || (*((entry + E_TYPE) as *u8)) as i64 != T_LINK {
+        return -FS_NOT_A_LINK;          // (block 0: the root.)
+    }
+    size: i64 = (*((entry + E_SIZE) as *u32)) as i64;
+    first: i64 = (*((entry + E_FIRST) as *u16)) as i64;
+    if size == 0 || size > PATH_MOST || first == 0 {
+        return -FS_NOT_FOUND;
+    }
+    page: i64 = page_alloc();
+    if page == 0 {
+        return -FS_NO_MEMORY;
+    }
+    disk_read(first, page);
+    from: []u8 = (page as *u8)[0..size];
+    to: []u8 = (buf as *u8)[0..size];
+    for i: i64 in 0..size {
+        to[i] = from[i];
+    }
+    page_free(page);
+    return size;
+}

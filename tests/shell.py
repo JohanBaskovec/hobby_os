@@ -38,7 +38,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
+                      "ls", "ln", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
                       "date", "zone")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
@@ -595,6 +595,32 @@ def main():
         tool("echo 'a && b; c'", "a && b; c\n", "sh: in quotes, they're text")
         out = m.command("sh -c 'grep zzz hello.txt || echo $?'")
         check("sh -c: a line of several commands", out == "[exited with code 1]\n1\n", repr(out))
+
+        # Step 189: symbolic links.
+        tool("mkdir lk; echo hello > lk/a.txt", "", "ln: (a folder, a file in it)")
+        tool("ln -s a.txt lk/b", "", "ln: a link, from its own folder")
+        tool("cat lk/b", "hello\n", "ln: cat through a link")
+        tool("ls lk", "  a.txt                   6 bytes\n  b -> a.txt              link\n"
+             "2 files, 0 folders\n", "ln: ls shows where it points")
+        tool("ls lk/b", "  b -> a.txt              link\n", "ln: ls of the link alone")
+        tool("ln -s /lk lk2; cat lk2/b", "hello\n", "ln: a link to a folder, then a link in it")
+        tool("cd lk2; pwd; cd /", "/lk\n", "ln: cd through a link: where it points")
+        tool("echo more >> lk/b; cat lk/a.txt", "hello\nmore\n", "ln: writing through a link")
+        tool("ln -s a.txt lk/b", "ln: lk/b: that name is taken\n[exited with code 1]\n",
+             "ln: the name taken: nothing replaced")
+        tool("ln -s nowhere lk/c; cat lk/c",
+             "cat: lk/c: no such file or folder\n[exited with code 1]\n",
+             "ln: a link to nothing")
+        tool("ls lk/c", "  c -> nowhere            link\n", "ln: ...ls still shows it")
+        tool("ln -s y lk/x; ln -s x lk/y; cat lk/x",
+             "cat: lk/x: too many links (a loop?)\n[exited with code 1]\n",
+             "ln: two links to each other: refused, not forever")
+        tool("mv lk/b lk/d; cat lk/d", "hello\nmore\n", "ln: mv moves the link")
+        tool("rm lk/d lk/c lk/x lk/y lk2; cat lk/a.txt", "hello\nmore\n",
+             "ln: rm deletes the links, not what they point to")
+        tool("ln a b", "Usage: ln -s <where it points> <link>\n[exited with code 2]\n",
+             "ln: no hard links")
+        tool("rm lk/a.txt lk", "", "ln: (gone)")
 
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")

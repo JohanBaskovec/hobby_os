@@ -6,8 +6,11 @@
 //     ls -l                   and when each was changed (step 138)
 //
 //       notes.txt               1306 bytes
+//       today -> notes.txt      link
 //       work/                   folder
-//       1 file, 1 folder
+//       2 files, 1 folder
+//
+// A symbolic link (step 189) shows where it points, from read_link.
 //
 // The kernel's shell has an ls of its own, which reads the disk itself.
 // This one is a program: it asks the kernel with the system call list
@@ -63,9 +66,9 @@ fn ls(path: []const u8) -> i64 {
         entries = make_room(room);
         n = list(path, entries);
     }
-    if n == -7 {                        // Not a folder: a file, in its own
-        return ls_file(path);           // folder's list.
-    }
+    if n == -7 || n == -1 {             // Not a folder: a file, in its own
+        return ls_file(path);           // folder's list. (Not there: a link
+    }                                   // that points nowhere, maybe.)
     if n < 0 {
         return complain(path, n);
     }
@@ -76,7 +79,7 @@ fn ls(path: []const u8) -> i64 {
     files: i64 = 0;
     folders: i64 = 0;
     for i: i64 in 0..n {
-        line(&entries[i]);
+        line(path, &entries[i]);
         if entries[i].folder {
             folders += 1;
         } else {
@@ -116,15 +119,16 @@ fn ls_file(path: []const u8) -> i64 {
     n: i64 = list(folder, entries);
     for i: i64 in 0..n {
         if i < room && equal(entry_name(&entries[i]), name) {
-            line(&entries[i]);
+            line(folder, &entries[i]);
             return 0;
         }
     }
     return complain(path, -1);
 }
 
-// line: "  notes.txt               1306 bytes", or "  work/   folder".
-fn line(e: *Entry) {
+// line: "  notes.txt               1306 bytes", or "  work/   folder", or
+// "  today -> notes.txt   link". folder: where e is.
+fn line(folder: []const u8, e: *Entry) {
     name: []const u8 = entry_name(e);
     print("  ");
     if e.folder && colours {            // (The escapes take no room.)
@@ -139,6 +143,24 @@ fn line(e: *Entry) {
     if e.folder && colours {
         print("\x1b[0m");
     }
+    if e.link {                         // " -> notes.txt"
+        room: [200]u8;
+        b: Builder = builder(room[..]);
+        b.add(folder);
+        b.add("/");
+        b.add(name);
+        to: [128]u8;
+        n: i64 = read_link(b.text(), to[..]);
+        print(" -> ");
+        width += 4;
+        if n >= 0 {
+            print(to[0..min(n, to.len)]);
+            width += min(n, to.len);
+        } else {
+            print("?");
+            width += 1;
+        }
+    }
     print(" ");                         // (A space at least: since step
     width += 1;                         // 137 a name can be 47 long.)
     while width < 24 {
@@ -149,6 +171,8 @@ fn line(e: *Entry) {
     b: Builder = builder(size[..]);
     if e.folder {
         b.add("folder");
+    } else if e.link {
+        b.add("link");
     } else {
         b.add_int(e.size);
         b.add(" bytes");

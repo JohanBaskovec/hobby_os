@@ -870,6 +870,14 @@ enumeration with gaps in its numbers, and finds values by their names,
 or not; tests/errors/name_of_number.hob and values_of_struct.hob are
 refused, with what was given in the place of an enumeration.
 
+Step 189 ([docs/189-symbolic-links.md](../docs/189-symbolic-links.md)):
+tests/shell.py makes links with ln -s, to a file and to a folder,
+relative and absolute; reads, writes and cd's through them; shows where
+they point with ls; refuses a name that's taken; keeps a link to
+nothing; refuses two links that point to each other instead of following
+them forever; moves one with mv; deletes the links and not their targets
+with rm; and refuses ln without -s.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

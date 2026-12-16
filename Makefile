@@ -84,7 +84,7 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               remote login burn bench desk date greeter calculator editor \
               processes terminal clear files mv talk view mk dhcp pictures wave beep \
               play nice top dbg prof notify clock machines hostname fileserve \
-              fetch send zone agenda on
+              fetch send zone agenda on ln
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \

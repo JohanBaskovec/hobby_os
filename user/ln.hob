@@ -1,0 +1,36 @@
+// ln: make a symbolic link (step 189).
+//
+//     ln -s /disk/notes.txt notes      notes points to /disk/notes.txt
+//     ln -s ../src code                a path from the link's folder
+//
+// A link is an entry whose contents are a path. Opening it opens what the
+// path names (cat notes); going into it goes there (cd code). rm deletes
+// the link, not what it points to, and ls shows both: notes -> ...
+// HobbyFS has only these: no hard links, two names for one file (each
+// file has one entry, which says where its blocks are), so ln needs -s.
+// (docs/189-symbolic-links.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    flag: []const u8 = "";
+    target: []const u8 = "";
+    path: []const u8 = "";
+    rest: []const u8 = "";
+    flag, rest = split_word(args);
+    target, rest = split_word(rest);
+    path, rest = split_word(rest);
+    if !equal(flag, "-s") || path.len == 0 || rest.len > 0 {
+        print_error("Usage: ln -s <where it points> <link>\n");
+        return 2;
+    }
+    err: i64 = symlink(target, path);
+    if err < 0 {
+        print_error("ln: ");
+        print_error(path);
+        print_error(": ");
+        print_error(error_text(err));
+        print_error("\n");
+        return 1;
+    }
+    return 0;
+}

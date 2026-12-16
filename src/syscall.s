@@ -157,7 +157,7 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         48
+.equ SYS_COUNT,         50
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         72      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -761,6 +761,75 @@ path_call:
     addi    sp, sp, NAME_FRAME_16
     ret
 
+# --- 48: symlink(target, length, path, length) (step 189) -----------------
+# A link at path, to target: fs_symlink, both copied as sys_rename does.
+sys_symlink:
+    addi    sp, sp, -(2 * NAME_SIZE + 32)
+    sd      ra, 2 * NAME_SIZE + 24(sp)
+    sd      s0, 2 * NAME_SIZE + 16(sp)
+    sd      s1, 2 * NAME_SIZE + 8(sp)
+    mv      s0, a2              # s0, s1 = the link's path, its length
+    mv      s1, a3
+    mv      a2, sp
+    call    copy_name
+    bnez    a0, 1f
+    mv      a0, s0
+    mv      a1, s1
+    addi    a2, sp, NAME_SIZE
+    call    copy_name
+    bnez    a0, 1f
+    mv      a0, sp
+    addi    a1, sp, NAME_SIZE
+    call    fs_symlink
+    neg     a0, a0
+1:  ld      ra, 2 * NAME_SIZE + 24(sp)
+    ld      s0, 2 * NAME_SIZE + 16(sp)
+    ld      s1, 2 * NAME_SIZE + 8(sp)
+    addi    sp, sp, 2 * NAME_SIZE + 32
+    ret
+
+# --- 49: read_link(path, length, buffer, size) (step 189) -------------------
+# Where a link points, into the buffer, as much as fits -> its length, or
+# -error (-28: not a link). links.hob's link_read reads it into the second
+# NAME_SIZE bytes; then it's copied out.
+sys_read_link:
+    addi    sp, sp, -(2 * NAME_SIZE + 32)
+    sd      ra, 2 * NAME_SIZE + 24(sp)
+    sd      s0, 2 * NAME_SIZE + 16(sp)
+    sd      s1, 2 * NAME_SIZE + 8(sp)
+    mv      s0, a2              # s0, s1 = the buffer, its size
+    mv      s1, a3
+    mv      a2, sp
+    call    copy_name
+    bnez    a0, 3f
+    mv      a0, s0
+    mv      a1, s1
+    call    check_user_write
+    mv      t0, a0
+    li      a0, -FS_BAD_ADDRESS
+    beqz    t0, 3f
+    mv      a0, sp
+    addi    a1, sp, NAME_SIZE
+    call    fs_read_link
+    bltz    a0, 3f
+    mv      t0, a0              # t0 = what's copied: all, or what fits
+    bleu    t0, s1, 1f
+    mv      t0, s1
+1:  li      t1, 0
+2:  beq     t1, t0, 3f
+    addi    t2, sp, NAME_SIZE
+    add     t2, t2, t1
+    lbu     t3, 0(t2)
+    add     t2, s0, t1
+    sb      t3, 0(t2)
+    addi    t1, t1, 1
+    j       2b
+3:  ld      ra, 2 * NAME_SIZE + 24(sp)
+    ld      s0, 2 * NAME_SIZE + 16(sp)
+    ld      s1, 2 * NAME_SIZE + 8(sp)
+    addi    sp, sp, 2 * NAME_SIZE + 32
+    ret
+
 # --- 39: rename(path, new path) ---------------------------------------------
 # path_call with two paths: both copied, each in its NAME_SIZE bytes.
 sys_rename:
@@ -1041,6 +1110,7 @@ syscall_table:
     .dword sys_share, sys_unshare, sys_try_write, sys_rename
     .dword sys_terminal, sys_network, sys_system, sys_sound
     .dword sys_tone, proc_nice, sys_debug, sys_hostname
+    .dword sys_symlink, sys_read_link
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"
