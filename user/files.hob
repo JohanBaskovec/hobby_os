@@ -77,6 +77,8 @@ const DO_CUT: i64 = 0;                  // the Edit menu's (step 110)
 const DO_COPY: i64 = 1;
 const DO_PASTE: i64 = 2;
 const DO_ALL: i64 = 4;                  // (3: a line across; step 139)
+const DO_FIND: i64 = 6;                 // (5: a line across; step 192)
+const WALK_MAX: i64 = 256;              // Find: the folders waiting, at most
 const CUT_MAX: i64 = 4096;              // Cut: the paths, at most
 const NAME_MAX: i64 = FILE_NAME_MAX;    // the kernel's, for a name
 const LIST: i64 = 0;                    // our windows' numbers
@@ -133,6 +135,14 @@ row_h: i64 = ROW_H;                     // Bigger text (step 131); a row
 row_held: bool;                         // a row pressed, the button held:
 held_x: i64;                            // where; moved far enough from
 held_y: i64;                            // there, it's dragged (step 130)
+finding: bool;                          // Find (step 192): what to find,
+query: [48]u8;                          // being typed;
+query_len: i64;
+searching: bool;                        // shown: what was found, in the
+                                        // folder and those below it
+waiting: [WALK_MAX][PATH_MAX]u8;        // the folders still to look in,
+waiting_lens: [WALK_MAX]i64;            // from the folder shown
+walked: [MAX_ROWS]Entry;                // (one of them, listed)
 
 local_zone: Zone;
 
@@ -168,7 +178,7 @@ fn main(args: []u8) -> i64 {
     win = w;
     window_smallest(win, 240, 160);
     window_menu(win, 0, "File\nOpen\nNew Folder\nRename\nDelete\n\nTerminal Here\n\nEmpty Trash\n\nClose");
-    window_menu(win, 1, "Edit\nCut\nCopy\nPaste\n\nSelect All");
+    window_menu(win, 1, "Edit\nCut\nCopy\nPaste\n\nSelect All\n\nFind");
     window_context_menu(win, "Open\n\nCut\nCopy\nPaste\n\nRename\nDelete\n\nNew Folder");
     retitle();
     _ = read_folder();
@@ -185,8 +195,11 @@ fn main(args: []u8) -> i64 {
         }
         if uptime() >= next {           // Each second: the folder again.
             next = uptime() + 1000;     // Drawn again if it changed. (Not
-            if !remote() && read_folder() && shown {    // another machine's:
-                                        // each look is a second, or more.)
+            if !remote() && !searching && read_folder() && shown {
+                                        // (Not another machine's: each
+                                        // look is a second, or more. Not
+                                        // what was found: all the folders
+                                        // below, each second, is a lot.)
                 if renaming && (chosen < 0 || !equal(row_name(&rows[chosen]),
                                                      old_name[0..old_len])) {
                     renaming = false;   // (Gone, or renamed elsewhere.)
@@ -207,6 +220,8 @@ fn read_folder() -> bool {
     n: i64 = 0;
     if remote() {                       // Another machine's (step 163).
         n = read_remote(found[..]);
+    } else if searching {               // What Find found (step 192).
+        n = search_into(found[..]);
     } else {
         n = list(folder[0..folder_len], found[..]);
     }
@@ -370,11 +385,16 @@ fn go_into(name: []const u8) {
     }
     copy(folder[..], p[0..n]);
     folder_len = n;
+    searching = false;                  // (A folder Find found: "sub/x".)
     moved("");
 }
 
 // go_up: the folder above, the one we were in chosen.
 fn go_up() {
+    if searching {                      // (What was found: the folder again.)
+        end_search();
+        return;
+    }
     if folder_len == 2 && remote() {
         return;                         // (The Network: none above.)
     }
@@ -416,10 +436,16 @@ fn moved(choose: []const u8) {
 // taskbar.
 fn retitle() {
     t: [TEXT]u8;
-    copy(t[..], "Files - ");
-    n: i64 = min(folder_len, TEXT - 8);
-    copy(t[8..], folder[0..n]);
-    window_title(win, t[0..8 + n]);
+    b: Builder = builder(t[..]);
+    if searching {                      // 'Files - "*.txt" in /docs'
+        f: Format = b.format("Files - \"{}\" in ");
+        f.str(query[0..query_len]);
+        _ = f.done();
+    } else {
+        b.add("Files - ");
+    }
+    b.add(folder[0..folder_len]);
+    window_title(win, b.text());
 }
 
 // --- What the rows open ------------------------------------------------------
@@ -831,6 +857,11 @@ fn draw_status() {
     if count == 1 {
         k -= 1;                         // ("1 item")
     }
+    if searching {                      // ("3 found", step 192)
+        k = format_int(how_many[..], count);
+        copy(how_many[k..], " found");
+        k += 6;
+    }
     if more {
         copy(how_many[k..], " (more)");
         k += 7;
@@ -1054,6 +1085,14 @@ fn key(code: i64, c: u8, mods: i64) {
         rename_key(code, c);
         return;
     }
+    if finding {                        // (Step 192.)
+        find_key(code, c);
+        return;
+    }
+    if code == KEY_ESC && searching {
+        end_search();
+        return;
+    }
     if mods & MOD_CTRL != 0 {           // Cut, Copy, Paste (step 110)
         if code == KEY_X {
             edit(DO_CUT);
@@ -1063,6 +1102,8 @@ fn key(code: i64, c: u8, mods: i64) {
             edit(DO_PASTE);
         } else if code == KEY_A {       // (Step 139.)
             edit(DO_ALL);
+        } else if code == KEY_F {       // (Step 192.)
+            edit(DO_FIND);
         }
         return;
     }
@@ -1129,6 +1170,149 @@ fn jump(c: u8) {
         }
     }
 }
+
+// --- Find (step 192) ----------------------------------------------------------
+
+// start_find: Edit, Find (Ctrl-F): what to find is typed on the status
+// bar, then Enter.
+fn start_find() {
+    if local_only() {                   // (Not on another machine.)
+        return;
+    }
+    finding = true;
+    query_len = 0;
+    show_query();
+}
+
+fn show_query() {
+    say("Find: ", query[0..query_len], "_", "");
+    draw_and_show();
+}
+
+// find_key: a key, while what to find is typed: Enter looks, Esc
+// doesn't.
+fn find_key(code: i64, c: u8) {
+    if code == KEY_ESC || (c == '\r' && query_len == 0) {
+        finding = false;
+        message_len = 0;
+        draw_and_show();
+        return;
+    }
+    if c == '\r' {
+        finding = false;
+        searching = true;
+        moved("");
+        if count > 0 {                  // (The first one found, chosen.)
+            pick_only(0);
+            draw_and_show();
+        } else {
+            say("Nothing named like ", query[0..query_len], " here, or below", "");
+            draw_and_show();
+        }
+        return;
+    }
+    if c == 127 {                       // Backspace
+        if query_len > 0 {
+            query_len -= 1;
+        }
+    } else if c >= ' ' && c < 127 && c != '/' && query_len < query.len {
+        query[query_len] = c;
+        query_len += 1;
+    } else {
+        return;
+    }
+    show_query();
+}
+
+// end_search: the folder again, as it is (Esc, or Backspace).
+fn end_search() {
+    searching = false;
+    moved("");
+}
+
+// search_into: the files and folders, in the folder or in those below it,
+// whose names match what's typed -> how many (more than found.len: some
+// aren't there). Their names are their paths from the folder: "sub/a.txt"
+// (those longer than a name can be, skipped). A pattern, with * or ?, is
+// name_matches's (step 190); other words match a part of the name: "note"
+// finds "my-notes.txt". Capitals or not, the same.
+//
+// The folders below are looked in one after another, the first first: a
+// queue, of paths. A link to a folder isn't followed (step 189: a loop).
+fn search_into(found: []Entry) -> i64 {
+    pattern: [52]u8;
+    p: i64 = 0;
+    wild: bool = false;
+    for i: i64 in 0..query_len {
+        if query[i] == '*' || query[i] == '?' {
+            wild = true;
+        }
+    }
+    if !wild {
+        pattern[0] = '*';
+        p = 1;
+    }
+    for i: i64 in 0..query_len {
+        pattern[p] = lower(query[i]);
+        p += 1;
+    }
+    if !wild {
+        pattern[p] = '*';
+        p += 1;
+    }
+    n: i64 = 0;
+    waiting_lens[0] = 0;                // The folder itself: "".
+    first: i64 = 0;
+    last: i64 = 1;
+    while first < last {
+        at: []const u8 = waiting[first][0..waiting_lens[first]];
+        first += 1;
+        path: [PATH_MAX + 48]u8;
+        k: i64 = 0;
+        if at.len == 0 {
+            k = list(folder[0..folder_len], walked[..]);
+        } else {
+            k = list(path[0..path_of(at, path[..])], walked[..]);
+        }
+        k = clamp(k, 0, MAX_ROWS);
+        for j: i64 in 0..k {
+            e: *Entry = &walked[j];
+            name: []const u8 = entry_name(e);
+            whole: [PATH_MAX + 48]u8;   // "sub/a.txt"
+            b: Builder = builder(whole[..]);
+            if at.len > 0 {
+                b.add(at);
+                b.add_char('/');
+            }
+            b.add(name);
+            if b.len > FILE_NAME_MAX {
+                continue;               // (Too long for a row's name.)
+            }
+            if e.folder && !e.link && last < WALK_MAX && b.len < PATH_MAX {
+                copy(waiting[last][..], b.text());
+                waiting_lens[last] = b.len;
+                last += 1;
+            }
+            lowered: [48]u8;
+            for i: i64 in 0..name.len {
+                lowered[i] = lower(name[i]);
+            }
+            if !name_matches(pattern[0..p], lowered[0..name.len]) {
+                continue;
+            }
+            if n < found.len {
+                found[n] = walked[j];
+                for i: i64 in 0..48 {
+                    found[n].name[i] = 0;
+                }
+                copy(found[n].name[..], b.text());
+            }
+            n += 1;
+        }
+    }
+    return n;
+}
+
 
 // --- The Trash (step 140) -----------------------------------------------------
 
@@ -1383,6 +1567,11 @@ fn start_rename() {
     if local_only() {                   // (Step 163.)
         return;
     }
+    if searching {                      // (Step 192.)
+        say("Rename it in its folder: Esc, then go there", "", "", "");
+        draw_and_show();
+        return;
+    }
     if chosen < 0 {
         say("Choose what to rename first", "", "", "");
         draw_and_show();
@@ -1454,6 +1643,10 @@ fn edit(action: i64) {
     if action == DO_PASTE {
         paste();
         draw_and_show();
+        return;
+    }
+    if action == DO_FIND {              // (Step 192.)
+        start_find();
         return;
     }
     if action == DO_ALL {               // (Step 139.)

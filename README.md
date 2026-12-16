@@ -297,6 +297,7 @@ Each step has a lesson in `docs/`:
 | 189 | Symbolic links: a third kind of entry (type 2), whose contents are a path; `ln -s target link` (system call 48, `symlink`), `read_link` (49); links.hob's `fs_follow` follows them in any path, a name at a time, from the link's folder when the target is relative, at most 8 ("too many links"); rm, mv and `ls` act on the link itself, ls shows where it points | [docs/189-symbolic-links.md](docs/189-symbolic-links.md) |
 | 190 | find: the files and folders under some folders, a folder before its contents, sorted by name; `-name pattern` with sh's wildcards (now std's `name_matches`, which sh uses too), `-type f\|d\|l`; links are listed but not followed | [docs/190-find.md](docs/190-find.md) |
 | 191 | df and du: df prints the disk's size, used and free room from `system_info` (in K, or blocks with `-b`), the use rounded up; du adds up the blocks the files under folders take, a folder's own entries included, a line for each folder after the folders in it, `-s` for totals only; why the two don't agree | [docs/191-df-and-du.md](docs/191-df-and-du.md) |
+| 192 | Search in Files: Edit, Find (Ctrl-F) looks in the folder shown and every folder below it, a queue of folders, for names with a part typed (or a pattern with `*` and `?`), capitals or not; what it finds becomes the rows, by their paths from the folder, to open, go into, copy or delete; Esc goes back | [docs/192-search-in-files.md](docs/192-search-in-files.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -815,11 +816,11 @@ assembled.
   - [x] 186. Formatted strings
   - [x] 187. A list that grows
   - [x] 188. Enumerations by name
-- [ ] 189-192. Files, further
+- [x] 189-192. Files, further
   - [x] 189. Symbolic links
   - [x] 190. find
   - [x] 191. df and du
-  - [ ] 192. Search in Files
+  - [x] 192. Search in Files
 - [ ] 193-196. Things to make and play with
   - [ ] 193. Shapes and fill in Sketch
   - [ ] 194. A puzzle of our own

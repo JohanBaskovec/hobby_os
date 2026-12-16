@@ -891,6 +891,15 @@ removing it, then du over a small tree: each folder after the folders in
 it, in blocks with `-b`, totals only with `-s`, and a folder that is not
 there.
 
+Step 192
+([docs/192-search-in-files.md](../docs/192-search-in-files.md)):
+tests/screen.py (`test_files_search`) makes a small tree, then in Files:
+Ctrl-F shows what is typed on the status bar; Enter finds a file two
+folders down by its path and chooses it; Enter opens it in the Editor;
+Esc goes back; a folder found is gone into; a wildcard in capitals, from
+the menu, finds files in that folder and below; and a name nowhere is
+said.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

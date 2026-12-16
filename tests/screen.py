@@ -1128,6 +1128,67 @@ def test_rename_and_paste(m):
           out == m.command("cat zz.txt") and "copied by Files" in (out or ""), out)
 
 
+def test_files_search(m):
+    """Files, since step 192: Edit, Find (Ctrl-F) looks in the folder and
+    in all those below it; what it finds is shown as the rows, by their
+    paths from the folder, until Esc."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    m.command("mkdir /fs1")             # (The kernel's shell: a folder
+    m.command("mkdir /fs1/deep")        # at a time.)
+    m.command("write /fs1/deep/needle.txt in a haystack")
+    m.command("write /fs1/hay.txt hay")
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Files")
+    text_shown(m, bold, 187, 76, "Files - /", D_WHITE)
+    m.press("ctrl", "f")
+    check("search: Ctrl-F, what to find typed on the status bar",
+          files_status(m, sans, "Find: _"))
+    m.type_text("Needle")
+    m.press("ret")
+    check("search: Enter, found below, by its path, chosen",
+          soon(lambda: text_shown(m, bold, 187, 76, 'Files - "Needle" in /', D_WHITE))
+          and files_row(m, sans, 0, "fs1/deep/needle.txt", D_WHITE)
+          and files_status(m, sans, "fs1/deep/needle.txt: a text"))
+    m.press("ret")
+    check("search: what was found, opened in the Editor",
+          soon(lambda: editor_status(m, sans, "Opened /fs1/deep/needle.txt", None)))
+    m.click(400, 76)                    # Files, in front.
+    m.press("esc")
+    check("search: Esc, the folder again",
+          text_shown(m, bold, 187, 76, "Files - /", D_WHITE)
+          and files_status(m, sans, ""))
+    m.press("ctrl", "f")
+    m.type_text("deep")
+    m.press("ret")
+    files_row(m, sans, 0, "fs1/deep", D_WHITE)
+    m.press("ret")
+    check("search: a folder found, gone into",
+          text_shown(m, bold, 187, 76, "Files - /fs1/deep", D_WHITE)
+          and files_row(m, sans, 0, "needle.txt"))
+    m.press("backspace")
+    m.click(240, 103)                   # Edit, Find: the same, from the
+    m.click(260, 230)                   # menu; a wildcard.
+    m.type_text("*.TXT")
+    m.press("ret")
+    check("search: a wildcard, capitals or not, from the folder shown",
+          text_shown(m, bold, 187, 76, 'Files - "*.TXT" in /fs1', D_WHITE)
+          and files_row(m, sans, 0, "deep/needle.txt", D_WHITE)
+          and files_row(m, sans, 1, "hay.txt"))
+    m.press("backspace")
+    m.press("ctrl", "f")
+    m.type_text("zebra")
+    m.press("ret")
+    check("search: nothing found, said",
+          files_status(m, sans, "Nothing named like zebra here, or below"))
+    m.press("esc")
+    leave_desk(m, start)
+    for gone in ("/fs1/deep/needle.txt", "/fs1/hay.txt", "/fs1/deep", "/fs1"):
+        m.command("rm " + gone)
+
+
 def term_colours(m, row, rgb, area=TERM_GRID):
     """The columns of the Terminal's row k (from the top) that have a pixel
     of this colour (step 111)."""
@@ -3638,6 +3699,7 @@ def main():
         test_clipboard(m)
         test_files(m)
         test_rename_and_paste(m)
+        test_files_search(m)
         test_scrollback(m)
         test_full_screen(m)
         test_build(m)
