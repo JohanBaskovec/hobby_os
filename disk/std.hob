@@ -1448,6 +1448,17 @@ fn kill(pid: i64) -> i64 {
     return syscall(SYS_KILL, pid, 0, 0, 0);
 }
 
+const SYS_FOREGROUND: i64 = 50;
+
+// set_foreground: give the keyboard, and Ctrl-C, to a program we
+// started (or one it started, and so on down), and the programs of its
+// group (step 200: a shell's fg). We must have it. pid 0: take it back,
+// once it's over -> 0, or an error: -21, not a program of ours; -23, not
+// in the foreground (we haven't it, or, for 0, others have it).
+fn set_foreground(pid: i64) -> i64 {
+    return syscall(SYS_FOREGROUND, pid, 0, 0, 0);
+}
+
 const SYS_NICE: i64 = 45;
 const NICE_MOST: i64 = 9;
 

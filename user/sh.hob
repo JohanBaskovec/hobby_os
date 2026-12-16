@@ -61,6 +61,14 @@
 //
 // break leaves the loop, continue goes on with the next turn.
 //
+// Step 200: jobs. A line with & at its end runs in the background, as
+// before; sh now keeps a list of them:
+//
+//     sh> nap 5000 &
+//     sh> jobs                        [1] running  nap 5000
+//     sh> fg 1                        the keyboard (and Ctrl-C) is its
+//     sh> wait                        until all of them are done
+//
 // It does what the kernel's shell does with a line (src/cmdline.hob), but
 // with system calls, as any program could: it opens the files of < and >
 // (open), makes the pipes (pipe), starts the programs (spawn_job) and
@@ -1918,6 +1926,7 @@ fn run(l: *Line) -> i64 {
                 }
             }
             print("]\n");
+            add_job(l, pids[..]);       // (step 200)
         }
         return 0;
     }
@@ -1956,6 +1965,9 @@ builtins: [_]Builtin = {
     { "unset", unset_vars },
     { "test", test_command },           // (step 198)
     { "[", bracket_command },
+    { "jobs", jobs_command },           // (step 200)
+    { "fg", fg_command },
+    { "wait", wait_command },
     { "true", true_command },           // (step 199)
     { "false", false_command },
 };
@@ -2025,4 +2037,208 @@ fn tell(what: []const u8, err: i64) -> i64 {
     print_error(error_text(err));
     print_error("\n");
     return 1;
+}
+
+// --- Jobs (step 200) ----------------------------------------------------------
+//
+// A line with & at its end is a job: its programs run in the background,
+// detached, as since step 45: nobody waits for them, nobody's told when
+// one ends, and the kernel frees its slot at once. sh keeps a list,
+// numbered from 1: jobs shows it, wait waits for jobs to end, fg brings
+// one to the foreground. A job is still running while one of its
+// programs is in the process table (processes, as ps reads it).
+//
+// fg gives the job the keyboard with the system call set_foreground (50):
+// the kernel's fg_group, which gets the keys and Ctrl-C, becomes the
+// job's group. sh waits until the job is gone, then takes the keyboard
+// back with set_foreground(0).
+
+const JOBS: i64 = 8;
+const JOB_TEXT: i64 = 64;
+
+struct Job {
+    used: bool,
+    order: i64,                         // the higher, the later it started
+    pids: [COMMANDS]i64,                // its programs (0: none)
+    text: [JOB_TEXT]u8,                 // "nap 500 | wc", as it ran
+    text_len: i64,
+}
+
+job_table: [JOBS]Job;
+jobs_started: i64;
+
+// add_job: a line just started in the background, into the first free
+// place of the list.
+fn add_job(l: *Line, pids: []i64) {
+    for k: i64 in 0..JOBS {
+        j: *Job = &job_table[k];
+        if !j.used {
+            j.used = true;
+            jobs_started += 1;
+            j.order = jobs_started;
+            for i: i64 in 0..COMMANDS {
+                j.pids[i] = pids[i];
+            }
+            b: Builder = builder(j.text[..]);
+            for i: i64 in 0..l.count {
+                if i > 0 {
+                    b.add(" | ");
+                }
+                c: *Command = &l.commands[i];
+                b.add(c.words[0..c.words_len]);
+            }
+            j.text_len = b.text().len;
+            return;
+        }
+    }
+    print_error("sh: jobs: the list is full (8): not in it\n");
+}
+
+// job_running: is one of its programs still in the process table (and
+// not done)?
+fn job_running(j: *Job) -> bool {
+    list: [32]Process;                  // (The table has 32 slots.)
+    n: i64 = processes(list[..]);
+    if n > 32 {
+        n = 32;
+    }
+    for i: i64 in 0..n {
+        if list[i].state != ZOMBIE {
+            for k: i64 in 0..COMMANDS {
+                if j.pids[k] != 0 && j.pids[k] == list[i].pid {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// pick_job: "2" (or "%2"), or nothing for the job started last -> its
+// place in the list, or -1 (said).
+fn pick_job(rest: []const u8, who: []const u8) -> i64 {
+    if rest.len == 0 {
+        last: i64 = -1;
+        for k: i64 in 0..JOBS {
+            if job_table[k].used && (last < 0 || job_table[k].order > job_table[last].order) {
+                last = k;
+            }
+        }
+        if last < 0 {
+            print_error("sh: ");
+            print_error(who);
+            print_error(": no jobs\n");
+        }
+        return last;
+    }
+    digits: []const u8 = rest;
+    if digits[0] == '%' {
+        digits = digits[1..];
+    }
+    n: i64 = 0;
+    ok: bool = false;
+    n, ok = parse_int(digits);
+    if !ok || n < 1 || n > JOBS || !job_table[n - 1].used {
+        print_error("sh: ");
+        print_error(who);
+        print_error(": ");
+        print_error(rest);
+        print_error(": no such job\n");
+        return -1;
+    }
+    return n - 1;
+}
+
+// jobs: the list: running, or done (said once, then forgotten).
+fn jobs_command(rest: []const u8) -> i64 {
+    if rest.len > 0 {
+        print_error("Usage: jobs\n");
+        return 2;
+    }
+    for k: i64 in 0..JOBS {
+        j: *Job = &job_table[k];
+        if j.used {
+            print("[");
+            print_int(k + 1);
+            if job_running(j) {
+                print("] running  ");
+            } else {
+                print("] done     ");
+                j.used = false;
+            }
+            print(j.text[0..j.text_len]);
+            print("\n");
+        }
+    }
+    return 0;
+}
+
+// wait [n]: until job n is done, or all of them. Ctrl-C stops waiting
+// (the jobs go on).
+fn wait_command(rest: []const u8) -> i64 {
+    if rest.len == 0 {
+        for k: i64 in 0..JOBS {
+            if job_table[k].used {
+                if !wait_for(&job_table[k]) {
+                    return 1;
+                }
+                job_table[k].used = false;
+            }
+        }
+        return 0;
+    }
+    k: i64 = pick_job(rest, "wait");
+    if k < 0 {
+        return 1;
+    }
+    if !wait_for(&job_table[k]) {
+        return 1;
+    }
+    job_table[k].used = false;
+    return 0;
+}
+
+// wait_for: look again every 50 ms until the job is done -> true, or
+// false for Ctrl-C (sh catches it: it's a key, for us to read).
+fn wait_for(j: *Job) -> bool {
+    while job_running(j) {
+        c: i64 = -1;
+        if is_console(STDIN) {
+            c = getc_timeout(50);
+        }
+        if c == CTRL_C {
+            print("^C\n");
+            return false;
+        }
+        if c == -1 {                    // (Not the console, or not ours.)
+            sleep(50);
+        }
+    }
+    return true;
+}
+
+// fg [n]: job n (the last one started, without n) gets the keyboard, and
+// Ctrl-C; sh waits until it's done, then takes the keyboard back.
+fn fg_command(rest: []const u8) -> i64 {
+    k: i64 = pick_job(rest, "fg");
+    if k < 0 {
+        return 1;
+    }
+    j: *Job = &job_table[k];
+    print(j.text[0..j.text_len]);       // (What's now in the foreground.)
+    print("\n");
+    given: bool = false;
+    for i: i64 in 0..COMMANDS {
+        if !given && j.pids[i] != 0 && set_foreground(j.pids[i]) == 0 {
+            given = true;               // (Its group: all of its programs.)
+        }
+    }
+    while job_running(j) {              // If we hadn't the keyboard to give
+        sleep(50);                      // (a shell on the network): just
+    }                                   // wait.
+    if given {
+        _ = set_foreground(0);
+    }
+    j.used = false;
+    return 0;
 }

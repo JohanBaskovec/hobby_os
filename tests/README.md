@@ -950,6 +950,13 @@ its mistakes; true and false; a for typed at the prompt; a name that
 isn't one; Ctrl-C at the > prompt, which drops the block, and in a loop
 running a program, which stops both.
 
+Step 200 ([docs/200-jobs.md](../docs/200-jobs.md)): `tests/shell.py`
+starts two jobs and lists them, waits for one, brings the other to the
+foreground and stops it with Ctrl-C, then checks sh has the keyboard
+again; a job that ended shows as done once, then not at all; fg and wait
+without such a job; Ctrl-C while sh waits stops the waiting, not the
+job.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

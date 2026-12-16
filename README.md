@@ -305,6 +305,7 @@ Each step has a lesson in `docs/`:
 | 197 | Scripts: `sh greet.sh ada grace` runs a file's lines one after another, as typed, then ends with the last one's code; a command named `*.sh` is run that way; `$0` to `$9`, `$#`, `$@`; `#` starts a comment; a mistake says the script and the line; an unquoted word that comes out empty is no word | [docs/197-scripts.md](docs/197-scripts.md) |
 | 198 | `if`, `elif`, `else` and `end` in sh, on a command's exit code (0: it worked), nested in each other, in scripts or typed (sh asks for the lines up to the `end`); `test` and `[ ]`, sh's own: `-e -f -d` a path, `-z -n` a text, `= !=`, numbers with `-eq -ne -lt -le -gt -ge`, `!`; a condition that fails says nothing | [docs/198-if.md](docs/198-if.md) |
 | 199 | while and for in sh: loops in scripts or typed, break and continue, $(( )) arithmetic, true and false; Ctrl-C stops a loop | [docs/199-loops.md](docs/199-loops.md) |
+| 200 | jobs in sh: `jobs` lists the lines run with &, running or done; `wait [n]` waits for them (Ctrl-C stops waiting); `fg [n]` gives one the keyboard and Ctrl-C, with a new system call, set_foreground (50), then takes it back | [docs/200-jobs.md](docs/200-jobs.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -841,11 +842,11 @@ assembled.
   - [x] 194. A puzzle of our own
   - [x] 195. A tune editor
   - [x] 196. A screensaver
-- [ ] 197-200. Shell scripts
+- [x] 197-200. Shell scripts
   - [x] 197. Scripts, with arguments
   - [x] 198. if, else and end
   - [x] 199. while and for
-  - [ ] 200. Jobs in the background
+  - [x] 200. Jobs in the background
 - [ ] 201-204. Comparing and changing text
   - [ ] 201. diff
   - [ ] 202. patch

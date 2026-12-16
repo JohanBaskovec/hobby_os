@@ -141,6 +141,7 @@
 .equ ERR_NO_CHILD,  21          # wait: not one of the caller's programs
 .equ ERR_NO_MEMORY, 14          # fork: (as std.hob)
 .equ ERR_TOO_MANY_PROGRAMS, 22
+.equ ERR_NOT_FOREGROUND, 23    # (as spawn.hob)
 
 .equ CHAN_TIMER,    1           # "Sleeping until P_WAKE" (not an address)
 .equ NAME_SIZE,     24
@@ -160,6 +161,7 @@
 .global proc_kill
 .global proc_kill_foreground
 .global proc_set_foreground
+.global proc_give_foreground
 .global proc_set_group
 .global sleep_unless_killed
 .global proc_is_foreground
@@ -1500,6 +1502,70 @@ proc_foreground:
 proc_set_foreground:
     la      t0, fg_group
     sd      a0, 0(t0)
+    ret
+
+# proc_give_foreground: the foreground system call (step 200): which
+# group gets the keyboard, and Ctrl-C. For a shell's fg: a job it started
+# in the background comes to the foreground; when it's over, the shell
+# takes the keyboard back.
+#   a0 = a PID: a program the caller started (or one that one started,
+#   and so on down, as kill): its group gets the keyboard. The caller must
+#   have it. 0: the caller takes the keyboard back. It may if it has it
+#   already, or if every program of the group that has it is one the
+#   caller started (and so on down), or if none is left.
+#   -> a0 = 0, -ERR_NO_CHILD or -ERR_NOT_FOREGROUND
+proc_give_foreground:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    sd      s2, 0(sp)
+    mv      s0, a0
+    call    proc_is_foreground  # a0 = 1: we have it.
+    beqz    s0, 5f
+    li      t0, -ERR_NOT_FOREGROUND
+    beqz    a0, 9f              # Only who has it gives it.
+    mv      a0, s0
+    call    proc_descendant
+    li      t0, -ERR_NO_CHILD
+    beqz    a0, 9f
+    mv      a0, s0
+    call    find_pid
+    li      t0, -ERR_NO_CHILD
+    beqz    a0, 9f
+    ld      t1, P_STATE(a0)
+    li      t2, ZOMBIE
+    beq     t1, t2, 9f          # Done already.
+    ld      a0, P_GROUP(a0)
+    j       8f
+5:  bnez    a0, 7f              # Back to us: we have it already.
+    la      s1, proc_table      # Else the group that has it must be ours.
+    li      s2, PROC_SIZE * MAX_PROCS
+    add     s2, s1, s2
+6:  ld      t1, P_STATE(s1)
+    beqz    t1, 4f              # (UNUSED)
+    li      t2, ZOMBIE
+    beq     t1, t2, 4f          # (Done: it doesn't count.)
+    la      t0, fg_group
+    ld      t0, 0(t0)
+    ld      t1, P_GROUP(s1)
+    bne     t1, t0, 4f
+    ld      a0, P_PID(s1)       # One of it: ours?
+    call    proc_descendant
+    li      t0, -ERR_NOT_FOREGROUND
+    beqz    a0, 9f
+4:  addi    s1, s1, PROC_SIZE
+    bltu    s1, s2, 6b
+7:  ld      t0, H_PROC(tp)
+    ld      a0, P_GROUP(t0)
+8:  call    proc_set_foreground
+    li      t0, 0
+9:  mv      a0, t0
+    ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    ld      s2, 0(sp)
+    addi    sp, sp, 32
     ret
 
 # proc_kill_foreground: -> a0 = 1 if one of the foreground group was asked
