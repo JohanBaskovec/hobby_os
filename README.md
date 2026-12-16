@@ -295,6 +295,7 @@ Each step has a lesson in `docs/`:
 | 187 | A list that grows, in std: `List[T]` keeps its items on the heap and doubles its room when it's full (8 at first): push, append, pop, get, set, insert, remove, all (a slice, for `for`), clear, free; sort reads its lines into Lists | [docs/187-list.md](docs/187-list.md) |
 | 188 | Enumerations by name: hobc's built-in `name_of(value)` gives a value's name as a text (a constant's at compile time, else a chain of compares made for that enum), and `values_of(T)`, all of an enum's values as a slice, kept in the constant pool (aligned to 8 when it holds them); std's `value_named[T](name)` goes the other way | [docs/188-enum-names.md](docs/188-enum-names.md) |
 | 189 | Symbolic links: a third kind of entry (type 2), whose contents are a path; `ln -s target link` (system call 48, `symlink`), `read_link` (49); links.hob's `fs_follow` follows them in any path, a name at a time, from the link's folder when the target is relative, at most 8 ("too many links"); rm, mv and `ls` act on the link itself, ls shows where it points | [docs/189-symbolic-links.md](docs/189-symbolic-links.md) |
+| 190 | find: the files and folders under some folders, a folder before its contents, sorted by name; `-name pattern` with sh's wildcards (now std's `name_matches`, which sh uses too), `-type f\|d\|l`; links are listed but not followed | [docs/190-find.md](docs/190-find.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -813,7 +814,7 @@ assembled.
   - [x] 188. Enumerations by name
 - [ ] 189-192. Files, further
   - [x] 189. Symbolic links
-  - [ ] 190. find
+  - [x] 190. find
   - [ ] 191. df and du
   - [ ] 192. Search in Files
 - [ ] 193-196. Things to make and play with

@@ -1,0 +1,154 @@
+// find: the files and folders under a folder, all the way down.
+//
+//     find                         everything under the current folder
+//     find /src -name '*.hob'      the Hob files under /src
+//     find / -type d               every folder
+//     find . -type l               the links (step 189)
+//     find docs -name '1*' -type f
+//
+// It prints a path a line: the folder given, then the names on the way,
+// "/src/user/sh.hob". Each folder's names come in order, a folder's own
+// contents just after it, so the output reads as a tree, depth first.
+//
+// -name takes a pattern, as sh's wildcards do (step 183): * any characters,
+// ? any one; std's name_matches. -type: f a file, d a folder, l a link. A
+// link isn't followed into: a link to a folder above it would go round
+// forever.
+// (docs/190-find.md)
+import "std";
+import "order";
+
+pattern: []const u8;                    // -name; "" for any
+kind: u8;                               // -type: 'f', 'd', 'l', or 0
+problems: i64;                          // folders that couldn't be read
+
+fn main(args: []u8) -> i64 {
+    starts: List[[]const u8];           // the folders given
+    rest: []const u8 = args;
+    while rest.len > 0 {
+        word: []const u8 = "";
+        word, rest = split_word(rest);
+        if equal(word, "-name") || equal(word, "-type") {
+            value: []const u8 = "";
+            value, rest = split_word(rest);
+            if value.len == 0 {
+                return usage();
+            }
+            if equal(word, "-name") {
+                pattern = value;
+            } else if value.len == 1 && (value[0] == 'f' || value[0] == 'd' || value[0] == 'l') {
+                kind = value[0];
+            } else {
+                return usage();
+            }
+        } else if word.len > 0 && word[0] == '-' {
+            return usage();
+        } else {
+            starts.push(word);
+        }
+    }
+    if starts.count == 0 {
+        starts.push(".");
+    }
+    for start: *[]const u8 in starts.all() {
+        walk(*start);
+    }
+    if problems > 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn usage() -> i64 {
+    print_error("Usage: find [folder...] [-name pattern] [-type f|d|l]\n");
+    return 2;
+}
+
+// walk: the names under folder, each printed if it's wanted, and each
+// folder walked in its turn.
+fn walk(folder: []const u8) {
+    room: i64 = 32;
+    entries: []Entry = make_room(room);
+    n: i64 = list(folder, entries);
+    if n > room {                       // A big folder: again, with room.
+        free_room(entries);
+        room = n;
+        entries = make_room(room);
+        n = list(folder, entries);
+    }
+    if n < 0 {
+        print_error("find: ");
+        print_error(folder);
+        print_error(": ");
+        print_error(error_text(n));
+        print_error("\n");
+        problems += 1;
+        free_room(entries);
+        return;
+    }
+    n = min(n, room);
+    order.sort(entries[0..n], by_name);
+    for i: i64 in 0..n {
+        e: *Entry = &entries[i];
+        path: []u8 = join(folder, entry_name(e));
+        if wanted(e) {
+            print(path);
+            print("\n");
+        }
+        if e.folder {
+            walk(path);
+        }
+        free(path);
+    }
+    free_room(entries);
+}
+
+// wanted: does e pass -name and -type?
+fn wanted(e: *Entry) -> bool {
+    if pattern.len > 0 && !name_matches(pattern, entry_name(e)) {
+        return false;
+    }
+    if kind == 'f' {
+        return !e.folder && !e.link;
+    } else if kind == 'd' {
+        return e.folder;
+    } else if kind == 'l' {
+        return e.link;
+    }
+    return true;
+}
+
+// join: "folder/name", from the heap ("/name" for the root, without a
+// doubled "/").
+fn join(folder: []const u8, name: []const u8) -> []u8 {
+    slash: i64 = 1;
+    if folder.len > 0 && folder[folder.len - 1] == '/' {
+        slash = 0;
+    }
+    path: []u8 = alloc(folder.len + slash + name.len);
+    copy(path, folder);
+    if slash == 1 {
+        path[folder.len] = '/';
+    }
+    copy(path[folder.len + slash..], name);
+    return path;
+}
+
+fn by_name(a: Entry, b: Entry) -> bool {
+    x: []const u8 = entry_name(&a);
+    y: []const u8 = entry_name(&b);
+    for i: i64 in 0..min(x.len, y.len) {
+        if x[i] != y[i] {
+            return x[i] < y[i];
+        }
+    }
+    return x.len < y.len;
+}
+
+fn make_room(n: i64) -> []Entry {
+    return (alloc(n * size_of(Entry)).ptr as *Entry)[0..n];
+}
+
+fn free_room(entries: []Entry) {
+    free((entries.ptr as *u8)[0..entries.len * size_of(Entry)]);
+}

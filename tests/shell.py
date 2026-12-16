@@ -38,7 +38,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "ln", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
+                      "ls", "ln", "find", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
                       "date", "zone")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
@@ -621,6 +621,24 @@ def main():
         tool("ln a b", "Usage: ln -s <where it points> <link>\n[exited with code 2]\n",
              "ln: no hard links")
         tool("rm lk/a.txt lk", "", "ln: (gone)")
+
+        # Step 190: find.
+        tool("mkdir ft; mkdir ft/sub; echo a > ft/one.txt; echo b > ft/sub/two.txt; "
+             "echo c > ft/sub/three.hob; ln -s sub ft/s", "", "find: (a tree, with a link)")
+        tool("find ft", "ft/one.txt\nft/s\nft/sub\nft/sub/three.hob\nft/sub/two.txt\n",
+             "find: everything, by name, a folder's contents after it")
+        tool("find ft -name '*.txt'", "ft/one.txt\nft/sub/two.txt\n", "find: -name, a pattern")
+        tool("find ft -type d", "ft/sub\n", "find: -type d, the folders")
+        tool("find ft -type l", "ft/s\n", "find: -type l: the link (not followed into)")
+        tool("find ft/sub /ft -name 't*' -type f",
+             "ft/sub/three.hob\nft/sub/two.txt\n/ft/sub/three.hob\n/ft/sub/two.txt\n",
+             "find: two folders, -name and -type")
+        tool("find nope", "find: nope: no such file or folder\n[exited with code 1]\n",
+             "find: a folder that isn't there")
+        tool("find -x", "Usage: find [folder...] [-name pattern] [-type f|d|l]\n"
+             "[exited with code 2]\n", "find: what it takes")
+        tool("echo ft/*.txt", "ft/one.txt\n", "sh: wildcards, with std's name_matches now")
+        tool("rm ft/s ft/sub/two.txt ft/sub/three.hob ft/sub ft/one.txt ft", "", "find: (gone)")
 
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")

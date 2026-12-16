@@ -86,7 +86,7 @@ hobc3: hobc2 hobc.hob std.hob lexer.hob emit.hob runtime.hob symbols.hob types.h
 
 # --- The programs -----------------------------------------------------
 
-programs: hello upper wc cp cmp spin ticker edit tokens asm sketch rally cat grep head sort uniq tee host udp get serve nc chat time ls mkdir rm echo pwd sh ps remote login burn bench desk date greeter calculator editor processes terminal clear files mv talk view mk dhcp pictures wave beep play nice top dbg prof notify clock machines hostname fileserve fetch send zone agenda on ln evil fregs
+programs: hello upper wc cp cmp spin ticker edit tokens asm sketch rally cat grep head sort uniq tee host udp get serve nc chat time ls mkdir rm echo pwd sh ps remote login burn bench desk date greeter calculator editor processes terminal clear files mv talk view mk dhcp pictures wave beep play nice top dbg prof notify clock machines hostname fileserve fetch send zone agenda on ln find evil fregs
 
 hello: hello.hob std.hob
     hobc hello.hob
@@ -294,6 +294,9 @@ on: on.hob std.hob netfiles.hob dns.hob
 
 ln: ln.hob std.hob
     hobc ln.hob
+
+find: find.hob std.hob order.hob
+    hobc find.hob
 
 evil: lib.s evil.s user.ld
     asm evil lib.s evil.s

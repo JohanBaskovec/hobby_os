@@ -879,7 +879,7 @@ fn expand(c: *Command, pattern: []const u8) -> bool {
     found: i64 = 0;
     for i: i64 in 0..count {
         name: []const u8 = entry_name(&room[i]);
-        if !matches(names, name) {
+        if !name_matches(names, name) {
             continue;
         }
         k: i64 = found;                 // Sorted as they come: in after
@@ -912,37 +912,6 @@ fn wild_in(text: []const u8) -> bool {
         }
     }
     return false;
-}
-
-// matches: does name match the pattern? Each * first matches nothing; if
-// the rest doesn't match, it takes one more character, and the rest is
-// tried again from there (only the last * needs going back to: what came
-// before it matched already).
-fn matches(pattern: []const u8, name: []const u8) -> bool {
-    p: i64 = 0;
-    n: i64 = 0;
-    star: i64 = -1;                     // the last * seen,
-    from: i64 = 0;                      // and where its match ends
-    while n < name.len {
-        if p < pattern.len && (pattern[p] == '?' || pattern[p] == name[n]) {
-            p += 1;
-            n += 1;
-        } else if p < pattern.len && pattern[p] == '*' {
-            star = p;
-            from = n;
-            p += 1;
-        } else if star >= 0 {
-            from += 1;                  // The * takes one more.
-            p = star + 1;
-            n = from;
-        } else {
-            return false;
-        }
-    }
-    while p < pattern.len && pattern[p] == '*' {
-        p += 1;
-    }
-    return p == pattern.len;
 }
 
 // sorts_before: does a come before b, in the order of their characters?

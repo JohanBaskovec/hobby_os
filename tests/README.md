@@ -878,6 +878,12 @@ nothing; refuses two links that point to each other instead of following
 them forever; moves one with mv; deletes the links and not their targets
 with rm; and refuses ln without -s.
 
+Step 190 ([docs/190-find.md](../docs/190-find.md)): tests/shell.py runs
+find over a small tree with a link in it: everything, `-name` with a
+pattern, `-type d`, `-type l` (the link is listed, not followed), two
+folders with both options, a folder that is not there, and a usage line
+for an unknown option.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
