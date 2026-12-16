@@ -300,6 +300,7 @@ Each step has a lesson in `docs/`:
 | 192 | Search in Files: Edit, Find (Ctrl-F) looks in the folder shown and every folder below it, a queue of folders, for names with a part typed (or a pattern with `*` and `?`), capitals or not; what it finds becomes the rows, by their paths from the folder, to open, go into, copy or delete; Esc goes back | [docs/192-search-in-files.md](docs/192-search-in-files.md) |
 | 193 | Shapes and fill in Sketch: tools on keys (P pen, L line, B box, O oval, F fill) named on the bar; a shape follows the drag from a copy of the page made when the button went down, and is drawn for good when it is let go (Esc: not at all); the oval from its box with sqrt; fill floods the area of one colour from a list of pixels to look at | [docs/193-shapes-and-fill.md](docs/193-shapes-and-fill.md) |
 | 194 | drift, a sliding puzzle of our own: the arrows tilt the board, and every loose stone slides until it meets a wall or another stone; bring the gold stone to rest on the ring, in as few tilts as you can (U undoes a tilt, R starts again, N skips); 8 levels, their pars found by a search through every board a level can reach | [docs/194-drift.md](docs/194-drift.md) |
+| 195 | tunes, a tune editor: 32 steps of two octaves on a grid, a note a step, each note its colour; a click or Space puts one in (or takes it out), the arrows move; P plays it on the kernel's tones and lights the step playing, + and - change the tempo; S saves it as text, a word a step, and it reads that back | [docs/195-tunes.md](docs/195-tunes.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -829,7 +830,7 @@ assembled.
 - [ ] 193-196. Things to make and play with
   - [x] 193. Shapes and fill in Sketch
   - [x] 194. A puzzle of our own
-  - [ ] 195. A tune editor
+  - [x] 195. A tune editor
   - [ ] 196. A screensaver
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own

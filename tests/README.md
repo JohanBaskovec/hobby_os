@@ -917,6 +917,12 @@ now moves the pointer to the bottom of the screen after its click: each
 item added to the Programs menu moves the others up, and the pointer
 left there had come to cover the Editor's status bar.
 
+Step 195 ([docs/195-tunes.md](../docs/195-tunes.md)): tests/screen.py
+(`test_tunes`) opens Tunes from the Programs menu: its bar; three notes
+clicked in, in their colours; one typed with the arrows and Space; a
+note clicked again, taken out; + makes it faster; P plays and P again
+stops; S saves, and `cat` shows the file: the tempo, then a word a step.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

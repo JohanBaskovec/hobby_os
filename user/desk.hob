@@ -194,6 +194,7 @@ const DO_CLOCK: i64 = 41;               // (step 160)
 const DO_HISTORY: i64 = 42;             // the notifications kept (177)
 const DO_CALENDAR: i64 = 43;            // (step 178)
 const DO_DRIFT: i64 = 45;               // (step 194)
+const DO_TUNES: i64 = 46;               // (step 195)
 const DO_THEME: i64 = 44;               // Settings: the next theme (180),
 const THEME_ITEM: i64 = 0;              // its item
 const WALL_MOST: i64 = 8 * 1024 * 1024; // a picture's file, at most (147)
@@ -2863,6 +2864,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Clock", ICON_WINDOW, -1, DO_CLOCK);
     add(PROGRAMS_MENU, "Calendar", ICON_WINDOW, -1, DO_CALENDAR);
     add(PROGRAMS_MENU, "Drift", ICON_WINDOW, -1, DO_DRIFT);
+    add(PROGRAMS_MENU, "Tunes", ICON_SOUND, -1, DO_TUNES);
     add(SETTINGS_MENU, "Theme: Classic", ICON_COLOR, -1, DO_THEME);     // (180)
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
@@ -3103,6 +3105,8 @@ fn act(action: i64) {
         show_program("rally");
     } else if action == DO_DRIFT {
         show_program("drift");          // (step 194)
+    } else if action == DO_TUNES {
+        show_program("tunes");          // (step 195)
     } else if action == DO_ABOUT {
         measure_about();                // (Step 132: the numbers, now.)
         show_window(DO_ABOUT, 300, 220, 420, 300, "About hobby_os", paint_about, no_event);

@@ -1,0 +1,343 @@
+// tunes.hob - a tune editor (step 195)
+//
+//     hobby> tunes                tune.txt, in the current folder
+//     hobby> tunes song.txt
+//
+// A tune is 32 steps, each one note or a rest, on a grid: the steps
+// across, the notes up, two octaves of white keys from C4 to C6. A click
+// on a square puts that note in that step (a click on it again takes it
+// out); with the keys, the arrows move the square outlined and Space does
+// the same. P plays the tune, or stops it; + and - make it faster and
+// slower; C clears it; S saves it; Esc quits.
+//
+// A step's note is played by the kernel (tone, step 142), when its time
+// comes: the frames keep the time, so the line showing where it's
+// playing and what's heard go together, and P can stop it at once.
+//
+// The file is text, so it can be read, and written by hand:
+//
+//     tempo 200
+//     C4 E4 G4 C5 . G4 E4 . ...
+//
+// "tempo" is a step's length in milliseconds; then 32 words: a note's
+// name, or "." for a rest. (docs/195-tunes.md)
+
+import "std";
+import "gfx";
+import "window";
+
+const STEPS: i64 = 32;
+const NOTES: i64 = 15;                  // C4 to C6, without the black keys
+const BAR_H: i64 = 40;
+const HELP_H: i64 = 30;
+const LABEL_W: i64 = 40;                // the notes' names, on the left
+const FRAME_MS: i64 = 10;               // (Short: a step starts on time.)
+const SLOWEST: i64 = 600;               // a step, in ms
+const FASTEST: i64 = 80;
+const PAGE: u32 = 0x1e2233;             // night blue
+const BAR: u32 = 0x2e3450;
+const CELL: u32 = 0x2b3148;
+const CELL_BEAT: u32 = 0x343b56;        // every fourth step's: the beats
+const CELL_C: u32 = 0x3a4262;           // the Cs' rows, to find them
+const LINE: u32 = 0x1e2233;
+const CURSOR: u32 = 0xf2e9e4;
+const PLAYING: u32 = 0x4a5580;          // the step being played
+const TEXT: u32 = 0xf2e9e4;
+const MUTED: u32 = 0x9aa3c0;
+const KEY_EQUAL: i64 = 13;              // + (on the = key), and - (gfx.hob
+const KEY_MINUS: i64 = 12;              // has the others)
+
+names: [_][]const u8 = { "C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5", "D5", "E5",
+                         "F5", "G5", "A5", "B5", "C6" };
+hertz: [_]i64 = { 262, 294, 330, 349, 392, 440, 494, 523, 587, 659, 698, 784, 880, 988,
+                  1047 };
+colours: [_]u32 = { 0xe63946, 0xf3722c, 0xf8961e, 0xf9c74f, 0x90be6d, 0x43aa8b, 0x4d908e,
+                    0xe63946, 0xf3722c, 0xf8961e, 0xf9c74f, 0x90be6d, 0x43aa8b, 0x4d908e,
+                    0xe63946 };     // a colour for each note, the same an
+                                    // octave up
+
+tune: [STEPS]i64;                       // each step's note: 0 to 14, or -1
+tempo: i64 = 200;                       // a step's length, in ms
+file: []const u8 = "tune.txt";
+at_step: i64;                           // the square outlined: its step,
+at_note: i64 = 7;                       // and note (C5)
+playing: bool;
+play_step: i64;                         // the step heard now
+play_next: i64;                         // when the next one starts
+note: [64]u8;                           // the bar's: "saved tune.txt"
+note_len: i64;
+sans: ?*Font;
+bold: ?*Font;
+
+fn main(args: []u8) -> i64 {
+    word: []const u8, _: []const u8 = split_word(args);
+    if word.len > 0 {
+        file = word;
+    }
+    for i: i64 in 0..STEPS {
+        tune[i] = -1;
+    }
+    load();
+    if !frame_open("Tunes", 120, 80, 700, 440, true) {
+        print("tunes: no screen (make screen has one)\n");
+        return 1;
+    }
+    sans = gfx_font_load("/sans.font");
+    bold = gfx_font_load("/sans_bold.font");
+    next: i64 = uptime();
+    while read_keys() {
+        if playing && uptime() >= play_next {
+            play_on();
+        }
+        _ = frame_resized();
+        draw();
+        frame_show();
+        next += FRAME_MS;
+        pause: i64 = next - uptime();
+        if pause > 0 {
+            sleep(pause);
+        } else {
+            next = uptime();
+        }
+    }
+    return 0;
+}
+
+// read_keys: the keys, and the mouse's clicks, since the last frame ->
+// false for Esc.
+fn read_keys() -> bool {
+    while true {
+        key: i64 = frame_key();
+        if key == 0 {
+            return true;
+        }
+        if key < 0 {
+            continue;
+        }
+        note_len = 0;                   // (A word on the bar: until the
+        if key == KEY_ESC {             // next key.)
+            return false;
+        } else if key == BTN_LEFT {
+            mx: i64, my: i64, _: i64 = frame_mouse();
+            step: i64, n: i64 = square_at(mx, my);
+            if step >= 0 {
+                at_step = step;
+                at_note = n;
+                put();
+            }
+        } else if key == KEY_LEFT {
+            at_step = (at_step + STEPS - 1) % STEPS;
+        } else if key == KEY_RIGHT {
+            at_step = (at_step + 1) % STEPS;
+        } else if key == KEY_UP {
+            at_note = min(at_note + 1, NOTES - 1);
+        } else if key == KEY_DOWN {
+            at_note = max(at_note - 1, 0);
+        } else if key == KEY_SPACE || key == KEY_ENTER {
+            put();
+            at_step = (at_step + 1) % STEPS;    // (Typed in, a step at a
+        } else if key == KEY_P {                // time.)
+            playing = !playing;
+            play_step = -1;
+            play_next = uptime();
+        } else if key == KEY_EQUAL {
+            tempo = max(tempo - 20, FASTEST);
+        } else if key == KEY_MINUS {
+            tempo = min(tempo + 20, SLOWEST);
+        } else if key == KEY_C {
+            for i: i64 in 0..STEPS {
+                tune[i] = -1;
+            }
+        } else if key == KEY_S {
+            save();
+        }
+    }
+    return true;
+}
+
+// put: the note outlined, in its step; there already, taken out. It's
+// heard as it's put.
+fn put() {
+    if tune[at_step] == at_note {
+        tune[at_step] = -1;
+        return;
+    }
+    tune[at_step] = at_note;
+    if !playing {
+        _ = tone(hertz[at_note], 150);
+    }
+}
+
+// play_on: the next step, now: its note, a little shorter than the step
+// (notes that follow each other are heard as two). After the last, it
+// stops.
+fn play_on() {
+    play_step += 1;
+    if play_step >= STEPS {
+        playing = false;
+        return;
+    }
+    n: i64 = tune[play_step];
+    if n >= 0 {
+        _ = tone(hertz[n], tempo - tempo / 8);
+    }
+    play_next += tempo;
+}
+
+// --- The file -----------------------------------------------------------------
+
+// load: the tune in file, if there's one: "tempo 200", then the steps.
+fn load() {
+    room: [1024]u8;
+    fd: i64 = open(file, OPEN_READ);
+    if fd < 0 {
+        return;
+    }
+    n: i64 = read(fd, room[..]);
+    _ = close(fd);
+    if n <= 0 {
+        return;
+    }
+    rest: []const u8 = room[0..n];
+    step: i64 = 0;
+    while true {
+        word: []const u8, more: []const u8 = split_word(rest);
+        rest = more;
+        if word.len == 0 {
+            break;
+        }
+        if equal(word, "tempo") {
+            value: []const u8, after: []const u8 = split_word(rest);
+            rest = after;
+            t: i64, ok: bool = parse_int(value);
+            if ok {
+                tempo = clamp(t, FASTEST, SLOWEST);
+            }
+        } else if step < STEPS {
+            tune[step] = -1;
+            for i: i64 in 0..NOTES {
+                if equal(word, names[i]) {
+                    tune[step] = i;
+                }
+            }
+            step += 1;
+        }
+    }
+}
+
+// save: the tune, in file; the bar says so.
+fn save() {
+    room: [512]u8;
+    b: Builder = builder(room[..]);
+    f: Format = b.format("tempo {}\n");
+    f.int(tempo);
+    _ = f.done();
+    for i: i64 in 0..STEPS {
+        if tune[i] >= 0 {
+            b.add(names[tune[i]]);
+        } else {
+            b.add(".");
+        }
+        if i == STEPS - 1 {
+            b.add("\n");
+        } else if i % 8 == 7 {
+            b.add("  ");                // (A bar's 8 steps, apart.)
+        } else {
+            b.add(" ");
+        }
+    }
+    t: Builder = builder(note[..]);
+    if write_file(file, b.text()) == 0 {
+        t.add("saved ");
+        t.add(file);
+    } else {
+        t.add("not saved: can't write ");
+        t.add(file);
+    }
+    note_len = t.len;
+}
+
+// --- Drawing ------------------------------------------------------------------
+
+// grid: the squares' size, and where the first one is.
+fn grid() -> (i64, i64, i64, i64) {
+    w: i64 = max((screen_width - LABEL_W - 12) / STEPS, 4);
+    h: i64 = max((screen_height - BAR_H - HELP_H - 12) / NOTES, 4);
+    return w, h, LABEL_W + 6, BAR_H + 6;
+}
+
+// square_at: the step and the note under (x, y), or -1.
+fn square_at(x: i64, y: i64) -> (i64, i64) {
+    w: i64, h: i64, left: i64, top: i64 = grid();
+    if x < left || y < top || x >= left + w * STEPS || y >= top + h * NOTES {
+        return -1, -1;
+    }
+    return (x - left) / w, NOTES - 1 - (y - top) / h;
+}
+
+fn draw() {
+    gfx_clear(PAGE);
+    draw_bar();
+    w: i64, h: i64, left: i64, top: i64 = grid();
+    for n: i64 in 0..NOTES {
+        y: i64 = top + (NOTES - 1 - n) * h;
+        text_at(sans, 8, y + (h - 14) / 2, names[n], MUTED);
+        for s: i64 in 0..STEPS {
+            x: i64 = left + s * w;
+            back: u32 = CELL;
+            if playing && s == play_step {
+                back = PLAYING;
+            } else if n % 7 == 0 {
+                back = CELL_C;
+            } else if s % 4 == 0 {
+                back = CELL_BEAT;
+            }
+            if tune[s] == n {
+                back = colours[n];
+            }
+            gfx_rect(x, y, w - 1, h - 1, back);
+        }
+    }
+    cx: i64 = left + at_step * w;       // The square outlined.
+    cy: i64 = top + (NOTES - 1 - at_note) * h;
+    gfx_rect(cx - 1, cy - 1, w + 1, 2, CURSOR);
+    gfx_rect(cx - 1, cy + h - 2, w + 1, 2, CURSOR);
+    gfx_rect(cx - 1, cy - 1, 2, h + 1, CURSOR);
+    gfx_rect(cx + w - 2, cy - 1, 2, h + 1, CURSOR);
+    text_at(sans, 8, screen_height - HELP_H + 6,
+            "click or space: a note     p: play     + -: faster, slower     c: clear     s: save     esc: quit",
+            MUTED);
+}
+
+// draw_bar: "tunes", and the file, the tempo, or what's playing.
+fn draw_bar() {
+    gfx_rect(0, 0, screen_width, BAR_H, BAR);
+    text_at(bold, 12, 12, "tunes", TEXT);
+    room: [96]u8;
+    b: Builder = builder(room[..]);
+    if note_len > 0 {
+        b.add(note[0..note_len]);
+    } else if playing {
+        f: Format = b.format("playing: step {} of {}");
+        f.int(max(play_step + 1, 1));
+        f.int(STEPS);
+        _ = f.done();
+    } else {
+        g: Format = b.format("{}     {} ms a step     {} {}");
+        g.str(file);
+        g.int(tempo);
+        g.str(names[at_note]);
+        g.int(at_step + 1);
+        _ = g.done();
+    }
+    text_at(sans, 76, 13, b.text(), TEXT);
+}
+
+fn text_at(font: ?*Font, x: i64, y: i64, text: []const u8, color: u32) {
+    f: ?*Font = font;
+    if f != null {
+        _ = f.draw(x, y, text, color);
+    } else {
+        gfx_text(x, y, text, color, 1);
+    }
+}

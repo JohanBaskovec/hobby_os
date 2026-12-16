@@ -105,6 +105,7 @@ CLOCK_PROGRAM = os.path.join(ROOT, "build", "user", "clock")   # step 160
 ZONE = os.path.join(ROOT, "build", "user", "zone")              # step 167
 AGENDA = os.path.join(ROOT, "build", "user", "agenda")          # step 178
 DRIFT = os.path.join(ROOT, "build", "user", "drift")            # step 194
+TUNES = os.path.join(ROOT, "build", "user", "tunes")            # step 195
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 GFX = os.path.join(ROOT, "disk", "gfx.hob")
 WINDOW = os.path.join(ROOT, "disk", "window.hob")      # step 100
@@ -879,7 +880,8 @@ def test_terminal(m):
 # The Programs menu's items, in order (step 107): it sits on the taskbar,
 # so each one more moves the others up.
 PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files",
-            "Sketch", "Rally", "Chat", "Page Viewer", "Pictures", "Clock", "Calendar", "Drift"]
+            "Sketch", "Rally", "Chat", "Page Viewer", "Pictures", "Clock", "Calendar", "Drift",
+            "Tunes"]
 
 
 def program_y(name):
@@ -3256,6 +3258,69 @@ def test_drift(m):
     leave_desk(m, start)
 
 
+# tunes' grid, in a window of desk's: at (120, 80), its inside at (124,
+# 103), 700 x 440; squares of 20 x 23 from (46, 46), the high notes on top.
+TUNES_COLOURS = [(0xe6, 0x39, 0x46), (0xf3, 0x72, 0x2c), (0xf8, 0x96, 0x1e), (0xf9, 0xc7, 0x4f),
+                 (0x90, 0xbe, 0x6d), (0x43, 0xaa, 0x8b), (0x4d, 0x90, 0x8e)]
+TUNES_TEXT, TUNES_C_ROW = (0xf2, 0xe9, 0xe4), (0x3a, 0x42, 0x62)
+
+
+def tunes_square(step, note):
+    """The middle of tunes' square for this step (0 to 31) and note (0,
+    C4, to 14, C6), on the screen."""
+    return 124 + 46 + 20 * step + 10, 103 + 46 + 23 * (14 - note) + 11
+
+
+def test_tunes(m):
+    """tunes (step 195), a tune editor: a note a step, on a grid; clicked,
+    or typed with the arrows and Space; P plays it (the kernel's tones,
+    step 142), S saves it as text."""
+    sans = read_hob_font(SANS)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Tunes")
+    bar = lambda text: text_shown(m, sans, 124 + 76, 103 + 13, text, TUNES_TEXT)
+    check("tunes: its bar: the file, the tempo, the square outlined",
+          soon(lambda: bar("tune.txt     200 ms a step     C5 1")))
+    for step, note in ((0, 0), (1, 2), (2, 4)):     # C4, E4, G4
+        m.click(*tunes_square(step, note))
+    m.move(600, 760)
+    check("tunes: a click, a note in its step, its colour",
+          wait_pixel(m, *tunes_square(0, 0), TUNES_COLOURS[0])
+          and wait_pixel(m, *tunes_square(1, 2), TUNES_COLOURS[2])
+          and wait_pixel(m, *tunes_square(2, 4), TUNES_COLOURS[4]))   # (The
+                                        # pointer, gone from it.)
+    m.press("right")
+    for _ in range(3):
+        m.press("up")
+    m.press("spc")                      # C5, in the fourth step.
+    check("tunes: typed: the arrows, then Space",
+          wait_pixel(m, *tunes_square(3, 7), TUNES_COLOURS[0])
+          and soon(lambda: bar("tune.txt     200 ms a step     C5 5")))
+    m.click(*tunes_square(0, 0))        # Again: taken out.
+    m.move(600, 760)
+    check("tunes: a note clicked again, taken out",
+          wait_pixel(m, *tunes_square(0, 0), TUNES_C_ROW))
+    m.press("equal")
+    check("tunes: +, faster", soon(lambda: bar("tune.txt     180 ms a step     C4 1")))
+    m.press("p")
+    check("tunes: P, it plays", soon(lambda: bar("playing: step ")))
+    m.press("p")
+    check("tunes: P again, it stops", soon(lambda: bar("tune.txt     180 ms a step")))
+    m.press("s")
+    check("tunes: S, saved", soon(lambda: bar("saved tune.txt")))
+    m.press("esc")
+    wait_pixel(m, 400, 600, D_DESKTOP)
+    leave_desk(m, start)
+    out = m.command("cat tune.txt")
+    check("tunes: the file: the tempo, then a word a step",
+          out == "tempo 180\n. E4 G4 C5 . . . .  " + "  ".join([" ".join(["."] * 8)] * 3) + "\n",
+          out)
+    m.command("rm tune.txt")
+
+
 def test_games_in_windows(m):
     """sketch and rally in windows (step 108): window.hob's frames turn
     desk's events into keys, EVENT_KEY_UP included, and show what they
@@ -3512,7 +3577,7 @@ def main():
                      DESK, DATE, GREETER, CALCULATOR, EDITOR, PROCESSES, WINDOW, escapes,
                      TERMINAL, SH, ECHO, PS, CLEAR, FILES, LS, GREP, MKDIR, RM,
                      TALK, CHAT, VIEW, SERVE, INDEX_HTML, accents, crash, hang, slow, numbers, big,
-                     PICTURES, pics, NOTIFY, CLOCK_PROGRAM, ZONE, AGENDA, DRIFT]
+                     PICTURES, pics, NOTIFY, CLOCK_PROGRAM, ZONE, AGENDA, DRIFT, TUNES]
                      + test_pictures_files(tmp))
 
         m = Machine(image, screen=True)
@@ -3821,6 +3886,7 @@ def main():
         test_page_viewer(m)
         test_games_in_windows(m)
         test_drift(m)
+        test_tunes(m)
         test_pictures(m)
         test_memory_comes_back(m)
         test_start_menu(m)              # (It powers the machine off.)
