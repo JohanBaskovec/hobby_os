@@ -298,6 +298,7 @@ Each step has a lesson in `docs/`:
 | 190 | find: the files and folders under some folders, a folder before its contents, sorted by name; `-name pattern` with sh's wildcards (now std's `name_matches`, which sh uses too), `-type f\|d\|l`; links are listed but not followed | [docs/190-find.md](docs/190-find.md) |
 | 191 | df and du: df prints the disk's size, used and free room from `system_info` (in K, or blocks with `-b`), the use rounded up; du adds up the blocks the files under folders take, a folder's own entries included, a line for each folder after the folders in it, `-s` for totals only; why the two don't agree | [docs/191-df-and-du.md](docs/191-df-and-du.md) |
 | 192 | Search in Files: Edit, Find (Ctrl-F) looks in the folder shown and every folder below it, a queue of folders, for names with a part typed (or a pattern with `*` and `?`), capitals or not; what it finds becomes the rows, by their paths from the folder, to open, go into, copy or delete; Esc goes back | [docs/192-search-in-files.md](docs/192-search-in-files.md) |
+| 193 | Shapes and fill in Sketch: tools on keys (P pen, L line, B box, O oval, F fill) named on the bar; a shape follows the drag from a copy of the page made when the button went down, and is drawn for good when it is let go (Esc: not at all); the oval from its box with sqrt; fill floods the area of one colour from a list of pixels to look at | [docs/193-shapes-and-fill.md](docs/193-shapes-and-fill.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -823,7 +824,7 @@ assembled.
   - [x] 191. df and du
   - [x] 192. Search in Files
 - [ ] 193-196. Things to make and play with
-  - [ ] 193. Shapes and fill in Sketch
+  - [x] 193. Shapes and fill in Sketch
   - [ ] 194. A puzzle of our own
   - [ ] 195. A tune editor
   - [ ] 196. A screensaver

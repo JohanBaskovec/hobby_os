@@ -288,8 +288,8 @@ def bar_text(m):
     """sketch's bar, written with the fonts of step 92: exactly the pixels
     the .font files say, and none more."""
     pixels, _ = font_pixels(read_hob_font(SANS_BOLD), 12, 14, "sketch")
-    help_pixels, _ = font_pixels(read_hob_font(SANS), 80, 14, "arrows or mouse: draw     "
-                                 "space or right button: colour     c: clear     s: save     esc: quit")
+    help_pixels, _ = font_pixels(read_hob_font(SANS), 80, 14, "p l b o f: pen line box oval "
+                                 "fill     space: colour     c: clear     s: save     esc: quit")
     pixels |= help_pixels
     width, _, rgb = m.screenshot()
     wrong = [(x, y) for y in range(0, 40) for x in range(0, 900)
@@ -3612,6 +3612,44 @@ def main():
         check("sketch: the wheel, the colour before", wait_pixel(m, *SWATCH, RED))
         m.click(200, 600)
         check("sketch: a click, a dot", wait_pixel(m, 198, 598, RED))   # (Beside the pointer.)
+
+        # Shapes and fill (step 193).
+        sans = read_hob_font(SANS)
+        m.press("b")
+        check("sketch: B, the box, said on the bar",
+              soon(lambda: text_shown(m, sans, 1024 - 80, 14, "box", PAPER)))
+        m.drag([(300, 250), (400, 300), (500, 350)])
+        check("sketch: a box, from where the button went down to where it was let go",
+              wait_pixel(m, 400, 250, RED) and pixel(m, 300, 300) == RED
+              and pixel(m, 500, 300) == RED and pixel(m, 400, 350) == RED)
+        check("sketch: where it was on the way, the page again",
+              pixel(m, 400, 300) == PAPER and pixel(m, 350, 300) == PAPER)
+        m.press("f")
+        m.press("spc")
+        m.click(400, 300)
+        check("sketch: F, a fill: inside the box, not outside",
+              wait_pixel(m, 350, 320, GREEN) and pixel(m, 450, 270) == GREEN
+              and pixel(m, 400, 250) == RED and pixel(m, 700, 320) == PAPER)
+        m.press("o")
+        m.drag([(300, 450), (500, 550)])
+        check("sketch: an oval, in the box the drag made",
+              wait_pixel(m, 300, 500, GREEN) and pixel(m, 400, 450) == GREEN
+              and pixel(m, 400, 550) == GREEN and pixel(m, 400, 500) == PAPER
+              and pixel(m, 305, 455) == PAPER)
+        m.press("l")
+        m.drag([(650, 250), (750, 350)])
+        check("sketch: a line", wait_pixel(m, 700, 300, GREEN) and pixel(m, 700, 250) == PAPER)
+        m.press("b")
+        m.move(800, 250)
+        time.sleep(0.05)
+        m.button(True)
+        time.sleep(0.05)
+        m.move(900, 350)
+        check("sketch: a box, while the button is held", wait_pixel(m, 850, 250, GREEN))
+        m.press("esc")
+        check("sketch: Esc, the box drawn no more", wait_pixel(m, 850, 250, PAPER))
+        m.button(False)
+        m.press("p")
         m.press("esc")
         m.wait_prompt(start)
         screen = m.screen_text()

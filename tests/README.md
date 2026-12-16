@@ -900,6 +900,14 @@ Esc goes back; a folder found is gone into; a wildcard in capitals, from
 the menu, finds files in that folder and below; and a name nowhere is
 said.
 
+Step 193
+([docs/193-shapes-and-fill.md](../docs/193-shapes-and-fill.md)):
+tests/screen.py checks the new help on sketch's bar pixel for pixel,
+then B named on the bar, a box from where the button went down to where
+it was let go with nothing left where the drag passed, a fill inside the
+box and not outside, an oval in the box a drag made, a line, and a box
+shown while the button is held that Esc takes away.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

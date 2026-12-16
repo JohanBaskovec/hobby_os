@@ -31,6 +31,13 @@
 // y1 colour", and C clears every page; a line from another is drawn as
 // if it were ours. The one that shares passes what one sends on to the
 // rest: up to 4 can join. (docs/164-shared-sketch.md)
+//
+// Since step 193, tools besides the pen: L a line, B a box, O an oval,
+// drawn from where the button goes down to where it's let go (with the
+// keys: Enter, the arrows, Enter), and F a fill, where the button goes
+// down (or Enter). P is the pen again. Each is sent to the others as the
+// pen's lines are: "B x0 y0 x1 y1 colour", "O ...", "F x y colour".
+// (docs/193-shapes-and-fill.md)
 
 import "std";
 import "gfx";
@@ -46,6 +53,11 @@ const STEP: i64 = 3;                    // pixels per frame
 const FRAME_MS: i64 = 20;
 const SKETCH_PORT: i64 = 7779;          // (step 164)
 const PEERS: i64 = 4;                   // who share the page, at most
+const TOOL_PEN: i64 = 0;                // the tools (step 193)
+const TOOL_LINE: i64 = 1;
+const TOOL_BOX: i64 = 2;
+const TOOL_OVAL: i64 = 3;
+const TOOL_FILL: i64 = 4;
 
 held: [KEY_COUNT]bool;                  // the keys down now
 colors: [_]u32 = { 0x1d3557, 0xe63946, 0x2a9d8f, 0xf4a261, 0x6a4c93 };
@@ -63,6 +75,17 @@ peers: [PEERS]i64;                      // the connections to the others
 peer_count: i64;
 heard: [PEERS][256]u8;                  // what each sent, up to a "\n"
 heard_len: [PEERS]i64;
+tool_names: [_][]const u8 = { "pen", "line", "box", "oval", "fill" };
+tool_letters: [_][]const u8 = { "L", "L", "B", "O", "F" };     // sent
+tool: i64;                              // TOOL_...
+shaping: bool;                          // a line, box or oval, the button
+from_x: i64;                            // held: from here, to the pen
+from_y: i64;
+before: []u32;                          // the page before it: where the
+drawn_left: i64;                        // shape was last drawn comes back
+drawn_top: i64;                         // from here, as it follows the pen
+drawn_right: i64;
+drawn_bottom: i64;
 
 fn main(args: []u8) -> i64 {
     word: []const u8, _: []const u8 = split_word(args);
@@ -108,6 +131,7 @@ fn main(args: []u8) -> i64 {
         if frame_resized() {            // (In a window: a new size, a
             x = clamp(x, 0, screen_width - PEN);    // new page.)
             y = clamp(y, BAR_H, screen_height - PEN);
+            drop_shape();
             new_page();
         }
         mx: i64, my: i64, _: i64 = frame_mouse();
@@ -122,7 +146,7 @@ fn main(args: []u8) -> i64 {
         if !read_keys() {               // (A click: a dot where the
             break;                      // pointer is now.)
         }
-        if moved && held[BTN_LEFT] {    // Held: it draws.
+        if moved && held[BTN_LEFT] && tool == TOOL_PEN {    // Held: it draws.
             line(old_x, old_y, x, y);
             tell_line(old_x, old_y, x, y, -1);
         }
@@ -140,7 +164,9 @@ fn main(args: []u8) -> i64 {
         }
         x = clamp(x, 0, screen_width - PEN);
         y = clamp(y, BAR_H, screen_height - PEN);
-        if !moved && (x != old_x || y != old_y) {
+        if shaping && (x != old_x || y != old_y) {
+            show_shape();               // (A shape follows the pen.)
+        } else if !moved && (x != old_x || y != old_y) && tool == TOOL_PEN {
             frame_pointer_hide();       // (STEP is less than PEN: the
             line(old_x, old_y, x, y);   // squares overlap, no gaps.)
             tell_line(old_x, old_y, x, y, -1);
@@ -170,10 +196,38 @@ fn read_keys() -> bool {
         }
         if key < 0 {                    // Up.
             held[-key] = false;
+            if -key == BTN_LEFT && shaping {    // Let go: the shape is
+                finish_shape();                 // drawn.
+            }
         } else {                        // Down.
             held[key] = true;
-            if key == KEY_ESC {
+            if key == KEY_ESC && shaping {      // (A shape: not drawn.)
+                drop_shape();
+            } else if key == KEY_ESC {
                 return false;
+            } else if key == KEY_P || key == KEY_L || key == KEY_B || key == KEY_O
+                      || key == KEY_F {
+                if shaping {
+                    finish_shape();
+                }
+                tool = TOOL_PEN;
+                if key == KEY_L {
+                    tool = TOOL_LINE;
+                } else if key == KEY_B {
+                    tool = TOOL_BOX;
+                } else if key == KEY_O {
+                    tool = TOOL_OVAL;
+                } else if key == KEY_F {
+                    tool = TOOL_FILL;
+                }
+                draw_bar();
+            } else if (key == KEY_ENTER || key == BTN_LEFT) && tool == TOOL_FILL {
+                fill(x + PEN / 2, y + PEN / 2, colors[color]);
+                tell_fill(x + PEN / 2, y + PEN / 2, -1);
+            } else if key == KEY_ENTER && shaping {
+                finish_shape();
+            } else if (key == KEY_ENTER || key == BTN_LEFT) && tool != TOOL_PEN {
+                start_shape();
             } else if key == KEY_SPACE || key == BTN_RIGHT || key == BTN_WHEEL_DOWN {
                 color = (color + 1) % colors.len;
                 draw_bar();
@@ -181,11 +235,13 @@ fn read_keys() -> bool {
                 color = (color + colors.len - 1) % colors.len;
                 draw_bar();
             } else if key == KEY_C {
+                drop_shape();
                 new_page();
                 tell("C\n", -1);
             } else if key == KEY_S {
                 save();
-            } else if key == BTN_LEFT {     // A dot, even without moving.
+            } else if key == BTN_LEFT && tool == TOOL_PEN {     // A dot, even
+                                                                // without moving.
                 frame_pointer_hide();
                 line(x, y, x, y);
                 tell_line(x, y, x, y, -1);
@@ -251,18 +307,248 @@ fn line_in(x0: i64, y0: i64, x1: i64, y1: i64, ink: u32) {
     gfx_damage(left, top, max(x0, x1) - left + PEN, max(y0, y1) - top + PEN);
 }
 
+// --- Shapes and fill (step 193) ----------------------------------------------
+
+// start_shape: a line, a box or an oval, from where the pen is. The page
+// is kept as it is, in before: as the shape follows the pen, where it was
+// comes back from there.
+fn start_shape() {
+    frame_pointer_hide();
+    bytes: []u8 = try_alloc(screen.len * 4);
+    if bytes.len == 0 {
+        say_note("no room for a shape");
+        return;
+    }
+    before = (bytes.ptr as i64 as *u32)[0..screen.len];
+    for i: i64 in 0..screen.len {
+        before[i] = screen[i];
+    }
+    shaping = true;
+    from_x = x;
+    from_y = y;
+    drawn_right = -1;                   // (Not drawn yet.)
+    show_shape();
+}
+
+// show_shape: the shape, from where it started to the pen, in place of
+// where it was.
+fn show_shape() {
+    frame_pointer_hide();
+    restore_drawn();
+    draw_shape(tool, from_x, from_y, x, y, colors[color]);
+    drawn_left = min(from_x, x);
+    drawn_top = min(from_y, y);
+    drawn_right = max(from_x, x) + PEN;
+    drawn_bottom = max(from_y, y) + PEN;
+}
+
+// restore_drawn: the page as it was, where the shape was last drawn.
+fn restore_drawn() {
+    if drawn_right < 0 {
+        return;
+    }
+    left: i64 = clamp(drawn_left, 0, screen_width);
+    right: i64 = clamp(drawn_right, 0, screen_width);
+    for row: i64 in clamp(drawn_top, 0, screen_height)..clamp(drawn_bottom, 0, screen_height) {
+        at: i64 = row * screen_width;
+        for i: i64 in at + left..at + right {
+            screen[i] = before[i];
+        }
+    }
+    gfx_damage(left, drawn_top, right - left, drawn_bottom - drawn_top);
+    drawn_right = -1;
+}
+
+// finish_shape: the shape stays as it's drawn now; the others are told.
+fn finish_shape() {
+    tell_shape(tool_letters[tool], from_x, from_y, x, y, -1);
+    shaping = false;
+    free_before();
+}
+
+// drop_shape: no shape after all (Esc): the page as it was.
+fn drop_shape() {
+    if !shaping {
+        return;
+    }
+    frame_pointer_hide();
+    restore_drawn();
+    shaping = false;
+    free_before();
+}
+
+fn free_before() {
+    free((before.ptr as i64 as *u8)[0..before.len * 4]);
+    before = before[0..0];
+}
+
+// draw_shape: a line, a box or an oval, between two places of the pen
+// (its top left corners): the pen's own size is its thickness.
+fn draw_shape(kind: i64, x0: i64, y0: i64, x1: i64, y1: i64, ink: u32) {
+    if kind == TOOL_BOX {
+        line_in(x0, y0, x1, y0, ink);
+        line_in(x1, y0, x1, y1, ink);
+        line_in(x1, y1, x0, y1, ink);
+        line_in(x0, y1, x0, y0, ink);
+    } else if kind == TOOL_OVAL {
+        oval(x0, y0, x1, y1, ink);
+    } else {
+        line_in(x0, y0, x1, y1, ink);
+    }
+}
+
+// oval: the oval that fits in the box from (x0, y0) to (x1, y1). Its
+// points are (cx + dx, cy + dy) with (dx/rx)^2 + (dy/ry)^2 = 1: for each
+// dx, dy = ry * sqrt(1 - (dx/rx)^2), the same with dy and dx swapped
+// (where the oval is steep, a step of dx makes a big jump in dy: the other
+// way round, it doesn't), and each one four times: the oval is the same in
+// its four quarters.
+fn oval(x0: i64, y0: i64, x1: i64, y1: i64, ink: u32) {
+    left: i64 = min(x0, x1);
+    top: i64 = min(y0, y1);
+    w: i64 = abs(x1 - x0);
+    h: i64 = abs(y1 - y0);
+    if w == 0 || h == 0 {               // (Flat: a line.)
+        line_in(x0, y0, x1, y1, ink);
+        return;
+    }
+    rx: f64 = w as f64 / 2.0;
+    ry: f64 = h as f64 / 2.0;
+    for i: i64 in 0..w / 2 + 1 {
+        d: f64 = 1.0 - i as f64 / rx;  // (From the middle, over rx.)
+        quarters(left, top, w, h, i, (ry - ry * sqrt(max_f(1.0 - d * d, 0.0))) as i64, ink);
+    }
+    for i: i64 in 0..h / 2 + 1 {
+        d: f64 = 1.0 - i as f64 / ry;
+        quarters(left, top, w, h, (rx - rx * sqrt(max_f(1.0 - d * d, 0.0))) as i64, i, ink);
+    }
+    gfx_damage(left, top, w + PEN, h + PEN);
+}
+
+// quarters: a point of the oval, (dx, dy) in from its box's corner, in
+// each of the four corners.
+fn quarters(left: i64, top: i64, w: i64, h: i64, dx: i64, dy: i64, ink: u32) {
+    gfx_rect(left + dx, top + dy, PEN, PEN, ink);
+    gfx_rect(left + w - dx, top + dy, PEN, PEN, ink);
+    gfx_rect(left + dx, top + h - dy, PEN, PEN, ink);
+    gfx_rect(left + w - dx, top + h - dy, PEN, PEN, ink);
+}
+
+fn max_f(a: f64, b: f64) -> f64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+// fill: the pixels of one colour around (px, py), all that touch it
+// (not across the corners), in ink. A flood fill, by rows: the run of the
+// colour on the row is filled at once, and the rows above and below it
+// are looked at for where the colour goes on. What's still to look at is
+// a list of places (std's List, step 187), not recursion: a big page would
+// be thousands of calls deep.
+fn fill(px: i64, py: i64, ink: u32) {
+    if px < 0 || px >= screen_width || py < BAR_H || py >= screen_height {
+        return;
+    }
+    frame_pointer_hide();               // (Not the pointer's colour.)
+    w: i64 = screen_width;
+    old: u32 = screen[py * w + px];
+    if old == ink {
+        return;
+    }
+    left: i64 = px;                     // What changed, to show it.
+    right: i64 = px;
+    top: i64 = py;
+    bottom: i64 = py;
+    todo: List[i64];
+    todo.push(py * w + px);
+    while todo.count > 0 {
+        at: i64 = todo.pop();
+        fy: i64 = at / w;
+        if screen[at] != old {
+            continue;                   // (Filled since it was added.)
+        }
+        a: i64 = at % w;                // The run: from a to z.
+        while a > 0 && screen[fy * w + a - 1] == old {
+            a -= 1;
+        }
+        z: i64 = at % w;
+        while z < w - 1 && screen[fy * w + z + 1] == old {
+            z += 1;
+        }
+        for i: i64 in a..z + 1 {
+            screen[fy * w + i] = ink;
+        }
+        left = min(left, a);
+        right = max(right, z);
+        top = min(top, fy);
+        bottom = max(bottom, fy);
+        for k: i64 in 0..2 {            // Above, and below: the start of
+            ny: i64 = fy - 1 + 2 * k;   // each run of the colour there.
+            if ny < BAR_H || ny >= screen_height {
+                continue;
+            }
+            i: i64 = a;
+            while i <= z {
+                if screen[ny * w + i] == old {
+                    todo.push(ny * w + i);
+                    while i <= z && screen[ny * w + i] == old {
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+    todo.free();
+    gfx_damage(left, top, right - left + 1, bottom - top + 1);
+}
+
+// tell_fill: "F x y colour", to the others.
+fn tell_fill(px: i64, py: i64, from: i64) {
+    if peer_count == 0 {
+        return;
+    }
+    room: [64]u8;
+    t: Builder = builder(room[..]);
+    f: Format = t.format("F {} {} {}\n");
+    f.int(px);
+    f.int(py - BAR_H);
+    f.int(color);
+    _ = f.done();
+    tell(t.text(), from);
+}
+
+// say_note: a word on the bar, once.
+fn say_note(text: []const u8) {
+    t: Builder = builder(note[..]);
+    t.add(text);
+    note_len = t.len;
+    draw_bar();
+    note_len = 0;
+}
+
+
 // --- A page shared (step 164) ------------------------------------------------
 
 // tell_line: a line we drew (or one from another, passed on), to the
 // others but from (-1: all): "L x0 y0 x1 y1 colour", from the page's
 // top left corner (under the bar).
 fn tell_line(x0: i64, y0: i64, x1: i64, y1: i64, from: i64) {
+    tell_shape("L", x0, y0, x1, y1, from);
+}
+
+// tell_shape: "L", a line; "B", a box; "O", an oval (step 193).
+fn tell_shape(letter: []const u8, x0: i64, y0: i64, x1: i64, y1: i64, from: i64) {
     if peer_count == 0 {
         return;
     }
     room: [64]u8;
     t: Builder = builder(room[..]);
-    t.add("L ");
+    t.add(letter);
+    t.add(" ");
     t.add_int(x0);
     t.add(" ");
     t.add_int(y0 - BAR_H);
@@ -351,11 +637,21 @@ fn heard_line(k: i64, text: []const u8) {
         return;
     }
     word: []const u8, rest: []const u8 = split_word(text);
-    if !equal(word, "L") {
+    kind: i64 = -1;                     // (Step 193: shapes, and fills.)
+    for i: i64 in 1..tool_letters.len {
+        if equal(word, tool_letters[i]) {
+            kind = i;
+        }
+    }
+    if kind < 0 {
         return;
     }
+    numbers: i64 = 5;
+    if kind == TOOL_FILL {
+        numbers = 3;
+    }
     n: [5]i64;
-    for i: i64 in 0..5 {
+    for i: i64 in 0..numbers {
         part: []const u8, more: []const u8 = split_word(rest);
         value: i64, ok: bool = parse_int(part);
         if !ok {
@@ -364,15 +660,31 @@ fn heard_line(k: i64, text: []const u8) {
         n[i] = value;
         rest = more;
     }
-    ink: u32 = colors[clamp(n[4], 0, colors.len - 1)];
+    ink: u32 = colors[clamp(n[numbers - 1], 0, colors.len - 1)];
     frame_pointer_hide();
-    line_in(clamp(n[0], 0, screen_width - PEN), clamp(n[1] + BAR_H, BAR_H, screen_height - PEN),
-            clamp(n[2], 0, screen_width - PEN), clamp(n[3] + BAR_H, BAR_H, screen_height - PEN), ink);
-    if listener >= 0 {                  // Passed on, to the others.
-        mine: i64 = color;
-        color = clamp(n[4], 0, colors.len - 1);
-        tell_line(n[0], n[1] + BAR_H, n[2], n[3] + BAR_H, k);
-        color = mine;
+    if shaping {                        // (Ours, being drawn: out of the
+        restore_drawn();                // way, then on top again, with
+    }                                   // theirs under it.)
+    if kind == TOOL_FILL {
+        fill(clamp(n[0], 0, screen_width - 1), clamp(n[1] + BAR_H, BAR_H, screen_height - 1), ink);
+    } else {
+        draw_shape(kind, clamp(n[0], 0, screen_width - PEN),
+                   clamp(n[1] + BAR_H, BAR_H, screen_height - PEN),
+                   clamp(n[2], 0, screen_width - PEN),
+                   clamp(n[3] + BAR_H, BAR_H, screen_height - PEN), ink);
+    }
+    if shaping {
+        for i: i64 in 0..screen.len {
+            before[i] = screen[i];
+        }
+        show_shape();
+    }
+    if listener >= 0 {                  // Passed on, to the others, as
+        room: [264]u8;                  // it came.
+        t: Builder = builder(room[..]);
+        t.add(text);
+        t.add("\n");
+        tell(t.text(), k);
     }
 }
 
@@ -394,7 +706,7 @@ fn say_peers() {
 fn draw_bar() {
     frame_pointer_hide();
     gfx_rect(0, 0, screen_width, BAR_H, BAR);
-    help: []const u8 = "arrows or mouse: draw     space or right button: colour     c: clear     s: save     esc: quit";
+    help: []const u8 = "p l b o f: pen line box oval fill     space: colour     c: clear     s: save     esc: quit";
     if note_len > 0 {                   // Just saved: said in its place.
         help = note[0..note_len];
     }
@@ -403,9 +715,11 @@ fn draw_bar() {
     if b != null && t != null {
         _ = b.draw(12, 14, "sketch", PAPER);
         _ = t.draw(80, 14, help, PAPER);
+        _ = t.draw(screen_width - 80, 14, tool_names[tool], PAPER);
     } else {
         gfx_text(12, 12, "sketch", PAPER, 2);
         gfx_text(120, 16, help, PAPER, 1);
+        gfx_text(screen_width - 80, 16, tool_names[tool], PAPER, 1);
     }
     gfx_rect(screen_width - 40, 8, 24, 24, PAPER);
     gfx_rect(screen_width - 37, 11, 18, 18, colors[color]);
