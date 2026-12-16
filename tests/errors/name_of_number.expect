@@ -1,0 +1,4 @@
+name_of_number.hob:3:29: error: name_of takes an enumeration's value, not i64
+    s: []const u8 = name_of(n);
+                            ^
+[exited with code 1]

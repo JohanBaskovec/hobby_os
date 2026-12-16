@@ -56,7 +56,7 @@ fn mixed(a: i64, b: i64) -> ([]const u8, i64) {
 
 // The error comes up through a function with a slice first: the error's
 // registers move (a1 -> a2).
-fn name_of(n: i64) -> ([]const u8, i64) {
+fn named(n: i64) -> ([]const u8, i64) {
     _ = try parse_digit(n as u8);
     return "ok", 0;
 }
@@ -114,7 +114,7 @@ fn main() -> i64 {
     print_char(' ');
     print_int(s.len as i64);
     print_char(' ');
-    s, err = name_of(65);
+    s, err = named(65);
     print_int(err);
     print_char('\n');
 

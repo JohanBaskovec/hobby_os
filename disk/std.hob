@@ -802,6 +802,27 @@ fn Format.done(f: *Format) -> bool {
     return !f.wrong && f.at == f.template.len;
 }
 
+// --- Enumerations by name (step 188) -----------------------------------------
+//
+// name_of(Color.green) is "green", and values_of(Color) all of Color's
+// values: both are hobc's own (built-ins). From a name, its value:
+//
+//   c: Color = Color.red;
+//   ok: bool = false;
+//   c, ok = value_named[Color]("blue");  Color.blue, true
+
+// value_named: the value of the enumeration T whose name is name -> it, and
+// true. None has that name: the first value, and false.
+fn value_named[T](name: []const u8) -> (T, bool) {
+    values: []const T = values_of(T);
+    for i: i64 in 0..values.len {
+        if equal(name_of(values[i]), name) {
+            return values[i], true;
+        }
+    }
+    return values[0], false;
+}
+
 // --- A list that grows (step 187) --------------------------------------------
 //
 //   names: List[[]const u8];            empty, with no memory yet

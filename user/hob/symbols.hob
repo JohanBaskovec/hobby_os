@@ -54,6 +54,8 @@ const BUILTIN_CSR_SET: i64 = -5;    // is in the instruction
 const BUILTIN_CSR_CLEAR: i64 = -6;
 const BUILTIN_EXPECT: i64 = -7;     // expect(condition), in tests (step 71)
 const BUILTIN_SQRT: i64 = -8;       // sqrt(x), an f64 or an f32: fsqrt (84)
+const BUILTIN_NAME_OF: i64 = -9;    // name_of(x), x an enumeration's value
+const BUILTIN_VALUES_OF: i64 = -10; // values_of(T), T an enumeration (188)
 
 const MAX_GLOBALS: i64 = 2048;      // (1024 until step 78: hobc's own
 const GLOBAL_SLOTS: i64 = 4096;     // names came close) twice as many: at
@@ -208,6 +210,14 @@ fn sym_init() {
     g.results = 1;
     g.ptypes[0] = TY_F64;
     g.rtypes[0] = TY_F64;
+    g = sym_add_global(Sym.builtin, "name_of");     // (Step 188.)
+    g.value = BUILTIN_NAME_OF;
+    g.params = 1;
+    g.results = 1;
+    g = sym_add_global(Sym.builtin, "values_of");
+    g.value = BUILTIN_VALUES_OF;
+    g.params = 1;
+    g.results = 1;
     if test_mode {                          // (Otherwise expect is a name
         g = sym_add_global(Sym.builtin, "expect");  // like any other: hobc
         g.value = BUILTIN_EXPECT;           // has one.)

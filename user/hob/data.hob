@@ -88,6 +88,7 @@ data_size: i64;
 bss_size: i64;
 pool_buf: []u8;
 pool_size: i64;
+pool_aligned: bool;                 // values_of's in it: at a multiple of 8
 fixups: [MAX_FIXUPS]Fixup;
 fixups_count: i64;
 
@@ -205,6 +206,9 @@ fn data_header() {
 //   in the data: the string's full address, 0x40000000 + its position
 //                (data can't be relative: it isn't an instruction)
 fn data_finish() {
+    if pool_aligned && code_pos % 8 != 0 {
+        emit_word(0);                       // (values_of's i64s: step 188.)
+    }
     pool_pos: i64 = code_pos;
     emit_bytes(pool_buf[..(pool_size + 3) & -4]);   // (A multiple of 4.)
     for i: i64 in 0..fixups_count {

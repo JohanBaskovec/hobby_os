@@ -1,0 +1,8 @@
+red green blue 
+blue, a constant
+[] for 7
+4 ports: ssh=22 http=80 https=443 alt=8080
+200 high
+web on https
+blue: found
+gopher: none, ssh

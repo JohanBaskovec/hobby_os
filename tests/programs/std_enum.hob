@@ -1,0 +1,71 @@
+// Enumerations by name (step 188): name_of, for a variable and for a
+// constant, for each value and for a number that's none of them;
+// values_of, for i64 and u8 enumerations with values given (and a u16
+// one in a struct); value_named, from std, found and not.
+import "std";
+
+enum Color { red, green, blue }
+enum Port: u16 { ssh = 22, http = 80, https = 443, alt = 8080 }
+enum Level: u8 { low = 1, high = 200 }
+
+struct Service {
+    name: []const u8,
+    port: Port,
+}
+
+fn show_color(c: Color) {
+    print(name_of(c));
+    print(" ");
+}
+
+fn main(args: []u8) -> i64 {
+    colors: []const Color = values_of(Color);
+    for i: i64 in 0..colors.len {
+        show_color(colors[i]);
+    }
+    print("\n");
+    print(name_of(Color.blue));
+    print(", a constant\n");
+    odd: Color = 7 as Color;
+    print("[");
+    print(name_of(odd));
+    print("] for 7\n");
+
+    ports: []const Port = values_of(Port);
+    print_int(ports.len);
+    print(" ports:");
+    for i: i64 in 0..ports.len {
+        print(" ");
+        print(name_of(ports[i]));
+        print("=");
+        print_int(ports[i] as i64);
+    }
+    print("\n");
+    levels: []const Level = values_of(Level);
+    print_int(levels[1] as i64);
+    print(" ");
+    print(name_of(levels[1]));
+    print("\n");
+
+    s: Service = Service { name: "web", port: Port.https };
+    print(s.name);
+    print(" on ");
+    print(name_of(s.port));
+    print("\n");
+
+    c: Color = Color.red;
+    ok: bool = false;
+    c, ok = value_named[Color]("blue");
+    print(name_of(c));
+    if ok {
+        print(": found\n");
+    }
+    p: Port = Port.ssh;
+    p, ok = value_named[Port]("gopher");
+    if !ok {
+        print("gopher: none, ");
+        print(name_of(p));
+        print("\n");
+    }
+    return 0;
+}

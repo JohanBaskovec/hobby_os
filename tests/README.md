@@ -863,6 +863,13 @@ pops, inserts and removes at both ends and in the middle, sorts its
 items through `all()`, pushes 100000 numbers, frees them all back, and
 keeps texts and structures in Lists too.
 
+Step 188 ([docs/188-enum-names.md](../docs/188-enum-names.md)):
+tests/programs/std_enum.hob writes each colour's name, a constant's
+name, nothing for a number outside the enumeration, all the values of an
+enumeration with gaps in its numbers, and finds values by their names,
+or not; tests/errors/name_of_number.hob and values_of_struct.hob are
+refused, with what was given in the place of an enumeration.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

@@ -978,6 +978,12 @@ slice.
 | `l.all() -> []T` | the items, as a slice (until the next push); `l.count`: how many |
 | `l.clear()`, `l.free()` | empty, its room kept; empty, its memory given back |
 
+An enumeration's values by name (step 188): `name_of(x)`, a built-in, is
+the name of x's value, a `[]const u8` (`""` if it's none of them);
+`values_of(T)`, a built-in too, is all of T's values, a `[]const T`, in
+the order they're written; `value_named[T](name: []const u8) -> (T, bool)`,
+in std, is the value with that name, and true.
+
 Until step 133, `alloc` only ever grew the heap (with `sbrk`), and memory
 was never given back. That's how many compilers manage memory: they run
 for a moment, then exit, and the kernel takes everything back. A program

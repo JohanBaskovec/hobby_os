@@ -1,0 +1,4 @@
+values_of_struct.hob:3:22: error: values_of takes an enumeration, not Point
+    return values_of(Point).len;
+                     ^
+[exited with code 1]

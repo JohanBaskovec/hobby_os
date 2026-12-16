@@ -2197,6 +2197,20 @@ fn compile_name(e: *Expr) {
                 set_expr(e, TY_NUMBER, true, size, Place.value);
                 return;
             }
+            if kind == Sym.builtin && g.value == BUILTIN_VALUES_OF {    // values_of(T)
+                lex_next();                 // (Step 188.)
+                expect(T_LPAREN, err_call_lparen);
+                line: i64 = tok.line;
+                col: i64 = tok.col;
+                t: i64 = parse_type();
+                if !is_enum(t) {
+                    type_error("values_of takes an enumeration, not ", t, "", 0, line, col);
+                }
+                expect(T_RPAREN, "expected ) after the type");
+                emit_values(t);
+                set_expr(e, make_type(TypeKind.const_slice, t, 0), false, 0, Place.value);
+                return;
+            }
             if kind == Sym.function && lex_peek() != T_LPAREN {  // Its address:
                 compile_func_value(g);                          // step 63.
                 set_expr(e, sig_type(g), false, 0, Place.value);
@@ -2508,6 +2522,9 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
     }
     if g.kind == Sym.builtin && g.value == BUILTIN_SQRT {
         return compile_sqrt(g);             // (One instruction: step 84.)
+    }
+    if g.kind == Sym.builtin && g.value == BUILTIN_NAME_OF {
+        return compile_name_of(g);          // (Not a call: step 188.)
     }
     if g.kind == Sym.builtin && g.value <= BUILTIN_CSR_READ {
         return compile_csr(g);              // (Not a call: step 70.)
@@ -3400,6 +3417,95 @@ fn compile_sqrt(g: *Global) -> i64 {
     expect(T_RPAREN, "expected ) after sqrt's argument");
     g.rtypes[0] = type;
     return 1;
+}
+
+// --- Enumerations by name (step 188) -----------------------------------------
+//
+// compile_name_of: name_of(x), x an enumeration's value -> its name, a
+// []const u8: "green" for Color.green. "" for a number that's none of its
+// values (x as Color can be any). For a constant, the name itself, like
+// "green" written in the program. Otherwise one comparison for each value:
+//
+//   <x>; mv t2, a0
+//   li t0, 0; bne t2, t0, 1f            red?
+//   <"red">; j end                      a0, a1: the name, from the pool
+// 1:li t0, 1; bne t2, t0, 2f            green?
+//   ...
+//   li a0, 0; li a1, 0                  none of them: ""
+// end:
+//
+// (A table, indexed by the value, would be faster for many values, but an
+// enumeration's values can be anything: enum Port: u16 { http = 80 }.)
+const NAMES_MOST: i64 = 1024;
+
+fn compile_name_of(g: *Global) -> i64 {
+    expect(T_LPAREN, err_call_lparen);
+    line: i64 = tok.line;
+    col: i64 = tok.col;
+    type: i64 = 0;
+    constant: bool = false;
+    value: i64 = 0;
+    type, constant, value = compile_expr();
+    if !is_enum(type) {
+        type_error("name_of takes an enumeration's value, not ", type, "", 0, line, col);
+    }
+    expect(T_RPAREN, "expected ) after name_of's argument");
+    g.rtypes[0] = string_type();
+    en: *Global = enum_entry(type);
+    if constant {
+        for i: i64 in en.first..en.first + en.nfields {
+            if fields[i].offset == value {
+                emit_string(fields[i].name);
+                return 1;
+            }
+        }
+        emit_li(A0, 0);
+        emit_li(A1, 0);
+        return 1;
+    }
+    if en.nfields > NAMES_MOST {
+        report_error("name_of: this enumeration has too many values (1024 at most)", line, col);
+    }
+    emit_mv(T2, A0);
+    ends: [NAMES_MOST]i64;              // the jumps to end, to patch
+    n: i64 = 0;
+    for i: i64 in en.first..en.first + en.nfields {
+        emit_li(T0, fields[i].offset);
+        skip: i64 = code_pos;
+        emit_b(BNE, T2, T0, 0);
+        emit_string(fields[i].name);
+        ends[n] = code_pos;
+        n += 1;
+        emit_j(JAL, ZERO, 0);
+        patch_b(skip, code_pos);
+    }
+    emit_li(A0, 0);
+    emit_li(A1, 0);
+    for k: i64 in 0..n {
+        patch_j(ends[k], code_pos);
+    }
+    return 1;
+}
+
+// emit_values: values_of(T): every value of the enumeration T, in the
+// order they're written, as a []const T. They're put in the pool, as
+// bytes, like a string: each as T's integer type is kept, at a multiple
+// of its size (the pool starts at a multiple of 8, then: data_finish).
+fn emit_values(t: i64) {
+    en: *Global = enum_entry(t);
+    size: i64 = type_size(t);
+    pool_size = (pool_size + 7) & -8;
+    pool_aligned = true;
+    first: i64 = pool_size;
+    bytes: [8]u8;
+    for i: i64 in en.first..en.first + en.nfields {
+        v: i64 = fields[i].offset;
+        for b: i64 in 0..size {
+            bytes[b] = ((v >> (b * 8)) & 255) as u8;
+        }
+        _ = pool_add(bytes[0..size]);
+    }
+    emit_pooled(first, en.nfields);
 }
 
 fn compile_csr(g: *Global) -> i64 {
