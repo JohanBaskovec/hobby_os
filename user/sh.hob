@@ -27,6 +27,15 @@
 //     sh> mkdir out && cd out         cd if mkdir worked
 //     sh> cat nope || echo no         echo if cat didn't
 //
+// Step 197: scripts. A file of lines, run one after another:
+//
+//     sh greet.sh ada grace           $1 is ada, $2 grace; $# is 2
+//     sh> greet.sh ada grace          (a name ending in .sh: the same)
+//
+// In a script, or typed: $0 to $9 (its name, then its arguments), $#
+// (how many), $@ (all of them), and # for a comment, to the end of the
+// line.
+//
 // It does what the kernel's shell does with a line (src/cmdline.hob), but
 // with system calls, as any program could: it opens the files of < and >
 // (open), makes the pipes (pipe), starts the programs (spawn_job) and
@@ -95,6 +104,9 @@ fn main(args: []u8) -> i64 {
     if args.len >= 3 && equal(args[0..3], "-c ") {      // sh -c "ls | wc":
         return run_line(args[3..]);                     // one line, and its
     }                                                   // exit code (174).
+    if args.len > 0 {                   // sh greet.sh ada: a script (197).
+        return run_script(args);
+    }
     input: Input;
     _ = open_input(&input, "sh", "");   // (The standard input.)
     text: [LINE]u8;
@@ -143,7 +155,7 @@ fn main(args: []u8) -> i64 {
 // x the first part set. -> the exit code of the last part that ran.
 fn run_line(text: []const u8) -> i64 {
     l: Line;
-    rest: []const u8 = text;
+    rest: []const u8 = without_comment(text);
     go: bool = true;                    // does this part run?
     while true {
         part: []const u8 = "";
@@ -158,6 +170,7 @@ fn run_line(text: []const u8) -> i64 {
             err: []const u8 = parse(&l, part);
             if err.len > 0 {
                 print_error("sh: ");
+                where();                // (In a script: "greet.sh:3: ".)
                 print_error(err);
                 print_error("\n");
                 last_code = 2;
@@ -236,6 +249,19 @@ code_text: [24]u8;                      // ($? as text)
 fn get_var(name: []const u8) -> []const u8 {
     if equal(name, "?") {
         return code_text[0..format_int(code_text[..], last_code)];
+    }
+    if equal(name, "#") {               // A script's (step 197).
+        return code_text[0..format_int(code_text[..], arg_count)];
+    }
+    if equal(name, "@") {
+        return all_args;
+    }
+    if name.len == 1 && name[0] >= '0' && name[0] <= '9' {
+        k: i64 = (name[0] - '0') as i64;
+        if k > arg_count {
+            return "";
+        }
+        return script_args[k];
     }
     k: i64 = find_var(name);
     if k < 0 {
@@ -698,6 +724,123 @@ fn show_history(rest: []const u8) -> i64 {
     return 0;
 }
 
+// --- Scripts (step 197) -----------------------------------------------------------
+//
+// "sh greet.sh ada grace": the file's lines, one after another, as if
+// typed; then sh ends, with the last one's exit code. $0 is the script's
+// name, $1 to $9 its arguments, $# how many there are, $@ all of them.
+// A name ending in .sh, typed as a command, is run that way: "greet.sh
+// ada" is "sh greet.sh ada", in a sh of its own.
+
+const ARGS: i64 = 10;                   // $0 to $9
+
+script_args: [ARGS][]const u8;          // (Slices of main's args.)
+arg_count: i64;                         // $#
+all_args: []const u8;                   // $@
+script_name: []const u8;                // for errors: "greet.sh:3: "
+script_line: i64;
+
+// run_script: sh greet.sh ada grace -> the last line's exit code.
+fn run_script(args: []const u8) -> i64 {
+    path: []const u8 = "";
+    rest: []const u8 = "";
+    path, rest = split_word(args);
+    data: []u8, err: i64 = read_file(path);
+    if err < 0 {
+        return complain(path, err);
+    }
+    script_args[0] = path;
+    while rest.len > 0 && rest[0] == ' ' {
+        rest = rest[1..];
+    }
+    all_args = rest;
+    while rest.len > 0 {
+        word: []const u8 = "";
+        word, rest = split_word(rest);
+        if word.len == 0 {
+            continue;
+        }
+        arg_count += 1;
+        if arg_count < ARGS {
+            script_args[arg_count] = word;
+        }
+    }
+    script_name = path;
+    lines: List[[]const u8];
+    start: i64 = 0;
+    for i: i64 in 0..data.len + 1 {
+        if i == data.len || data[i] == '\n' {
+            end: i64 = i;
+            if end > start && data[end - 1] == '\r' {
+                end -= 1;
+            }
+            if i < data.len || end > start {
+                lines.push(data[start..end]);
+            }
+            start = i + 1;
+        }
+    }
+    last_code = 0;
+    return run_lines(lines.all(), 0);
+}
+
+// run_lines: lines, one after another (the first is line first + 1 of
+// the script) -> the last one's exit code.
+fn run_lines(lines: [][]const u8, first: i64) -> i64 {
+    for i: i64 in 0..lines.len {
+        script_line = first + i + 1;
+        _ = run_line(lines[i]);
+    }
+    return last_code;
+}
+
+// where: in a script, "greet.sh:3: ", for an error.
+fn where() {
+    if script_name.len == 0 {
+        return;
+    }
+    room: [80]u8;
+    b: Builder = builder(room[..]);
+    f: Format = b.format("{}:{}: ");
+    f.str(script_name);
+    f.int(script_line);
+    _ = f.done();
+    print_error(b.text());
+}
+
+// one_char_var: $?, $#, $@, $0 to $9: a variable named by one character.
+fn one_char_var(c: u8) -> bool {
+    return c == '?' || c == '#' || c == '@' || c >= '0' && c <= '9';
+}
+
+// is_script: does the command's name end in .sh?
+fn is_script(words: []const u8) -> bool {
+    name: []const u8 = "";
+    rest: []const u8 = "";
+    name, rest = split_word(words);
+    return name.len > 3 && equal(name[name.len - 3..], ".sh");
+}
+
+// without_comment: the line up to a # that starts a word, outside quotes:
+// "echo hi   # says hi" is "echo hi   ". (# in a word is a character:
+// "$#", "a#b".)
+fn without_comment(text: []const u8) -> []const u8 {
+    quote: u8 = 0;
+    for i: i64 in 0..text.len {
+        d: u8 = text[i];
+        if quote != 0 {
+            if d == quote {
+                quote = 0;
+            }
+        } else if d == '\'' || d == '"' {
+            quote = d;
+        } else if d == '#' && (i == 0 || text[i - 1] == ' ' || text[i - 1] == '\t') {
+            return text[0..i];
+        }
+    }
+    return text;
+}
+
 // --- Reading a line --------------------------------------------------------------
 
 // parse: cut a line into commands, their words and their files. -> "" if
@@ -759,6 +902,7 @@ fn parse(l: *Line, text: []const u8) -> []const u8 {
             word: [TEXT]u8;             // except between quotes.
             n: i64 = 0;
             quote: u8 = 0;              // ' or ": inside quotes
+            quoted: bool = false;       // there were quotes: '' is a word
             wild: bool = false;         // a * or ?, not in quotes (183)
             while i < text.len {
                 d: u8 = text[i];
@@ -766,12 +910,13 @@ fn parse(l: *Line, text: []const u8) -> []const u8 {
                     quote = 0;          // The end of the quotes.
                 } else if quote == 0 && (d == '\'' || d == '"') {
                     quote = d;          // Their start.
+                    quoted = true;
                 } else if quote == 0 && (d == ' ' || d == '\t' || special(d)) {
                     break;              // The end of the word.
                 } else if quote != '\'' && d == '$' && i + 1 < text.len
-                          && (text[i + 1] == '?' || name_char(text[i + 1], true)) {
+                          && (one_char_var(text[i + 1]) || name_char(text[i + 1], true)) {
                     j: i64 = i + 1;     // $name, $?: its value (184).
-                    if text[j] == '?' {
+                    if one_char_var(text[j]) {      // $?, $1, $#, $@ (197)
                         j += 1;
                     } else {
                         while j < text.len && name_char(text[j], false) {
@@ -805,6 +950,8 @@ fn parse(l: *Line, text: []const u8) -> []const u8 {
                     return "one > per command";
                 }
                 c.output_len = put(c.output[..], 0, word[0..n]);
+            } else if n == 0 && !quoted {
+                // $2, with no second argument: no word at all (197).
             } else if wild {            // A pattern: the names it matches.
                 if !expand(c, word[0..n]) {
                     return "that command is too long";
@@ -1010,6 +1157,11 @@ fn run(l: *Line) -> i64 {
             to = ends[1];
         }
         words: []const u8 = c.words[0..c.words_len];
+        with_sh: [WORDS + 3]u8;         // "greet.sh ada": "sh greet.sh ada"
+        if is_script(words) {           // (step 197)
+            n: i64 = put(with_sh[..], 0, "sh ");
+            words = with_sh[0..put(with_sh[..], n, words)];
+        }
         if l.background {               // In the background: nobody waits;
             pids[k] = spawn_job(words, from, to, STDERR, NEW_GROUP, false, false);
         } else {                        // here, the keyboard is theirs.
@@ -1072,7 +1224,7 @@ fn run(l: *Line) -> i64 {
     if pids[l.count - 1] == 0 {
         return 1;
     }
-    if code != 0 {
+    if code != 0 && script_name.len == 0 {      // (In a script: only $?.)
         print("[exited with code ");
         print_int(code);
         print("]\n");

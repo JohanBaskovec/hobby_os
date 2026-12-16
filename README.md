@@ -302,6 +302,7 @@ Each step has a lesson in `docs/`:
 | 194 | drift, a sliding puzzle of our own: the arrows tilt the board, and every loose stone slides until it meets a wall or another stone; bring the gold stone to rest on the ring, in as few tilts as you can (U undoes a tilt, R starts again, N skips); 8 levels, their pars found by a search through every board a level can reach | [docs/194-drift.md](docs/194-drift.md) |
 | 195 | tunes, a tune editor: 32 steps of two octaves on a grid, a note a step, each note its colour; a click or Space puts one in (or takes it out), the arrows move; P plays it on the kernel's tones and lights the step playing, + and - change the tempo; S saves it as text, a word a step, and it reads that back | [docs/195-tunes.md](docs/195-tunes.md) |
 | 196 | A screensaver, in desk: after 5 minutes without a key or the mouse (the `saver` setting; 0 is never), or at once from Programs, a ring of dots following a curve that turns (sines from math.hob), drawn over everything, the taskbar too; the mouse or a key brings the desktop back; desk's menus hold 24 items now | [docs/196-screensaver.md](docs/196-screensaver.md) |
+| 197 | Scripts: `sh greet.sh ada grace` runs a file's lines one after another, as typed, then ends with the last one's code; a command named `*.sh` is run that way; `$0` to `$9`, `$#`, `$@`; `#` starts a comment; a mistake says the script and the line; an unquoted word that comes out empty is no word | [docs/197-scripts.md](docs/197-scripts.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -835,6 +836,31 @@ assembled.
   - [x] 194. A puzzle of our own
   - [x] 195. A tune editor
   - [x] 196. A screensaver
+- [ ] 197-200. Shell scripts
+  - [x] 197. Scripts, with arguments
+  - [ ] 198. if, else and end
+  - [ ] 199. while and for
+  - [ ] 200. Jobs in the background
+- [ ] 201-204. Comparing and changing text
+  - [ ] 201. diff
+  - [ ] 202. patch
+  - [ ] 203. Find and Replace in the Editor
+  - [ ] 204. Changed lines in the Editor's margin
+- [ ] 205-208. Users and permissions
+  - [ ] 205. Users
+  - [ ] 206. Owners
+  - [ ] 207. Permissions
+  - [ ] 208. Remote logins as a user
+- [ ] 209-212. Hob, further
+  - [ ] 209. Closures
+  - [ ] 210. Interfaces
+  - [ ] 211. Iterators
+  - [ ] 212. A program rewritten with them
+- [ ] 213-216. A spreadsheet
+  - [ ] 213. A grid of cells
+  - [ ] 214. Formulas
+  - [ ] 215. Ranges and functions
+  - [ ] 216. Saved, and in a window
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

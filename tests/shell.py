@@ -669,6 +669,29 @@ def main():
              "du: a folder that isn't there")
         tool("rm dt/sub/n.txt dt/sub dt/a.txt dt", "", "du: (gone)")
 
+        # Step 197: scripts.
+        tool("echo 'echo hello $1 and $2  # a greeting' > greet.sh", "", "scripts: (a line)")
+        tool("echo 'echo $# arguments: $@, from $0' >> greet.sh", "", "scripts: (another)")
+        tool("echo '# all a comment' >> greet.sh; echo 'grep zzz hello.txt' >> greet.sh", "",
+             "scripts: (a comment, a command that fails)")
+        tool("echo 'echo after: $?' >> greet.sh", "", "scripts: (and $?)")
+        tool("sh greet.sh ada grace",
+             "hello ada and grace\n2 arguments: ada grace, from greet.sh\nafter: 1\n",
+             "scripts: sh greet.sh, $1, $2, $#, $@, $0, a comment, $? (no notice)")
+        tool("greet.sh one; echo $?", "hello one and\n1 arguments: one, from greet.sh\n"
+             "after: 1\n0\n", "scripts: a name ending in .sh, run by sh; its exit code")
+        tool("greet.sh x | wc", "3 lines, 10 words, 51 bytes\n", "scripts: in a pipe")
+        tool("echo [$1] [$#]", "[] [0]\n", "scripts: typed, no arguments")
+        tool("echo a#b # c", "a#b\n", "scripts: # in a word, a character; after a space, a comment")
+        tool("echo 'exit 3' > three.sh; three.sh", "[exited with code 3]\n",
+             "scripts: exit, the script's code")
+        tool("echo 'echo \"x' > bad.sh; sh bad.sh",
+             "sh: bad.sh:1: a quote is missing its end\n[exited with code 2]\n",
+             "scripts: a mistake, with the script's name and the line")
+        tool("sh nope.sh", "sh: nope.sh: no such file or folder\n[exited with code 1]\n",
+             "scripts: a script that isn't there")
+        tool("rm greet.sh three.sh bad.sh", "", "scripts: (gone)")
+
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")
         check("sh: in the background", found, repr(out))

@@ -929,6 +929,13 @@ the whole screen, taskbar included, its dark sky; dots drawn and moving
 between two screenshots; a move of the mouse brings the desktop back,
 and so does a key.
 
+Step 197 ([docs/197-scripts.md](../docs/197-scripts.md)): tests/shell.py
+writes greet.sh with echo, then runs it with sh and by its name: its
+arguments, how many, all of them and its own name; a comment; `$?`
+inside it, without a notice; in a pipe; `#` inside a word; `exit 3` as
+the script's code; a mistake with the script's name and line; and a
+script that is not there.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
