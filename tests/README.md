@@ -936,6 +936,13 @@ inside it, without a notice; in a pipe; `#` inside a word; `exit 3` as
 the script's code; a mistake with the script's name and line; and a
 script that is not there.
 
+Step 198 ([docs/198-if.md](../docs/198-if.md)): tests/shell.py writes a
+script with `if`, `elif`, `else` and an `if` inside, and runs each
+branch; `test` on numbers, a word that is not one, a folder and a file
+with `[ ]`, `!`, `-z` and `-n` of an empty variable, `=` and `!=`, and
+`[` without its `]`; an `if` typed, its lines asked for up to its `end`;
+`end` alone, and an `if` without its `end`.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

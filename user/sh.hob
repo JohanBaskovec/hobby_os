@@ -36,6 +36,18 @@
 // (how many), $@ (all of them), and # for a comment, to the end of the
 // line.
 //
+// Step 198: if, on a command's exit code (0: it worked), and test:
+//
+//     if test -e notes.txt            or: if [ -e notes.txt ]
+//         echo there
+//     elif test $# -gt 0
+//         echo arguments
+//     else
+//         echo neither
+//     end
+//
+// Typed at the prompt, sh asks for the lines up to the end ("> ").
+//
 // It does what the kernel's shell does with a line (src/cmdline.hob), but
 // with system calls, as any program could: it opens the files of < and >
 // (open), makes the pipes (pipe), starts the programs (spawn_job) and
@@ -142,9 +154,75 @@ fn main(args: []u8) -> i64 {
                 line = line[0..line.len - 1];   // (From the network: "\r\n".)
             }
         }
-        _ = run_line(line);
+        if opens_block(line) {          // if ... end, typed (step 198)
+            _ = run_typed_block(line, &input);
+        } else {
+            one: [1][]const u8;
+            one[0] = line;
+            _ = run_lines(one[..], 0);
+        }
     }
     return 0;
+}
+
+// run_typed_block: "if x" typed: the lines up to its end, read with the
+// prompt "> ", then run. Ctrl-C, or the end of the input, drops them.
+fn run_typed_block(line: []const u8, input: *Input) -> i64 {
+    lines: List[[]const u8];
+    lines.push(kept_copy(line));
+    depth: i64 = 1;
+    text: [LINE]u8;
+    ok: bool = true;
+    while depth > 0 {
+        print("> ");
+        n: i64 = 0;
+        if typing {
+            n = edit_line(text[..]);
+            if n >= 0 {
+                remember(text[0..n]);
+            }
+        } else {
+            n = read_line(input, text[..]);
+            if n <= 0 {
+                n = -1;                 // (The end of the input.)
+            }
+            while n > 0 && (text[n - 1] == '\n' || text[n - 1] == '\r') {
+                n -= 1;
+            }
+        }
+        if n < 0 {
+            print("\n");
+            ok = false;
+            break;
+        }
+        next: []const u8 = text[0..n];
+        if opens_block(next) {
+            depth += 1;
+        } else if equal(first_word(next), "end") {
+            depth -= 1;
+        }
+        lines.push(kept_copy(next));
+    }
+    if terminal {
+        print("\x1b[?60l");
+    }
+    code: i64 = last_code;
+    if ok {
+        code = run_lines(lines.all(), 0);
+    }
+    for l: *[]const u8 in lines.all() {
+        free(*l);
+    }
+    lines.free();
+    return code;
+}
+
+// kept_copy: a copy of text, from the heap (text's buffer is read into
+// again).
+fn kept_copy(text: []const u8) -> []const u8 {
+    room: []u8 = alloc(max(text.len, 1));
+    copy(room, text);
+    return room[0..text.len];
 }
 
 // --- Lines of several commands (step 184) ------------------------------------------
@@ -785,13 +863,298 @@ fn run_script(args: []const u8) -> i64 {
 }
 
 // run_lines: lines, one after another (the first is line first + 1 of
-// the script) -> the last one's exit code.
+// the script) -> the last one's exit code. "if" runs its block, to its
+// end (step 198).
 fn run_lines(lines: [][]const u8, first: i64) -> i64 {
-    for i: i64 in 0..lines.len {
+    i: i64 = 0;
+    while i < lines.len {
         script_line = first + i + 1;
-        _ = run_line(lines[i]);
+        word: []const u8 = first_word(lines[i]);
+        if equal(word, "if") {
+            end: i64 = block_end(lines, i);
+            if end < 0 {
+                return mistake("if without its end");
+            }
+            run_if(lines, first, i, end);
+            i = end + 1;
+        } else if equal(word, "else") || equal(word, "elif") || equal(word, "end") {
+            return mistake2(word, " without its if");
+        } else {
+            _ = run_line(lines[i]);
+            i += 1;
+        }
     }
     return last_code;
+}
+
+// --- if (step 198) ---------------------------------------------------------------
+//
+//     if a                a runs; if its exit code is 0, b does
+//         b
+//     elif c              else c runs, and if it worked, d
+//         d
+//     else                else e
+//         e
+//     end
+//
+// The lines are all there (a script's, or a block typed to its end):
+// block_end finds the end that closes the if, past the blocks inside it;
+// the elif and else that belong to it are the ones at its own depth.
+
+// first_word: a line's first word, after its spaces ("" for none).
+fn first_word(line: []const u8) -> []const u8 {
+    word: []const u8 = "";
+    rest: []const u8 = "";
+    word, rest = split_word(without_comment(line));
+    return word;
+}
+
+// after_first_word: the rest of the line: "if test -e x" -> "test -e x".
+fn after_first_word(line: []const u8) -> []const u8 {
+    word: []const u8 = "";
+    rest: []const u8 = "";
+    word, rest = split_word(without_comment(line));
+    return rest;
+}
+
+// opens_block: does the line start a block, that an end closes?
+fn opens_block(line: []const u8) -> bool {
+    word: []const u8 = first_word(line);
+    return equal(word, "if");
+}
+
+// block_end: the end of the block that starts at lines[start] -> its
+// index, or -1 if there's none.
+fn block_end(lines: [][]const u8, start: i64) -> i64 {
+    depth: i64 = 0;
+    for i: i64 in start..lines.len {
+        if opens_block(lines[i]) {
+            depth += 1;
+        } else if equal(first_word(lines[i]), "end") {
+            depth -= 1;
+            if depth == 0 {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+// next_branch: the next elif or else of the block, at its own depth,
+// after lines[from] -> its index, or end if there's none.
+fn next_branch(lines: [][]const u8, from: i64, end: i64) -> i64 {
+    depth: i64 = 0;
+    for i: i64 in from + 1..end {
+        word: []const u8 = first_word(lines[i]);
+        if opens_block(lines[i]) {
+            depth += 1;
+        } else if equal(word, "end") {
+            depth -= 1;
+        } else if depth == 0 && (equal(word, "elif") || equal(word, "else")) {
+            return i;
+        }
+    }
+    return end;
+}
+
+// run_if: the if from lines[start] to lines[end]: the first branch whose
+// command works, or else's. None: $? is 0.
+fn run_if(lines: [][]const u8, first: i64, start: i64, end: i64) {
+    at: i64 = start;
+    while at < end {
+        branch: i64 = next_branch(lines, at, end);
+        word: []const u8 = first_word(lines[at]);
+        go: bool = true;
+        if !equal(word, "else") {       // if or elif: its command first.
+            condition: []const u8 = after_first_word(lines[at]);
+            if blank(condition) {
+                _ = mistake2(word, " needs a command");
+                return;
+            }
+            script_line = first + at + 1;
+            go = check(condition) == 0;
+        }
+        if go {
+            _ = run_lines(lines[at + 1..branch], first + at + 1);
+            return;
+        }
+        at = branch;
+    }
+    last_code = 0;                      // (No branch ran.)
+}
+
+quiet: i64;                             // > 0: a condition runs: its code
+                                        // isn't said ([exited with code 1])
+
+// check: a condition's command -> its exit code.
+fn check(condition: []const u8) -> i64 {
+    quiet += 1;
+    code: i64 = run_line(condition);
+    quiet -= 1;
+    return code;
+}
+
+// mistake: "sh: greet.sh:4: if without its end" -> 2, and $? is 2.
+fn mistake(what: []const u8) -> i64 {
+    return mistake2(what, "");
+}
+
+fn mistake2(what: []const u8, more: []const u8) -> i64 {
+    print_error("sh: ");
+    where();
+    print_error(what);
+    print_error(more);
+    print_error("\n");
+    last_code = 2;
+    return 2;
+}
+
+// --- test (step 198) -----------------------------------------------------------
+//
+//     test -e path     it's there (a file or a folder)
+//     test -f path     a file          test -d path     a folder
+//     test -z text     empty           test -n text     not empty
+//     test a = b       the same text   test a != b      not
+//     test 3 -lt 5     numbers: -eq -ne -lt -le -gt -ge
+//     test ! ...       the other way round
+//
+// -> 0 if it's so, 1 if not, 2 if test was given something wrong.
+// [ ... ] is test, with a ] at the end.
+
+fn test_command(rest: []const u8) -> i64 {
+    words: [5][]const u8;
+    n: i64 = 0;
+    while rest.len > 0 {
+        word: []const u8 = "";
+        word, rest = split_word(rest);
+        if word.len == 0 {
+            continue;
+        }
+        if n == words.len {
+            return test_usage();
+        }
+        words[n] = word;
+        n += 1;
+    }
+    return test_words(words[0..n]);
+}
+
+fn bracket_command(rest: []const u8) -> i64 {
+    words: [6][]const u8;
+    n: i64 = 0;
+    while rest.len > 0 {
+        word: []const u8 = "";
+        word, rest = split_word(rest);
+        if word.len == 0 {
+            continue;
+        }
+        if n == words.len {
+            return test_usage();
+        }
+        words[n] = word;
+        n += 1;
+    }
+    if n == 0 || !equal(words[n - 1], "]") {
+        print_error("sh: [: the ] is missing\n");
+        return 2;
+    }
+    return test_words(words[0..n - 1]);
+}
+
+fn test_words(words: [][]const u8) -> i64 {
+    if words.len > 0 && equal(words[0], "!") {
+        code: i64 = test_words(words[1..]);
+        if code == 2 {
+            return 2;
+        }
+        return 1 - code;
+    }
+    yes: bool = false;
+    if words.len == 0 {
+        yes = false;
+    } else if words.len == 1 {          // test -z $x, x empty: no word
+        yes = !equal(words[0], "-n") && words[0].len > 0;   // after it.
+    } else if words.len == 2 {
+        op: []const u8 = words[0];
+        w: []const u8 = words[1];
+        if equal(op, "-e") {
+            yes = is_folder(w) || exists(w);
+        } else if equal(op, "-f") {
+            yes = !is_folder(w) && exists(w);
+        } else if equal(op, "-d") {
+            yes = is_folder(w);
+        } else if equal(op, "-z") {
+            yes = false;                // (Empty, it would be no word.)
+        } else if equal(op, "-n") {
+            yes = true;
+        } else {
+            return test_usage();
+        }
+    } else if words.len == 3 {
+        a: []const u8 = words[0];
+        op: []const u8 = words[1];
+        b: []const u8 = words[2];
+        if equal(op, "=") {
+            yes = equal(a, b);
+        } else if equal(op, "!=") {
+            yes = !equal(a, b);
+        } else {
+            x: i64 = 0;
+            y: i64 = 0;
+            ok_x: bool = false;
+            ok_y: bool = false;
+            x, ok_x = parse_int(a);
+            y, ok_y = parse_int(b);
+            if !ok_x || !ok_y {
+                print_error("sh: test: ");
+                print_error(op);
+                print_error(" compares numbers\n");
+                return 2;
+            }
+            if equal(op, "-eq") {
+                yes = x == y;
+            } else if equal(op, "-ne") {
+                yes = x != y;
+            } else if equal(op, "-lt") {
+                yes = x < y;
+            } else if equal(op, "-le") {
+                yes = x <= y;
+            } else if equal(op, "-gt") {
+                yes = x > y;
+            } else if equal(op, "-ge") {
+                yes = x >= y;
+            } else {
+                return test_usage();
+            }
+        }
+    } else {
+        return test_usage();
+    }
+    if yes {
+        return 0;
+    }
+    return 1;
+}
+
+fn test_usage() -> i64 {
+    print_error("Usage: test [!] -e|-f|-d path, -z|-n text, a =|!= b, m -eq|-ne|-lt|-le|-gt|-ge n\n");
+    return 2;
+}
+
+// is_folder: does path name a folder? (list says -7 for a file.)
+fn is_folder(path: []const u8) -> bool {
+    one: [1]Entry;
+    return list(path, one[0..1]) >= 0;
+}
+
+// exists: can it be opened (a file)?
+fn exists(path: []const u8) -> bool {
+    fd: i64 = open(path, OPEN_READ);
+    if fd < 0 {
+        return false;
+    }
+    _ = close(fd);
+    return true;
 }
 
 // where: in a script, "greet.sh:3: ", for an error.
@@ -1224,7 +1587,8 @@ fn run(l: *Line) -> i64 {
     if pids[l.count - 1] == 0 {
         return 1;
     }
-    if code != 0 && script_name.len == 0 {      // (In a script: only $?.)
+    if code != 0 && script_name.len == 0 && quiet == 0 {    // (In a script,
+                                        // or an if's: only $?.)
         print("[exited with code ");
         print_int(code);
         print("]\n");
@@ -1247,6 +1611,8 @@ builtins: [_]Builtin = {
     { "history", show_history },
     { "set", show_vars },
     { "unset", unset_vars },
+    { "test", test_command },           // (step 198)
+    { "[", bracket_command },
 };
 
 // exit_shell: exit [code]

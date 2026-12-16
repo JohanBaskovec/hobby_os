@@ -692,6 +692,42 @@ def main():
              "scripts: a script that isn't there")
         tool("rm greet.sh three.sh bad.sh", "", "scripts: (gone)")
 
+        # Step 198: if, else and end; test.
+        for line in ["if test -e $1", "    echo $1 is there", "elif test $# -gt 1",
+                     "    echo no $1, but $# arguments", "    if [ $2 = deep ]",
+                     "        echo deep inside", "    end", "else", "    echo nothing", "end",
+                     "echo after: $?"]:
+            tool(f"echo '{line}' >> t.sh", "", "if: (a script's line)")
+        tool("t.sh hello.txt", "hello.txt is there\nafter: 0\n", "if: the first branch")
+        tool("t.sh nope deep", "no nope, but 2 arguments\ndeep inside\nafter: 0\n",
+             "if: elif, and an if inside it")
+        tool("t.sh nope", "nothing\nafter: 0\n", "if: else")
+        tool("test 3 -lt 5; echo $?; test 5 -lt 3; echo $?", "0\n1\n",
+             "test: numbers, yes (0) and no (1), without a notice")
+        tool("test 3 -lt x; echo $?", "sh: test: -lt compares numbers\n2\n",
+             "test: not a number: 2")
+        tool("[ -d / ]; echo $?; [ -f / ]; echo $?; [ -f hello.txt ]; echo $?", "0\n1\n0\n",
+             "test: [ ], a folder, a file")
+        tool("test ! -e nope; echo $?", "0\n", "test: !, the other way round")
+        tool("test -z $nothing; echo $?; test -n $nothing; echo $?", "0\n1\n",
+             "test: -z and -n of an empty variable")
+        tool("test a = a; echo $?; test a != a; echo $?", "0\n1\n", "test: = and !=")
+        tool("[ a = a ; echo $?", "sh: [: the ] is missing\n2\n", "test: [ without its ]")
+        start = len(m.out)
+        m.send("if grep -v zzz hello.txt\r")
+        m.expect(rb"\r\n> ")
+        m.send("echo grep worked\r")
+        m.expect(rb"\r\n> ")
+        m.send("end\r")
+        out = m.wait_prompt(start)
+        check("if: typed, the lines up to its end asked for, then run", out is not None and
+              out.endswith(b"end\r\n" + open(HELLO_TXT, "rb").read().replace(b"\n", b"\r\n")
+                           + b"grep worked\r\n"), repr(out))
+        tool("end", "sh: end without its if\n", "if: end, without an if")
+        tool("echo 'if true' > u.sh; u.sh",
+             "sh: u.sh:1: if without its end\n[exited with code 2]\n", "if: without its end")
+        tool("rm t.sh u.sh", "", "if: (gone)")
+
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")
         check("sh: in the background", found, repr(out))
