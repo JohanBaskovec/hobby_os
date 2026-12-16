@@ -196,7 +196,7 @@ burn: burn.hob std.hob
 bench: bench.hob std.hob
     hobc bench.hob
 
-desk: desk.hob std.hob gfx.hob window.hob widgets.hob calendar.hob bmp.hob
+desk: desk.hob std.hob gfx.hob window.hob widgets.hob calendar.hob math.hob bmp.hob
     hobc desk.hob
 
 date: date.hob std.hob calendar.hob

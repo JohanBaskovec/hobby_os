@@ -881,7 +881,7 @@ def test_terminal(m):
 # so each one more moves the others up.
 PROGRAMS = ["Welcome", "Processes", "Calculator", "Editor", "Greeter", "Terminal", "Files",
             "Sketch", "Rally", "Chat", "Page Viewer", "Pictures", "Clock", "Calendar", "Drift",
-            "Tunes"]
+            "Tunes", "Screensaver"]
 
 
 def program_y(name):
@@ -889,13 +889,16 @@ def program_y(name):
     return 723 - 22 * (len(PROGRAMS) - 1 - PROGRAMS.index(name))
 
 
-def open_program(m, name):
-    """Start, Programs, and this item: its window, once it has drawn."""
+def open_program(m, name, park=True):
+    """Start, Programs, and this item: its window, once it has drawn. park:
+    the pointer moved out of the way after."""
     y = program_y(name)
     m.click(30, 752)
     slide(m, (170, 620), (330, 620), (330, y))
     m.click(330, y)
     time.sleep(1.5)
+    if not park:
+        return
     m.move(330, 735)                    # Out of the way, above the taskbar
     time.sleep(0.1)                     # (where it clicked moves with the
                                         # menu), once the click is taken.
@@ -3321,6 +3324,36 @@ def test_tunes(m):
     m.command("rm tune.txt")
 
 
+SAVER_SKY = (0x0a, 0x0f, 0x1e)          # the screensaver's (step 196)
+
+
+def test_screensaver(m):
+    """desk's screensaver (step 196): after 5 minutes without a key or the
+    mouse (or at once, from Programs), dots that follow a curve that
+    turns, over everything; the mouse brings the desktop back."""
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Screensaver", park=False)   # (A move ends it.)
+    check("screensaver: from Programs, over all of the screen, the taskbar too",
+          wait_pixel(m, 5, 5, SAVER_SKY) and pixel(m, 30, 752) == SAVER_SKY)
+    def dots():
+        width, height, rgb = m.screenshot()
+        return sum(1 for y in range(0, height, 4) for x in range(0, width, 4)
+                   if tuple(rgb[(y * width + x) * 3:(y * width + x) * 3 + 3]) != SAVER_SKY)
+    first = m.screenshot()[2]
+    check("screensaver: dots drawn, moving", soon(lambda: dots() > 0 and m.screenshot()[2] != first))
+    m.move(500, 400)
+    check("screensaver: the mouse moves, the desktop again",
+          wait_pixel(m, 5, 5, D_DESKTOP) and pixel(m, 30, 752) != SAVER_SKY)
+    open_program(m, "Screensaver", park=False)   # (A move ends it.)
+    wait_pixel(m, 5, 5, SAVER_SKY)
+    m.press("a")
+    check("screensaver: a key, the desktop again", wait_pixel(m, 5, 5, D_DESKTOP))
+    leave_desk(m, start)
+
+
 def test_games_in_windows(m):
     """sketch and rally in windows (step 108): window.hob's frames turn
     desk's events into keys, EVENT_KEY_UP included, and show what they
@@ -3887,6 +3920,7 @@ def main():
         test_games_in_windows(m)
         test_drift(m)
         test_tunes(m)
+        test_screensaver(m)
         test_pictures(m)
         test_memory_comes_back(m)
         test_start_menu(m)              # (It powers the machine off.)

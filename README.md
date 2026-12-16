@@ -301,6 +301,7 @@ Each step has a lesson in `docs/`:
 | 193 | Shapes and fill in Sketch: tools on keys (P pen, L line, B box, O oval, F fill) named on the bar; a shape follows the drag from a copy of the page made when the button went down, and is drawn for good when it is let go (Esc: not at all); the oval from its box with sqrt; fill floods the area of one colour from a list of pixels to look at | [docs/193-shapes-and-fill.md](docs/193-shapes-and-fill.md) |
 | 194 | drift, a sliding puzzle of our own: the arrows tilt the board, and every loose stone slides until it meets a wall or another stone; bring the gold stone to rest on the ring, in as few tilts as you can (U undoes a tilt, R starts again, N skips); 8 levels, their pars found by a search through every board a level can reach | [docs/194-drift.md](docs/194-drift.md) |
 | 195 | tunes, a tune editor: 32 steps of two octaves on a grid, a note a step, each note its colour; a click or Space puts one in (or takes it out), the arrows move; P plays it on the kernel's tones and lights the step playing, + and - change the tempo; S saves it as text, a word a step, and it reads that back | [docs/195-tunes.md](docs/195-tunes.md) |
+| 196 | A screensaver, in desk: after 5 minutes without a key or the mouse (the `saver` setting; 0 is never), or at once from Programs, a ring of dots following a curve that turns (sines from math.hob), drawn over everything, the taskbar too; the mouse or a key brings the desktop back; desk's menus hold 24 items now | [docs/196-screensaver.md](docs/196-screensaver.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -828,11 +829,11 @@ assembled.
   - [x] 190. find
   - [x] 191. df and du
   - [x] 192. Search in Files
-- [ ] 193-196. Things to make and play with
+- [x] 193-196. Things to make and play with
   - [x] 193. Shapes and fill in Sketch
   - [x] 194. A puzzle of our own
   - [x] 195. A tune editor
-  - [ ] 196. A screensaver
+  - [x] 196. A screensaver
 
 The end goal: a **self-hosting** OS, able to rebuild itself from its own
 source code with nothing but itself. Each generation is built by the previous

@@ -923,6 +923,12 @@ clicked in, in their colours; one typed with the arrows and Space; a
 note clicked again, taken out; + makes it faster; P plays and P again
 stops; S saves, and `cat` shows the file: the tempo, then a word a step.
 
+Step 196 ([docs/196-screensaver.md](../docs/196-screensaver.md)):
+tests/screen.py (`test_screensaver`) starts it from the Programs menu:
+the whole screen, taskbar included, its dark sky; dots drawn and moving
+between two screenshots; a move of the mouse brings the desktop back,
+and so does a key.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

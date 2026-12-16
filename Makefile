@@ -205,7 +205,7 @@ $(BUILD)/user/tokens: user/hob/lexer.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/drift $(BUILD)/user/tunes $(BUILD)/user/desk: disk/gfx.hob
 $(BUILD)/user/sketch $(BUILD)/user/rally $(BUILD)/user/drift $(BUILD)/user/tunes: disk/window.hob
 $(BUILD)/user/sketch: disk/bmp.hob disk/netfiles.hob disk/dns.hob
-$(BUILD)/user/desk: disk/window.hob disk/widgets.hob disk/bmp.hob disk/calendar.hob
+$(BUILD)/user/desk: disk/window.hob disk/widgets.hob disk/bmp.hob disk/calendar.hob disk/math.hob
 $(BUILD)/user/editor: disk/gfx.hob disk/window.hob disk/widgets.hob disk/text.hob disk/debugger.hob disk/math.hob
 $(BUILD)/user/dbg: disk/debugger.hob disk/math.hob
 $(BUILD)/user/editor $(BUILD)/user/pictures: disk/filedialog.hob

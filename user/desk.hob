@@ -83,6 +83,7 @@ import "gfx";
 import "window";
 import "widgets";
 import "calendar";                      // (The clock: the time here.)
+import "math";                          // (Step 196: the screensaver's sin.)
 import "bmp";                           // (Step 147: a picture, the
                                         // desktop's.)
 
@@ -125,7 +126,8 @@ const TASK_W: i64 = 160;
 const MENUS: i64 = 6;                   // the start menu and its submenus,
                                         // the Editor's File menu, desk's
                                         // right-click menus (step 145)
-const ITEMS: i64 = 16;                  // items in a menu, at most
+const ITEMS: i64 = 24;                  // items in a menu, at most (16
+                                        // until step 196: Programs had 17)
 const LEVELS: i64 = 3;                  // menus open at once, at most
 const BAND: i64 = 22;                   // the start menu's band, on its left
 const START_W: i64 = 190;               // the start menu: wide, tall items
@@ -195,6 +197,24 @@ const DO_HISTORY: i64 = 42;             // the notifications kept (177)
 const DO_CALENDAR: i64 = 43;            // (step 178)
 const DO_DRIFT: i64 = 45;               // (step 194)
 const DO_TUNES: i64 = 46;               // (step 195)
+const DO_SAVER: i64 = 47;               // (step 196)
+const SAVER_MINUTES: i64 = 5;           // The screensaver (step 196): after
+const SAVER_TRAIL: i64 = 600;           // 5 minutes; dots kept at once,
+const SAVER_DOTS: i64 = 4;              // and added each frame
+const SAVER_DOT: i64 = 5;               // pixels across
+const SAVER_SKY: u32 = 0x0a0f1e;
+saver_as: [_]i64 = { 3, 5, 3, 5 };   // its curves: x goes a times across
+saver_bs: [_]i64 = { 2, 4, 4, 2 }; // while y goes b times
+saver_wheel: [_]u32 = { 0xff5f5f, 0xffd75f, 0x5fff87, 0x5fd7ff, 0x5f87ff, 0xd75fff, 0xff5f5f };
+saver_minutes: i64 = SAVER_MINUTES;     // ("saver 10" in the settings; 0:
+                                        // never)
+last_input: i64;                        // when a key, or the mouse, last
+saving: bool;                           // moved; the screensaver, shown
+saver_t: i64;                           // its time: the dots drawn so far
+saver_xs: [SAVER_TRAIL]i64;             // the dots on the screen, oldest
+saver_ys: [SAVER_TRAIL]i64;             // first from saver_at, in a ring
+saver_at: i64;
+saver_count: i64;
 const DO_THEME: i64 = 44;               // Settings: the next theme (180),
 const THEME_ITEM: i64 = 0;              // its item
 const WALL_MOST: i64 = 8 * 1024 * 1024; // a picture's file, at most (147)
@@ -475,6 +495,7 @@ fn main(args: []u8) -> i64 {
     paint(0, 0, screen_width, screen_height);
     gfx_pointer_show(mouse_x, mouse_y);
     gfx_flush();
+    last_input = uptime();
     next: i64 = uptime();
     while true {
         frame();
@@ -493,6 +514,10 @@ fn main(args: []u8) -> i64 {
 fn frame() {
     mx: i64, my: i64, _: i64 = gfx_mouse();
     if mx >= 0 && (mx != mouse_x || my != mouse_y) {
+        last_input = uptime();          // (Step 196: the screensaver ends,
+        if saving {                     // or waits longer.)
+            saver_stop();
+        }
         gfx_pointer_hide();
         mouse_x = mx;
         mouse_y = my;
@@ -517,6 +542,11 @@ fn frame() {
         }
         if key > 0 {
             held[key] = true;
+            last_input = uptime();
+            if saving {                 // (A key that ends the screensaver
+                saver_stop();           // does only that.)
+                continue;
+            }
             if key == BTN_LEFT {
                 press();
             } else if key == BTN_RIGHT {    // (Step 145.)
@@ -558,7 +588,12 @@ fn frame() {
         remind();                       // (And the Calendar's: step 178.)
         paint(screen_width - 100, screen_height - TASKBAR_H, 100, TASKBAR_H);
     }
-    if !gfx_pointer_on {
+    if saving {                         // (Step 196.)
+        saver_frame();
+    } else if saver_minutes > 0 && uptime() - last_input >= saver_minutes * 60 * 1000 {
+        saver_start();
+    }
+    if !gfx_pointer_on && !saving {
         gfx_pointer_show(mouse_x, mouse_y);
     }
     gfx_flush_damage();
@@ -2536,6 +2571,9 @@ fn close_desk_window(program: i64) {
 // paint: draw this part of the screen again, everything in it, from the
 // bottom up. It shows at the end of the frame.
 fn paint(x: i64, y: i64, w: i64, h: i64) {
+    if saving {                         // (The screensaver is the screen:
+        return;                         // all of it is painted again
+    }                                   // when it ends.)
     gfx_pointer_hide();
     gfx_clip(x, y, w, h);
     if wall.w > 0 {                     // (Step 147: a picture, all over.)
@@ -2865,6 +2903,7 @@ fn make_menus() {
     add(PROGRAMS_MENU, "Calendar", ICON_WINDOW, -1, DO_CALENDAR);
     add(PROGRAMS_MENU, "Drift", ICON_WINDOW, -1, DO_DRIFT);
     add(PROGRAMS_MENU, "Tunes", ICON_SOUND, -1, DO_TUNES);
+    add(PROGRAMS_MENU, "Screensaver", ICON_PICTURE, -1, DO_SAVER);
     add(SETTINGS_MENU, "Theme: Classic", ICON_COLOR, -1, DO_THEME);     // (180)
     add(SETTINGS_MENU, "Teal desktop", ICON_COLOR, -1, DO_TEAL);
     add(SETTINGS_MENU, "Night desktop", ICON_COLOR, -1, DO_NIGHT);
@@ -3107,6 +3146,8 @@ fn act(action: i64) {
         show_program("drift");          // (step 194)
     } else if action == DO_TUNES {
         show_program("tunes");          // (step 195)
+    } else if action == DO_SAVER {
+        saver_start();                  // (step 196: now)
     } else if action == DO_ABOUT {
         measure_about();                // (Step 132: the numbers, now.)
         show_window(DO_ABOUT, 300, 220, 420, 300, "About hobby_os", paint_about, no_event);
@@ -3697,6 +3738,11 @@ fn setting(text: []const u8) {
         }
     } else if equal(word, "sounds") {   // (Step 144.)
         quiet = equal(after, "off");
+    } else if equal(word, "saver") {    // (Step 196: minutes; 0, never.)
+        n: i64, ok: bool = parse_int(after);
+        if ok {
+            saver_minutes = clamp(n, 0, 24 * 60);
+        }
     } else if equal(word, "wallpaper") { // (Step 147.)
         _ = load_wallpaper(after);
     } else if equal(word, "icon") {     // "icon files 940 12" (step 129)
@@ -3843,6 +3889,11 @@ fn save_settings() {
     if quiet {                          // (Step 144.)
         t.add("sounds off\n");
     }
+    if saver_minutes != SAVER_MINUTES { // (Step 196.)
+        t.add("saver ");
+        t.add_int(saver_minutes);
+        t.add_char('\n');
+    }
     if wall.w > 0 {                     // (Step 147.)
         t.add("wallpaper ");
         t.add(wall_path[0..wall_len]);
@@ -3919,4 +3970,74 @@ fn find_place(name: []const u8) -> i64 {
 fn program_name(command: []const u8) -> []const u8 {
     name: []const u8, _: []const u8 = split_word(command);
     return name;
+}
+
+// --- The screensaver (step 196) -----------------------------------------------
+
+// saver_start: the screen, dark, all of it; dots, from the next frame.
+// Nothing else is drawn meanwhile (paint does nothing): the programs
+// still draw in their windows' memory, and it's all shown when it ends.
+fn saver_start() {
+    if saving {
+        return;
+    }
+    close_menus();
+    gfx_pointer_hide();
+    saving = true;
+    saver_count = 0;
+    saver_at = 0;
+    gfx_rect(0, 0, screen_width, screen_height, SAVER_SKY);
+    gfx_damage(0, 0, screen_width, screen_height);
+}
+
+// saver_stop: the desktop again, as it is now.
+fn saver_stop() {
+    saving = false;
+    last_input = uptime();
+    paint(0, 0, screen_width, screen_height);
+}
+
+// saver_frame: SAVER_DOTS more dots, the oldest ones gone.
+//
+// They follow a Lissajous curve: x goes back and forth a times while y
+// goes b times, x = sin(a t + turn), y = sin(b t). With a and b small
+// whole numbers, it closes on itself: a knot of loops. turn grows
+// slowly, and the knot seems to turn round, in three dimensions; a and b
+// change every so often, for another knot. The colour goes round the
+// colour wheel as t grows, so the trail fades from one colour into the
+// next.
+fn saver_frame() {
+    for k: i64 in 0..SAVER_DOTS {
+        if saver_count == SAVER_TRAIL {     // The oldest, gone.
+            ox: i64 = saver_xs[saver_at];
+            oy: i64 = saver_ys[saver_at];
+            gfx_rect(ox, oy, SAVER_DOT, SAVER_DOT, SAVER_SKY);
+            gfx_damage(ox, oy, SAVER_DOT, SAVER_DOT);
+        } else {
+            saver_count += 1;
+        }
+        knot: i64 = saver_t / 6000 % saver_as.len;   // (About 30 s
+        a: f64 = saver_as[knot] as f64;              // each.)
+        b: f64 = saver_bs[knot] as f64;
+        t: f64 = saver_t as f64 * 0.004;
+        turn: f64 = saver_t as f64 * 0.0003;
+        w: i64 = screen_width - SAVER_DOT;
+        h: i64 = screen_height - SAVER_DOT;
+        x: i64 = w / 2 + (sin(a * t + turn) * (w as f64) * 0.45) as i64;
+        y: i64 = h / 2 + (sin(b * t) * (h as f64) * 0.45) as i64;
+        gfx_rect(x, y, SAVER_DOT, SAVER_DOT, saver_colour(saver_t));
+        gfx_damage(x, y, SAVER_DOT, SAVER_DOT);
+        saver_xs[saver_at] = x;
+        saver_ys[saver_at] = y;
+        saver_at = (saver_at + 1) % SAVER_TRAIL;
+        saver_t += 1;
+    }
+}
+
+// saver_colour: round the colour wheel, a sixth at a time: red, yellow,
+// green, cyan, blue, magenta, red again (mix, between them).
+fn saver_colour(t: i64) -> u32 {
+    at: i64 = t % 3000;
+    part: i64 = at / 500;
+    return mix(saver_wheel[part], saver_wheel[part + 1], at % 500, 500);
 }
