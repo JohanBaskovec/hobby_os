@@ -38,7 +38,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
-                      "ls", "ln", "find", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
+                      "ls", "ln", "find", "df", "du", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
                       "date", "zone")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
@@ -639,6 +639,35 @@ def main():
              "[exited with code 2]\n", "find: what it takes")
         tool("echo ft/*.txt", "ft/one.txt\n", "sh: wildcards, with std's name_matches now")
         tool("rm ft/s ft/sub/two.txt ft/sub/three.hob ft/sub ft/one.txt ft", "", "find: (gone)")
+
+        # Step 191: df and du.
+        out = m.command("df")
+        check("df: the disk, in K", out is not None and re.fullmatch(
+            r"    size        used        free   use\n +\d+ K +\d+ K +\d+ K +\d+%\n", out), repr(out))
+        def used():
+            out = m.command("df -b")
+            found = out and re.fullmatch(r"    size      used      free   use\n +(\d+) +(\d+) +(\d+) +\d+%\n", out)
+            if not found:
+                return None
+            size, taken, free = (int(x) for x in found.groups())
+            return taken if size == taken + free else None
+        before = used()
+        tool("count 1000 > dfa.txt", "", "df: (a file of 3893 bytes: 8 blocks)")
+        after = used()
+        check("df -b: 8 more blocks used", before is not None and after == before + 8,
+              repr((before, after)))
+        tool("rm dfa.txt", "", "df: (gone)")
+        check("df -b: 8 blocks free again", used() == before, "")
+        tool("mkdir dt; mkdir dt/sub; echo hello > dt/a.txt; count 1000 > dt/sub/n.txt", "",
+             "du: (a folder, a file, a folder in it, a file of 8 blocks in that)")
+        tool("du dt", "       5 K  dt/sub\n       6 K  dt\n",
+             "du: each folder, after the folders in it")
+        tool("du -b dt", "       9  dt/sub\n      11  dt\n",
+             "du -b: blocks: 8 + 1 (sub's entries), then 1 + 1 (dt's) + sub's")
+        tool("du -s dt dt/sub", "       6 K  dt\n       5 K  dt/sub\n", "du -s: totals only")
+        tool("du nope", "du: nope: no such file or folder\n[exited with code 1]\n",
+             "du: a folder that isn't there")
+        tool("rm dt/sub/n.txt dt/sub dt/a.txt dt", "", "du: (gone)")
 
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")

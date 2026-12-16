@@ -84,7 +84,7 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               remote login burn bench desk date greeter calculator editor \
               processes terminal clear files mv talk view mk dhcp pictures wave beep \
               play nice top dbg prof notify clock machines hostname fileserve \
-              fetch send zone agenda on ln find
+              fetch send zone agenda on ln find df du
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \
@@ -226,7 +226,7 @@ $(BUILD)/user/date $(BUILD)/user/ls $(BUILD)/user/zone: disk/calendar.hob
 $(BUILD)/user/wave: disk/math.hob
 $(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc $(BUILD)/user/udp: disk/dns.hob
 $(BUILD)/user/get: disk/http.hob
-$(BUILD)/user/sort $(BUILD)/user/find: disk/order.hob
+$(BUILD)/user/sort $(BUILD)/user/find $(BUILD)/user/du: disk/order.hob
 
 # A program in assembly: boot hobby_os, assemble it there with asm, which
 # writes the program, at 0x40000000, as user/user.ld describes it (GNU's

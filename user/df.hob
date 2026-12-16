@@ -1,0 +1,49 @@
+// df: how full the disk is.
+//
+//     df
+//       size        used        free   use
+//     32607 K      5310 K     27297 K   17%
+//
+// The disk's blocks for files and folders (512 bytes each), from system
+// call 42 (step 132), which counts the FAT's free entries. K is a KiB,
+// 1024 bytes: two blocks. -b: in blocks instead.
+//
+// du (step 191 too) adds up what files take, from the other end: why the
+// two don't agree is in docs/191-df-and-du.md.
+import "std";
+
+fn main(args: []u8) -> i64 {
+    blocks: bool = false;
+    if equal(args, "-b") {
+        blocks = true;
+    } else if args.len > 0 {
+        print_error("Usage: df [-b]\n");
+        return 2;
+    }
+    info: SystemInfo;
+    if system_info(&info) < 0 || info.blocks == 0 {
+        print_error("df: no file system\n");
+        return 1;
+    }
+    used: i64 = info.blocks - info.blocks_free;
+    percent: i64 = (used * 100 + info.blocks - 1) / info.blocks;   // (up)
+    size: i64 = info.blocks / 2;        // In K: two blocks each (a block
+    taken: i64 = (used + 1) / 2;        // used: half a K, counted as one)
+    free_k: i64 = info.blocks_free / 2;
+    template: []const u8 = "    size        used        free   use\n{8} K  {8} K  {8} K  {3}%\n";
+    if blocks {
+        size = info.blocks;
+        taken = used;
+        free_k = info.blocks_free;
+        template = "    size      used      free   use\n{8}  {8}  {8}  {3}%\n";
+    }
+    room: [200]u8;
+    b: Builder = builder(room[..]);
+    f: Format = b.format(template);
+    f.int(size);
+    f.int(taken);
+    f.int(free_k);
+    f.int(percent);
+    print(b.text());
+    return 0;
+}

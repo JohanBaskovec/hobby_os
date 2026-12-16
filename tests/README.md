@@ -884,6 +884,13 @@ pattern, `-type d`, `-type l` (the link is listed, not followed), two
 folders with both options, a folder that is not there, and a usage line
 for an unknown option.
 
+Step 191 ([docs/191-df-and-du.md](../docs/191-df-and-du.md)):
+tests/shell.py checks df's columns, that `df -b` shows 8 more blocks
+used after writing a file of 3893 bytes and as many free again after
+removing it, then du over a small tree: each folder after the folders in
+it, in blocks with `-b`, totals only with `-s`, and a folder that is not
+there.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
