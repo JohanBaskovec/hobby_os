@@ -310,6 +310,7 @@ Each step has a lesson in `docs/`:
 | 202 | patch: a diff's changes, made to a file (or the one its --- names); each hunk looked for where it says, or the nearest place its lines are; all of them or none; `-R` undoes; "made already" | [docs/202-patch.md](docs/202-patch.md) |
 | 203 | Find and Replace in the Editor: Edit, Replace... (Ctrl-H), what to find and what to put there (Tab between them); Replace, one at a time, each found first; All, from the start, one change for Undo (text.hob's replace_all) | [docs/203-replace.md](docs/203-replace.md) |
 | 204 | Changed lines in the Editor's margin: green, a line added; blue, one changed; red, between two lines, lines removed there; from comparing the text with it as opened or saved (compare.hob), so Save, or Undo back, and they go | [docs/204-changed-lines.md](docs/204-changed-lines.md) |
+| 205 | Users: a number in each process (0, root), inherited by what it starts; user() and set_user() (only root may: no way back up); /users, a name, a number and a salted, slow hash of the password (users.hob); whoami, adduser, su | [docs/205-users.md](docs/205-users.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -862,7 +863,7 @@ assembled.
   - [x] 203. Find and Replace in the Editor
   - [x] 204. Changed lines in the Editor's margin
 - [ ] 205-208. Users and permissions
-  - [ ] 205. Users
+  - [x] 205. Users
   - [ ] 206. Owners
   - [ ] 207. Permissions
   - [ ] 208. Remote logins as a user

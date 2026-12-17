@@ -1,0 +1,6 @@
+ok   find_user and user_name_of
+ok   root, with no file
+ok   a password's hash: the same each time, the name mixed in
+ok   password_works
+ok   names
+5/5 tests passed

@@ -1,0 +1,90 @@
+// adduser: a new user (step 205). Only root may.
+//
+//     sh> adduser ada
+//     Password for ada:               (not shown, as it's typed)
+//     Again:
+//     ada is user 1, at home in /home/ada
+//
+// A line in /users: the name, the next free number, the password's hash
+// (users.hob). And a folder of their own, /home/ada. (docs/205-users.md)
+import "std";
+import "users";
+
+fn main(args: []u8) -> i64 {
+    name: []const u8 = args;
+    if name.len == 0 {
+        print_error("Usage: adduser <name>\n");
+        return 2;
+    }
+    if user() != 0 {
+        print_error("adduser: only root adds users\n");
+        return 1;
+    }
+    if !good_user_name(name) {
+        print_error("adduser: a name is letters, digits and _, from a letter, 16 at most\n");
+        return 2;
+    }
+    data: []u8 = read_users();
+    uid: i64, hash: []const u8 = find_user(data, name);
+    if uid != NOBODY {
+        print_error("adduser: ");
+        print_error(name);
+        print_error(" is a user already\n");
+        return 1;
+    }
+    input: Input;
+    _ = open_input(&input, "adduser", "");
+    first: [64]u8;
+    again: [64]u8;
+    print("Password for ");
+    print(name);
+    print(": ");
+    n: i64 = read_secret(&input, first[..]);
+    print("Again: ");
+    m: i64 = read_secret(&input, again[..]);
+    if n <= 0 || m < 0 || !equal(first[0..n], again[0..m]) {
+        print_error("adduser: the two aren't the same (or there's none): no user added\n");
+        return 1;
+    }
+    room: []u8 = alloc(data.len + 128);
+    b: Builder = builder(room);
+    if data.len == 0 {
+        b.add("root:0:!\n");            // (The first user: root's line too.)
+    }
+    b.add(data);
+    if data.len > 0 && data[data.len - 1] != '\n' {
+        b.add_char('\n');
+    }
+    uid = next_free_user(data);
+    if uid > USER_MOST {
+        print_error("adduser: no more users: 255 at most\n");
+        return 1;
+    }
+    hashed: [16]u8;
+    b.add(name);
+    b.add_char(':');
+    b.add_int(uid);
+    b.add_char(':');
+    b.add(hash_password(name, first[0..n], hashed[..]));
+    b.add_char('\n');
+    err: i64 = write_file(USERS_FILE, b.text());
+    if err < 0 {
+        print_error("adduser: /users: ");
+        print_error(error_text(err));
+        print_error("\n");
+        return 1;
+    }
+    _ = mkdir("/home");                 // (There already, but the first time.)
+    home: [32]u8;
+    h: Builder = builder(home[..]);
+    h.add("/home/");
+    h.add(name);
+    _ = mkdir(h.text());
+    print(name);
+    print(" is user ");
+    print_int(uid);
+    print(", at home in ");
+    print(h.text());
+    print("\n");
+    return 0;
+}

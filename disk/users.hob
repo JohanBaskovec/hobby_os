@@ -1,0 +1,263 @@
+// users.hob - who's who (step 205). The file /users has a line for each
+// user: a name, a number, and a hash of the password.
+//
+//     root:0:!
+//     ada:1:2dda859e5df58349
+//
+//     import "users";
+//
+//     data: []u8 = read_users();
+//     uid: i64, hash: []const u8 = find_user(data, "ada");    // 1, "2dda..."
+//     name: []const u8 = user_name_of(data, 1);              // "ada"
+//
+// The kernel only knows numbers: each process has one, its USER, which
+// the programs it starts get too (system call 51, user()). Names are for
+// people, and this file turns one into the other. Number 0 is root, who
+// may do anything; root's line may be missing: then it's still root.
+//
+// A password isn't kept: only a HASH of it, a number worked out from it
+// that can't be worked back. Logging in (step 208) works out the hash of
+// what was typed, and compares. Someone who reads /users learns the
+// hashes, not the passwords. The hash mixes in the user's name (a SALT):
+// two users with the same password get different hashes. And it's slow on
+// purpose, many rounds: trying a million guesses takes a million times
+// as long. "!" is no hash at all: no password works. (docs/205-users.md)
+import "std";
+
+const USERS_FILE: []const u8 = "/users";
+const NOBODY: i64 = -1;                 // find_user's: no such user
+const HASH_ROUNDS: i64 = 20000;
+const NAME_MOST: i64 = 16;              // a user's name, at most
+const USER_MOST: i64 = 255;             // a user's number, at most (a byte
+                                        // on the disk says whose a file is)
+
+// read_users: /users, from the heap; empty if there's none yet.
+fn read_users() -> []u8 {
+    data: []u8, err: i64 = read_file(USERS_FILE);
+    if err < 0 {
+        none: []u8;
+        return none;
+    }
+    return data;
+}
+
+// find_user: name's number and hash -> NOBODY, "" if it isn't there.
+fn find_user(data: []const u8, name: []const u8) -> (i64, []const u8) {
+    rest: []const u8 = data;
+    while rest.len > 0 {
+        line: []const u8 = "";
+        line, rest = _next_line(rest);
+        who: []const u8, uid: i64, hash: []const u8 = _fields(line);
+        if uid >= 0 && equal(who, name) {
+            return uid, hash;
+        }
+    }
+    if equal(name, "root") {            // (No line for root: still root.)
+        return 0, "!";
+    }
+    return NOBODY, "";
+}
+
+// user_name_of: the name of user uid -> "" if it has none.
+fn user_name_of(data: []const u8, uid: i64) -> []const u8 {
+    rest: []const u8 = data;
+    while rest.len > 0 {
+        line: []const u8 = "";
+        line, rest = _next_line(rest);
+        who: []const u8, number: i64, hash: []const u8 = _fields(line);
+        if number == uid {
+            return who;
+        }
+    }
+    if uid == 0 {
+        return "root";
+    }
+    return "";
+}
+
+// next_free_user: a number nobody has yet: one more than the highest.
+fn next_free_user(data: []const u8) -> i64 {
+    most: i64 = 0;
+    rest: []const u8 = data;
+    while rest.len > 0 {
+        line: []const u8 = "";
+        line, rest = _next_line(rest);
+        who: []const u8, uid: i64, hash: []const u8 = _fields(line);
+        most = max(most, uid);
+    }
+    return most + 1;
+}
+
+// good_user_name: letters, digits and _, 1 to NAME_MOST of them, starting
+// with a letter.
+fn good_user_name(name: []const u8) -> bool {
+    if name.len == 0 || name.len > NAME_MOST {
+        return false;
+    }
+    for i: i64 in 0..name.len {
+        c: u8 = name[i];
+        letter: bool = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
+        if !letter && !(i > 0 && (c >= '0' && c <= '9' || c == '_')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// hash_password: the hash of name's password, as 16 hex digits, into out
+// (16 bytes or more). FNV-1a, 64 bits: each byte mixed in with an xor,
+// then a multiplication that spreads it over all the bits. First the
+// name, ':' and the password; then, HASH_ROUNDS times, the hash's own 8
+// bytes and the password again.
+fn hash_password(name: []const u8, password: []const u8, out: []u8) -> []const u8 {
+    h: i64 = -3750763034362895579;      // (FNV's start: 0xcbf29ce484222325)
+    h = _mix(h, name);
+    colon: [1]u8;
+    colon[0] = ':';
+    h = _mix(h, colon[..]);
+    h = _mix(h, password);
+    for round: i64 in 0..HASH_ROUNDS {
+        bytes: [8]u8;
+        for k: i64 in 0..8 {
+            bytes[k] = ((h >> (8 * k)) & 255) as u8;
+        }
+        h = _mix(h, bytes[..]);
+        h = _mix(h, password);
+    }
+    digits: []const u8 = "0123456789abcdef";
+    for k: i64 in 0..16 {               // The highest 4 bits first.
+        out[k] = digits[(h >> (60 - 4 * k)) & 15];
+    }
+    return out[0..16];
+}
+
+// password_works: is password name's? ("!": none is.)
+fn password_works(data: []const u8, name: []const u8, password: []const u8) -> bool {
+    uid: i64, hash: []const u8 = find_user(data, name);
+    if uid == NOBODY || hash.len != 16 {
+        return false;
+    }
+    out: [16]u8;
+    return equal(hash_password(name, password, out[..]), hash);
+}
+
+// read_secret: a line typed, into buf, not shown (a password) -> its
+// length, or -1 at the end of the input. At the console, keys one by one,
+// not echoed; from elsewhere (a pipe, the network), a line.
+fn read_secret(input: *Input, buf: []u8) -> i64 {
+    if !is_console(STDIN) {
+        n: i64 = read_line(input, buf);
+        if n <= 0 {
+            return -1;
+        }
+        while n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r') {
+            n -= 1;
+        }
+        return n;
+    }
+    n: i64 = 0;
+    while true {
+        c: i64 = getc();
+        if c < 0 {
+            return -1;
+        }
+        if c == '\r' || c == '\n' {
+            print("\n");
+            return n;
+        }
+        if c == 127 || c == 8 {
+            n = max(n - 1, 0);
+        } else if c >= ' ' && n < buf.len {
+            buf[n] = c as u8;
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn _mix(h: i64, bytes: []const u8) -> i64 {
+    for b: u8 in bytes {
+        h = (h ^ (b as i64)) * 1099511628211;
+    }
+    return h;
+}
+
+fn _next_line(text: []const u8) -> ([]const u8, []const u8) {
+    for i: i64 in 0..text.len {
+        if text[i] == '\n' {
+            return text[0..i], text[i + 1..];
+        }
+    }
+    return text, text[text.len..];
+}
+
+// _fields: "ada:1:5e0d..." -> "ada", 1, "5e0d..." (-1 if it isn't a user's
+// line).
+fn _fields(line: []const u8) -> ([]const u8, i64, []const u8) {
+    first: i64 = -1;
+    second: i64 = -1;
+    for i: i64 in 0..line.len {
+        if line[i] == ':' {
+            if first < 0 {
+                first = i;
+            } else if second < 0 {
+                second = i;
+            }
+        }
+    }
+    if second < 0 {
+        return "", -1, "";
+    }
+    uid: i64 = 0;
+    ok: bool = false;
+    uid, ok = parse_int(line[first + 1..second]);
+    if !ok {
+        return "", -1, "";
+    }
+    return line[0..first], uid, line[second + 1..];
+}
+
+// --- Tests (step 71): hobc -t users.hob, then users_test ----------------------
+
+test "find_user and user_name_of" {
+    data: []const u8 = "root:0:!\nada:1:0123456789abcdef\nbob:7:!\n";
+    uid: i64, hash: []const u8 = find_user(data, "ada");
+    expect(uid == 1 && equal(hash, "0123456789abcdef"));
+    uid, hash = find_user(data, "eve");
+    expect(uid == NOBODY);
+    expect(equal(user_name_of(data, 7), "bob") && user_name_of(data, 3).len == 0);
+    expect(next_free_user(data) == 8);
+}
+
+test "root, with no file" {
+    uid: i64, hash: []const u8 = find_user("", "root");
+    expect(uid == 0 && equal(hash, "!") && equal(user_name_of("", 0), "root"));
+    expect(next_free_user("") == 1);
+}
+
+test "a password's hash: the same each time, the name mixed in" {
+    a: [16]u8;
+    b: [16]u8;
+    c: [16]u8;
+    expect(equal(hash_password("ada", "secret", a[..]), hash_password("ada", "secret", b[..])));
+    expect(!equal(hash_password("ada", "secret", a[..]), hash_password("bob", "secret", c[..])));
+    expect(!equal(hash_password("ada", "secret", a[..]), hash_password("ada", "Secret", c[..])));
+}
+
+test "password_works" {
+    out: [16]u8;
+    line: [64]u8;
+    b: Builder = builder(line[..]);
+    b.add("ada:1:");
+    b.add(hash_password("ada", "secret", out[..]));
+    b.add("\nroot:0:!\n");
+    expect(password_works(b.text(), "ada", "secret"));
+    expect(!password_works(b.text(), "ada", "guess"));
+    expect(!password_works(b.text(), "root", "!") && !password_works(b.text(), "eve", ""));
+}
+
+test "names" {
+    expect(good_user_name("ada") && good_user_name("ada_2"));
+    expect(!good_user_name("") && !good_user_name("2ada") && !good_user_name("a:b"));
+    expect(!good_user_name("a_name_much_too_long"));
+}

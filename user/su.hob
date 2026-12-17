@@ -1,0 +1,39 @@
+// su: a shell as another user (step 205). Only root may: root may be
+// anyone, and asking root for a password would be no protection.
+//
+//     sh> su ada
+//     sh> whoami                      ada
+//     sh> exit                        back to root's shell
+//
+// The kernel lets only root change a process's user (set_user): once a
+// process is ada's, it, and all it starts, can't be anyone else. To be
+// another user, log in as them (step 208). (docs/205-users.md)
+import "std";
+import "users";
+
+fn main(args: []u8) -> i64 {
+    name: []const u8 = args;
+    if name.len == 0 {
+        name = "root";
+    }
+    uid: i64, hash: []const u8 = find_user(read_users(), name);
+    if uid == NOBODY {
+        print_error("su: ");
+        print_error(name);
+        print_error(": no such user\n");
+        return 1;
+    }
+    err: i64 = set_user(uid);
+    if err < 0 {
+        print_error("su: only root can be someone else (log in as them)\n");
+        return 1;
+    }
+    pid: i64 = spawn("sh", STDIN, STDOUT);
+    if pid < 0 {
+        print_error("su: sh: ");
+        print_error(error_text(pid));
+        print_error("\n");
+        return 1;
+    }
+    return wait(pid);
+}

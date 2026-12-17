@@ -77,8 +77,8 @@
 #                   caller started, or one it
 #                   started, and so on: 105)
 #   28  processes   a0 = buffer, a1 = how many   how many processes there
-#                   entries fit there (80 bytes  are (only what fits is
-#                   each: 149)                   copied: proc_entries)
+#                   entries fit there (88 bytes  are (only what fits is
+#                   each: 205)                   copied: proc_entries)
 #   29  harts       a0 = buffer, a1 = how many   how many harts there are
 #                   entries fit there (48 bytes  (only what fits is copied:
 #                   each)                        hart_entries, step 49)
@@ -129,6 +129,10 @@
 #                   a1 = 0 to 9                  step 149)
 #   46  debug       a0 = what, a1 = PID,         0, or < 0 (debug.hob,
 #                   a2, a3: see debug.hob        step 153)
+#   51  user        -                            the caller's user (0:
+#                                                root; step 205)
+#   52  set_user    a0 = a user's number         0, or < 0: only root may
+#                                                (proc_set_user)
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -157,11 +161,11 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         51
+.equ SYS_COUNT,         53
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         72      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
-.equ PS_SIZE,           80      # std.hob's Process (proc_entries)
+.equ PS_SIZE,           88      # std.hob's Process (proc_entries)
 .equ PS_MAX,            1024    # More than the process table holds
 .equ HS_SIZE,           48      # std.hob's Hart (hart_entries)
 .equ HS_MAX,            1024    # More than there are harts
@@ -1110,7 +1114,8 @@ syscall_table:
     .dword sys_share, sys_unshare, sys_try_write, sys_rename
     .dword sys_terminal, sys_network, sys_system, sys_sound
     .dword sys_tone, proc_nice, sys_debug, sys_hostname
-    .dword sys_symlink, sys_read_link, proc_give_foreground
+    .dword sys_symlink, sys_read_link, proc_give_foreground, proc_user
+    .dword proc_set_user
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

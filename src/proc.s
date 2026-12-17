@@ -121,7 +121,9 @@
                                 # ready, it lets this many turns go by
                                 # before it takes one
 .equ P_SKIP,        992         # ... turns it still lets go by
-.equ PROC_SIZE,     1000
+.equ P_USER,        1000        # Whose it is (step 205): a user's number,
+                                # 0 for root. As its parent's
+.equ PROC_SIZE,     1008
 .equ NICE_MOST,     9
 
 # The saved registers ("context"), inside the slot:
@@ -142,6 +144,7 @@
 .equ ERR_NO_MEMORY, 14          # fork: (as std.hob)
 .equ ERR_TOO_MANY_PROGRAMS, 22
 .equ ERR_NOT_FOREGROUND, 23    # (as spawn.hob)
+.equ ERR_NOT_ALLOWED, 29        # (step 205: only root may)
 
 .equ CHAN_TIMER,    1           # "Sleeping until P_WAKE" (not an address)
 .equ NAME_SIZE,     24
@@ -162,6 +165,8 @@
 .global proc_kill_foreground
 .global proc_set_foreground
 .global proc_give_foreground
+.global proc_user
+.global proc_set_user
 .global proc_set_group
 .global sleep_unless_killed
 .global proc_is_foreground
@@ -345,6 +350,8 @@ locked_spawn:
     ld      t1, P_NICE(t0)      # As nice as its parent (step 149).
     sd      t1, P_NICE(s3)
     sd      zero, P_SKIP(s3)
+    ld      t1, P_USER(t0)      # And its parent's user's (step 205).
+    sd      t1, P_USER(s3)
     ld      t0, P_PID(t0)
     sd      t0, P_PARENT(s3)
     sd      zero, P_CATCH(s3)
@@ -594,6 +601,8 @@ locked_fork:
     ld      t0, P_NICE(s0)      # As nice as its parent (step 149).
     sd      t0, P_NICE(s1)
     sd      zero, P_SKIP(s1)
+    ld      t0, P_USER(s0)      # And its parent's user's (step 205).
+    sd      t0, P_USER(s1)
     ld      t0, P_PID(s0)
     sd      t0, P_PARENT(s1)
     li      t0, 1               # The child too.
@@ -1568,6 +1577,29 @@ proc_give_foreground:
     addi    sp, sp, 32
     ret
 
+# proc_user: the user system call (step 205) -> a0 = the caller's user:
+# a number, 0 for root. /users gives names to the numbers (users.hob).
+proc_user:
+    ld      t0, H_PROC(tp)
+    ld      a0, P_USER(t0)
+    ret
+
+# proc_set_user: the set_user system call (step 205): the caller becomes
+# another user, and so do the programs it starts from then on. Only root
+# may: once a process is someone else's, it stays theirs, and so do all
+# the programs it starts. (login and su are root's, step 208.)
+#   a0 = the user's number, 0 or more -> a0 = 0, or -ERR_NOT_ALLOWED
+proc_set_user:
+    ld      t0, H_PROC(tp)
+    ld      t1, P_USER(t0)
+    bnez    t1, 1f              # Not root.
+    bltz    a0, 1f
+    sd      a0, P_USER(t0)
+    li      a0, 0
+    ret
+1:  li      a0, -ERR_NOT_ALLOWED
+    ret
+
 # proc_kill_foreground: -> a0 = 1 if one of the foreground group was asked
 # to stop (as proc_kill does), 0 if none: then Ctrl-C is a key, for whoever
 # reads the keyboard. From the Ctrl-C interrupt. A process that catches
@@ -1944,9 +1976,9 @@ proc_list:
 # then 1 if it's in the background (nobody waits for it), 64 bits; then
 # (step 73) its memory, in KiB, 64 bits; then (step 148) its time on the
 # harts, in microseconds, the turn going on counted; then (step 149) how
-# nice it is, 0 to 9 (proc_nice).
+# nice it is, 0 to 9 (proc_nice); then (step 205) whose it is: its user.
 # -----------------------------------------------------------------------------
-.equ PS_SIZE,       80
+.equ PS_SIZE,       88
 .equ PS_COUNTS_PER_US, 10       # The time counter: 10 MHz (timer.s)
 
 proc_entries:
@@ -2003,6 +2035,8 @@ proc_entries:
     sd      t3, 64(s0)
     ld      t3, P_NICE(s3)      # How nice (step 149).
     sd      t3, 72(s0)
+    ld      t3, P_USER(s3)      # Whose (step 205).
+    sd      t3, 80(s0)
     addi    s0, s0, PS_SIZE
     addi    s1, s1, -1
 4:  addi    s3, s3, PROC_SIZE

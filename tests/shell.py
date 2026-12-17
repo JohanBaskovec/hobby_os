@@ -39,7 +39,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
                       "ls", "ln", "find", "df", "du", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
-                      "date", "zone", "diff", "patch")]
+                      "date", "zone", "diff", "patch", "whoami", "adduser", "su")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -847,6 +847,54 @@ def main():
         tool("patch x.txt", "patch: x.txt: not a diff (diff makes them)\n[exited with code 2]\n",
              "patch: not a diff")
         tool("rm a.txt b.txt ab.diff w.txt w2.txt x.txt", "", "patch: (gone)")
+
+        # Step 205: users. Nobody's in /users yet: we're root all the same.
+        tool("whoami", "root\n", "whoami: root, with no /users")
+        start = len(m.out)
+        m.send("adduser ada\r")
+        time.sleep(0.5)
+        m.send("secret\r")
+        time.sleep(0.3)
+        m.send("secret\r")
+        out = m.wait_prompt(start)
+        check("adduser: the password asked twice, not shown",
+              out == b"adduser ada\r\nPassword for ada: \r\nAgain: \r\n"
+                     b"ada is user 1, at home in /home/ada\r\n", repr(out))
+        def fnv(h, data):
+            for b in data:
+                h = ((h ^ b) * 1099511628211) & (2**64 - 1)
+            return h
+        h = fnv(0xcbf29ce484222325, b"ada:secret")
+        for _ in range(20000):
+            h = fnv(fnv(h, h.to_bytes(8, "little")), b"secret")
+        tool("cat /users", f"root:0:!\nada:1:{h:016x}\n",
+             "adduser: /users, root's line first, then ada's hash (not her password)")
+        out = m.command("ls /home") or ""
+        check("adduser: her home", re.match(r"  ada/ +folder\n", out), repr(out))
+        start = len(m.out)
+        m.send("adduser bob\r")
+        time.sleep(0.5)
+        m.send("one\r")
+        time.sleep(0.3)
+        m.send("two\r")
+        out = m.wait_prompt(start)
+        check("adduser: two passwords that aren't the same: no user",
+              out.endswith(b"adduser: the two aren't the same (or there's none): no user added\r\n"
+                           b"[exited with code 1]\r\n"), repr(out))
+        tool("adduser ada", "adduser: ada is a user already\n[exited with code 1]\n", "adduser: twice")
+        tool("adduser 2x", "adduser: a name is letters, digits and _, from a letter, 16 at most\n"
+             "[exited with code 2]\n", "adduser: a bad name")
+        tool("su nobody", "su: nobody: no such user\n[exited with code 1]\n", "su: no such user")
+        tool("su ada", "", "su ada: a shell of hers")
+        tool("whoami", "ada\n", "...whoami: ada")
+        tool("echo x > /home/ada/x.txt; whoami | cat", "ada\n", "...the programs she starts are hers")
+        tool("adduser bob", "adduser: only root adds users\n[exited with code 1]\n",
+             "...ada can't add users")
+        tool("su root", "su: only root can be someone else (log in as them)\n[exited with code 1]\n",
+             "...nor become root")
+        tool("exit", "", "...exit: back to root's shell")
+        tool("whoami", "root\n", "...root again")
+        tool("rm /home/ada/x.txt /home/ada /users", "", "users: (gone)")
 
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")

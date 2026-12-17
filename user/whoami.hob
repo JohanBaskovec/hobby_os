@@ -1,0 +1,23 @@
+// whoami: the name of the user we run as (step 205).
+//
+//     sh> whoami
+//     root
+//
+// The kernel knows only our number (user()); /users has its name.
+// (docs/205-users.md)
+import "std";
+import "users";
+
+fn main(args: []u8) -> i64 {
+    uid: i64 = user();
+    name: []const u8 = user_name_of(read_users(), uid);
+    if name.len == 0 {
+        print("user ");
+        print_int(uid);
+        print(" (not in /users)\n");
+        return 0;
+    }
+    print(name);
+    print("\n");
+    return 0;
+}

@@ -1270,6 +1270,7 @@ fn error_text(err: i64) -> []const u8 {
         case -26 { return "it isn't stopped"; }
         case -27 { return "too many links (a loop?)"; }
         case -28 { return "not a link"; }
+        case -29 { return "not allowed"; }
     }
     return "error";
 }
@@ -1459,6 +1460,23 @@ fn set_foreground(pid: i64) -> i64 {
     return syscall(SYS_FOREGROUND, pid, 0, 0, 0);
 }
 
+const SYS_USER: i64 = 51;
+const SYS_SET_USER: i64 = 52;
+const ROOT: i64 = 0;
+
+// user: whose we are (step 205): a user's number, ROOT (0) or more. The
+// programs we start are the same user's. users.hob gives the names.
+fn user() -> i64 {
+    return syscall(SYS_USER, 0, 0, 0, 0);
+}
+
+// set_user: become another user; the programs we start from then on are
+// theirs too. Only root may -> 0, or -29, not allowed. There's no way
+// back: login and su are root's (step 208).
+fn set_user(uid: i64) -> i64 {
+    return syscall(SYS_SET_USER, uid, 0, 0, 0);
+}
+
 const SYS_NICE: i64 = 45;
 const NICE_MOST: i64 = 9;
 
@@ -1482,6 +1500,7 @@ struct Process {                        // What processes gives, for each
     cpu: i64,                           // (step 148) its time on the
                                         // harts, in all: microseconds
     nice: i64,                          // (step 149) 0 to 9: nice
+    user: i64,                          // (step 205) whose: 0 is root
 }
 
 const RUNNING: i64 = 1;                 // (or ready to: its turn will come)
