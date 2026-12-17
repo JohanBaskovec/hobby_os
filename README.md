@@ -533,6 +533,7 @@ that step's commit (`git checkout main` to come back):
 | 208 | `git checkout 9a438b1` |
 | 209 | `git checkout fce91d1` |
 | 210 | `git checkout fd56c7f` |
+| 211 | `git checkout f44c7a8` |
 
 ## Design decisions (and why)
 
