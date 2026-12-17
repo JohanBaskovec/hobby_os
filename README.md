@@ -316,6 +316,7 @@ Each step has a lesson in `docs/`:
 | 208 | Remote logins as a user: with anyone in /users, login asks a name and a password (users.hob's hash), the same answer for a wrong name or a wrong one; the shell it starts is that user's, in her home; root logs in with the machine's /password; nobody in /users: the password only, as before | [docs/208-logins.md](docs/208-logins.md) |
 | 209 | Closures: fn literals, `fn(x: i64) -> i64 { return x + n; }`, a value; the locals they use copied into a record on the heap; every function value now points to a record whose first word is the code's address (a named function's: an 8-byte cell before its code), so a call through a value is mv t6, ld t5, jalr; a literal's body compiled at the end, like a generic's instance; desk paints what a program drew once a frame, not once a request | [docs/209-closures.md](docs/209-closures.md) |
 | 210 | Interfaces: `interface Shape { fn area() -> i64; }`; a pointer to any structure with those methods becomes a Shape: a box on the heap with the object and each method's value; s.area() calls through it, the object first; hobc checks the methods are there and fit; methods an interface names are kept by mark_used | [docs/210-interfaces.md](docs/210-interfaces.md) |
+| 211 | Iterators: `for x: T in it`, where it is a pointer to a structure with a next method giving (T, bool), an interface with one, or a fn() -> (T, bool); std's Lines (lines_of) and Words (words_of); the lexer reads x.text.len as a field's length even with text.hob imported | [docs/211-iterators.md](docs/211-iterators.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -881,7 +882,7 @@ assembled.
 - [ ] 209-212. Hob, further
   - [x] 209. Closures
   - [x] 210. Interfaces
-  - [ ] 211. Iterators
+  - [x] 211. Iterators
   - [ ] 212. A program rewritten with them
 - [ ] 213-216. A spreadsheet
   - [ ] 213. A grid of cells

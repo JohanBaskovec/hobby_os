@@ -506,7 +506,8 @@ fn read_token() {
         }
         kind = find_keyword(src[start..pos]);
         if kind == T_NAME && src[pos] == '.' && is_letter(src[pos + 1])
-                && lex_qualify != null {    // io.print: one name, print,
+                && (start == 0 || src[start - 1] != '.')    // (x.text.len:
+                && lex_qualify != null {    // a field's.) io.print: one name, print,
             file: i64 = lex_qualify(src[start..pos]);   // io.hob's (step 76)?
             after: i64 = pos + 1;
             while is_letter(src[after]) || is_digit(src[after]) {

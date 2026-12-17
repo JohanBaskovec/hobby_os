@@ -1,4 +1,4 @@
-for_each_number.hob:2:19: error: expected .. (for i: i64 in a..b), or a slice or an array to go through, found a number
+for_each_number.hob:2:19: error: expected .. (for i: i64 in a..b), a slice or an array to go through, or an iterator, found a number
     for x: i64 in 5 { }
                   ^
 [exited with code 1]

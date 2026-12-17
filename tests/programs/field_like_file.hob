@@ -1,0 +1,14 @@
+// A field named like an imported file (step 211): b.std.len is the
+// field std's length, not std.hob's len.
+import "std";
+
+struct Box {
+    std: []const u8,
+}
+
+fn main() -> i64 {
+    b: Box = Box { std: "four" };
+    print_int(b.std.len);
+    print("\n");
+    return 0;
+}

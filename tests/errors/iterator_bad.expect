@@ -1,0 +1,4 @@
+iterator_bad.hob:11:19: error: an iterator has a next that gives (T, bool): the next value, and whether there was one. Not *Bag
+    for x: i64 in &b {
+                  ^
+[exited with code 1]

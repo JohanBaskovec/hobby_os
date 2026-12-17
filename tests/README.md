@@ -1027,6 +1027,13 @@ with state, through another interface;
 fit (shown as the interface writes it), and a call to one the interface
 doesn't have.
 
+Step 211 ([docs/211-iterators.md](../docs/211-iterators.md)):
+`tests/programs/iterators.hob`: a countdown structure, a closure that
+counts, an interface, break and continue, lines and words of a text;
+`tests/errors/iterator_bad.hob`: a next that doesn't give (T, bool);
+`tests/programs/field_like_file.hob`: a field named std, in a program
+that imports std.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

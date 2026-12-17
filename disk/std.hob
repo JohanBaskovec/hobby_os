@@ -572,6 +572,73 @@ fn parse_int(text: []const u8) -> (i64, bool) {
     return n, text.len > 0;
 }
 
+// --- Going through a text (step 211) ------------------------------------------
+//
+// Iterators: a for loop takes them, each giving its values one at a time
+// from its next (stmt.hob's compile_for_next).
+//
+//   ls: Lines = lines_of(text);
+//   for line: []const u8 in &ls {
+//       ...                             each line, without its \n
+//   }
+//
+//   ws: Words = words_of(line);
+//   for word: []const u8 in &ws { ... }    each word, spaces skipped
+
+struct Lines {
+    text: []const u8,
+    at: i64,                                // where the next line starts
+}
+
+fn lines_of(text: []const u8) -> Lines {
+    return Lines { text: text, at: 0 };
+}
+
+// Lines.next: the next line (without its \n), and true; "" and false when
+// there are none left. A last line without a \n is a line; a text that
+// ends with \n has nothing after it.
+fn Lines.next(l: *Lines) -> ([]const u8, bool) {
+    if l.at >= l.text.len {
+        return "", false;
+    }
+    start: i64 = l.at;
+    end: i64 = start;
+    while end < l.text.len && l.text[end] != '\n' {
+        end += 1;
+    }
+    l.at = end + 1;
+    return l.text[start..end], true;
+}
+
+struct Words {
+    text: []const u8,
+    at: i64,
+}
+
+fn words_of(text: []const u8) -> Words {
+    return Words { text: text, at: 0 };
+}
+
+// Words.next: the next word: a run of characters that aren't spaces, tabs
+// or \n.
+fn Words.next(w: *Words) -> ([]const u8, bool) {
+    while w.at < w.text.len && _blank(w.text[w.at]) {
+        w.at += 1;
+    }
+    if w.at >= w.text.len {
+        return "", false;
+    }
+    start: i64 = w.at;
+    while w.at < w.text.len && !_blank(w.text[w.at]) {
+        w.at += 1;
+    }
+    return w.text[start..w.at], true;
+}
+
+fn _blank(c: u8) -> bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
 // --- Putting text together (step 119) -----------------------------------------
 //
 // Hob has no + for texts: a text is a slice, and a new one needs memory

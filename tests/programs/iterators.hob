@@ -1,0 +1,93 @@
+import "std";
+// Iterators (step 211): for x: T in it, it giving its values from a next.
+
+struct Countdown {
+    left: i64,
+}
+
+fn Countdown.next(c: *Countdown) -> (i64, bool) {
+    if c.left == 0 {
+        return 0, false;
+    }
+    c.left -= 1;
+    return c.left + 1, true;
+}
+
+// A closure as an iterator: the squares below a limit.
+fn squares(limit: i64) -> fn() -> (i64, bool) {
+    n: *i64 = alloc(8).ptr as *i64;
+    *n = 0;
+    return fn() -> (i64, bool) {
+        *n += 1;
+        if *n * *n >= limit {
+            return 0, false;
+        }
+        return *n * *n, true;
+    };
+}
+
+interface Source {
+    fn next() -> (i64, bool);
+}
+
+fn total(s: Source) -> i64 {
+    sum: i64 = 0;
+    for x: i64 in s {
+        sum += x;
+    }
+    return sum;
+}
+
+fn main() -> i64 {
+    c: Countdown = Countdown { left: 3 };
+    for i: i64 in &c {
+        print_int(i);
+        print(" ");
+    }
+    print("\n");
+
+    for sq: i64 in squares(50) {
+        print_int(sq);
+        print(" ");
+    }
+    print("\n");
+
+    d: Countdown = Countdown { left: 4 };
+    print_int(total(&d));                   // through an interface
+    print("\n");
+
+    text: []const u8 = "one two\n\n  three   four five\nsix";
+    ls: Lines = lines_of(text);
+    n: i64 = 0;
+    for line: []const u8 in &ls {
+        n += 1;
+        print_int(n);
+        print(": [");
+        print(line);
+        print("]");
+        ws: Words = words_of(line);
+        count: i64 = 0;
+        for w: []const u8 in &ws {
+            count += 1;
+        }
+        print(" ");
+        print_int(count);
+        print("\n");
+    }
+
+    e: Countdown = Countdown { left: 10 };
+    for i: i64 in &e {                      // break and continue
+        if i == 3 {
+            break;
+        }
+        if i % 2 == 0 {
+            continue;
+        }
+        print_int(i);
+        print(" ");
+    }
+    print("\n");
+    print_int(e.left);                      // where it stopped
+    print("\n");
+    return 0;
+}

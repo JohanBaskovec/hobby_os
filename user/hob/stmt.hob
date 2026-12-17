@@ -762,9 +762,13 @@ fn compile_for() {
 // With pos and end in registers (usually), it's 5 instructions a turn,
 // besides the block.
 fn compile_for_each(name: []const u8, type: i64, tline: i64, tcol: i64, stype: i64, line: i64, col: i64) {
+    if is_func(stype) || is_interface(stype) || is_pointer(stype) {
+        compile_for_next(name, type, tline, tcol, stype, line, col);
+        return;                             // An iterator (step 211).
+    }
     kind: TypeKind = type_kind(stype);
     if kind != TypeKind.slice && kind != TypeKind.const_slice && kind != TypeKind.array {
-        type_error("expected .. (for i: i64 in a..b), or a slice or an array to go through, found ", stype, "", 0, line, col);
+        type_error("expected .. (for i: i64 in a..b), a slice or an array to go through, or an iterator, found ", stype, "", 0, line, col);
     }
     elem: i64 = elem_type(stype);
     by_address: bool = false;               // x: a pointer to each element?
@@ -3220,4 +3224,102 @@ fn scan_closure_local(i: i64, type: i64) {
         scan_words[i] = 0;
     }
     scan_float_mark(i, is_float(type));
+}
+
+// --- Iterators (step 211) -------------------------------------------------------
+//
+//   for line: []const u8 in &lines { ... }
+//
+// An ITERATOR gives values one at a time, from its next: a function that
+// returns the next value and true, or anything and false when there are
+// no more. Three kinds:
+//
+//   a function value       fn() -> (T, bool): called each turn (a closure,
+//                          step 209, keeps where it is)
+//   a pointer to a struct  &lines: its method next(l: *Lines) -> (T, bool)
+//   an interface           one with a method next() -> (T, bool) (210)
+//
+// The iterator is computed once, kept in a hidden variable (like a slice's
+// position), and each turn:
+//
+// top:
+//   <next()>                a0 = the value (a slice: a0, a1), a1 = more?
+//   beq  a1, zero, exit     (bne, the opposite of "no more")
+//   sd   a0, x              x = the value
+//   <the block>
+//   jal  zero, top          continue: here too; break: to exit
+// exit:
+fn compile_for_next(name: []const u8, type: i64, tline: i64, tcol: i64, stype: i64, line: i64, col: i64) {
+    sig: ?*Global = null;                   // next's signature
+    method: ?*Global = null;                // a structure's next
+    field: ?*Field = null;                  // an interface's
+    params: i64 = 0;                        // (what next takes: nothing, or
+    if is_func(stype) {                     // its object)
+        sig = func_sig(stype);
+    } else if is_interface(stype) {
+        field = find_field(struct_entry(stype), "next");
+        if field != null {
+            sig = func_sig(field.type);
+            params = 1;
+        }
+    } else if is_struct(pointee(stype)) {
+        not_maybe(stype, line, col);
+        method = find_method(struct_entry(pointee(stype)), "next");
+        sig = method;
+        params = 1;
+    }
+    fits: bool = false;
+    if sig != null {
+        fits = sig.params == params && sig.results == 2 && sig.rtypes[1] == TY_BOOL;
+    }
+    if !fits {
+        type_error("an iterator has a next that gives (T, bool): the next value, and whether there was one. Not ", stype, "", 0, line, col);
+    }
+    s: *Global = sig as *Global;
+    if method != null && s.ptypes[0] != stype {
+        type_error("an iterator's next takes a pointer: ", stype, "", 0, line, col);
+    }
+    if !result_fits(s.rtypes[0], type) {
+        type_error("expected the iterator's values' type, ", s.rtypes[0], "", 0, tline, tcol);
+    }
+    if kernel_part && is_func(stype) {
+        report_error("a part of the kernel has no iterators through a function's value", line, col);
+    }
+    for_depth += 1;
+    if for_depth >= FOR_DEPTH_MAX {
+        tok_error("too many for loops inside each other (15 at most)");
+    }
+    it: *Local = local_add(for_pos_names[..for_depth], stype);
+    _ = emit_store_var(it, null, A0);
+    x: *Local = local_add(name, type);      // (x exists after it.)
+
+    top: i64 = code_pos;                    // top:
+    debug_line(line);                       // (hobc -g: step 154.)
+    _ = emit_load_var(it, null);            // a0 = the iterator
+    if method != null {                     // A structure's: its method,
+        emit_call(method as *Global, false);    // by its name.
+    } else {
+        emit_check(A0, line, rt_null_offset);
+        if field != null {                  // An interface's: its box (step
+            emit_i(LD, T6, A0, field.offset);   // 210): the method, and the
+            emit_i(LD, A0, A0, 0);          // object, first.
+        } else {
+            emit_mv(T6, A0);                // A function's value: a cell, or
+        }                                   // a closure (step 209).
+        emit_i(LD, T5, T6, 0);
+        emit_i(JALR, RA, T5, 0);
+    }
+    call_site(line);
+    cond_rs1 = A0 + type_words(s.rtypes[0]);    // more?
+    cond_rs2 = ZERO;
+    cond_op = BNE;
+    exit: i64 = false_count;
+    emit_cond_jump(false);                  // No: to exit.
+    _ = emit_store_var(x, null, A0);
+    saved: i64 = loop_enter();
+    compile_block();
+    for_depth -= 1;
+    patch_j(emit_jump(), top);              // Back to the top.
+    patch_false(exit);
+    loop_leave(saved, top, code_pos);       // continue: to top; break: here
 }
