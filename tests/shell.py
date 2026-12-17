@@ -39,7 +39,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
                       "ls", "ln", "find", "df", "du", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
-                      "date", "zone")]
+                      "date", "zone", "diff")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -804,6 +804,25 @@ def main():
         tool("jobs", "[1] running  nap 60000\n", "...the job goes on")
         tool(f"kill {started.group(1) if started else 0}", "", "...kill it")
         tool("wait", "", "wait: none left")
+
+        # Step 201: diff.
+        for words, name in (("milk eggs tea apples bread butter jam rice oil salt", "a.txt"),
+                            ("milk bread tea apples bread butter jam rice oil salt pepper", "b.txt")):
+            m.command("rm " + name)
+            for w in words.split():
+                m.command(f"echo {w} >> {name}")
+        tool("diff a.txt b.txt", "--- a.txt\n+++ b.txt\n@@ -1,5 +1,5 @@\n milk\n-eggs\n+bread\n"
+             " tea\n apples\n bread\n@@ -8,3 +8,4 @@\n rice\n oil\n salt\n+pepper\n"
+             "[exited with code 1]\n", "diff: two hunks, 3 lines around each change")
+        tool("diff a.txt a.txt; echo $?", "0\n", "diff: the same, nothing to say: 0")
+        tool("diff -q a.txt b.txt", "a.txt and b.txt differ\n[exited with code 1]\n", "diff -q")
+        tool("diff a.txt nope.txt", "diff: nope.txt: no such file or folder\n[exited with code 2]\n",
+             "diff: a file that isn't there: 2")
+        tool("echo one > c.txt; diff c.txt a.txt | head -4", "--- c.txt\n+++ a.txt\n@@ -1 +1,10 @@\n-one\n",
+             "diff: \"-1\": one line, without its count")
+        tool("grep zzz c.txt > e.txt; diff e.txt c.txt", "[exited with code 1]\n--- e.txt\n+++ c.txt\n"
+             "@@ -0,0 +1 @@\n+one\n[exited with code 1]\n", "diff: from an empty file, \"-0,0\"")
+        tool("rm a.txt b.txt c.txt e.txt", "", "diff: (gone)")
 
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")

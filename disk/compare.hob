@@ -1,0 +1,206 @@
+// compare.hob - two texts, line by line: which lines stayed, which went,
+// which came (step 201). For diff, patch and the Editor.
+//
+//     import "compare";
+//
+//     old: List[[]const u8] = split_lines(before);
+//     new: List[[]const u8] = split_lines(after);
+//     steps: List[LineStep] = compare_lines(old.all(), new.all());
+//     for s: *LineStep in steps.all() {
+//         s.kind: KEPT (old line s.a is new line s.b), REMOVED (old
+//         line s.a is gone) or ADDED (new line s.b is new)
+//     }
+//
+// The steps turn the old lines into the new ones, in order: as few
+// REMOVED and ADDED as can be, the most lines KEPT. The lines kept are a
+// LONGEST COMMON SUBSEQUENCE of the two: lines of both, in the same order,
+// not necessarily next to each other. A table says, for each place i in
+// the old lines and j in the new ones, how long the longest one is from
+// there to the ends:
+//
+//     long(i, j) = 0                              at the end of either
+//                = 1 + long(i + 1, j + 1)         if old[i] == new[j]
+//                = max(long(i + 1, j), long(i, j + 1))    if not
+//
+// Filled from the ends back, then walked from the start: the same line,
+// kept; else the way the table says keeps more. That's (n + 1) * (m + 1)
+// cells, so first the lines the same at the start and at the end are set
+// aside: an edit in a long file leaves only a few in between. If the rest
+// is still too big (more than COMPARE_CELLS), or there's no memory for
+// it, all of it counts as removed and added: still right, just not the
+// fewest changes. (docs/201-diff.md)
+import "std";
+
+const KEPT: u8 = ' ';                   // a LineStep's kind: as diff shows
+const REMOVED: u8 = '-';                // them
+const ADDED: u8 = '+';
+const COMPARE_CELLS: i64 = 4194304;     // the table, at most: 8 MiB (2 bytes
+                                        // a cell)
+
+struct LineStep {
+    kind: u8,
+    a: i64,                             // the old line (KEPT, REMOVED): from 0
+    b: i64,                             // the new line (KEPT, ADDED)
+}
+
+// split_lines: text's lines, without their '\n'. A last line without one
+// counts the same.
+fn split_lines(text: []const u8) -> List[[]const u8] {
+    lines: List[[]const u8];
+    start: i64 = 0;
+    for i: i64 in 0..text.len {
+        if text[i] == '\n' {
+            lines.push(text[start..i]);
+            start = i + 1;
+        }
+    }
+    if start < text.len {
+        lines.push(text[start..]);
+    }
+    return lines;
+}
+
+// compare_lines: the steps from a to b (free them with .free()).
+fn compare_lines(a: [][]const u8, b: [][]const u8) -> List[LineStep] {
+    steps: List[LineStep];
+    first: i64 = 0;                     // The same at the start...
+    while first < a.len && first < b.len && equal(a[first], b[first]) {
+        first += 1;
+    }
+    end_a: i64 = a.len;                 // ...and at the end.
+    end_b: i64 = b.len;
+    while end_a > first && end_b > first && equal(a[end_a - 1], b[end_b - 1]) {
+        end_a -= 1;
+        end_b -= 1;
+    }
+    for i: i64 in 0..first {
+        steps.push(LineStep { kind: KEPT, a: i, b: i });
+    }
+    _middle(&steps, a, b, first, end_a, first, end_b);
+    for k: i64 in 0..a.len - end_a {
+        steps.push(LineStep { kind: KEPT, a: end_a + k, b: end_b + k });
+    }
+    return steps;
+}
+
+// middle: the steps from a[a0..a1] to b[b0..b1], with the table.
+fn _middle(steps: *List[LineStep], a: [][]const u8, b: [][]const u8,
+          a0: i64, a1: i64, b0: i64, b1: i64) {
+    n: i64 = a1 - a0;
+    m: i64 = b1 - b0;
+    cells: i64 = (n + 1) * (m + 1);
+    table: []u8;
+    if n > 0 && m > 0 && cells <= COMPARE_CELLS && n < 65536 && m < 65536 {
+        table = try_alloc(2 * cells);
+    }
+    if table.len == 0 {                 // Too big, or nothing to compare:
+        for i: i64 in a0..a1 {          // all of a's go, all of b's come.
+            steps.push(LineStep { kind: REMOVED, a: i, b: b0 });
+        }
+        for j: i64 in b0..b1 {
+            steps.push(LineStep { kind: ADDED, a: a1, b: j });
+        }
+        return;
+    }
+    w: i64 = m + 1;                     // long(i, j) is cell i * w + j.
+    i: i64 = n;
+    while i >= 0 {
+        j: i64 = m;
+        while j >= 0 {
+            v: i64 = 0;
+            if i < n && j < m {
+                if equal(a[a0 + i], b[b0 + j]) {
+                    v = 1 + _cell(table, (i + 1) * w + j + 1);
+                } else {
+                    v = max(_cell(table, (i + 1) * w + j), _cell(table, i * w + j + 1));
+                }
+            }
+            _set_cell(table, i * w + j, v);
+            j -= 1;
+        }
+        i -= 1;
+    }
+    i = 0;
+    k: i64 = 0;                         // (j, for the walk)
+    while i < n || k < m {
+        if i < n && k < m && equal(a[a0 + i], b[b0 + k]) {
+            steps.push(LineStep { kind: KEPT, a: a0 + i, b: b0 + k });
+            i += 1;
+            k += 1;
+        } else if k == m || i < n && _cell(table, (i + 1) * w + k) >= _cell(table, i * w + k + 1) {
+            steps.push(LineStep { kind: REMOVED, a: a0 + i, b: b0 + k });
+            i += 1;                     // (Removed before added: "-old"
+        } else {                        // then "+new", as diff shows.)
+            steps.push(LineStep { kind: ADDED, a: a0 + i, b: b0 + k });
+            k += 1;
+        }
+    }
+    free(table);
+}
+
+// _cell and _set_cell: the table's numbers, 2 bytes each (a line count
+// below 65536).
+fn _cell(table: []u8, at: i64) -> i64 {
+    return table[2 * at] as i64 | (table[2 * at + 1] as i64) << 8;
+}
+
+fn _set_cell(table: []u8, at: i64, v: i64) {
+    table[2 * at] = (v & 255) as u8;
+    table[2 * at + 1] = (v >> 8) as u8;
+}
+
+// --- Tests (step 71): hobc -t compare.hob, then compare_test ------------------
+
+// steps_text: the steps as one line: " a" kept, "-b" removed, "+c" added.
+fn steps_text(before: []const u8, after: []const u8, out: []u8) -> []const u8 {
+    a: List[[]const u8] = split_lines(before);
+    b: List[[]const u8] = split_lines(after);
+    steps: List[LineStep] = compare_lines(a.all(), b.all());
+    t: Builder = builder(out);
+    for s: *LineStep in steps.all() {
+        t.add_char(s.kind);
+        if s.kind == ADDED {
+            t.add(b.get(s.b));
+        } else {
+            t.add(a.get(s.a));
+        }
+    }
+    steps.free();
+    a.free();
+    b.free();
+    return t.text();
+}
+
+test "the same: all kept" {
+    out: [64]u8;
+    expect(equal(steps_text("a\nb\nc\n", "a\nb\nc", out[..]), " a b c"));
+}
+
+test "one line changed, in the middle" {
+    out: [64]u8;
+    expect(equal(steps_text("a\nb\nc\n", "a\nB\nc\n", out[..]), " a-b+B c"));
+}
+
+test "added at the end, removed at the start" {
+    out: [64]u8;
+    expect(equal(steps_text("a\nb\n", "a\nb\nc\n", out[..]), " a b+c"));
+    expect(equal(steps_text("a\nb\n", "b\n", out[..]), "-a b"));
+}
+
+test "the longest common subsequence" {
+    out: [64]u8;                        // b c e kept: 3, the most.
+    expect(equal(steps_text("a\nb\nc\nd\ne\n", "b\nc\nx\ne\ny\n", out[..]),
+                 "-a b c-d+x e+y"));
+}
+
+test "from nothing, and to nothing" {
+    out: [64]u8;
+    expect(equal(steps_text("", "a\nb\n", out[..]), "+a+b"));
+    expect(equal(steps_text("a\nb\n", "", out[..]), "-a-b"));
+    expect(equal(steps_text("", "", out[..]), ""));
+}
+
+test "lines that come twice" {
+    out: [64]u8;                        // (The x at the end is kept first.)
+    expect(equal(steps_text("x\na\nx\n", "a\nx\nx\n", out[..]), "-x a+x x"));
+}

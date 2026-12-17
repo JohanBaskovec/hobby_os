@@ -1,0 +1,156 @@
+// diff: the lines two files differ in (step 201).
+//
+//     diff old.txt new.txt
+//     --- old.txt
+//     +++ new.txt
+//     @@ -2,3 +2,4 @@
+//      two
+//     -three
+//     +THREE
+//     +three and a half
+//      four
+//
+//     diff -q old.txt new.txt          only whether they differ
+//
+// A UNIFIED diff, as Unix's diff -u writes it: the changes in HUNKS, each
+// with up to 3 lines around it as they are (CONTEXT), so a reader sees
+// where it is, and patch (step 202) can check it's in the right place.
+// "@@ -2,3 +2,4 @@": the hunk is 3 lines of the old file from line 2, and
+// 4 of the new one from line 2. Changes closer than 6 lines share a hunk.
+//
+// The exit code says what it found: 0 the same, 1 different, 2 a file
+// couldn't be read. compare.hob finds the changes. (docs/201-diff.md)
+import "std";
+import "compare";
+
+const CONTEXT: i64 = 3;                 // lines kept around a change
+
+fn main(args: []u8) -> i64 {
+    rest: []const u8 = args;
+    quiet: bool = false;
+    if rest.len >= 3 && equal(rest[0..3], "-q ") {
+        quiet = true;
+        rest = rest[3..];
+    }
+    first: []const u8 = "";
+    second: []const u8 = "";
+    first, rest = split_word(rest);
+    second, rest = split_word(rest);
+    if second.len == 0 || rest.len > 0 {
+        print_error("Usage: diff [-q] <old> <new>\n");
+        return 2;
+    }
+    old_text: []u8, old_err: i64 = read_file(first);
+    if old_err < 0 {
+        return trouble(first, old_err);
+    }
+    new_text: []u8, new_err: i64 = read_file(second);
+    if new_err < 0 {
+        return trouble(second, new_err);
+    }
+    old: List[[]const u8] = split_lines(old_text);
+    new: List[[]const u8] = split_lines(new_text);
+    steps: List[LineStep] = compare_lines(old.all(), new.all());
+    all: []LineStep = steps.all();
+    k: i64 = 0;                         // The first change.
+    while k < all.len && all[k].kind == KEPT {
+        k += 1;
+    }
+    if k == all.len {
+        return 0;                       // The same.
+    }
+    if quiet {
+        print(first);
+        print(" and ");
+        print(second);
+        print(" differ\n");
+        return 1;
+    }
+    print("--- ");
+    print(first);
+    print("\n+++ ");
+    print(second);
+    print("\n");
+    while k < all.len {
+        if all[k].kind == KEPT {
+            k += 1;
+            continue;
+        }
+        last: i64 = k;                  // The hunk's last change: the next
+        j: i64 = k;                     // ones, while fewer than 2 * CONTEXT
+        while j < all.len {             // lines kept come between.
+            if all[j].kind != KEPT {
+                last = j;
+                j += 1;
+                continue;
+            }
+            run: i64 = 0;
+            while j + run < all.len && all[j + run].kind == KEPT {
+                run += 1;
+            }
+            if j + run == all.len || run > 2 * CONTEXT {
+                break;
+            }
+            j += run;
+        }
+        start: i64 = max(k - CONTEXT, 0);
+        stop: i64 = min(last + 1 + CONTEXT, all.len);
+        hunk(all[start..stop], old.all(), new.all());
+        k = stop;
+    }
+    return 1;
+}
+
+// hunk: "@@ -2,3 +2,4 @@", then its lines: " " kept, "-" removed, "+"
+// added.
+fn hunk(steps: []LineStep, old: [][]const u8, new: [][]const u8) {
+    old_count: i64 = 0;
+    new_count: i64 = 0;
+    for s: *LineStep in steps {
+        if s.kind != ADDED {
+            old_count += 1;
+        }
+        if s.kind != REMOVED {
+            new_count += 1;
+        }
+    }
+    print("@@ -");                      // Where: from 1. With no lines, the
+    place(steps[0].a, old_count);       // line they'd come after.
+    print(" +");
+    place(steps[0].b, new_count);
+    print(" @@\n");
+    for s: *LineStep in steps {
+        line: []const u8 = "";
+        if s.kind == ADDED {
+            line = new[s.b];
+        } else {
+            line = old[s.a];
+        }
+        text: [2]u8;
+        text[0] = s.kind;
+        print(text[0..1]);
+        print(line);
+        print("\n");
+    }
+}
+
+// place: "2,3": from line at + 1, count of them; "2" for one, as diff -u.
+fn place(at: i64, count: i64) {
+    if count > 0 {
+        at += 1;
+    }
+    print_int(at);
+    if count != 1 {
+        print(",");
+        print_int(count);
+    }
+}
+
+fn trouble(name: []const u8, err: i64) -> i64 {
+    print_error("diff: ");
+    print_error(name);
+    print_error(": ");
+    print_error(error_text(err));
+    print_error("\n");
+    return 2;
+}

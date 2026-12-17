@@ -1,0 +1,7 @@
+ok   the same: all kept
+ok   one line changed, in the middle
+ok   added at the end, removed at the start
+ok   the longest common subsequence
+ok   from nothing, and to nothing
+ok   lines that come twice
+6/6 tests passed

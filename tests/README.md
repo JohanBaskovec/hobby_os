@@ -957,6 +957,12 @@ again; a job that ended shows as done once, then not at all; fg and wait
 without such a job; Ctrl-C while sh waits stops the waiting, not the
 job.
 
+Step 201 ([docs/201-diff.md](../docs/201-diff.md)): `tests/shell.py`
+compares two lists of words: two hunks with their context; the same file
+(0, nothing said); `-q`; a file that isn't there (2); one line against
+many, and an empty file; compare.hob's own tests (`hobc -t`) check small
+cases, among them a longest common subsequence.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one
