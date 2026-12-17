@@ -180,7 +180,7 @@ fn check_entry(w: *Work, e: i64) {
         }
     }
     first: i64 = (*((e + 48) as *u16)) as i64;
-    kind: i64 = (*((e + 50) as *u8)) as i64;
+    kind: i64 = ((*((e + 50) as *u8)) as i64) & 15;    // (Above: step 207.)
     size: i64 = (*((e + 52) as *u32)) as i64;
 
     if kind == T_FOLDER {

@@ -136,6 +136,10 @@
 #   53  chown       a0 = path, a1 = its length,  0, or < 0: only root may
 #                   a2 = a user's number, 0 to   (fs_chown, step 206)
 #                   255
+#   54  chmod       a0 = path, a1 = its length,  0, or < 0: only its owner
+#                   a2 = what others may not do  or root may (fs_chmod,
+#                   now, a3 = what they may:     step 207)
+#                   1 read, 2 change, each
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -164,7 +168,7 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         54
+.equ SYS_COUNT,         55
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         72      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -797,6 +801,29 @@ sys_chown:
     addi    sp, sp, NAME_FRAME_16
     ret
 
+# --- 54: chmod(path, length, deny, allow) (step 207) ------------------------
+# What others may do with a file: fs_chmod checks it's ours.
+sys_chmod:
+    addi    sp, sp, -NAME_FRAME
+    sd      ra, NAME_SIZE + 24(sp)
+    sd      s0, NAME_SIZE + 16(sp)
+    sd      s1, NAME_SIZE + 8(sp)
+    mv      s0, a2              # s0, s1 = deny, allow
+    mv      s1, a3
+    mv      a2, sp
+    call    copy_name
+    bnez    a0, 1f
+    mv      a0, sp
+    mv      a1, s0
+    mv      a2, s1
+    call    fs_chmod
+    neg     a0, a0
+1:  ld      ra, NAME_SIZE + 24(sp)
+    ld      s0, NAME_SIZE + 16(sp)
+    ld      s1, NAME_SIZE + 8(sp)
+    addi    sp, sp, NAME_FRAME
+    ret
+
 # --- 48: symlink(target, length, path, length) (step 189) -----------------
 # A link at path, to target: fs_symlink, both copied as sys_rename does.
 sys_symlink:
@@ -1147,7 +1174,7 @@ syscall_table:
     .dword sys_terminal, sys_network, sys_system, sys_sound
     .dword sys_tone, proc_nice, sys_debug, sys_hostname
     .dword sys_symlink, sys_read_link, proc_give_foreground, proc_user
-    .dword proc_set_user, sys_chown
+    .dword proc_set_user, sys_chown, sys_chmod
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

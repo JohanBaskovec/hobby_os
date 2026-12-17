@@ -80,7 +80,10 @@ fn main(args: []u8) -> i64 {
     h.add("/home/");
     h.add(name);
     _ = mkdir(h.text());
-    _ = chown(h.text(), uid);           // Hers (step 206).
+    _ = chown(h.text(), uid);           // Hers (step 206); others can't
+    _ = chmod(h.text(), NO_WRITE, 0);   // make files there (step 207),
+    _ = chmod("/home", NO_WRITE, 0);    // nor homes, nor change /users:
+    _ = chmod(USERS_FILE, NO_WRITE, 0); // "eve:0:..." would be root.
     print(name);
     print(" is user ");
     print_int(uid);

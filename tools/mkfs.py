@@ -210,7 +210,7 @@ class Disk:
                     block * BLOCK_SIZE + slot * self.entry_size)
                 name = name.split(b"\0")[0]
                 if name:
-                    yield block, slot, name.decode(), first, kind, size, (when or [0])[0]
+                    yield block, slot, name.decode(), first, kind & 15, size, (when or [0])[0]
 
     def set_entry(self, block, slot, name, first, kind, size, when=0):
         struct.pack_into(self.entry_format, self.image,

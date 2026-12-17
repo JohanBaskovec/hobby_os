@@ -72,7 +72,7 @@ fn fs_follow(path: i64, last: i64) -> i64 {
         if code != FS_OK {
             break;
         }
-        kind: i64 = (*((entry + E_TYPE) as *u8)) as i64;
+        kind: i64 = ((*((entry + E_TYPE) as *u8)) as i64) & 15;   // (207)
         if kind != T_LINK || (is_last && last == 0) {
             at = end;
             continue;
@@ -155,7 +155,7 @@ fn link_read(path: i64, buf: i64) -> i64 {
     if code != FS_OK {
         return -code;
     }
-    if block == 0 || (*((entry + E_TYPE) as *u8)) as i64 != T_LINK {
+    if block == 0 || (((*((entry + E_TYPE) as *u8)) as i64) & 15) != T_LINK {
         return -FS_NOT_A_LINK;          // (block 0: the root.)
     }
     size: i64 = (*((entry + E_SIZE) as *u32)) as i64;

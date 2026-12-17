@@ -1270,7 +1270,7 @@ fn error_text(err: i64) -> []const u8 {
         case -26 { return "it isn't stopped"; }
         case -27 { return "too many links (a loop?)"; }
         case -28 { return "not a link"; }
-        case -29 { return "not allowed"; }
+        case -29 { return "not allowed"; }      // (steps 205, 207)
     }
     return "error";
 }
@@ -1650,6 +1650,8 @@ struct Entry {                          // What list gives, for each file
     folder: bool,
     link: bool,                         // a symbolic link (step 189)
     owner: u8,                          // whose it is: a user (step 206)
+    denied: u8,                         // what others may not (step 207):
+                                        // NO_READ, NO_WRITE, both or 0
     time: i64,                          // when it was changed (step 138):
 }                                       // clock()'s seconds; 0: not known
 
@@ -1694,6 +1696,17 @@ fn remove(path: []const u8) -> i64 {
 
 const SYS_RENAME: i64 = 39;
 const SYS_CHOWN: i64 = 53;
+const SYS_CHMOD: i64 = 54;
+const NO_READ: i64 = 1;                 // (Entry.denied, chmod)
+const NO_WRITE: i64 = 2;
+
+// chmod: what others (not its owner, not root) may do with a file or a
+// folder (step 207): deny, from now on, and allow: NO_READ, NO_WRITE, or
+// both (a folder: NO_WRITE, no names made or taken away there). Only
+// its owner, or root -> 0, or an error: -29, not allowed.
+fn chmod(path: []const u8, deny: i64, allow: i64) -> i64 {
+    return syscall(SYS_CHMOD, path.ptr as i64, path.len, deny, allow);
+}
 
 // chown: give a file, or a folder, to user uid, 0 to 255 (step 206).
 // Only root may -> 0, or an error: -29, not allowed.

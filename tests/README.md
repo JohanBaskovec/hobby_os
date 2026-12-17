@@ -996,6 +996,13 @@ hers, and she can't chown root's; adduser gave her her home; chown ada,
 then a number not in /users, kept through mv and through root writing
 the file again; a user who isn't there and the root folder refused.
 
+Step 207 ([docs/207-permissions.md](../docs/207-permissions.md)):
+`tests/shell.py`: bob's and ada's homes others can't change; ada makes
+her diary unreadable and a file read-only; as bob, the diary refused,
+the other read, but neither removed, moved, nor a folder made in her
+home, nor chmod on hers; his own home his; root reads anything and
+chmods anyone's; chmod's usage.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

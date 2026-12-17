@@ -85,7 +85,7 @@ HOB_PROGS  := hello upper wc cp cmp spin ticker edit tokens asm sketch rally \
               processes terminal clear files mv talk view mk dhcp pictures wave beep \
               play nice top dbg prof notify clock machines hostname fileserve \
               fetch send zone agenda on ln find df du drift tunes \
-              diff patch whoami adduser su chown
+              diff patch whoami adduser su chown chmod
 HOB_SRCS   := $(HOB_PROGS:%=user/%.hob) user/hobc.hob
 HOB_BINS   := $(HOB_PROGS:%=$(BUILD)/user/%)
 HOB_PARTS  := $(addprefix user/hob/,lexer.hob emit.hob runtime.hob symbols.hob \

@@ -1,0 +1,55 @@
+// chmod: what others may do with files (step 207). Only their owner, or
+// root.
+//
+//     sh> chmod -r diary.txt            others can't read it
+//     sh> chmod -w notes.txt            nor change it (they can read it)
+//     sh> chmod +rw shared.txt          they can do both again
+//     sh> chmod -w /home/ada            a folder: no files made, removed
+//                                       or renamed there, but by ada
+//     sh> ls -l diary.txt
+//       diary.txt               12 bytes          2026-12-17 09:30  -w  ada
+//
+// "Others": not the owner, not root. The owner may always do both, and
+// root anything. (docs/207-permissions.md)
+import "std";
+
+fn main(args: []u8) -> i64 {
+    what: []const u8 = "";
+    rest: []const u8 = "";
+    what, rest = split_word(args);
+    bits: i64 = 0;
+    for i: i64 in 1..max(what.len, 1) {
+        if what[i] == 'r' {
+            bits |= NO_READ;
+        } else if what[i] == 'w' {
+            bits |= NO_WRITE;
+        } else {
+            bits = 0;
+            break;
+        }
+    }
+    if rest.len == 0 || what.len < 2 || bits == 0 || what[0] != '-' && what[0] != '+' {
+        print_error("Usage: chmod -r|-w|-rw|+r|+w|+rw <path>...\n");
+        return 2;
+    }
+    code: i64 = 0;
+    while rest.len > 0 {
+        path: []const u8 = "";
+        path, rest = split_word(rest);
+        err: i64 = 0;
+        if what[0] == '-' {
+            err = chmod(path, bits, 0);
+        } else {
+            err = chmod(path, 0, bits);
+        }
+        if err < 0 {
+            print_error("chmod: ");
+            print_error(path);
+            print_error(": ");
+            print_error(error_text(err));
+            print_error("\n");
+            code = 1;
+        }
+    }
+    return code;
+}

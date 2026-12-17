@@ -3,8 +3,9 @@
 //     ls                      the current folder
 //     ls src /disk            these folders
 //     ls notes.txt            a file: just its line
-//     ls -l                   and when each was changed (step 138), and
-//                             whose it is (step 206)
+//     ls -l                   and when each was changed (step 138), what
+//                             others may do with it (rw, r-, -w, --: read,
+//                             change; step 207), and whose it is (206)
 //
 //       notes.txt               1306 bytes
 //       today -> notes.txt      link
@@ -196,6 +197,10 @@ fn line(folder: []const u8, e: *Entry) {
             text: [32]u8;
             print(text[0..format_minute(text[..], &d)]);
         }
+        print("  ");                    // "  r-": what others may (207)
+        rights: []const u8 = "rw-wr---";  // denied 0, NO_READ, NO_WRITE, both
+        d: i64 = (e.denied as i64) & 3;
+        print(rights[2 * d..2 * d + 2]);
         print("  ");                    // "  ada": whose (step 206)
         who: []const u8 = user_name_of(users, e.owner as i64);
         if who.len > 0 {

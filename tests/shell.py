@@ -39,7 +39,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
                       "ls", "ln", "find", "df", "du", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
-                      "date", "zone", "diff", "patch", "whoami", "adduser", "su", "chown")]
+                      "date", "zone", "diff", "patch", "whoami", "adduser", "su", "chown", "chmod")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -373,7 +373,7 @@ def main():
                 t, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
 
         def long_line(name, what, when):
-            return f"  {name:<24}{what:<16}  {when}  root\n"
+            return f"  {name:<24}{what:<16}  {when}  rw  root\n"
 
         def near_now(text):                     # (Within 3 minutes.)
             t = datetime.datetime.strptime(text, "%Y-%m-%d %H:%M").replace(
@@ -384,7 +384,7 @@ def main():
         tool("/ls -l hello.txt", long_line("hello.txt", "67 bytes", copied),
              "ls -l: a file mkfs.py copied: when the file it copied was changed")
         out = m.command("/ls -l box") or ""
-        times = re.findall(r"^  \S+ +\S+(?: bytes)? +(\S+ \S+)  root$", out, re.M)
+        times = re.findall(r"^  \S+ +\S+(?: bytes)? +(\S+ \S+)  rw  root$", out, re.M)
         check("ls -l: files written now, a folder made now: now",
               len(times) == 3 and all(near_now(t) for t in times), out)
         check("...in a column", out.splitlines()[0] == long_line("a.txt", "2 bytes", times[0])[:-1]
@@ -917,6 +917,46 @@ def main():
         tool("chown bob r2.txt", "chown: bob: no such user\n[exited with code 1]\n", "chown: no such user")
         tool("chown root /", "chown: /: bad name\n[exited with code 1]\n", "chown: not the root folder")
         tool("rm r2.txt /home/ada/h.txt /home/ada/d", "", "owners: (gone)")
+        # Step 207: permissions. bob, another user, and what ada lets him do.
+        start = len(m.out)
+        m.send("adduser bob\r")
+        time.sleep(0.5)
+        m.send("pw\r")
+        time.sleep(0.3)
+        m.send("pw\r")
+        m.wait_prompt(start)
+        def rights(path):                       # ls -l's: what others may
+            return [l.split()[-2] for l in (m.command("ls -l " + path) or "").splitlines() if l.startswith("  ")]
+        check("permissions: her home, others can't change it", rights("/home") == ["r-", "r-"],
+              repr(rights("/home")))
+        tool("su ada", "", "permissions: as ada...")
+        m.command("echo dear diary > /home/ada/diary.txt; echo for all > /home/ada/all.txt")
+        tool("chmod -r /home/ada/diary.txt; chmod -w /home/ada/all.txt", "", "...chmod -r, chmod -w")
+        check("...ls -l: -w, r-", rights("/home/ada/diary.txt /home/ada/all.txt") == ["-w", "r-"],
+              repr(rights("/home/ada")))
+        tool("cat /home/ada/diary.txt", "dear diary\n", "...she reads hers")
+        tool("exit", "", "...(root)")
+        tool("su bob", "", "permissions: as bob...")
+        tool("cat /home/ada/diary.txt", "cat: /home/ada/diary.txt: not allowed\n[exited with code 1]\n",
+             "...he can't read her diary")
+        tool("cat /home/ada/all.txt", "for all\n", "...he reads what she lets him")
+        tool("rm /home/ada/all.txt", "rm: /home/ada/all.txt: not allowed\n[exited with code 1]\n",
+             "...he can't remove it: her home says no")
+        tool("mv /home/ada/all.txt mine.txt", "mv: /home/ada/all.txt: not allowed\n[exited with code 1]\n",
+             "...nor take it away")
+        tool("mkdir /home/ada/b", "mkdir: /home/ada/b: not allowed\n[exited with code 1]\n",
+             "...nor make a folder there")
+        tool("chmod +r /home/ada/diary.txt", "chmod: /home/ada/diary.txt: not allowed\n[exited with code 1]\n",
+             "...nor chmod hers")
+        tool("ls /home/bob", "0 files, 0 folders\n", "...his own home: his")
+        tool("echo his > /home/bob/b.txt; cat /home/bob/b.txt", "his\n", "...he writes there")
+        tool("exit", "", "permissions: (root again)")
+        tool("cat /home/ada/diary.txt", "dear diary\n", "permissions: root reads anything")
+        tool("chmod -rw /home/bob/b.txt", "", "...and says for anyone's")
+        check("...--", rights("/home/bob/b.txt") == ["--"], repr(rights("/home/bob/b.txt")))
+        tool("chmod x /home", "Usage: chmod -r|-w|-rw|+r|+w|+rw <path>...\n[exited with code 2]\n",
+             "chmod: what?")
+        tool("rm /home/ada/diary.txt /home/ada/all.txt /home/bob/b.txt /home/bob", "", "permissions: (gone)")
         tool("rm /home/ada/x.txt /home/ada /users", "", "users: (gone)")
 
         out = m.command("nap &")

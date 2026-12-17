@@ -107,6 +107,10 @@
 .equ T_FILE,            0
 .equ T_FOLDER,          1
 .equ T_LINK,            2       # Its contents: a path (step 189)
+.equ T_KIND,            15      # The type: E_TYPE's low 4 bits. Above
+.equ T_NO_READ,         16      # them (step 207), what others (not its
+.equ T_NO_WRITE,        32      # owner, not root) may not do: read it,
+                                # change it (a folder: what it holds)
 
 .equ PATH_MAX,          127     # A normalized path: 128 bytes with its 0
                                 # (proc.s keeps the current folder in as many)
@@ -131,6 +135,7 @@
                                 # (file.hob adds 11 to 14: open files)
 .equ FS_TOO_MANY_LINKS, 27      # links.hob: a loop of links? (step 189)
 .equ FS_NOT_A_LINK,     28      # read_link on a file or a folder
+.equ FS_NOT_ALLOWED,    29      # not ours, and closed to others (207)
 
 .section .text
 .global fs_init
@@ -160,6 +165,7 @@
 .global fs_layout
 .global fs_space                # System call 42 (step 132)
 .global fs_chown                # System call 53 (step 206)
+.global fs_chmod                # System call 54 (step 207)
 .global fs_symlink              # System calls 48 and 49 (step 189), and
 .global fs_read_link            # for links.hob:
 .global fs_walk
@@ -352,6 +358,9 @@ fs_symlink:
     j       fs_locked
 fs_chown:
     la      t6, locked_chown
+    j       fs_locked
+fs_chmod:
+    la      t6, locked_chmod
     j       fs_locked
 fs_read_link:
     la      t6, link_read       # (links.hob)
@@ -1016,6 +1025,9 @@ fs_walk:
     ld      s1, 0(t0)           # s1 = the folder: the root, to start with
     la      a1, fs_root_entry
     li      a2, 0
+    la      t0, fs_up           # The folder it's in: the root, so far:
+    li      t1, T_FOLDER | T_NO_WRITE   # root's, closed to others (207).
+    sh      t1, 0(t0)
     li      a0, FS_OK
     lbu     t0, 0(s0)
     beqz    t0, .Lwalk_return   # "": the root itself.
@@ -1043,9 +1055,11 @@ fs_walk:
     lbu     t0, 0(s0)
     beqz    t0, .Lwalk_return   # The last name: found.
     lbu     t0, E_TYPE(a1)      # Else it must be a folder, to go in.
+    andi    t0, t0, T_KIND
     li      t1, T_FOLDER
     li      a0, FS_NOT_FOLDER
     bne     t0, t1, .Lwalk_return
+    call    keep_up             # (Who may change what it holds.)
     lhu     s1, E_FIRST(a1)
     j       .Lwalk_name
 
@@ -1119,15 +1133,59 @@ fs_parent:
     call    fs_walk
     bnez    a0, .Lparent_return
     lbu     t0, E_TYPE(a1)
+    andi    t0, t0, T_KIND
     li      t1, T_FOLDER
     li      a0, FS_NOT_FOLDER
     bne     t0, t1, .Lparent_return
+    call    keep_up
     lhu     a1, E_FIRST(a1)
     li      a0, FS_OK
 .Lparent_return:
     ld      ra, 8(sp)
     addi    sp, sp, 16
     ret
+
+# keep_up: a1 = a folder's entry: the one the next name is in. Its type
+# and owner, in fs_up, for fs_may_up (step 207). Uses t0 and t1 only.
+keep_up:
+    la      t0, fs_up
+    lbu     t1, E_TYPE(a1)
+    sb      t1, 0(t0)
+    lbu     t1, E_OWNER(a1)
+    sb      t1, 1(t0)
+    ret
+
+# fs_may: may the caller do it (step 207)? Root may do anything; a file's
+# owner too; others, unless the file says no.
+#   a0 = the entry's type byte, a1 = its owner, a2 = T_NO_READ (to read
+#   it) or T_NO_WRITE (to change it) -> a0 = FS_OK or FS_NOT_ALLOWED.
+#   Uses t0 to t2 too, and nothing else.
+fs_may:
+    and     t1, a0, a2
+    li      a0, FS_OK
+    beqz    t1, 1f              # Open to all.
+    mv      t2, ra
+    call    proc_user           # (t0 and a0 only)
+    mv      ra, t2
+    beqz    a0, 1f              # Root (0: FS_OK too).
+    sub     a0, a0, a1
+    beqz    a0, 1f              # Its owner.
+    li      a0, FS_NOT_ALLOWED
+1:  ret
+
+# fs_may_entry: the same, for a0 = an entry.
+fs_may_entry:
+    lbu     a1, E_OWNER(a0)
+    lbu     a0, E_TYPE(a0)
+    j       fs_may
+
+# fs_may_up: the same, for the folder of the name fs_walk or fs_parent
+# found last: to make a name there, or take one away.
+fs_may_up:
+    la      t0, fs_up
+    lbu     a1, 1(t0)
+    lbu     a0, 0(t0)
+    j       fs_may
 
 # delete_entry: delete what an entry describes, and the entry.
 #   a0 = the entry (in fs_dirbuf), a1 = its block
@@ -1223,6 +1281,53 @@ locked_chown:
     addi    sp, sp, 16
     ret
 
+# fs_chmod: what others may do with a file, or a folder (step 207). Only
+# its owner, or root, says.
+#   a0 = the path (through a link at its end), a1 = what they may not do
+#   from now on, a2 = what they may: 1 to read, 2 to change, each
+#   -> a0 = FS_OK or an error code
+locked_chmod:
+    addi    sp, sp, -32
+    sd      ra, 24(sp)
+    sd      s0, 16(sp)
+    sd      s1, 8(sp)
+    slli    s0, a1, 4           # s0 = bits to set, s1 = to clear: as in
+    slli    s1, a2, 4           # E_TYPE (T_NO_READ, T_NO_WRITE)
+    andi    s0, s0, T_NO_READ | T_NO_WRITE
+    andi    s1, s1, T_NO_READ | T_NO_WRITE
+    mv      a7, a0
+    call    check_ready
+    bnez    a0, 1f
+    mv      a0, a7
+    call    fs_lookup
+    bnez    a0, 1f
+    li      a0, FS_BAD_NAME     # Not the root: open to all.
+    beqz    a2, 1f
+    mv      a3, a1
+    mv      a4, a2
+    lbu     a1, E_OWNER(a1)     # Its owner's (or root's) to say.
+    call    proc_user
+    beqz    a0, 2f
+    li      t0, FS_NOT_ALLOWED
+    bne     a0, a1, 3f
+2:  lbu     t0, E_TYPE(a3)
+    or      t0, t0, s0
+    not     t1, s1
+    and     t0, t0, t1
+    sb      t0, E_TYPE(a3)
+    mv      a0, a4
+    la      a1, fs_dirbuf
+    call    fs_meta_write
+    call    fs_flush
+    li      a0, FS_OK
+    j       1f
+3:  mv      a0, t0
+1:  ld      ra, 24(sp)
+    ld      s0, 16(sp)
+    ld      s1, 8(sp)
+    addi    sp, sp, 32
+    ret
+
 # fs_now: t0 = the time, in seconds since 1970 (UTC), from the clock, as
 # the clock system call reads it. Uses t0 to t2 only: the a registers stay.
 fs_now:
@@ -1264,6 +1369,7 @@ locked_list:
     call    fs_lookup
     bnez    a0, .Llist_error
     lbu     t0, E_TYPE(a1)
+    andi    t0, t0, T_KIND
     li      t1, T_FOLDER
     beq     t0, t1, 1f
     mv      a0, a1              # A file.
@@ -1283,6 +1389,7 @@ locked_list:
     lbu     t0, E_NAME(s2)
     beqz    t0, .Llist_next
     lbu     t0, E_TYPE(s2)
+    andi    t0, t0, T_KIND
     beqz    t0, 2f
     addi    s4, s4, 1
     j       3f
@@ -1344,6 +1451,7 @@ print_entry:
     li      s1, LIST_COLUMN     # (s1 = the spaces to the next column)
     sub     s1, s1, a0
     lbu     t0, E_TYPE(s0)
+    andi    t0, t0, T_KIND
     li      t1, T_FOLDER
     bne     t0, t1, 1f
     li      a0, '/'             # with a "/" if it's a folder,
@@ -1354,6 +1462,7 @@ print_entry:
     addi    s1, s1, -1
     bgtz    s1, 1b
     lbu     t0, E_TYPE(s0)
+    andi    t0, t0, T_KIND
     li      t1, T_FOLDER
     bne     t0, t1, 2f
     la      a0, msg_folder      # ...then "folder",
@@ -1411,9 +1520,16 @@ locked_entries:
     bnez    a0, .Lentries_error
     li      s2, 0               # s2 = entries seen
     lbu     t0, E_TYPE(a1)
+    andi    t0, t0, T_KIND
     li      t1, T_FOLDER
     li      a0, FS_NOT_FOLDER
     bne     t0, t1, .Lentries_error
+    mv      s3, a1
+    mv      a0, a1              # Ours to read (step 207)?
+    li      a2, T_NO_READ
+    call    fs_may_entry
+    bnez    a0, .Lentries_error
+    mv      a1, s3
     lhu     s3, E_FIRST(a1)     # s3 = the folder
     mv      s4, s3              # s4 = the block
 .Lentries_block:
@@ -1465,6 +1581,7 @@ entries_put:
     sd      t0, 48(s0)          # (after the 48 bytes of the name)
     sd      zero, 56(s0)        # and folder or not, link or not,
     lbu     t0, E_TYPE(a0)
+    andi    t0, t0, T_KIND
     xori    t1, t0, T_FOLDER
     seqz    t1, t1
     sb      t1, 56(s0)
@@ -1473,6 +1590,9 @@ entries_put:
     sb      t1, 57(s0)
     lbu     t0, E_OWNER(a0)     # whose it is (step 206),
     sb      t0, 58(s0)
+    lbu     t0, E_TYPE(a0)      # what others may not do (step 207),
+    srli    t0, t0, 4
+    sb      t0, 59(s0)
     ld      t0, E_TIME(a0)      # and when it was changed (step 138).
     sd      t0, 64(s0)
     addi    s0, s0, LIST_SIZE
@@ -1506,8 +1626,15 @@ locked_read:
     call    fs_lookup
     bnez    a0, 1f
     lbu     t0, E_TYPE(a1)
+    andi    t0, t0, T_KIND
     li      a0, FS_IS_FOLDER
     bnez    t0, 1f
+    mv      s1, a1
+    mv      a0, a1              # Ours to read (step 207)?
+    li      a2, T_NO_READ
+    call    fs_may_entry
+    bnez    a0, 1f
+    mv      a1, s1
     lhu     s0, E_FIRST(a1)     # s0 = current block
     lwu     s4, E_SIZE(a1)      # s4 = the size, our return value
     bleu    s3, s4, .Lread_block
@@ -1570,6 +1697,7 @@ locked_open_entry:
     sd      s1, 8(sp)
     mv      s0, a0              # s0 = path
     mv      s1, a2              # s1 = where the name goes
+    sd      a1, 0(sp)           # (to write: fs_write says if we may)
     beqz    a1, 1f
     li      a1, 0               # Create it: an empty file.
     li      a2, 0
@@ -1581,7 +1709,19 @@ locked_open_entry:
     li      a0, FS_IS_FOLDER
     beqz    a2, 3f              # (The root.)
     lbu     t0, E_TYPE(a1)
+    andi    t0, t0, T_KIND
     bnez    t0, 3f
+    ld      t0, 0(sp)
+    bnez    t0, 4f
+    mv      a3, a1              # To read: ours to read (step 207)?
+    mv      a4, a2
+    mv      a0, a1
+    li      a2, T_NO_READ
+    call    fs_may_entry
+    bnez    a0, 3f
+    mv      a1, a3
+    mv      a2, a4
+4:
     li      t0, 0               # Its name, 48 bytes.
 2:  add     t1, a1, t0
     lbu     t2, E_NAME(t1)
@@ -1629,6 +1769,7 @@ locked_update_entry:
     add     t0, t0, s1          # t0 = the entry
     li      a0, FS_NOT_FOUND
     lbu     t1, E_TYPE(t0)
+    andi    t1, t1, T_KIND
     bnez    t1, 3f
     li      t1, 0               # The same name?
 1:  add     t2, t0, t1
@@ -1678,10 +1819,18 @@ locked_delete:
     bnez    a0, .Ldel_return
     li      a0, FS_BAD_NAME     # Not the root!
     beqz    a2, .Ldel_return
+    mv      a3, a1              # The folder it's in must let us (207).
+    mv      a4, a2
+    li      a2, T_NO_WRITE
+    call    fs_may_up
+    bnez    a0, .Ldel_return
+    mv      a1, a3
+    mv      a2, a4
     mv      s0, a2              # s0 = the entry's block
     la      t0, fs_dirbuf
     sub     s1, a1, t0          # s1 = where it is in the block
     lbu     t0, E_TYPE(a1)
+    andi    t0, t0, T_KIND
     li      t1, T_FOLDER
     bne     t0, t1, 1f          # (A file, or a link.)
     lhu     a0, E_FIRST(a1)     # A folder: only if it's empty. (That reads
@@ -1737,6 +1886,13 @@ locked_rename:
     bnez    a0, .Lren_return
     li      a0, FS_BAD_NAME     # Not the root!
     beqz    a2, .Lren_return
+    mv      a3, a1              # The folder it leaves must let us (207),
+    mv      a4, a2
+    li      a2, T_NO_WRITE
+    call    fs_may_up
+    bnez    a0, .Lren_return
+    mv      a1, a3
+    mv      a2, a4
     mv      s2, a2              # s2 = the old entry's block
     la      t0, fs_dirbuf
     sub     s3, a1, t0          # s3 = where it is in the block
@@ -1762,6 +1918,9 @@ locked_rename:
     call    fs_parent           # The new folder, and the new name in fs_last.
     bnez    a0, .Lren_return
     mv      s1, a1              # s1 = the new folder
+    li      a2, T_NO_WRITE      # and the one it goes in too.
+    call    fs_may_up
+    bnez    a0, .Lren_return
 
     la      t0, fs_old          # Not into itself: the new folder's path,
     la      t1, fs_path         # left in fs_path, mustn't be the old path
@@ -1866,6 +2025,7 @@ locked_write:
     call    proc_user           # A new file is its writer's (step 206).
     la      t0, fs_write_owner
     sd      a0, 0(t0)
+    sd      zero, 8(t0)         # (fs_write_mode: open to all, step 207)
     call    check_ready
     bnez    a0, .Lwrite_return
     mv      a0, s0
@@ -1879,15 +2039,32 @@ locked_write:
     mv      a0, s0              # Replace a file of that name, if any.
     la      a1, fs_last
     call    find_in_folder
-    beqz    a0, 1f
+    beqz    a0, 9f
     lbu     t0, E_TYPE(a0)
+    andi    t0, t0, T_KIND
     li      t2, T_FOLDER
     li      t1, FS_IS_FOLDER    # (Not a folder!)
     beq     t0, t2, .Lwrite_error
-    lbu     t0, E_OWNER(a0)     # Written again: still its owner's.
+    mv      a3, a0              # Ours to change (step 207)?
+    mv      a4, a1
+    li      a2, T_NO_WRITE
+    call    fs_may_entry
+    mv      t1, a0
+    bnez    a0, .Lwrite_error
+    mv      a0, a3
+    mv      a1, a4
+    lbu     t0, E_OWNER(a0)     # Written again: still its owner's,
     la      t2, fs_write_owner
     sd      t0, 0(t2)
+    lbu     t0, E_TYPE(a0)      # and others may what they could.
+    andi    t0, t0, T_NO_READ | T_NO_WRITE
+    sd      t0, 8(t2)
     call    delete_entry        # (a0, a1: the entry and its block)
+    j       1f
+9:  li      a2, T_NO_WRITE      # A new name: the folder must let us
+    call    fs_may_up           # (step 207).
+    mv      t1, a0
+    bnez    a0, .Lwrite_error
 
 1:  call    count_free_blocks   # Enough room? Blocks needed: (size + 511)
     li      t0, BLOCK_SIZE - 1  # / 512, and one more in case the folder
@@ -1945,6 +2122,9 @@ locked_write:
     mv      a2, s5
     la      t0, fs_write_type   # T_FILE, or T_LINK for fs_symlink.
     lbu     a3, 0(t0)
+    la      t0, fs_write_mode
+    ld      t0, 0(t0)
+    or      a3, a3, t0
     ld      a4, 8(sp)           # The size.
     li      a5, 0               # Changed now.
     la      a6, fs_write_owner
@@ -2030,6 +2210,9 @@ locked_mkdir:
     call    fs_parent
     bnez    a0, .Lmkdir_return
     mv      s0, a1              # s0 = the folder it goes in
+    li      a2, T_NO_WRITE      # It must let us (step 207).
+    call    fs_may_up
+    bnez    a0, .Lmkdir_return
 
     mv      a0, s0
     la      a1, fs_last
@@ -2092,6 +2275,7 @@ locked_chdir:
     call    fs_lookup
     bnez    a0, 2f
     lbu     t0, E_TYPE(a1)
+    andi    t0, t0, T_KIND
     li      t1, T_FOLDER
     li      a0, FS_NOT_FOLDER
     bne     t0, t1, 2f
@@ -2172,7 +2356,8 @@ error_messages:     .dword err_ok, err_not_found, err_bad_name
 fs_root_entry:                          # The root's made-up entry:
     .space  NAME_MAX + 1                # no name,
     .half   0                           # its first block (set by fs_init),
-    .byte   T_FOLDER, 0                 # a folder,
+    .byte   T_FOLDER | T_NO_WRITE, 0    # a folder, root's: others may not
+                                        # make names there (step 207),
     .word   0                           # no size,
     .dword  0                           # (and 8 bytes unused).
 
@@ -2206,3 +2391,5 @@ fs_old:         .space PATH_MAX + 1             # fs_rename's old path
 fs_moved_time:  .dword 0                        # and its entry's time
                 .dword 0                        # and owner (step 206)
 fs_write_owner: .dword 0                        # fs_write's new file's
+fs_write_mode:  .dword 0                        # and what others may (207)
+fs_up:          .dword 0                        # keep_up's: type, owner

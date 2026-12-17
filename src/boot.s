@@ -187,6 +187,7 @@ moved:                          # From here on, we run at HIGH.
     lbu     t0, 0(s5)
     beqz    t0, 1f              # A free entry: no name.
     lbu     t0, E_TYPE(s5)
+    andi    t0, t0, 15          # (Its low 4 bits: step 207.)
     bnez    t0, 1f              # A folder (step 29): not a kernel.
     mv      a0, s5
     la      a1, name_kernel
