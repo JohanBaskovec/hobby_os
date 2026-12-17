@@ -963,6 +963,12 @@ compares two lists of words: two hunks with their context; the same file
 many, and an empty file; compare.hob's own tests (`hobc -t`) check small
 cases, among them a longest common subsequence.
 
+Step 202 ([docs/202-patch.md](../docs/202-patch.md)): `tests/shell.py`
+makes a diff and applies it, then again (made already), then backwards
+with -R; to a file with two lines more at the top (found further on); to
+a file it doesn't fit (nothing written); to the file the diff names; a
+diff that isn't there, and a file that isn't a diff.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

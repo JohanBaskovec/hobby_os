@@ -1,0 +1,291 @@
+// patch: make the changes a diff (step 201) describes (step 202).
+//
+//     diff notes.txt mine.txt > n.diff
+//     patch notes.txt n.diff           notes.txt is now as mine.txt
+//     patch n.diff                     the same: the file named by "---"
+//     patch -R notes.txt n.diff        undone: the other way round
+//
+// Each hunk says which lines it expects (those kept, and those removed)
+// and where. patch looks for them there, and if the file has changed
+// since the diff was made, a few lines further on or back: lines added
+// above a hunk move it down, and it still fits. A hunk that doesn't fit
+// anywhere stops it, and the file is left as it was: all of the hunks or
+// none.
+//
+// The exit code: 0 done, 1 a hunk didn't fit, 2 trouble (a file, or not
+// a diff). (docs/202-patch.md)
+import "std";
+import "compare";
+
+const HUNKS: i64 = 256;                 // in one diff, at most
+
+struct Hunk {
+    at: i64,                            // where its old lines start: from 0
+    old: List[[]const u8],              // the lines it expects: kept, removed
+    new: List[[]const u8],              // and what they become: kept, added
+}
+
+fn main(args: []u8) -> i64 {
+    rest: []const u8 = args;
+    reverse: bool = false;
+    if rest.len >= 3 && equal(rest[0..3], "-R ") {
+        reverse = true;
+        rest = rest[3..];
+    }
+    first: []const u8 = "";
+    second: []const u8 = "";
+    first, rest = split_word(rest);
+    second, rest = split_word(rest);
+    if first.len == 0 || rest.len > 0 {
+        print_error("Usage: patch [-R] [file] <diff>\n");
+        return 2;
+    }
+    diff_name: []const u8 = first;      // patch n.diff, or patch notes.txt
+    target: []const u8 = "";            // n.diff
+    if second.len > 0 {
+        target = first;
+        diff_name = second;
+    }
+    diff: []u8, err: i64 = read_file(diff_name);
+    if err < 0 {
+        return trouble(diff_name, err);
+    }
+    lines: List[[]const u8] = split_lines(diff);
+    hunks: List[Hunk];
+    named: []const u8 = "";
+    if !read_hunks(lines.all(), &hunks, &named, reverse) {
+        print_error("patch: ");
+        print_error(diff_name);
+        print_error(": not a diff (diff makes them)\n");
+        return 2;
+    }
+    if target.len == 0 {
+        target = named;
+    }
+    text: []u8, text_err: i64 = read_file(target);
+    if text_err < 0 {
+        return trouble(target, text_err);
+    }
+    file: List[[]const u8] = split_lines(text);
+    out: List[[]const u8];              // The new file's lines.
+    from: i64 = 0;                      // The next one of the old, to copy.
+    moved: i64 = 0;                     // How far the hunks were from where
+    k: i64 = 0;                         // they said: the next ones too.
+    for h: *Hunk in hunks.all() {
+        k += 1;
+        at: i64 = fits(file.all(), from, h.at + moved, h.old.all());
+        if at < 0 {
+            print_error("patch: ");
+            print_error(target);
+            print_error(": hunk ");
+            print_int_error(k);
+            if fits(file.all(), from, h.at + moved, h.new.all()) >= 0 {
+                print_error(" is made already (-R undoes it)\n");
+            } else {
+                print_error(" doesn't fit: the lines it changes aren't there\n");
+            }
+            return 1;                   // (Nothing written.)
+        }
+        if at != h.at + moved {
+            print("hunk ");
+            print_int(k);
+            print(": ");
+            far: i64 = at - h.at;
+            print_int(abs(far));
+            if far > 0 {
+                print(" lines further on\n");
+            } else {
+                print(" lines further back\n");
+            }
+            moved = far;
+        }
+        out.append(file.all()[from..at]);
+        out.append(h.new.all());
+        from = at + h.old.count;
+    }
+    out.append(file.all()[from..]);
+    size: i64 = 0;                      // All of it, in one write.
+    for line: *[]const u8 in out.all() {
+        size += (*line).len + 1;
+    }
+    bytes: []u8 = alloc(size + 1);
+    b: Builder = builder(bytes);
+    for line: *[]const u8 in out.all() {
+        b.add(*line);
+        b.add_char('\n');
+    }
+    written: i64 = write_file(target, b.text());
+    if written < 0 {
+        return trouble(target, written);
+    }
+    print("patch: ");
+    print(target);
+    print(": ");
+    print_int(hunks.count);
+    if hunks.count == 1 {
+        print(" hunk\n");
+    } else {
+        print(" hunks\n");
+    }
+    return 0;
+}
+
+// read_hunks: the diff's hunks, and the file its "---" names -> false if
+// it isn't one. With reverse (-R), "-" and "+" swap.
+fn read_hunks(lines: [][]const u8, hunks: *List[Hunk], named: *[]const u8,
+              reverse: bool) -> bool {
+    removed: u8 = '-';
+    added: u8 = '+';
+    if reverse {
+        removed = '+';
+        added = '-';
+    }
+    i: i64 = 0;
+    while i < lines.len {
+        line: []const u8 = lines[i];
+        if starts(line, "--- ") && (*named).len == 0 {
+            *named = line[4..];
+            if reverse && i + 1 < lines.len && starts(lines[i + 1], "+++ ") {
+                *named = lines[i + 1][4..];
+            }
+            i += 1;
+            continue;
+        }
+        if !starts(line, "@@ -") {
+            i += 1;                     // (---, +++, or anything before.)
+            continue;
+        }
+        h: Hunk;
+        old_start: i64 = 0;
+        old_count: i64 = 0;
+        new_start: i64 = 0;
+        new_count: i64 = 0;
+        ok: bool = false;
+        old_start, old_count, new_start, new_count, ok = header(line[4..]);
+        if !ok || hunks.count == HUNKS {
+            return false;
+        }
+        if reverse {                    // Read the other way round.
+            swap(&old_start, &new_start);
+            swap(&old_count, &new_count);
+        }
+        h.at = old_start;               // From 1, or with no old lines, the
+        if old_count > 0 {              // line they'd come after.
+            h.at -= 1;
+        }
+        i += 1;                         // Its lines: as many as it says.
+        while i < lines.len && (h.old.count < old_count || h.new.count < new_count) {
+            body: []const u8 = lines[i];
+            if body.len == 0 {          // (An empty line kept: some copies
+                h.old.push(body);       // lose its space.)
+                h.new.push(body);
+            } else if body[0] == ' ' {
+                h.old.push(body[1..]);
+                h.new.push(body[1..]);
+            } else if body[0] == removed {
+                h.old.push(body[1..]);
+            } else if body[0] == added {
+                h.new.push(body[1..]);
+            } else {
+                return false;
+            }
+            i += 1;
+        }
+        if h.old.count != old_count || h.new.count != new_count {
+            return false;
+        }
+        hunks.push(h);
+    }
+    return hunks.count > 0 && (*named).len > 0;
+}
+
+// header: "2,3 +2,4 @@" -> 2, 3, 2, 4, true ("2" alone: one line).
+fn header(text: []const u8) -> (i64, i64, i64, i64, bool) {
+    old: []const u8 = "";
+    new: []const u8 = "";
+    end: []const u8 = "";
+    rest: []const u8 = "";
+    old, rest = split_word(text);
+    new, rest = split_word(rest);
+    end, rest = split_word(rest);
+    if new.len < 2 || new[0] != '+' || !equal(end, "@@") {
+        return 0, 0, 0, 0, false;
+    }
+    a: i64 = 0;
+    b: i64 = 0;
+    c: i64 = 0;
+    d: i64 = 0;
+    ok1: bool = false;
+    ok2: bool = false;
+    a, b, ok1 = range(old);
+    c, d, ok2 = range(new[1..]);
+    return a, b, c, d, ok1 && ok2;
+}
+
+// range: "2,3" -> 2, 3; "2" -> 2, 1.
+fn range(text: []const u8) -> (i64, i64, bool) {
+    comma: i64 = text.len;
+    for i: i64 in 0..text.len {
+        if text[i] == ',' && comma == text.len {
+            comma = i;
+        }
+    }
+    start: i64 = 0;
+    count: i64 = 1;
+    ok: bool = false;
+    start, ok = parse_int(text[0..comma]);
+    if ok && comma < text.len {
+        count, ok = parse_int(text[comma + 1..]);
+    }
+    return start, count, ok && comma > 0;
+}
+
+// fits: where want's lines are in file, at or after from: at near, or
+// the nearest place to it -> that place, or -1.
+fn fits(file: [][]const u8, from: i64, near: i64, want: [][]const u8) -> i64 {
+    for d: i64 in 0..file.len + 1 {
+        if same_at(file, from, near + d, want) {
+            return near + d;
+        }
+        if d > 0 && same_at(file, from, near - d, want) {
+            return near - d;
+        }
+    }
+    return -1;
+}
+
+fn same_at(file: [][]const u8, from: i64, at: i64, want: [][]const u8) -> bool {
+    if at < from || at + want.len > file.len {
+        return false;
+    }
+    for i: i64 in 0..want.len {
+        if !equal(file[at + i], want[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn swap(a: *i64, b: *i64) {
+    t: i64 = *a;
+    *a = *b;
+    *b = t;
+}
+
+fn starts(text: []const u8, prefix: []const u8) -> bool {
+    return text.len >= prefix.len && equal(text[0..prefix.len], prefix);
+}
+
+fn print_int_error(n: i64) {
+    digits: [24]u8;
+    print_error(digits[0..format_int(digits[..], n)]);
+}
+
+fn trouble(name: []const u8, err: i64) -> i64 {
+    print_error("patch: ");
+    print_error(name);
+    print_error(": ");
+    print_error(error_text(err));
+    print_error("\n");
+    return 2;
+}

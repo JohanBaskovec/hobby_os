@@ -39,7 +39,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
                       "ls", "ln", "find", "df", "du", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
-                      "date", "zone", "diff")]
+                      "date", "zone", "diff", "patch")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -822,7 +822,31 @@ def main():
              "diff: \"-1\": one line, without its count")
         tool("grep zzz c.txt > e.txt; diff e.txt c.txt", "[exited with code 1]\n--- e.txt\n+++ c.txt\n"
              "@@ -0,0 +1 @@\n+one\n[exited with code 1]\n", "diff: from an empty file, \"-0,0\"")
-        tool("rm a.txt b.txt c.txt e.txt", "", "diff: (gone)")
+        tool("rm c.txt e.txt", "", "diff: (gone)")
+
+        # Step 202: patch, with a.txt and b.txt of step 201.
+        tool("diff a.txt b.txt > ab.diff; cat a.txt > w.txt; patch w.txt ab.diff",
+             "[exited with code 1]\npatch: w.txt: 2 hunks\n", "patch: a diff's hunks, made")
+        tool("diff w.txt b.txt; echo $?", "0\n", "patch: ...the file is the other one now")
+        tool("patch w.txt ab.diff", "patch: w.txt: hunk 1 is made already (-R undoes it)\n"
+             "[exited with code 1]\n", "patch: twice: made already")
+        tool("patch -R w.txt ab.diff; diff w.txt a.txt; echo $?", "patch: w.txt: 2 hunks\n0\n",
+             "patch -R: undone")
+        tool("echo new > w2.txt; echo lines >> w2.txt; cat a.txt >> w2.txt; patch w2.txt ab.diff",
+             "hunk 1: 2 lines further on\npatch: w2.txt: 2 hunks\n",
+             "patch: lines added above: the hunks found further on")
+        tool("head -3 w2.txt; grep pepper w2.txt", "new\nlines\nmilk\npepper\n",
+             "patch: ...and made there")
+        tool("echo other > x.txt; patch x.txt ab.diff; cat x.txt",
+             "patch: x.txt: hunk 1 doesn't fit: the lines it changes aren't there\n"
+             "[exited with code 1]\nother\n", "patch: a hunk that doesn't fit: nothing written")
+        tool("patch ab.diff; diff a.txt b.txt; echo $?", "patch: a.txt: 2 hunks\n0\n",
+             "patch: the file named by ---")
+        tool("patch nope.diff", "patch: nope.diff: no such file or folder\n[exited with code 2]\n",
+             "patch: no such diff")
+        tool("patch x.txt", "patch: x.txt: not a diff (diff makes them)\n[exited with code 2]\n",
+             "patch: not a diff")
+        tool("rm a.txt b.txt ab.diff w.txt w2.txt x.txt", "", "patch: (gone)")
 
         out = m.command("nap &")
         found = re.fullmatch(r"\[started in the background: pid (\d+)\]\n", out or "")
