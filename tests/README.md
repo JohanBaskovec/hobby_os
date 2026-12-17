@@ -969,6 +969,14 @@ with -R; to a file with two lines more at the top (found further on); to
 a file it doesn't fit (nothing written); to the file the diff names; a
 diff that isn't there, and a file that isn't a diff.
 
+Step 203 ([docs/203-replace.md](../docs/203-replace.md)):
+`tests/screen.py` replaces in the Editor: Ctrl-H's dialog, its two
+fields and Tab; Enter finds, then replaces and finds the next; All
+replaces the rest and closes the dialog; one Ctrl-Z undoes All, another
+the one replaced before; All with an empty replacement removes them.
+text.hob's tests (`hobc -t`) check replace_all, its Undo, and a
+replacement longer, shorter, or holding what it replaces.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

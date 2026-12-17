@@ -3224,6 +3224,66 @@ def drift_square(x, y):
     return 204 + 14 + 54 * x + 27, 83 + 67 + 54 * y + 27
 
 
+# The Replace dialog (step 203): its inside, from (RP_X, RP_Y), 332 x RP_H.
+RP_X, RP_Y, RP_H = 234, 163, 165
+RP_TITLE = (237, 146)
+
+
+def test_editor_replace(m):
+    """The Editor's Replace (step 203): Ctrl-H, a dialog with what to find
+    and what to put there (Tab between them); Replace, one at a time,
+    each found first; All, the rest at once, and one Ctrl-Z undoes it."""
+    sans, bold = read_hob_font(SANS), read_hob_font(SANS_BOLD)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Editor")
+    m.type_text("a cat sat on a mat")
+    m.press("home")
+    m.press("ctrl", "h")
+    check("replace: Ctrl-H, a dialog: what to find, what to put there",
+          text_shown(m, bold, *RP_TITLE, "Replace", D_WHITE)
+          and text_shown(m, sans, RP_X + 12, RP_Y + 12, "Find:", D_BLACK)
+          and text_shown(m, sans, RP_X + 12, RP_Y + 64, "Replace with:", D_BLACK))
+    m.type_text("at")
+    m.press("tab")
+    m.type_text("og")
+    check("replace: Tab, the other field",
+          text_shown(m, sans, RP_X + 18, RP_Y + 38, "at", D_BLACK)
+          and text_shown(m, sans, RP_X + 18, RP_Y + 90, "og", D_BLACK))
+    m.press("ret")
+    check("replace: Enter, the first one found, selected, not replaced yet",
+          soon(lambda: editor_status(m, sans, None, "Ln 1, Col 6"))
+          and editor_line(m, sans, 0, "a cat sat on a mat"))
+    m.press("ret")
+    check("replace: Enter again, replaced, and the next one found",
+          soon(lambda: editor_line(m, sans, 0, "a cog sat on a mat")
+               and editor_status(m, sans, None, "Ln 1, Col 10")))
+    m.click(RP_X + 332 - 180 + 40, RP_Y + RP_H - 36 + 13)     # All.
+    check("replace: All, the rest, the dialog gone",
+          soon(lambda: editor_line(m, sans, 0, "a cog sog on a mog")
+               and editor_status(m, sans, "Replaced 2 times", None)))
+    m.press("ctrl", "z")
+    check("replace: one Ctrl-Z undoes All",
+          soon(lambda: editor_line(m, sans, 0, "a cog sat on a mat")))
+    m.press("ctrl", "z")
+    check("replace: another, the one Replace",
+          soon(lambda: editor_line(m, sans, 0, "a cat sat on a mat")))
+    m.press("ctrl", "h")                # What was typed: kept.
+    m.press("tab")
+    for _ in range(2):
+        m.press("backspace")
+    m.click(RP_X + 332 - 180 + 40, RP_Y + RP_H - 36 + 13)     # All: with nothing.
+    check("replace: All with nothing: they go",
+          soon(lambda: editor_line(m, sans, 0, "a c s on a m")
+               and editor_status(m, sans, "Replaced 3 times", None)))
+    m.click(140, 113)                   # File, Exit.
+    m.click(180, 232)
+    check("replace: (the Editor gone)", wait_pixel(m, 400, 300, D_DESKTOP))
+    leave_desk(m, start)
+
+
 def test_drift(m):
     """drift (step 194), a puzzle of our own: an arrow tilts the board, the
     stones slide until something stops them; the gold one has to stop on
@@ -3921,6 +3981,7 @@ def main():
         test_drift(m)
         test_tunes(m)
         test_screensaver(m)
+        test_editor_replace(m)
         test_pictures(m)
         test_memory_comes_back(m)
         test_start_menu(m)              # (It powers the machine off.)

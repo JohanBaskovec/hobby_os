@@ -432,6 +432,59 @@ fn Text.find(t: *Text, what: []const u8, from: i64) -> i64 {
     return -1;
 }
 
+// replace_all: every `what`, from the start, made `with` (step 203) ->
+// how many, or -1 if there's no memory for the new text (then it's as it
+// was). One change for Undo, not one for each: the bytes from the first
+// to the end of the last, taken away, and put back changed. (If they're
+// more than the log keeps, UNDO_BYTES, it can't be undone.) Each place
+// is looked for after the last one: "a" made "aa" doesn't go on for ever.
+fn Text.replace_all(t: *Text, what: []const u8, with: []const u8) -> i64 {
+    if what.len == 0 {
+        return 0;
+    }
+    count: i64 = 0;
+    first: i64 = -1;
+    last_end: i64 = 0;
+    i: i64 = 0;
+    while i + what.len <= t.length {
+        if equal(t.bytes[i..i + what.len], what) {
+            if first < 0 {
+                first = i;
+            }
+            count += 1;
+            i += what.len;
+            last_end = i;
+        } else {
+            i += 1;
+        }
+    }
+    if count == 0 {
+        return 0;
+    }
+    old_len: i64 = last_end - first;
+    new_len: i64 = old_len + count * (with.len - what.len);
+    changed: []u8 = try_alloc(max(new_len, 1));
+    if changed.len == 0 || !_room(t, max(0, new_len - old_len)) {
+        free(changed);
+        return -1;
+    }
+    b: Builder = builder(changed);
+    i = first;
+    while i < last_end {
+        if i + what.len <= last_end && equal(t.bytes[i..i + what.len], what) {
+            b.add(with);
+            i += what.len;
+        } else {
+            b.add_char(t.bytes[i]);
+            i += 1;
+        }
+    }
+    t.remove(first, last_end);          // (The cursor: at first.)
+    _ = t.insert_text(b.text());
+    free(changed);
+    return count;
+}
+
 fn _typed(t: *Text, text: []const u8) {
     for c: u8 in text {
         _ = t.insert(c);
@@ -600,4 +653,23 @@ test "find" {
     expect(t.find("me", 18) == 5);      // Round to the start.
     expect(t.find("you", 0) == -1 && t.find("", 0) == -1);
     expect(t.find("find me here and me!", 0) == -1);
+}
+
+test "replace_all: each one, then undone in one go" {
+    t: Text;
+    _ = t.set("a cat, a hat, a mat");
+    t.new_group();
+    expect(t.replace_all("at", "og") == 3);
+    expect(equal(t.content(), "a cog, a hog, a mog"));
+    expect(t.undo() && equal(t.content(), "a cat, a hat, a mat"));
+}
+
+test "replace_all: longer, shorter, and in what it puts in" {
+    t: Text;
+    _ = t.set("a-b-c");
+    t.new_group();
+    expect(t.replace_all("-", "--") == 2 && equal(t.content(), "a--b--c"));
+    t.new_group();
+    expect(t.replace_all("--", "") == 2 && equal(t.content(), "abc"));
+    expect(t.replace_all("x", "y") == 0 && equal(t.content(), "abc"));
 }

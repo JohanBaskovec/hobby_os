@@ -10,4 +10,6 @@ ok   undo: Backspace and Delete, a run of them at once
 ok   undo: a part removed, a paste
 ok   undo: the oldest forgotten when the log is full
 ok   find
-12/12 tests passed
+ok   replace_all: each one, then undone in one go
+ok   replace_all: longer, shorter, and in what it puts in
+14/14 tests passed

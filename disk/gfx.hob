@@ -75,6 +75,7 @@ const KEY_A: i64 = 30;
 const KEY_S: i64 = 31;
 const KEY_D: i64 = 32;
 const KEY_F: i64 = 33;          // (step 113: Find)
+const KEY_H: i64 = 35;          // (step 203: Replace)
 const KEY_K: i64 = 37;
 const KEY_L: i64 = 38;
 const KEY_Z: i64 = 44;

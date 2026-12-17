@@ -22,10 +22,13 @@
 // Shift-F11 out of it, F5 on, Shift-F5 stops it. Under the text: where
 // it stopped, the locals' values, what it wrote last. Since step 157,
 // Open and Save As are the dialog every program shares (filedialog.hob):
-// a folder's files, to pick from. (docs/97-editor.md,
+// a folder's files, to pick from. Since step 203, Replace (Ctrl-H):
+// what's found, made another text, one at a time or all at once.
+// (docs/97-editor.md,
 // docs/102-editor-and-processes.md, docs/106-clipboard.md,
 // docs/113-undo-and-find.md, docs/114-build.md, docs/124-make-and-restart.md,
-// docs/156-debug-in-the-editor.md, docs/157-file-dialogs.md)
+// docs/156-debug-in-the-editor.md, docs/157-file-dialogs.md,
+// docs/203-replace.md)
 
 import "std";
 import "gfx";
@@ -53,8 +56,10 @@ const DO_PASTE: i64 = 4;
 const DO_SELECT_ALL: i64 = 6;
 const DO_FIND: i64 = 8;
 const DO_FIND_NEXT: i64 = 9;
+const DO_REPLACE: i64 = 10;             // (Step 203.)
 const FOR_FIND: i64 = 100;              // the dialog, for Find (since step
                                         // 157, only: filedialog's for files)
+const FOR_REPLACE: i64 = 101;           // or Replace (203)
 const FIND_MAX: i64 = 40;               // a text to find, at most
 const KIND_OTHER: i64 = 0;              // keys, for Undo's groups (113)
 const KIND_TYPING: i64 = 1;
@@ -110,6 +115,8 @@ last_kind: i64;                         // the last key's KIND_ (113)
 last_char: u8;                          // and, typing, its character
 wanted: [FIND_MAX]u8;                   // what Find looks for (113)
 wanted_len: i64;
+with_text: [FIND_MAX]u8;                // and what Replace puts there (203)
+with_len: i64;
 building: i64;                          // hobc's PID, while it runs (114)
 from_build: i64;                        // what it writes: our end
 run_after: bool;                        // Run: when it's built, run it
@@ -163,7 +170,7 @@ fn main(args: []u8) -> i64 {
     editor_ready = true;
     window_smallest(editor, 252, 113);
     window_menu(editor, 0, "File\nNew\nOpen...\nSave\nSave As...\n\nExit");
-    window_menu(editor, 1, "Edit\nUndo\n\nCut\nCopy\nPaste\n\nSelect All\n\nFind...\nFind Next");
+    window_menu(editor, 1, "Edit\nUndo\n\nCut\nCopy\nPaste\n\nSelect All\n\nFind...\nFind Next\nReplace...");
     window_menu(editor, 2, "Build\nBuild\nRun\nMake\n\nNext Error");
     window_menu(editor, 3, "Debug\nStart or Continue\nNext Line\nStep In\nStep Out\nStop\n\nBreakpoint");
     window_context_menu(editor, "Undo\n\nCut\nCopy\nPaste\n\nSelect All");    // (Step 145:
@@ -367,7 +374,8 @@ fn delete_selected() -> bool {
 
 // edit: the Edit menu's items, and their keys: Ctrl-X, Ctrl-C, Ctrl-V,
 // Ctrl-A (step 106). The clipboard is desk's: window_copy, window_paste.
-// Since step 113: Ctrl-Z, Ctrl-F, F3. Each is a group of its own, for Undo.
+// Since step 113: Ctrl-Z, Ctrl-F, F3; 203: Ctrl-H. Each is a group of its
+// own, for Undo.
 fn edit(action: i64) {
     doc.new_group();
     last_kind = KIND_OTHER;
@@ -381,6 +389,9 @@ fn edit(action: i64) {
         return;
     } else if action == DO_FIND_NEXT {
         find_next();
+        return;
+    } else if action == DO_REPLACE {
+        open_dialog(FOR_REPLACE);
         return;
     }
     from: i64, to: i64 = selected();
@@ -734,6 +745,8 @@ fn editor_key(code: i64, c: u8, mods: i64, ih: i64) {
             edit(DO_UNDO);              // (Step 113.)
         } else if code == KEY_F {
             edit(DO_FIND);
+        } else if code == KEY_H {
+            edit(DO_REPLACE);           // (Step 203.)
         } else if code == KEY_B {
             build_menu(DO_BUILD);       // (Step 114.)
         } else if code == KEY_R {
@@ -870,18 +883,39 @@ fn file_chosen(path: []const u8) {
     }
 }
 
-// --- A dialog: our second window, for Find -----------------------------------------
+// --- A dialog: our second window, for Find, and Replace ---------------------------
+//
+// Replace (step 203) has two fields, what to find and what to put there:
+// Tab goes from one to the other. Replace (or Enter) replaces what's
+// selected, if it's what's looked for, and finds the next one; All
+// replaces them all, from the start, as one change for Undo.
 
-dialog_for: i64;                        // what it's for: FOR_FIND (113)
-field: [NAME_MAX]u8;                    // the name, as it's typed
-field_len: i64;
-dialog_buttons: [2]Button;              // OK, Cancel
+dialog_for: i64;                        // what it's for: FOR_FIND (113),
+field: [NAME_MAX]u8;                    // FOR_REPLACE (203); its fields,
+field_len: i64;                         // as they're typed
+field2: [FIND_MAX]u8;                   // (Replace's second)
+field2_len: i64;
+focus: i64;                             // the one typing goes in: 0 or 1
+dialog_buttons: [3]Button;              // OK, Cancel; Replace, All, Close
+buttons_used: i64;
 
 // open_dialog: a window of its own, in front of the Editor (desk puts it
 // there: window_dialog). If there's one already, it's for this now.
 fn open_dialog(purpose: i64) {
+    if dialog_open && dialog_for != purpose {   // Find open, Replace asked
+        window_close(dialog);                   // for: another size.
+        dialog_open = false;
+    }
     dialog_for = purpose;
     title: []const u8 = "Find";         // (113) What was looked for last;
+    high: i64 = 113;
+    if purpose == FOR_REPLACE {
+        title = "Replace";
+        high = 165;
+    }
+    copy(field2[..], with_text[0..with_len]);
+    field2_len = with_len;
+    focus = 0;
     from: i64, to: i64 = selected();    // or what's selected, a word or so.
     if to > from && to - from <= FIND_MAX && !has_newline(doc.content()[from..to]) {
         copy(field[..], doc.content()[from..to]);
@@ -896,7 +930,7 @@ fn open_dialog(purpose: i64) {
         window_show(dialog, 0, 0, dialog.w, dialog.h);
         return;
     }
-    d: ?*Win = window_dialog(title, 332, 113, editor);
+    d: ?*Win = window_dialog(title, 332, high, editor);
     if d != null {
         dialog = d;
         dialog_open = true;
@@ -904,8 +938,16 @@ fn open_dialog(purpose: i64) {
 }
 
 fn dialog_layout(iw: i64, ih: i64) {
+    if dialog_for == FOR_REPLACE {
+        dialog_buttons[0] = Button { x: iw - 268, y: ih - 36, w: 80, h: 26, label: "Replace", key: 0, color: BLACK };
+        dialog_buttons[1] = Button { x: iw - 180, y: ih - 36, w: 80, h: 26, label: "All", key: 0, color: BLACK };
+        dialog_buttons[2] = Button { x: iw - 92, y: ih - 36, w: 80, h: 26, label: "Close", key: 0, color: BLACK };
+        buttons_used = 3;
+        return;
+    }
     dialog_buttons[0] = Button { x: iw - 180, y: ih - 36, w: 80, h: 26, label: "OK", key: 0, color: BLACK };
     dialog_buttons[1] = Button { x: iw - 92, y: ih - 36, w: 80, h: 26, label: "Cancel", key: 0, color: BLACK };
+    buttons_used = 2;
 }
 
 fn draw_dialog() {
@@ -914,18 +956,34 @@ fn draw_dialog() {
     height: i64 = dialog.h;
     gfx_rect(0, 0, width, height, FACE);
     _ = sans.draw(12, 12, "Find:", BLACK);
-    draw_field();
+    draw_field(0);
+    if dialog_for == FOR_REPLACE {
+        _ = sans.draw(12, 64, "Replace with:", BLACK);
+        draw_field(1);
+    }
     dialog_layout(width, height);
-    draw_buttons(DIALOG, dialog_buttons[..], 0, 0);
+    draw_buttons(DIALOG, dialog_buttons[0..buttons_used], 0, 0);
 }
 
-fn draw_field() {
+// field_y: where field k is (Replace's second: under the first).
+fn field_y(k: i64) -> i64 {
+    return 32 + 52 * k;
+}
+
+fn draw_field(k: i64) {
     width: i64 = dialog.w;
-    raised(12, 32, width - 24, 24, SHADOW, WHITE, BLACK, LIGHT);
-    gfx_rect(14, 34, width - 28, 20, WHITE);
-    gfx_push_clip(14, 34, width - 28, 20);
-    e: i64 = sans.draw(18, 38, field[0..field_len], BLACK);
-    gfx_rect(e, 36, 1, 16, BLACK);      // The cursor, at the end.
+    y: i64 = field_y(k);
+    text: []const u8 = field[0..field_len];
+    if k == 1 {
+        text = field2[0..field2_len];
+    }
+    raised(12, y, width - 24, 24, SHADOW, WHITE, BLACK, LIGHT);
+    gfx_rect(14, y + 2, width - 28, 20, WHITE);
+    gfx_push_clip(14, y + 2, width - 28, 20);
+    e: i64 = sans.draw(18, y + 6, text, BLACK);
+    if k == focus {
+        gfx_rect(e, y + 4, 1, 16, BLACK);   // The cursor, at the end.
+    }
     gfx_pop_clip();
 }
 
@@ -941,29 +999,59 @@ fn dialog_event(m: *Message) {
     } else if m.kind == EVENT_KEY {
         c: u8 = b as u8;
         if c == '\r' {
-            dialog_done(true);
+            if dialog_for == FOR_REPLACE {
+                replace_next();
+            } else {
+                dialog_done(true);
+            }
             return;
         } else if c == 27 {
             dialog_done(false);
             return;
-        } else if c == 127 && field_len > 0 {
-            field_len -= 1;
-        } else if c >= ' ' && c < 127 && field_len < FIND_MAX {
-            field[field_len] = c;
-            field_len += 1;
+        } else if a == KEY_TAB && dialog_for == FOR_REPLACE {
+            focus = 1 - focus;          // (Both: one loses its cursor.)
+            window_draw_on(dialog);
+            draw_field(0);
+            draw_field(1);
+            window_show(dialog, 12, field_y(0), dialog.w - 24, field_y(1) + 24 - field_y(0));
+            return;
+        }
+        if focus == 0 {
+            if c == 127 && field_len > 0 {
+                field_len -= 1;
+            } else if c >= ' ' && c < 127 && field_len < FIND_MAX {
+                field[field_len] = c;
+                field_len += 1;
+            }
+        } else {
+            if c == 127 && field2_len > 0 {
+                field2_len -= 1;
+            } else if c >= ' ' && c < 127 && field2_len < FIND_MAX {
+                field2[field2_len] = c;
+                field2_len += 1;
+            }
         }
         window_draw_on(dialog);
-        draw_field();
-        window_show(dialog, 12, 32, dialog.w - 24, 24);
+        draw_field(focus);
+        window_show(dialog, 12, field_y(focus), dialog.w - 24, 24);
     } else if m.kind == EVENT_PRESS || m.kind == EVENT_MOVE || m.kind == EVENT_RELEASE {
-        acted: i64, again: i64 = button_event(DIALOG, dialog_buttons[..], m.kind, a, b);
+        shown: []Button = dialog_buttons[0..buttons_used];
+        acted: i64, again: i64 = button_event(DIALOG, shown, m.kind, a, b);
         if again >= 0 {
             bt: *Button = &dialog_buttons[again];
             window_draw_on(dialog);
-            draw_button(DIALOG, dialog_buttons[..], again, 0, 0);
+            draw_button(DIALOG, shown, again, 0, 0);
             window_show(dialog, bt.x, bt.y, bt.w, bt.h);
         }
-        if acted >= 0 {
+        if acted >= 0 && dialog_for == FOR_REPLACE {
+            if acted == 0 {
+                replace_next();
+            } else if acted == 1 {
+                replace_all();
+            } else {
+                dialog_done(false);
+            }
+        } else if acted >= 0 {
             dialog_done(acted == 0);
         }
     }
@@ -973,12 +1061,81 @@ fn dialog_event(m: *Message) {
 fn dialog_done(ok: bool) {
     window_close(dialog);
     dialog_open = false;
+    if dialog_for == FOR_REPLACE {
+        take_fields();                  // (Kept for the next time.)
+        return;
+    }
     if ok && field_len > 0 {
-        n: i64 = min(field_len, FIND_MAX);
-        copy(wanted[..], field[0..n]);
-        wanted_len = n;
+        take_fields();
         find_next();
     }
+}
+
+// take_fields: what's typed in the dialog becomes what's looked for, and
+// what Replace puts there.
+fn take_fields() {
+    n: i64 = min(field_len, FIND_MAX);
+    copy(wanted[..], field[0..n]);
+    wanted_len = n;
+    if dialog_for == FOR_REPLACE {
+        copy(with_text[..], field2[0..field2_len]);
+        with_len = field2_len;
+    }
+}
+
+// replace_next: Replace's button (step 203). What's selected, if it's
+// what's looked for, is replaced; then the next one is found, and
+// selected, for the next Replace. (A selection that isn't it: only
+// found.)
+fn replace_next() {
+    take_fields();
+    if wanted_len == 0 {
+        return;
+    }
+    from: i64, to: i64 = selected();
+    if to - from == wanted_len && equal(doc.content()[from..to], wanted[0..wanted_len]) {
+        doc.new_group();
+        anchor = -1;
+        doc.remove(from, to);
+        if !doc.insert_text(with_text[0..with_len]) {
+            say("The text is full: no memory for more", "", "", "");
+            editor_changed();
+            return;
+        }
+    }
+    find_next();
+}
+
+// replace_all: All, all of them, from the start: one change, for Undo.
+// The dialog goes.
+fn replace_all() {
+    take_fields();
+    window_close(dialog);
+    dialog_open = false;
+    if wanted_len == 0 {
+        return;
+    }
+    doc.new_group();
+    anchor = -1;
+    n: i64 = doc.replace_all(wanted[0..wanted_len], with_text[0..with_len]);
+    said.clear();
+    if n < 0 {
+        said.add("No memory to replace them");
+    } else if n == 0 {
+        said.add("Not found: ");
+        said.add(wanted[0..wanted_len]);
+    } else {
+        said.add("Replaced ");
+        said.add_int(n);
+        if n == 1 {
+            said.add(" time");
+        } else {
+            said.add(" times");
+        }
+        doc.new_group();
+    }
+    in_sight(editor.h);
+    editor_changed();
 }
 
 // --- Build (step 114) -------------------------------------------------------------
