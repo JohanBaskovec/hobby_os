@@ -63,7 +63,8 @@ const TY_FIRST_MADE: i64 = 16;
 const ARRAY_MAX: i64 = 1073741824;  // the biggest array or structure: 1 GiB
 
 // The kinds of types: basic (i64, bool...), or made of another type.
-enum TypeKind { basic, pointer, array, slice, const_slice, structure, enumeration, function, param }
+enum TypeKind { basic, pointer, array, slice, const_slice, structure, enumeration, function, param,
+                iface }
 
 const MAX_TYPES: i64 = 256;
 
@@ -181,7 +182,8 @@ fn parse_type() -> i64 {
         lex_next();                         // (])
         return s.type;
     }
-    if g == null || g.kind != Sym.structure && g.kind != Sym.enumeration {
+    if g == null || g.kind != Sym.structure && g.kind != Sym.enumeration
+            && g.kind != Sym.iface {    // (Or an interface's: 210.)
         bad_type();                         // enumeration's?
     }
     lex_next();
@@ -285,7 +287,13 @@ fn is_pointer(t: i64) -> bool {
 
 // is_nullable: can it be null? A pointer, or a function (step 63).
 fn is_nullable(t: i64) -> bool {
-    return is_pointer(t) || is_func(t);
+    return is_pointer(t) || is_func(t) || is_interface(t);   // (210)
+}
+
+// is_interface: an interface's type (step 210)? Its value: the address of
+// a box, the object's address and its methods' (expr.hob: to_interface).
+fn is_interface(t: i64) -> bool {
+    return type_kind(t) == TypeKind.iface;
 }
 
 // --- Function types (step 63) ------------------------------------------------
@@ -542,7 +550,7 @@ fn type_size(t: i64) -> i64 {
     }
     e: *TypeEntry = type_entry(t);
     switch e.kind {
-        case .pointer, .function { return 8; }
+        case .pointer, .function, .iface { return 8; }
         case .structure { return (e.elem as *Global).size; }
         case .array { return e.count * type_size(e.elem); }
         case .enumeration { return type_size(e.count); }    // its integer's
@@ -751,7 +759,7 @@ fn append_type(t: i64) {
     }
     while t >= TY_FIRST_MADE {
         switch type_kind(t) {
-            case .structure, .enumeration { // Its name.
+            case .structure, .enumeration, .iface { // Its name.
                 append_text(struct_entry(t).name);
                 return;
             }

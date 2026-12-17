@@ -135,6 +135,10 @@ fn compile_expr_to(type: i64) {
     if constant {                           // 1.5, for an f32 (step 77)
         t, value = implicit_f32(t, value, type, line, col);
     }
+    if !constant && is_interface(type) && is_pointer(t) {   // &sq, for a
+        to_interface(t, type, line, col);   // Shape: its box (step 210).
+        t = type;
+    }
     check_implicit(t, value, type, line, col);
     materialize(constant, value);
     expr_type = t;
@@ -1609,6 +1613,10 @@ call_receiver: bool;                // compile_call_any: the first argument
 // true. Else nothing: false.
 fn compile_method(e: *Expr, any: bool) -> bool {
     type: i64 = e.type;
+    if is_interface(type) {                 // s.area(): an interface's
+        interface_call(e, any);             // method (step 210).
+        return true;
+    }
     through: bool = false;                  // through a pointer?
     if is_pointer(type) && (is_struct(pointee(type)) || is_enum(pointee(type))) {
         not_maybe(type, tok.line, tok.col); // (A ?*T: checked first.)
@@ -2242,6 +2250,9 @@ fn compile_name(e: *Expr) {
             } else {
                 set_expr(e, g.rtypes[0], false, 0, Place.value);
             }
+        }
+        case .iface {                   // (Step 210.)
+            type_error(tok.text, 0, " is an interface: a type, not a value", 0, tok.line, tok.col);
         }
         case .structure {
             if lex_peek() == T_DOT {        // Type.name:
@@ -3561,4 +3572,173 @@ fn compile_csr(g: *Global) -> i64 {
     }
     emit_i(instr, ZERO, A0, number);
     return 0;
+}
+
+// --- Interfaces (step 210) ------------------------------------------------------
+//
+// A Shape's value is the address of a BOX, made when a pointer becomes a
+// Shape:
+//
+//   0    the object's address          &sq
+//   8    its first method's value      Square.area (its cell: step 209)
+//   16   the second's                  Square.name
+//
+// s.area() loads both and calls through the method's value, with the
+// object first, as Square.area(&sq) would:
+//
+//   ld   a1, 0(a0)          the object
+//   ld   t3, 8(a0)          the method
+//   mv   t4, a1
+//   ...                     the arguments, as for any call
+//   mv   a0, t4
+//   mv   t6, t3; ld t5, 0(t6); jalr ra, 0(t5)
+//
+// The box is on the heap, made once for each conversion; nothing frees it
+// (like a closure's).
+
+// to_interface: a0 is a pointer, of type from: make it an interface's
+// value, of type to: its box (decl.hob: the interface's methods). from
+// must point to a structure (or an enumeration) with those methods.
+fn to_interface(from: i64, to: i64, line: i64, col: i64) {
+    target: i64 = pointee(from);
+    iface: *Global = struct_entry(to);
+    if !is_struct(target) && !is_enum(target) {
+        mismatch(from, to, line, col);
+        return;
+    }
+    owner: *Global = struct_entry(target);
+    methods: [MAX_METHODS]?*Global;
+    for i: i64 in 0..iface.nfields {
+        f: *Field = &fields[iface.first + i];
+        m: ?*Global = find_method(owner, f.name);
+        if m == null {
+            msg_len = 0;
+            append_type(target);
+            append_text(" has no method ");
+            append_text(f.name);
+            append_text(": it can't be a ");
+            append_type(to);
+            report_error(msg_text(), line, col);
+            return;
+        }
+        if !method_fits(m, func_sig(f.type), target) {
+            msg_len = 0;
+            append_text(m.name);
+            append_text(" doesn't take or give what ");
+            append_type(to);
+            append_text("'s ");
+            append_text(f.name);
+            append_text(" does: fn(");      // (As it's written in the
+            want: *Global = func_sig(f.type);   // interface: no object.)
+            for k: i64 in 1..want.params {
+                if k > 1 {
+                    append_text(", ");
+                }
+                append_type(want.ptypes[k]);
+            }
+            append_text(")");
+            for k: i64 in 0..want.results {
+                if k == 0 {
+                    append_text(" -> ");
+                    if want.results > 1 {
+                        append_text("(");
+                    }
+                } else {
+                    append_text(", ");
+                }
+                append_type(want.rtypes[k]);
+            }
+            if want.results > 1 {
+                append_text(")");
+            }
+            report_error(msg_text(), line, col);
+            return;
+        }
+        methods[i] = m;
+    }
+    f: ?*Global = find_global("alloc");     // The box, on the heap.
+    if f == null || f.kind != Sym.function {
+        report_error("an interface's value needs std's alloc, for its box: import \"std\"", line, col);
+        return;
+    }
+    tmp_push(A0);                           // (the object)
+    tmp_save();
+    emit_li(A0, iface.size);
+    emit_call(f as *Global, false);
+    call_site(line);
+    tmp_restore();
+    emit_mv(T0, A0);
+    emit_s(SD, tmp_pop(T1), T0, 0);
+    for i: i64 in 0..iface.nfields {
+        emit_call(methods[i] as *Global, true);     // a1 = its cell
+        emit_s(SD, A1, T0, fields[iface.first + i].offset);
+    }
+    emit_mv(A0, T0);
+}
+
+const MAX_METHODS: i64 = 32;        // in an interface
+
+// method_fits: does method m take and give what an interface's method
+// (its signature: the object first) does? Its first parameter: a *T or a
+// T (a structure is passed by its address either way).
+fn method_fits(m: *Global, sig: *Global, target: i64) -> bool {
+    if m.params != sig.params || m.results != sig.results {
+        return false;
+    }
+    if m.ptypes[0] != pointer_to(target) && m.ptypes[0] != target {
+        return false;
+    }
+    for i: i64 in 1..sig.params {
+        if m.ptypes[i] != sig.ptypes[i] {
+            return false;
+        }
+    }
+    for i: i64 in 0..sig.results {
+        if m.rtypes[i] != sig.rtypes[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+// interface_call: s.name(...), s an interface's value (e), the current
+// token being name.
+fn interface_call(e: *Expr, any: bool) {
+    iface: *Global = struct_entry(e.type);
+    f: ?*Field = find_field(iface, tok.text);
+    if f == null {
+        msg_len = 0;
+        append_type(e.type);
+        append_text(" has no method ");
+        append_text(tok.text);
+        tok_error(msg_text());
+    }
+    line: i64 = tok.line;
+    lex_next();                             // (name)
+    if tok.kind != T_LPAREN {
+        tok_error("an interface's method is called: x.name(...)");
+    }
+    sig: *Global = func_sig(f.type);
+    if sig.results != 1 && !any {
+        if sig.results == 0 {
+            tok_error("this function returns nothing: it can't be used as a value");
+        }
+        tok_error("this function returns several values: assign them (a, b = f(...);)");
+    }
+    to_value(e);                            // a0 = the box (not null)
+    emit_check(A0, line, rt_null_offset);
+    emit_i(LD, A1, A0, 0);                  // the object
+    emit_i(LD, A0, A0, f.offset);           // the method's value: pushed
+    tmp_push(A0);                           // first (called through)...
+    emit_mv(A0, A1);
+    tmp_push(A0);                           // ...then the object: the
+    call_receiver = true;                   // first argument.
+    _ = compile_call_any(sig, true);
+    value_call_end = code_pos;
+    value_call_sig = sig;
+    if sig.results == 0 {
+        set_expr(e, 0, false, 0, Place.value);
+    } else {
+        set_expr(e, sig.rtypes[0], false, 0, Place.value);
+    }
 }

@@ -61,11 +61,12 @@ fn decl_first() {
                 case T_NAME { skip_to_semicolon(); }
                 case T_STRUCT { decl_struct_name(false); }
                 case T_UNION { decl_struct_name(true); }
+                case T_INTERFACE { decl_interface_name(); }     // (210)
                 case T_ENUM { skip_enum(); }
                 case T_STATIC_ASSERT { skip_to_semicolon(); }   // (pass 2)
                 case T_TEST { test_first(file); }   // (step 71)
                 else {
-                    tok_error("expected a declaration: fn, const, import, struct, union, enum, static_assert, test, or a global variable (name: type)");
+                    tok_error("expected a declaration: fn, const, import, struct, union, enum, interface, static_assert, test, or a global variable (name: type)");
                 }
             }
         }
@@ -81,7 +82,7 @@ fn decl_first() {
             switch tok.kind {
                 case T_ENUM { decl_enum(); }
                 case T_FN, T_TEST { skip_function(); }
-                case T_STRUCT, T_UNION { skip_struct(); }
+                case T_STRUCT, T_UNION, T_INTERFACE { skip_struct(); }
                 else { skip_to_semicolon(); }
             }
         }
@@ -101,7 +102,7 @@ fn decl_pass() {
             switch tok.kind {               // (step 63).
                 case T_FN { decl_function(); }
                 case T_TEST { decl_test(file); }    // (step 71)
-                case T_STRUCT, T_UNION { skip_struct(); }
+                case T_STRUCT, T_UNION, T_INTERFACE { skip_struct(); }
                 case T_ENUM { skip_enum(); }
                 else { skip_to_semicolon(); }
             }
@@ -114,7 +115,7 @@ fn decl_pass() {
             switch tok.kind {
                 case T_FN, T_TEST { skip_function(); }
                 case T_NAME { decl_global(); }
-                case T_STRUCT, T_UNION { skip_struct(); }   // decl_layout
+                case T_STRUCT, T_UNION, T_INTERFACE { skip_struct(); }  // layout
                 case T_ENUM { skip_enum(); }        // Done in decl_first.
                 else { skip_to_semicolon(); }       // import, const: done in
             }                                       // the first round.
@@ -287,6 +288,7 @@ fn decl_layout() {
                             case 2 { waits = true; }
                         }
                     }
+                    case T_INTERFACE { layout_interface(); }    // (210)
                     case T_FN, T_TEST { skip_function(); }
                     case T_ENUM { skip_enum(); }
                     else { skip_to_semicolon(); }   // import, const, a global
@@ -1574,6 +1576,20 @@ fn mark_used() {
             methods_count += 1;
         }
     }
+    for k: i64 in 0..globals_count {        // An interface's methods (step
+        g: *Global = &globals[k];           // 210): any type's of that name
+        if g.kind != Sym.iface {        // may be called through one.
+            continue;
+        }
+        for f: i64 in g.first..g.first + g.nfields {
+            for j: i64 in 0..methods_count {
+                meth: *Global = &globals[methods[j]];
+                if equal(short_name(meth.name), fields[f].name) {
+                    mark(meth);
+                }
+            }
+        }
+    }
     i: i64 = 0;                             // Each one marked: the names
     while i < mark_count {                  // its body uses.
         g: *Global = mark_work[i] as *Global;
@@ -2304,4 +2320,95 @@ fn const_value_for(g: *Global) -> i64 {
     type, value = implicit_f32(type, value, g.type, line, col);   // (77)
     check_implicit(type, value, g.type, line, col);
     return value;
+}
+
+// --- Interfaces (step 210) ------------------------------------------------------
+//
+//   interface Shape {
+//       fn area() -> i64;
+//       fn name() -> []const u8;
+//   }
+//
+// An interface names methods. Any structure that has them (Square.area,
+// Square.name, taking a *Square or a Square) can be a Shape: a pointer to
+// it, &sq, given where a Shape is wanted, becomes one (expr.hob:
+// to_interface). The interface's methods are kept as its fields: each
+// one's name, its type (a function's, with the object first: *u8), and
+// its place in the box.
+
+// decl_interface_name: interface Name { ... }: Name becomes a type. Its
+// methods are read with the structures' fields (decl_layout): their
+// parameters can be structures declared further down.
+fn decl_interface_name() {
+    lex_next();                             // (interface)
+    if tok.kind != T_NAME {
+        tok_error("expected the interface's name after interface");
+    }
+    g: *Global = sym_add_global(Sym.iface, tok.text);
+    g.type = make_type(TypeKind.iface, g as i64, 0);
+    lex_next();
+    if tok.kind != T_LBRACE {
+        tok_error("expected { and the methods after the interface's name");
+    }
+    skip_block();
+}
+
+// layout_interface: interface Name { fn m(x: T) -> R; ... } (the current
+// token is interface): its methods.
+fn layout_interface() {
+    lex_next();                             // (interface)
+    g: *Global = find_in_file(tok.text, lex_file) as *Global;
+    lex_next();                             // (name)
+    if g.done {                             // (An earlier round's.)
+        skip_block();
+        return;
+    }
+    lex_next();                             // ({)
+    first: i64 = fields_count;
+    g.first = first;
+    while tok.kind != T_RBRACE {
+        expect(T_FN, "expected a method: fn name(x: T) -> R;");
+        if tok.kind != T_NAME {
+            tok_error("expected the method's name after fn");
+        }
+        name: []const u8 = tok.text;
+        g.nfields = fields_count - first;
+        if g.nfields >= MAX_METHODS {
+            tok_error("32 methods at most in an interface");
+        }
+        if find_field(g, name) != null {
+            tok_error("this interface already has a method with this name");
+        }
+        lex_next();                         // (name)
+        expect(T_LPAREN, "expected ( after the method's name");
+        s: Global;                          // Its signature: the object
+        s.params = 1;                       // first (its address), then
+        s.ptypes[0] = pointer_to(TY_U8);    // the parameters.
+        while tok.kind != T_RPAREN {
+            expect(T_NAME, "expected a parameter: name: type");
+            expect(T_COLON, "expected a parameter: name: type");
+            if s.params >= MAX_PARAMS {
+                tok_error("too many parameters: 15 at most (use a structure)");
+            }
+            type: i64 = parse_type();
+            no_array_here(type);
+            s.ptypes[s.params] = type;
+            s.params += 1;
+            if tok.kind != T_COMMA {
+                break;
+            }
+            lex_next();
+        }
+        expect(T_RPAREN, "expected ) after the parameters");
+        s.results = skip_results(s.rtypes[..]);
+        if param_words(&s) > MAX_REGS || result_words(&s) > MAX_REGS {
+            tok_error("an interface's method takes and gives 8 registers' worth at most");
+        }
+        expect(T_SEMICOLON, "expected ; after the method (an interface has no code)");
+        _ = field_add(name, sig_type(&s), 8 * (fields_count - first + 1));
+    }
+    lex_next();                             // (})
+    g.nfields = fields_count - first;
+    g.size = 8 * (g.nfields + 1);           // its box: the object, then
+    g.done = true;                          // each method
 }

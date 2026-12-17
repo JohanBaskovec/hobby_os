@@ -1,0 +1,4 @@
+interface_mismatch.hob:15:16: error: Circle.area doesn't take or give what Shape's area does: fn() -> i64
+    s: Shape = &c;
+               ^
+[exited with code 1]

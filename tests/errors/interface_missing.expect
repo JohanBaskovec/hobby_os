@@ -1,0 +1,4 @@
+interface_missing.hob:11:16: error: Circle has no method area: it can't be a Shape
+    s: Shape = &c;
+               ^
+[exited with code 1]

@@ -1,0 +1,113 @@
+import "std";
+// Interfaces (step 210): any structure with the methods can be one.
+
+interface Shape {
+    fn area() -> i64;
+    fn name() -> []const u8;
+    fn grow(by: i64);
+}
+
+struct Square {
+    side: i64,
+}
+
+fn Square.area(s: *Square) -> i64 {
+    return s.side * s.side;
+}
+
+fn Square.name(s: Square) -> []const u8 {     // (a copy: fine too)
+    return "square";
+}
+
+fn Square.grow(s: *Square, by: i64) {
+    s.side += by;
+}
+
+struct Rect {
+    w: i64,
+    h: i64,
+}
+
+fn Rect.area(r: *Rect) -> i64 {
+    return r.w * r.h;
+}
+
+fn Rect.name(r: *Rect) -> []const u8 {
+    return "rectangle";
+}
+
+fn Rect.grow(r: *Rect, by: i64) {
+    r.w += by;
+    r.h += by;
+}
+
+fn describe(s: Shape) {
+    print(s.name());
+    print(": ");
+    print_int(s.area());
+    print("\n");
+}
+
+fn total(shapes: []Shape) -> i64 {
+    sum: i64 = 0;
+    for s: Shape in shapes {
+        sum += s.area();
+    }
+    return sum;
+}
+
+fn biggest(a: Shape, b: Shape) -> Shape {
+    if a.area() >= b.area() {
+        return a;
+    }
+    return b;
+}
+
+interface Counter {
+    fn next() -> i64;
+}
+
+struct Steps {
+    at: i64,
+    by: i64,
+}
+
+fn Steps.next(s: *Steps) -> i64 {
+    s.at += s.by;
+    return s.at;
+}
+
+fn main() -> i64 {
+    sq: Square = Square { side: 3 };
+    r: Rect = Rect { w: 2, h: 5 };
+    describe(&sq);
+    describe(&r);
+
+    shapes: [2]Shape;
+    shapes[0] = &sq;
+    shapes[1] = &r;
+    print_int(total(shapes[..]));
+    print("\n");
+
+    s: Shape = &sq;
+    s.grow(2);                              // the same square
+    print_int(sq.side);
+    print("\n");
+    print(biggest(&sq, &r).name());
+    print("\n");
+
+    none: Shape = null;
+    if none == null {
+        print("null\n");
+    }
+
+    steps: Steps = Steps { at: 0, by: 10 };
+    c: Counter = &steps;
+    print_int(c.next());
+    print(" ");
+    print_int(c.next());
+    print(" ");
+    print_int(c.next());
+    print("\n");
+    return 0;
+}

@@ -1017,6 +1017,16 @@ captured, a named function as a value equal to itself;
 `tests/errors/closure_struct.hob`: a structure around a literal can't be
 captured.
 
+Step 210 ([docs/210-interfaces.md](../docs/210-interfaces.md)):
+`tests/programs/interfaces.hob`: a square and a rectangle described
+through a Shape, in an array, their areas summed; a method that changes
+the object (the same square); a Shape returned; a null Shape; a counter
+with state, through another interface;
+`tests/errors/interface_missing.hob`, `interface_mismatch.hob` and
+`interface_no_method.hob`: a method that isn't there, one that doesn't
+fit (shown as the interface writes it), and a call to one the interface
+doesn't have.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

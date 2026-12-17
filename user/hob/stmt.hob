@@ -91,7 +91,7 @@ fn compile_program() {
                         skip_function();
                     }
                 }
-                case T_STRUCT, T_UNION { skip_struct(); }   // The first pass
+                case T_STRUCT, T_UNION, T_INTERFACE { skip_struct(); }  // Pass 1
                 case T_ENUM { skip_enum(); }        // did it, and this too.
                 case T_STATIC_ASSERT { compile_static_assert(); }   // (69)
                 else {
@@ -2312,6 +2312,9 @@ fn find_variable() -> (?*Local, ?*Global) {
         }
         case .enumeration {
             tok_error("this is an enumeration's name, a type: it can't be assigned");
+        }
+        case .iface {
+            tok_error("this is an interface's name, a type: it can't be assigned");
         }
         case .function, .builtin, .generic {
             tok_error("this is a function: it can't be assigned (a call is f(...);)");

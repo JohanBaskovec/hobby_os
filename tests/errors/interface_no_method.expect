@@ -1,0 +1,4 @@
+interface_no_method.hob:7:14: error: Shape has no method perimeter
+    return s.perimeter();
+             ^
+[exited with code 1]

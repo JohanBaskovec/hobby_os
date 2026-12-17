@@ -42,7 +42,7 @@ import "expr";
 // What a name is. (Enumerations since step 56: these were constants,
 // SYM_NONE, SYM_LOCAL...)
 enum Sym { none, local, global, constant, function, builtin, structure, enumeration, generic,
-           generic_type }
+           generic_type, iface }
 
 const REG_POOL: i64 = 4096;         // names chosen for registers, in all
                                     // (more: no registers for the others)

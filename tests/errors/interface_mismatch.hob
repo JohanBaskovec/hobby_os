@@ -1,0 +1,17 @@
+interface Shape {
+    fn area() -> i64;
+}
+
+struct Circle {
+    r: i64,
+}
+
+fn Circle.area(c: *Circle) -> u8 {
+    return 3;
+}
+
+fn main() -> i64 {
+    c: Circle = Circle { r: 2 };
+    s: Shape = &c;
+    return 0;
+}
