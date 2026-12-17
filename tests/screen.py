@@ -3284,6 +3284,59 @@ def test_editor_replace(m):
     leave_desk(m, start)
 
 
+MARK_ADDED, MARK_CHANGED, MARK_REMOVED = (0x40, 0xa0, 0x50), (0x40, 0x80, 0xe0), (0xe0, 0x40, 0x40)
+
+
+def margin(m, row):
+    """The Editor's margin, left of a row of its text: the mark's colour."""
+    return pixel(m, 127, 135 + row * 16)
+
+
+def test_editor_marks(m):
+    """The Editor's margin (step 204): the lines changed since the file
+    was opened, marked: blue, a line changed; green, one added; red,
+    between two lines, one removed. Undone, the marks go."""
+    sans = read_hob_font(SANS)
+    start = len(m.out)
+    m.type_text("desk")
+    m.press("ret")
+    wait_pixel(m, 5, 5, D_DESKTOP)
+    open_program(m, "Editor")
+    m.press("ctrl", "o")
+    m.type_text("/numbers.txt")
+    m.press("ret")
+    until(lambda: editor_line(m, sans, 1, "line 2"), 10)
+    check("marks: a file just opened, none", margin(m, 0) == D_WHITE and margin(m, 2) == D_WHITE)
+    m.press("end")
+    m.type_text("!")
+    check("marks: a line changed: blue",
+          soon(lambda: margin(m, 0) == MARK_CHANGED) and margin(m, 1) == D_WHITE)
+    m.press("down")
+    m.press("down")
+    m.press("home")
+    m.type_text("new")
+    m.press("ret")
+    check("marks: a line added: green",
+          soon(lambda: margin(m, 2) == MARK_ADDED) and margin(m, 3) == D_WHITE
+          and editor_line(m, sans, 3, "line 3"))
+    m.press("down")
+    m.press("down")                     # "line 5", all of it, removed.
+    m.press("shift", "down")
+    m.press("backspace")
+    check("marks: a line removed: red, between the two around it",
+          soon(lambda: pixel(m, 129, 127 + 5 * 16 - 1) == MARK_REMOVED)
+          and editor_line(m, sans, 5, "line 6") and margin(m, 5) == D_WHITE)
+    for _ in range(4):
+        m.press("ctrl", "z")
+    check("marks: all undone, none left",
+          soon(lambda: editor_line(m, sans, 0, "line 1") and margin(m, 0) == D_WHITE
+               and margin(m, 2) == D_WHITE and pixel(m, 129, 127 + 5 * 16 - 1) == D_WHITE))
+    m.click(140, 113)                   # File, Exit.
+    m.click(180, 232)
+    check("marks: (the Editor gone)", wait_pixel(m, 400, 300, D_DESKTOP))
+    leave_desk(m, start)
+
+
 def test_drift(m):
     """drift (step 194), a puzzle of our own: an arrow tilts the board, the
     stones slide until something stops them; the gold one has to stop on
@@ -3982,6 +4035,7 @@ def main():
         test_tunes(m)
         test_screensaver(m)
         test_editor_replace(m)
+        test_editor_marks(m)
         test_pictures(m)
         test_memory_comes_back(m)
         test_start_menu(m)              # (It powers the machine off.)

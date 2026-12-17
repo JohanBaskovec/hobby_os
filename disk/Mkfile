@@ -208,7 +208,7 @@ greeter: greeter.hob std.hob gfx.hob window.hob
 calculator: calculator.hob std.hob gfx.hob window.hob widgets.hob calc.hob math.hob
     hobc calculator.hob
 
-editor: editor.hob std.hob gfx.hob window.hob widgets.hob text.hob filedialog.hob debugger.hob math.hob
+editor: editor.hob std.hob gfx.hob window.hob widgets.hob text.hob filedialog.hob debugger.hob math.hob compare.hob
     hobc editor.hob
 
 processes: processes.hob std.hob gfx.hob window.hob widgets.hob

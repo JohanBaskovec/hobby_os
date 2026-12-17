@@ -24,11 +24,13 @@
 // Open and Save As are the dialog every program shares (filedialog.hob):
 // a folder's files, to pick from. Since step 203, Replace (Ctrl-H):
 // what's found, made another text, one at a time or all at once.
-// (docs/97-editor.md,
+// Since step 204, a mark in the margin, left of the text, on each line
+// changed since the file was opened or saved: green, added; blue,
+// changed; red, between two lines, lines removed there. (docs/97-editor.md,
 // docs/102-editor-and-processes.md, docs/106-clipboard.md,
 // docs/113-undo-and-find.md, docs/114-build.md, docs/124-make-and-restart.md,
 // docs/156-debug-in-the-editor.md, docs/157-file-dialogs.md,
-// docs/203-replace.md)
+// docs/203-replace.md, docs/204-changed-lines.md)
 
 import "std";
 import "gfx";
@@ -37,6 +39,7 @@ import "widgets";
 import "text";
 import "filedialog";
 import "debugger";
+import "compare";
 
 const STATUS_H: i64 = 22;               // its status bar, at the bottom
 const LINE_H: i64 = 16;                 // a line of the errors' list
@@ -81,6 +84,14 @@ const DO_STOP: i64 = 4;
 const DO_BREAKPOINT: i64 = 6;           // (5: a line)
 const BREAKS_MAX: i64 = 32;             // breakpoints, at most
 const BREAK_BACK: u32 = 0xf4c4c4;       // behind a breakpoint's line
+const MARK_ADDED: u32 = 0x40a050;       // the margin's marks (step 204):
+const MARK_CHANGED: u32 = 0x4080e0;     // a line added, changed; lines
+const MARK_REMOVED: u32 = 0xe04040;     // removed
+const MARK_W: i64 = 3;                  // (the margin is 4 wide)
+const ADDED_LINE: u8 = 1;               // a line's marks, in marks
+const CHANGED_LINE: u8 = 2;
+const REMOVED_ABOVE: u8 = 4;            // (with either: lines removed just
+                                        // before it)
 const HERE_BACK: u32 = 0xfff0a0;        // behind the line it stopped at
 const PANEL_ROWS: i64 = 3;              // under the text, debugging
 const PANEL_TEXT: i64 = 200;            // a row's text, at most
@@ -117,6 +128,9 @@ wanted: [FIND_MAX]u8;                   // what Find looks for (113)
 wanted_len: i64;
 with_text: [FIND_MAX]u8;                // and what Replace puts there (203)
 with_len: i64;
+saved_text: []u8;                       // the file as opened or saved, and
+marks: List[u8];                        // each line's marks against it (204)
+marking: bool;                          // (not for a file over MARKS_MOST)
 building: i64;                          // hobc's PID, while it runs (114)
 from_build: i64;                        // what it writes: our end
 run_after: bool;                        // Run: when it's built, run it
@@ -237,6 +251,7 @@ fn main(args: []u8) -> i64 {
 fn act(action: i64) {
     if action == DO_NEW {
         _ = doc.set("");
+        keep_saved();
         anchor = -1;
         file_name_len = 0;
         first_line = 0;
@@ -267,6 +282,7 @@ fn save() {
         say("Can't save ", name, ": ", error_text(err));
     } else {
         doc.changed = false;
+        keep_saved();
         say("Saved ", name, "", "");
     }
     editor_changed();
@@ -285,6 +301,7 @@ fn load(name: []const u8) {
         copy(file_name[..], name);
         file_name_len = name.len;
         first_line = 0;
+        keep_saved();
         say("Opened ", name, "", "");
     }
     editor_changed();
@@ -522,6 +539,7 @@ fn draw_editor() {
     bx: i64, by: i64, bw: i64, bh: i64 = text_box(width, height);
     raised(bx, by, bw, bh, SHADOW, WHITE, BLACK, LIGHT);
     gfx_rect(bx + 2, by + 2, bw - 4 - SCROLL_W, bh - 4, WHITE);
+    find_marks();
     draw_text(bx + 2, by + 2, bw - 4 - SCROLL_W, bh - 4, height);
     draw_scroll_bar(width, height);
     draw_errors(width, height);
@@ -566,6 +584,7 @@ fn draw_text(x: i64, y: i64, width: i64, height: i64, ih: i64) {
             }
             gfx_rect(sx, y + 2 + row * line_h, sw, line_h, SELECTED);
         }
+        draw_marks(first_line + row, x, y + 2 + row * line_h);    // (204)
         _ = text_font.draw(x + 4, y + 2 + row * line_h + 1, doc.content()[at..end], BLACK);
         if doc.cursor >= at && doc.cursor <= end {
             cx: i64 = x + 4 + text_font.width(doc.content()[at..doc.cursor]);
@@ -1785,4 +1804,96 @@ fn set_panel(row: i64, text: []const u8) {
     n: i64 = min(text.len, PANEL_TEXT);
     copy(panel[row][..], text[0..n]);
     panel_len[row] = n;
+}
+
+// --- The lines changed (step 204) ------------------------------------------------
+//
+// The text as it was opened or saved is kept, a copy on the heap. Each time
+// the Editor draws, compare.hob compares it with the text now, line by
+// line (step 201), and each line gets its marks: ADDED_LINE for a line
+// that's new, CHANGED_LINE for one that's new in place of others (a
+// change has both: lines removed, lines added), REMOVED_ABOVE where lines
+// went with none in their place. A line typed and taken back again is
+// the same as before: no mark. Undo all the way back to the saved text,
+// and the marks are gone too.
+//
+// Not for a file over MARKS_MOST bytes: a copy of a big file is as big
+// again, and comparing it, each time the Editor draws, takes a while.
+
+const MARKS_MOST: i64 = 65536;
+
+// keep_saved: the text now is the file's, as saved.
+fn keep_saved() {
+    marks.free();                       // (Made again for the new text: a
+    free(saved_text);                   // big one's room, given back.)
+    none: []u8;
+    saved_text = none;
+    marking = doc.length <= MARKS_MOST;
+    if marking {
+        saved_text = try_alloc(doc.length);
+        marking = saved_text.len == doc.length;     // (No room: no marks.)
+        copy(saved_text, doc.content()[0..saved_text.len]);
+    }
+}
+
+// find_marks: each line's marks, the text now against the saved one.
+fn find_marks() {
+    if !marking {
+        marks.clear();
+        return;
+    }
+    old: List[[]const u8] = split_lines(saved_text);
+    new: List[[]const u8] = split_lines(doc.content());
+    marks.clear();
+    for i: i64 in 0..max(new.count, doc.lines()) + 1 {
+        marks.push(0);
+    }
+    steps: List[LineStep] = compare_lines(old.all(), new.all());
+    all: []LineStep = steps.all();
+    k: i64 = 0;
+    while k < all.len {
+        if all[k].kind == KEPT {
+            k += 1;
+            continue;
+        }
+        end: i64 = k;                   // A change: removed and added lines
+        removed: bool = false;          // together.
+        added: bool = false;
+        while end < all.len && all[end].kind != KEPT {
+            removed = removed || all[end].kind == REMOVED;
+            added = added || all[end].kind == ADDED;
+            end += 1;
+        }
+        for s: *LineStep in all[k..end] {
+            if s.kind == ADDED && removed {
+                marks.set(s.b, marks.get(s.b) | CHANGED_LINE);
+            } else if s.kind == ADDED {
+                marks.set(s.b, marks.get(s.b) | ADDED_LINE);
+            }
+        }
+        if !added {                     // Only gone: marked where they were.
+            marks.set(all[k].b, marks.get(all[k].b) | REMOVED_ABOVE);
+        }
+        k = end;
+    }
+    steps.free();
+    old.free();
+    new.free();
+}
+
+// draw_marks: line's marks, in the margin of its row (at y).
+fn draw_marks(line: i64, x: i64, y: i64) {
+    if line >= marks.count {
+        return;
+    }
+    mark: u8 = marks.get(line);
+    if mark & ADDED_LINE != 0 {
+        gfx_rect(x, y, MARK_W, line_h, MARK_ADDED);
+    } else if mark & CHANGED_LINE != 0 {
+        gfx_rect(x, y, MARK_W, line_h, MARK_CHANGED);
+    }
+    if mark & REMOVED_ABOVE != 0 {      // A wedge, on the line between.
+        gfx_rect(x, y - 1, MARK_W + 3, 3, MARK_REMOVED);
+        gfx_rect(x, y - 2, MARK_W, 5, MARK_REMOVED);
+    }
 }

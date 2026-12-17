@@ -977,6 +977,12 @@ the one replaced before; All with an empty replacement removes them.
 text.hob's tests (`hobc -t`) check replace_all, its Undo, and a
 replacement longer, shorter, or holding what it replaces.
 
+Step 204 ([docs/204-changed-lines.md](../docs/204-changed-lines.md)):
+Step 204 ([docs/204-changed-lines.md](../docs/204-changed-lines.md)):
+`tests/screen.py` opens numbers.txt in the Editor: no marks; a line
+changed, blue in the margin; one added, green; one removed, a red wedge
+between the two lines around it; all undone, no marks left.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

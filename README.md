@@ -309,6 +309,7 @@ Each step has a lesson in `docs/`:
 | 201 | diff: the lines two files differ in, as a unified diff (hunks with 3 lines of context, `@@ -8,3 +8,4 @@`), `-q`, exit codes 0, 1, 2; disk/compare.hob, a longest common subsequence by dynamic programming, for diff, patch and the Editor | [docs/201-diff.md](docs/201-diff.md) |
 | 202 | patch: a diff's changes, made to a file (or the one its --- names); each hunk looked for where it says, or the nearest place its lines are; all of them or none; `-R` undoes; "made already" | [docs/202-patch.md](docs/202-patch.md) |
 | 203 | Find and Replace in the Editor: Edit, Replace... (Ctrl-H), what to find and what to put there (Tab between them); Replace, one at a time, each found first; All, from the start, one change for Undo (text.hob's replace_all) | [docs/203-replace.md](docs/203-replace.md) |
+| 204 | Changed lines in the Editor's margin: green, a line added; blue, one changed; red, between two lines, lines removed there; from comparing the text with it as opened or saved (compare.hob), so Save, or Undo back, and they go | [docs/204-changed-lines.md](docs/204-changed-lines.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -854,11 +855,11 @@ assembled.
   - [x] 198. if, else and end
   - [x] 199. while and for
   - [x] 200. Jobs in the background
-- [ ] 201-204. Comparing and changing text
+- [x] 201-204. Comparing and changing text
   - [x] 201. diff
   - [x] 202. patch
   - [x] 203. Find and Replace in the Editor
-  - [ ] 204. Changed lines in the Editor's margin
+  - [x] 204. Changed lines in the Editor's margin
 - [ ] 205-208. Users and permissions
   - [ ] 205. Users
   - [ ] 206. Owners
