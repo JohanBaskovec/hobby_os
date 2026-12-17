@@ -97,6 +97,8 @@
 .equ NAME_MAX,          47      # 48 bytes, including the terminating zero
 .equ E_FIRST,           48      # 16 bits
 .equ E_TYPE,            50      # 8 bits
+.equ E_OWNER,           51      # 8 bits: whose it is, a user's number
+                                # (step 206; 0, root, on older disks)
 .equ E_SIZE,            52      # 32 bits
 .equ E_TIME,            56      # 64 bits: when it was changed (step 138)
 .equ RTC_BASE,          0x00101000  # The clock (syscall.s's clock, step 93)
@@ -157,6 +159,7 @@
 .global fs_journal              # and "journal" (step 55)
 .global fs_layout
 .global fs_space                # System call 42 (step 132)
+.global fs_chown                # System call 53 (step 206)
 .global fs_symlink              # System calls 48 and 49 (step 189), and
 .global fs_read_link            # for links.hob:
 .global fs_walk
@@ -346,6 +349,9 @@ fs_check:                       # check.hob reads the whole file system:
     j       fs_locked
 fs_symlink:
     la      t6, locked_symlink
+    j       fs_locked
+fs_chown:
+    la      t6, locked_chown
     j       fs_locked
 fs_read_link:
     la      t6, link_read       # (links.hob)
@@ -1154,7 +1160,8 @@ delete_entry:
 
 # fill_entry: write a new entry, in fs_dirbuf, and fs_dirbuf to the disk.
 #   a0 = the entry, a1 = its block, a2 = first block, a3 = type, a4 = size,
-#   a5 = when it was changed, or 0 for now (step 138). The name is fs_last.
+#   a5 = when it was changed, or 0 for now (step 138), a6 = whose it is
+#   (step 206). The name is fs_last.
 fill_entry:
     addi    sp, sp, -16
     sd      ra, 8(sp)
@@ -1172,6 +1179,7 @@ fill_entry:
     sd      zero, 56(a0)
     sh      a2, E_FIRST(a0)
     sb      a3, E_TYPE(a0)
+    sb      a6, E_OWNER(a0)
     sw      a4, E_SIZE(a0)
     sd      a5, E_TIME(a0)
     la      t0, fs_last         # ...and copy the name (fs_normalize
@@ -1185,6 +1193,33 @@ fill_entry:
     la      a1, fs_dirbuf
     call    fs_meta_write
     ld      ra, 8(sp)
+    addi    sp, sp, 16
+    ret
+
+# fs_chown: give a file, or a folder, to another user (step 206).
+#   a0 = the path (through a link at its end), a1 = the user's number
+#   -> a0 = FS_OK or an error code. syscall.s checks we're root.
+locked_chown:
+    addi    sp, sp, -16
+    sd      ra, 8(sp)
+    sd      s0, 0(sp)
+    mv      s0, a1
+    mv      a7, a0              # (check_ready keeps it)
+    call    check_ready
+    bnez    a0, 1f
+    mv      a0, a7
+    call    fs_lookup
+    bnez    a0, 1f
+    li      a0, FS_BAD_NAME     # Not the root: root's.
+    beqz    a2, 1f
+    sb      s0, E_OWNER(a1)
+    mv      a0, a2
+    la      a1, fs_dirbuf
+    call    fs_meta_write
+    call    fs_flush
+    li      a0, FS_OK
+1:  ld      ra, 8(sp)
+    ld      s0, 0(sp)
     addi    sp, sp, 16
     ret
 
@@ -1436,6 +1471,8 @@ entries_put:
     xori    t1, t0, T_LINK
     seqz    t1, t1
     sb      t1, 57(s0)
+    lbu     t0, E_OWNER(a0)     # whose it is (step 206),
+    sb      t0, 58(s0)
     ld      t0, E_TIME(a0)      # and when it was changed (step 138).
     sd      t0, 64(s0)
     addi    s0, s0, LIST_SIZE
@@ -1710,6 +1747,8 @@ locked_rename:
     ld      t0, E_TIME(a1)      # and when it was changed: a move doesn't
     la      t1, fs_moved_time   # change it)
     sd      t0, 0(t1)
+    lbu     t0, E_OWNER(a1)     # and whose it is (step 206)
+    sd      t0, 8(t1)
     la      t0, fs_path         # Keep its normalized path: fs_parent
     la      t1, fs_old          # makes another one.
 1:  lbu     t2, 0(t0)
@@ -1765,6 +1804,7 @@ locked_rename:
     mv      a3, s5
     ld      a4, 0(sp)
     la      a5, fs_moved_time
+    ld      a6, 8(a5)           # (Its owner.)
     ld      a5, 0(a5)           # (0, from an older disk: now.)
     call    fill_entry
     mv      a0, s2              # Then the old one, cleared: its block read
@@ -1823,6 +1863,9 @@ locked_write:
     mv      s1, a1              # s1 = data still to write
     mv      s2, a2              # s2 = bytes still to write
     sd      a2, 8(sp)           # (and the size, for the entry)
+    call    proc_user           # A new file is its writer's (step 206).
+    la      t0, fs_write_owner
+    sd      a0, 0(t0)
     call    check_ready
     bnez    a0, .Lwrite_return
     mv      a0, s0
@@ -1841,6 +1884,9 @@ locked_write:
     li      t2, T_FOLDER
     li      t1, FS_IS_FOLDER    # (Not a folder!)
     beq     t0, t2, .Lwrite_error
+    lbu     t0, E_OWNER(a0)     # Written again: still its owner's.
+    la      t2, fs_write_owner
+    sd      t0, 0(t2)
     call    delete_entry        # (a0, a1: the entry and its block)
 
 1:  call    count_free_blocks   # Enough room? Blocks needed: (size + 511)
@@ -1901,6 +1947,8 @@ locked_write:
     lbu     a3, 0(t0)
     ld      a4, 8(sp)           # The size.
     li      a5, 0               # Changed now.
+    la      a6, fs_write_owner
+    ld      a6, 0(a6)
     call    fill_entry
     call    fs_flush
     li      a0, FS_OK
@@ -2009,6 +2057,8 @@ locked_mkdir:
     mv      a0, s0
     la      a1, fs_buf
     call    fs_meta_write
+    call    proc_user           # Its maker's (step 206).
+    mv      a6, a0
     mv      a0, s1
     mv      a1, s2
     mv      a2, s0
@@ -2154,3 +2204,5 @@ fs_last:        .space NAME_MAX + 1             # The name to create
 fs_old:         .space PATH_MAX + 1             # fs_rename's old path
 .balign 8
 fs_moved_time:  .dword 0                        # and its entry's time
+                .dword 0                        # and owner (step 206)
+fs_write_owner: .dword 0                        # fs_write's new file's

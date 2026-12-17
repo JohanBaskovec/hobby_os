@@ -3,7 +3,8 @@
 //     ls                      the current folder
 //     ls src /disk            these folders
 //     ls notes.txt            a file: just its line
-//     ls -l                   and when each was changed (step 138)
+//     ls -l                   and when each was changed (step 138), and
+//                             whose it is (step 206)
 //
 //       notes.txt               1306 bytes
 //       today -> notes.txt      link
@@ -18,10 +19,12 @@
 // window, folders are in blue (step 111: is_terminal, ESC [ 1;34 m).
 import "std";
 import "calendar";
+import "users";
 
 colours: bool;                          // a Terminal window shows us
 long: bool;                             // -l: when each was changed
 local_zone: Zone;                       // in the time here (step 167)
+users: []u8;                            // /users, for -l's owners' names
 
 fn main(arguments: []u8) -> i64 {
     colours = is_terminal(STDOUT);
@@ -34,6 +37,7 @@ fn main(arguments: []u8) -> i64 {
         long = true;
         args = rest;
         local_zone = zone_load();
+        users = read_users();
     }
     if args.len == 0 {
         return ls(".");
@@ -191,6 +195,13 @@ fn line(folder: []const u8, e: *Entry) {
             d: Date = local_of(&local_zone, e.time);
             text: [32]u8;
             print(text[0..format_minute(text[..], &d)]);
+        }
+        print("  ");                    // "  ada": whose (step 206)
+        who: []const u8 = user_name_of(users, e.owner as i64);
+        if who.len > 0 {
+            print(who);
+        } else {
+            print_int(e.owner as i64);  // (Not in /users: its number.)
         }
     }
     print("\n");

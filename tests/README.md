@@ -978,19 +978,23 @@ text.hob's tests (`hobc -t`) check replace_all, its Undo, and a
 replacement longer, shorter, or holding what it replaces.
 
 Step 204 ([docs/204-changed-lines.md](../docs/204-changed-lines.md)):
-Step 204 ([docs/204-changed-lines.md](../docs/204-changed-lines.md)):
 `tests/screen.py` opens numbers.txt in the Editor: no marks; a line
 changed, blue in the margin; one added, green; one removed, a red wedge
 between the two lines around it; all undone, no marks left.
 
-Step 205 ([docs/205-users.md](../docs/205-users.md)): Step 205
-([docs/205-users.md](../docs/205-users.md)): `tests/shell.py` is root at
-first (no /users); adduser ada asks her password twice, not shown, and
-/users gets root's line and hers, with the hash Python works out the
-same way; her home; two passwords that differ, a name taken, a bad name;
-su ada, whoami, her programs hers, adduser and su root refused; exit,
-root again. users.hob's tests (`hobc -t`) check finding users, the hash,
-password_works and names.
+Step 205 ([docs/205-users.md](../docs/205-users.md)): `tests/shell.py`
+is root at first (no /users); adduser ada asks her password twice, not
+shown, and /users gets root's line and hers, with the hash Python works
+out the same way; her home; two passwords that differ, a name taken, a
+bad name; su ada, whoami, her programs hers, adduser and su root
+refused; exit, root again. users.hob's tests (`hobc -t`) check finding
+users, the hash, password_works and names.
+
+Step 206 ([docs/206-owners.md](../docs/206-owners.md)):
+`tests/shell.py`: root's file is root's; as ada, her file and folder are
+hers, and she can't chown root's; adduser gave her her home; chown ada,
+then a number not in /users, kept through mv and through root writing
+the file again; a user who isn't there and the root folder refused.
 
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic

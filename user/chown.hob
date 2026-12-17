@@ -1,0 +1,45 @@
+// chown: give files to another user (step 206). Only root may.
+//
+//     sh> chown ada notes.txt /home/ada
+//     sh> ls -l notes.txt
+//       notes.txt               1306 bytes        2026-12-17 09:30  ada
+//
+// A user's name, from /users, or a number. (docs/206-owners.md)
+import "std";
+import "users";
+
+fn main(args: []u8) -> i64 {
+    name: []const u8 = "";
+    rest: []const u8 = "";
+    name, rest = split_word(args);
+    if rest.len == 0 {
+        print_error("Usage: chown <user> <path>...\n");
+        return 2;
+    }
+    uid: i64, hash: []const u8 = find_user(read_users(), name);
+    if uid == NOBODY {
+        ok: bool = false;
+        uid, ok = parse_int(name);
+        if !ok || uid < 0 {
+            print_error("chown: ");
+            print_error(name);
+            print_error(": no such user\n");
+            return 1;
+        }
+    }
+    code: i64 = 0;
+    while rest.len > 0 {
+        path: []const u8 = "";
+        path, rest = split_word(rest);
+        err: i64 = chown(path, uid);
+        if err < 0 {
+            print_error("chown: ");
+            print_error(path);
+            print_error(": ");
+            print_error(error_text(err));
+            print_error("\n");
+            code = 1;
+        }
+    }
+    return code;
+}

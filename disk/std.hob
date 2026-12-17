@@ -1649,6 +1649,7 @@ struct Entry {                          // What list gives, for each file
     size: i64,                          // in bytes (0 for a folder)
     folder: bool,
     link: bool,                         // a symbolic link (step 189)
+    owner: u8,                          // whose it is: a user (step 206)
     time: i64,                          // when it was changed (step 138):
 }                                       // clock()'s seconds; 0: not known
 
@@ -1692,6 +1693,13 @@ fn remove(path: []const u8) -> i64 {
 }
 
 const SYS_RENAME: i64 = 39;
+const SYS_CHOWN: i64 = 53;
+
+// chown: give a file, or a folder, to user uid, 0 to 255 (step 206).
+// Only root may -> 0, or an error: -29, not allowed.
+fn chown(path: []const u8, uid: i64) -> i64 {
+    return syscall(SYS_CHOWN, path.ptr as i64, path.len, uid, 0);
+}
 const SYS_SYMLINK: i64 = 48;
 const SYS_READ_LINK: i64 = 49;
 

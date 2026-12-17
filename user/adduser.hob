@@ -80,6 +80,7 @@ fn main(args: []u8) -> i64 {
     h.add("/home/");
     h.add(name);
     _ = mkdir(h.text());
+    _ = chown(h.text(), uid);           // Hers (step 206).
     print(name);
     print(" is user ");
     print_int(uid);

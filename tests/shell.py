@@ -39,7 +39,7 @@ from machine import Machine, MKFS, HOBC, STD      # tools/machine.py
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
             for p in ("wc", "hello", "cat", "grep", "head", "sort", "uniq", "tee", "time",
                       "ls", "ln", "find", "df", "du", "mkdir", "rm", "mv", "echo", "pwd", "sh", "ps", "spin", "upper", "nice", "top", "dbg", "prof",
-                      "date", "zone", "diff", "patch", "whoami", "adduser", "su")]
+                      "date", "zone", "diff", "patch", "whoami", "adduser", "su", "chown")]
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 SOURCES = os.path.join(ROOT, "tests", "shell")
 CTRL_C, CTRL_D = "\x03", "\x04"
@@ -373,7 +373,7 @@ def main():
                 t, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
 
         def long_line(name, what, when):
-            return f"  {name:<24}{what:<16}  {when}\n"
+            return f"  {name:<24}{what:<16}  {when}  root\n"
 
         def near_now(text):                     # (Within 3 minutes.)
             t = datetime.datetime.strptime(text, "%Y-%m-%d %H:%M").replace(
@@ -384,7 +384,7 @@ def main():
         tool("/ls -l hello.txt", long_line("hello.txt", "67 bytes", copied),
              "ls -l: a file mkfs.py copied: when the file it copied was changed")
         out = m.command("/ls -l box") or ""
-        times = re.findall(r"^  \S+ +\S+(?: bytes)? +(\S+ \S+)$", out, re.M)
+        times = re.findall(r"^  \S+ +\S+(?: bytes)? +(\S+ \S+)  root$", out, re.M)
         check("ls -l: files written now, a folder made now: now",
               len(times) == 3 and all(near_now(t) for t in times), out)
         check("...in a column", out.splitlines()[0] == long_line("a.txt", "2 bytes", times[0])[:-1]
@@ -894,6 +894,29 @@ def main():
              "...nor become root")
         tool("exit", "", "...exit: back to root's shell")
         tool("whoami", "root\n", "...root again")
+        # Step 206: owners. What root makes is root's; what ada makes, hers.
+        def owners(path):                       # ls -l's last column
+            return [l.split()[-1] for l in (m.command("ls -l " + path) or "").splitlines() if l.startswith("  ")]
+        m.command("echo hi > r.txt")
+        check("owners: root's file", owners("r.txt") == ["root"], repr(owners("r.txt")))
+        tool("su ada", "", "owners: as ada...")
+        m.command("echo hers > /home/ada/h.txt; mkdir /home/ada/d")
+        check("...her file and folder are hers", len(owners("/home/ada")) >= 2 and set(owners("/home/ada")) == {"ada"},
+              repr(owners("/home/ada")))
+        tool("chown ada r.txt", "chown: r.txt: not allowed\n[exited with code 1]\n",
+             "...she can't take root's")
+        tool("exit", "", "...(root again)")
+        check("owners: adduser gave her her home", owners("/home") == ["ada"], repr(owners("/home")))
+        m.command("chown ada r.txt")
+        check("chown ada: hers now", owners("r.txt") == ["ada"], repr(owners("r.txt")))
+        m.command("chown 7 r.txt; mv r.txt r2.txt")
+        check("chown 7: a number, not in /users; moved, still 7's", owners("r2.txt") == ["7"],
+              repr(owners("r2.txt")))
+        m.command("echo again > r2.txt")
+        check("owners: written again by root, still 7's", owners("r2.txt") == ["7"], repr(owners("r2.txt")))
+        tool("chown bob r2.txt", "chown: bob: no such user\n[exited with code 1]\n", "chown: no such user")
+        tool("chown root /", "chown: /: bad name\n[exited with code 1]\n", "chown: not the root folder")
+        tool("rm r2.txt /home/ada/h.txt /home/ada/d", "", "owners: (gone)")
         tool("rm /home/ada/x.txt /home/ada /users", "", "users: (gone)")
 
         out = m.command("nap &")

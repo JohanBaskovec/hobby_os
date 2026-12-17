@@ -133,6 +133,9 @@
 #                                                root; step 205)
 #   52  set_user    a0 = a user's number         0, or < 0: only root may
 #                                                (proc_set_user)
+#   53  chown       a0 = path, a1 = its length,  0, or < 0: only root may
+#                   a2 = a user's number, 0 to   (fs_chown, step 206)
+#                   255
 #
 # 18 and 19 (step 43): programs start programs (spawn.hob). 20 to 25
 # (step 44): what the shell did itself, for a shell that's a program. 26
@@ -161,7 +164,7 @@
 .include "trap.inc"
 .include "riscv.inc"           # SSTATUS_SIE (step 98)
 
-.equ SYS_COUNT,         53
+.equ SYS_COUNT,         54
 .equ SPAWN_SIZE,        56      # std.hob's Spawn
 .equ LIST_SIZE,         72      # std.hob's Entry (fs_entries)
 .equ LIST_MAX,          65536   # More entries than a disk can hold
@@ -172,6 +175,8 @@
 .equ FS_BAD_NAME,       2       # (Same values as in fs.s.)
 .equ FS_BAD_ADDRESS,    6
 .equ ERR_BAD_FD,        12      # (file.hob's: a descriptor not open)
+.equ ERR_NOT_ALLOWED,   29      # (proc.s's: only root may)
+.equ OWNER_MOST,        255     # A file's owner: a byte on the disk
 .equ NAME_SIZE,         128     # Longer than any valid path (127 characters)
 .equ NAME_FRAME,        NAME_SIZE + 32  # Stack frames with room for a name
 .equ NAME_FRAME_16,     NAME_SIZE + 16  # (copy_name)
@@ -765,6 +770,33 @@ path_call:
     addi    sp, sp, NAME_FRAME_16
     ret
 
+# --- 53: chown(path, length, user) (step 206) -----------------------------
+# Give a file to another user: only root may (else anyone could give
+# theirs away, or take someone else's).
+sys_chown:
+    addi    sp, sp, -NAME_FRAME_16
+    sd      ra, NAME_SIZE + 8(sp)
+    sd      s0, NAME_SIZE + 0(sp)
+    mv      s0, a2              # s0 = the user
+    mv      a2, sp
+    call    copy_name
+    bnez    a0, 1f
+    call    proc_user
+    li      t0, -ERR_NOT_ALLOWED
+    bnez    a0, 2f              # Not root.
+    li      t1, OWNER_MOST
+    bgtu    s0, t1, 2f          # (Unsigned: below 0 too.)
+    mv      a0, sp
+    mv      a1, s0
+    call    fs_chown
+    neg     a0, a0
+    j       1f
+2:  mv      a0, t0
+1:  ld      ra, NAME_SIZE + 8(sp)
+    ld      s0, NAME_SIZE + 0(sp)
+    addi    sp, sp, NAME_FRAME_16
+    ret
+
 # --- 48: symlink(target, length, path, length) (step 189) -----------------
 # A link at path, to target: fs_symlink, both copied as sys_rename does.
 sys_symlink:
@@ -1115,7 +1147,7 @@ syscall_table:
     .dword sys_terminal, sys_network, sys_system, sys_sound
     .dword sys_tone, proc_nice, sys_debug, sys_hostname
     .dword sys_symlink, sys_read_link, proc_give_foreground, proc_user
-    .dword proc_set_user
+    .dword proc_set_user, sys_chown
 
 msg_power_off:  .asciz "Powering off. Bye!\r\n"
 msg_restart:    .asciz "Rebooting...\r\n"

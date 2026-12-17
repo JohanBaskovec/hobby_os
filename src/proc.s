@@ -1580,9 +1580,11 @@ proc_give_foreground:
 # proc_user: the user system call (step 205) -> a0 = the caller's user:
 # a number, 0 for root. /users gives names to the numbers (users.hob).
 proc_user:
-    ld      t0, H_PROC(tp)
+    ld      t0, H_PROC(tp)      # (Uses t0 and a0 only: fs.s counts on it.)
+    li      a0, 0               # No process: the kernel's own, root's.
+    beqz    t0, 1f
     ld      a0, P_USER(t0)
-    ret
+1:  ret
 
 # proc_set_user: the set_user system call (step 205): the caller becomes
 # another user, and so do the programs it starts from then on. Only root
