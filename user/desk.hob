@@ -293,6 +293,9 @@ struct Window {
     bar: i64,                           // ... the menus in its menu bar
                                         // (step 102): 0, no bar
     space: i64,                         // the desktop it's on (step 179)
+    stale: GfxRect,                     // ... what it has drawn since the
+                                        // last frame, not painted yet (w
+                                        // 0: nothing; step 209)
 }
 
 struct DeskIcon {                       // An icon on the desktop (step 129)
@@ -593,6 +596,7 @@ fn frame() {
     } else if saver_minutes > 0 && uptime() - last_input >= saver_minutes * 60 * 1000 {
         saver_start();
     }
+    paint_stale();                      // (Step 209.)
     if !gfx_pointer_on && !saving {
         gfx_pointer_show(mouse_x, mouse_y);
     }
@@ -831,7 +835,7 @@ fn open_window(program: i64, x: i64, y: i64, w: i64, h: i64, title: []const u8, 
         event: event, min_w: MIN_W, min_h: MIN_H,
         id: opened, minimized: false, maximized: false, normal: GfxRect { x: x, y: y, w: w, h: h },
         client: -1, number: 0, pixels: no_pixels[0..0], pw: 0, ph: 0, max_w: 0, max_h: 0, told_w: 0, told_h: 0,
-        fixed: false, bar: 0, space: space };
+        fixed: false, bar: 0, space: space, stale: GfxRect { x: 0, y: 0, w: 0, h: 0 } };
     count += 1;
     opened += 1;
 }
@@ -1007,6 +1011,46 @@ fn repaint(w: *Window, x: i64, y: i64, width: i64, height: i64) {
     x = clamp(x, 0, iw);
     y = clamp(y, 0, ih);
     paint(ix + x, iy + y, min(width, iw - x), min(height, ih - y));
+}
+
+// stale_add: a part of a program's window's inside it has drawn: painted
+// at the next frame (paint_stale), with whatever else it drew till then.
+// A program drawing faster than desk paints doesn't make desk paint each
+// of its frames, one after the other, long after it drew them: they'd
+// pile up in its pipe (128 of them), and when it ends, desk would still
+// be painting the old ones, seconds later (step 209).
+fn stale_add(w: *Window, x: i64, y: i64, width: i64, height: i64) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    s: *GfxRect = &w.stale;
+    if s.w == 0 {
+        s.x = x;
+        s.y = y;
+        s.w = width;
+        s.h = height;
+        return;
+    }
+    right: i64 = max(s.x + s.w, x + width);
+    bottom: i64 = max(s.y + s.h, y + height);
+    s.x = min(s.x, x);
+    s.y = min(s.y, y);
+    s.w = right - s.x;
+    s.h = bottom - s.y;
+}
+
+// paint_stale: what programs drew since the last frame (stale_add).
+fn paint_stale() {
+    for i: i64 in 0..count {
+        w: *Window = &windows[i];
+        if w.stale.w > 0 {
+            r: GfxRect = w.stale;
+            w.stale.w = 0;
+            if shown(w) {
+                repaint(w, r.x, r.y, r.w, r.h);
+            }
+        }
+    }
 }
 
 // no_event: for a window that does nothing when clicked or typed in.
@@ -1303,9 +1347,9 @@ fn request(c: i64) {
         if pw >= 0 && ph >= 0 && pw <= w.max_w && ph <= w.max_h {
             w.pw = pw;
             w.ph = ph;
-            if shown(w) {
-                repaint(w, m.args[0], m.args[1], m.args[2], m.args[3]);
-            }
+            if shown(w) {               // Painted at the next frame, once
+                stale_add(w, m.args[0], m.args[1], m.args[2], m.args[3]);
+            }                           // for all it drew since (209).
         }
     } else if m.kind == REQUEST_TITLE {
         w.title = keep_title(c, &m);

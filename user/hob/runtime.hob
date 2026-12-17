@@ -564,6 +564,9 @@ fn call_site(line: i64) {
         return;                         // (Not in the trace: no harm.)
     }
     index: i64 = (cur_func as i64 - &globals[0] as i64) / size_of(Global);
+    if index < 0 || index >= MAX_GLOBALS {
+        return;                         // (A fn literal's, step 209: its
+    }                                   // entry isn't in globals.)
     site_at[sites_count] = code_pos;
     site_info[sites_count] = line << 16 | index;
     sites_count += 1;

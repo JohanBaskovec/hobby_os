@@ -214,9 +214,9 @@ fn data_finish() {
     for i: i64 in 0..fixups_count {
         f: *Fixup = &fixups[i];
         target: i64 = pool_pos + f.offset;
-        if f.kind == FIX_FUNC {             // (A function: where it is.)
-            target = (f.offset as *Global).value;
-        }
+        if f.kind == FIX_FUNC {             // (A function: its cell, just
+            target = (f.offset as *Global).value - cell_size();    // before
+        }                                   // its code. Step 209.)
         if f.kind == FIX_CODE {
             patch_auipc_addi(f.at, target);
         } else {

@@ -1535,6 +1535,16 @@ value_call_sig: *Global;            // ...and its signature (a method's
                                     // call too: step 64)
 postfix_any: bool;                  // call_any, for the primary expression
 
+// cell_size: how far before a function's code its cell is (step 209):
+// 8 bytes, its address. (The kernel's parts have none: their functions
+// aren't values.)
+fn cell_size() -> i64 {
+    if kernel_part {
+        return 0;
+    }
+    return 8;
+}
+
 // compile_func_value: a function's address (the current token is its name)
 fn compile_func_value(g: *Global) {
     if g.value == OUTSIDE {
@@ -2121,6 +2131,7 @@ fn compile_primary(e: *Expr) {
             expect(T_RPAREN, "expected ) to close the (");
             set_expr(e, type, constant, value, Place.value);
         }
+        case T_FN { compile_closure(e); }   // fn(x: i64) -> i64 { ... }: 209
         else {
             tok_error("expected an expression: a number, a character, true, false, null, a name or ( ... )");
         }
@@ -2607,6 +2618,13 @@ fn compile_call_any(g: *Global, through: bool) -> i64 {
             emit_frame_addr(T2, fresh_slot);
         }
         memory_args_results(g, words, args_slot);
+        if !kernel_part {                   // f: a cell, or a closure (step
+            if f != T6 {                    // 209). t6 = it, for a closure's
+                emit_i(ADDI, T6, f, 0);     // captures; its first word: the
+            }                               // code's address. (f may be a
+            emit_i(LD, T5, T6, 0);          // variable's register: kept.)
+            f = T5;
+        }
         emit_i(JALR, RA, f, 0);
         call_site(line);                    // (For a panic's trace: 68.)
         tmp_restore();
@@ -2737,8 +2755,8 @@ fn resolve_calls() {
             print_error(" is called, but its code was left out (a bug in hobc)\n");
             exit(3);
         }
-        if calls[i].address {
-            patch_auipc_addi(calls[i].at, calls[i].function.value);
+        if calls[i].address {               // (Its cell: step 209.)
+            patch_auipc_addi(calls[i].at, calls[i].function.value - cell_size());
         } else {
             patch_j(calls[i].at, calls[i].function.value);
         }

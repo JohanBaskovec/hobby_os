@@ -76,6 +76,8 @@ const S9: i64 = 25;
 const S10: i64 = 26;
 const S11: i64 = 27;
 const T3: i64 = 28;                 // t3-t6 are 28-31: the temporaries (expr.hob)
+const T5: i64 = 30;                 // (A call through a value: t6, the
+const T6: i64 = 31;                 // record; t5, its code. Step 209.)
 
 // --- R format: opcode 0x33 ---
 const ADD: i64 = 0x00000033;

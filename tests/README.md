@@ -1010,6 +1010,13 @@ shell, in her home: whoami, pwd, her files, what's open to all read, the
 root folder not changed; root with the machine's password may anything,
 and with /users gone, the password only again.
 
+Step 209 ([docs/209-closures.md](../docs/209-closures.md)):
+`tests/programs/closures.hob`: adders, a counter sharing a pointer, a
+closure of a closure, a sort with a literal, a slice and an f64
+captured, a named function as a value equal to itself;
+`tests/errors/closure_struct.hob`: a structure around a literal can't be
+captured.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

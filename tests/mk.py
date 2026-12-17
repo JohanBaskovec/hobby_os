@@ -85,11 +85,11 @@ def main():
             out = m.command(line)
             check(name, out == expected, out or "")
 
-        run("hobc -o greet hello.hob", "hobc: wrote greet (1285 bytes)\n",
+        run("hobc -o greet hello.hob", "hobc: wrote greet (1301 bytes)\n",
             "hobc -o: the program, under another name")
         run("greet", "Hello from mk!\n", "...it runs")
-        run("mk", "hobc hello.hob\nhobc: wrote hello (1285 bytes)\n"
-                  "cp hello hello.copy\n1285 bytes copied.\n",
+        run("mk", "hobc hello.hob\nhobc: wrote hello (1301 bytes)\n"
+                  "cp hello hello.copy\n1301 bytes copied.\n",
             "mk: the first target, its prerequisites first")
         run("hello.copy", "Hello from mk!\n", "...made")
         run("mk", "mk: nothing to do\n", "mk again: nothing to do")
@@ -102,15 +102,15 @@ def main():
         m.command("echo // a comment >> hello.hob")
         run("mk -n", "hobc hello.hob\ncp hello hello.copy\n",
             "mk -n: a prerequisite changed: what would run")
-        run("mk", "hobc hello.hob\nhobc: wrote hello (1285 bytes)\n",
+        run("mk", "hobc hello.hob\nhobc: wrote hello (1301 bytes)\n",
             "a comment: hello made again, into the same bytes: hello.copy isn't")
         run("mk", "mk: nothing to do\n", "...then nothing")
         run("rm hello.copy", "", "a target removed...")
-        run("mk", "cp hello hello.copy\n1285 bytes copied.\n", "...made again")
+        run("mk", "cp hello hello.copy\n1301 bytes copied.\n", "...made again")
 
         m.command("cp again.hob hello.hob")
-        run("mk", "hobc hello.hob\nhobc: wrote hello (1285 bytes)\n"
-                  "cp hello hello.copy\n1285 bytes copied.\n",
+        run("mk", "hobc hello.hob\nhobc: wrote hello (1301 bytes)\n"
+                  "cp hello hello.copy\n1301 bytes copied.\n",
             "the program changed: both made again")
         run("hello.copy", "Hello again!\n", "...the new one")
         run("mk shout", "hello\nHello again!\n", "mk shout: a target that's no file...")

@@ -1,0 +1,116 @@
+import "std";
+import "order";
+// fn literals (step 209): functions without a name, which may use the
+// locals around them (copied into their closure).
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+    return f(x);
+}
+
+fn adder(n: i64) -> fn(i64) -> i64 {
+    return fn(x: i64) -> i64 { return x + n; };
+}
+
+fn twice(f: fn(i64) -> i64) -> fn(i64) -> i64 {
+    return fn(x: i64) -> i64 { return f(f(x)); };
+}
+
+fn counter() -> fn() -> i64 {
+    count: *i64 = alloc(8).ptr as *i64;         // shared: a pointer to it
+    *count = 0;
+    return fn() -> i64 {
+        *count += 1;
+        return *count;
+    };
+}
+
+fn double(x: i64) -> i64 {
+    return x * 2;
+}
+
+fn each(xs: []i64, f: fn(i64)) {
+    for x: i64 in xs {
+        f(x);
+    }
+}
+
+fn main() -> i64 {
+    print_int(apply(fn(x: i64) -> i64 { return x * x; }, 7));
+    print("\n");
+
+    add5: fn(i64) -> i64 = adder(5);
+    add10: fn(i64) -> i64 = adder(10);
+    print_int(add5(1));
+    print(" ");
+    print_int(add10(1));
+    print("\n");
+
+    print_int(twice(add5)(0));              // a closure of a closure
+    print(" ");
+    print_int(twice(double)(3));            // a named function, as a value
+    print("\n");
+
+    n: i64 = 3;
+    times_n: fn(i64) -> i64 = fn(x: i64) -> i64 { return x * n; };
+    n = 100;                                // (the closure has its copy)
+    print_int(times_n(4));
+    print("\n");
+
+    next: fn() -> i64 = counter();
+    _ = next();
+    _ = next();
+    print_int(next());
+    print("\n");
+
+    sum: i64 = 0;
+    total: *i64 = &sum;
+    xs: []i64 = (alloc(5 * 8).ptr as *i64)[0..5];
+    for i: i64 in 0..5 {
+        xs[i] = 5 - i;
+    }
+    each(xs, fn(x: i64) { *total += x; });
+    print_int(sum);
+    print("\n");
+
+    sort(xs, fn(a: i64, b: i64) -> bool { return a < b; });
+    each(xs, fn(x: i64) { print_int(x); print(" "); });
+    print("\n");
+
+    name: []const u8 = "Ada";
+    greet: fn([]const u8) = fn(greeting: []const u8) {
+        print(greeting);
+        print(", ");
+        print(name);
+        print("\n");
+    };
+    greet("Hello");
+
+    half: f64 = 0.5;
+    scale: fn(f64) -> f64 = fn(x: f64) -> f64 { return x * half; };
+    print_int(scale(9.0) as i64);
+    print("\n");
+
+    p: Point = Point { x: 1, y: 2 };
+    at: *Point = &p;
+    swap: fn() = fn() {
+        t: i64 = at.x;
+        at.x = at.y;
+        at.y = t;
+    };
+    swap();
+    print_int(p.x);
+    print(" ");
+    print_int(p.y);
+    print("\n");
+
+    same: fn(i64) -> i64 = double;
+    if same == double {
+        print("equal\n");
+    }
+    return 0;
+}

@@ -127,7 +127,13 @@ compiling: ?*Global;                // compile_function: an instance's entry
 // its types. Compiling one may make others: the loop reaches them too.
 fn compile_instances() {
     i: i64 = 0;
-    while i < instances_count {
+    k: i64 = 0;                             // (And the fn literals: 209.)
+    while i < instances_count || k < closures_count {
+        if i == instances_count {
+            compile_closure_body(&closures[k]);
+            k += 1;
+            continue;
+        }
         inst: *Instance = &instances[i];
         gen: *Generic = &generics[inst.generic];
         bind(inst.generic, inst.types[..gen.count]);
@@ -157,6 +163,7 @@ fn compile_function_twice() {
     pool: i64 = pool_size;
     calls: i64 = calls_count;
     sites: i64 = sites_count;
+    literals: i64 = closures_count;         // (Its fn literals: step 209.)
     lines: i64 = 0;                         // (hobc -g's notes: step 154.)
     vars: i64 = 0;
     funcs: i64 = 0;
@@ -174,6 +181,7 @@ fn compile_function_twice() {
         pool_size = pool;
         calls_count = calls;
         sites_count = sites;
+        closures_count = literals;
         debug_back(lines, vars, funcs, saves);
         long_branches = true;
         compile_function();
@@ -187,6 +195,7 @@ fn compile_function_twice() {
         pool_size = pool;
         calls_count = calls;
         sites_count = sites;
+        closures_count = literals;
         debug_back(lines, vars, funcs, saves);
         f.value = -1;
     }
@@ -238,8 +247,8 @@ fn compile_function() {
     found: ?*Global = null;                 // Its entry, from the first pass.
     if is_test {
         found = test_globals[test_at(tok.line, tok.col)];
-    } else if compiling != null {           // An instance (step 78).
-        found = compiling;
+    } else if compiling != null {           // An instance (step 78), or a
+        found = compiling;                  // fn literal (209).
     } else if lex_peek() == T_DOT {         // A method: Type.name (step 64).
         owner: *Global = find_global(tok.text) as *Global;
         lex_next();                         // (Type)
@@ -260,6 +269,14 @@ fn compile_function() {
         lex_next();
         return;
     }
+    if !kernel_part {                       // Its cell (step 209): 8 bytes
+        if code_pos % 8 != 0 {              // before its code, which hold
+            emit_nop();                     // its address. A value of a
+        }                                   // function type points to a
+        address: i64 = USER_BASE + code_pos + 8;    // cell: calls through
+        emit_word(address & 0xffffffff);    // it load the code's address
+        emit_word(address >> 32);           // from there.
+    }
     g.value = code_pos;                     // The function starts here.
     debug_function_start();                 // (hobc -g: step 154.)
     cur_func = g;
@@ -279,11 +296,13 @@ fn compile_function() {
     block_depth = 0;
     defer_loops = -1;
     fresh_end = -1;                         // (No new structure yet: 60.)
-    lex_next();                             // (name)
-    skip_type_params();                     // ([T]: an instance's. Step 78.)
-    if tok.kind == T_DOT {                  // fn List[T].push: a generic
-        lex_next();                         // structure's method (81).
-        lex_next();
+    if closure_now == null {                // (A fn literal has no name.)
+        lex_next();                         // (name)
+        skip_type_params();                 // ([T]: an instance's. Step 78.)
+        if tok.kind == T_DOT {              // fn List[T].push: a generic
+            lex_next();                     // structure's method (81).
+            lex_next();
+        }
     }
     locals_reset();                         // Which locals go in registers:
     for i: i64 in g.regs_first..g.regs_first + g.regs_count {   // the first
@@ -331,6 +350,11 @@ fn compile_function() {
         emit_frame_addr(T0, ret_slot);      // below use t2.
         emit_s(SD, T2, T0, 0);
     }
+    env_slot: i64 = 0;                      // A fn literal (step 209): t6
+    if closure_now != null {                // is its closure. Kept, for its
+        env_slot = slot_alloc(8);           // captures, below.
+        store_frame(T6, env_slot);
+    }
     reg: i64 = 0;                           // Store each parameter: its
     for i: i64 in 0..g.params {             // registers, in order (a slice
         p: *Local = param_entries[i];       // takes 2). A structure: a0 is
@@ -345,6 +369,15 @@ fn compile_function() {
             _ = emit_store_var(p, null, from);
         }
         reg += type_words(p.type);
+    }
+    if closure_now != null {                // Its captures: locals, copies
+        c: *Closure = closure_now as *Closure;      // of the closure's.
+        for k: i64 in 0..c.count {
+            l: *Local = local_add(c.names[k], c.types[k]);
+            load_frame(T0, env_slot);
+            access_at(c.types[k], A0, T0, c.offsets[k], Access.load);
+            _ = emit_store_var(l, null, A0);
+        }
     }
 
     expect(T_LBRACE, "expected {");         // The body.
@@ -2882,4 +2915,306 @@ fn compile_static_assert() {
         append_text(message);
         note_error(msg_text(), line, col);
     }
+}
+
+// --- fn literals: closures (step 209) -----------------------------------------
+//
+//   n: i64 = 5;
+//   add_n: fn(i64) -> i64 = fn(x: i64) -> i64 { return x + n; };
+//   print_int(add_n(2));        7
+//
+// A fn literal is a function without a name, written where a value is
+// wanted. Its body may use the locals around it: n, here. They're its
+// CAPTURES: copied, when the literal is reached, into a CLOSURE, a record
+// on the heap the literal's value points to:
+//
+//   0   the code's address
+//   8   n's copy (a slice: two words)
+//   ...
+//
+// Every value of a function type points to a record whose first word is
+// the code's address: a named function's is its CELL, 8 bytes just before
+// its code (compile_function writes it), with nothing after. So a call
+// through a value is always the same:
+//
+//   mv   t6, a0           t6 = the record
+//   ld   t5, 0(t6)        its first word: the code
+//   jalr ra, 0(t5)
+//
+// and the code of a fn literal finds its captures from t6: its prologue
+// keeps it, and copies each capture into a local of the same name. A copy:
+// changing n after the literal doesn't change the closure's n (nor the
+// other way round). To share a variable, capture a pointer to it.
+//
+// The literal's body is compiled later, at the end, like a generic's
+// instance (compile_instances): where it's written, the enclosing function
+// is being compiled. hobc notes where the body is, its captures, and skips
+// it; the code there only builds the closure:
+//
+//   li   a0, 16           its size
+//   call alloc
+//   mv   t0, a0
+//   auipc a1, ...         the literal's cell...
+//   ld   a1, 0(a1)        ...holds its code's address
+//   sd   a1, 0(t0)
+//   ld   a0, -24(s0)      each capture, copied in
+//   sd   a0, 8(t0)
+//   mv   a0, t0           the value: the closure's address
+
+const MAX_CLOSURES: i64 = 128;      // fn literals in a program
+const MAX_CAPTURES: i64 = 12;       // locals one literal uses
+
+struct Closure {
+    global: *Global,                // its entry: its signature, its code
+    file: i64,                      // where it is: its file...
+    at: LexState,                   // ...and its fn
+    names: [MAX_CAPTURES][]const u8,    // its captures: their names...
+    types: [MAX_CAPTURES]i64,       // ...types...
+    offsets: [MAX_CAPTURES]i64,     // ...and places in the closure
+    count: i64,
+    bound: Bindings,                // (In a generic's instance: its types.)
+}
+
+closures: [MAX_CLOSURES]Closure;
+closures_count: i64;
+closure_globals: [MAX_CLOSURES]Global;  // their entries (not in the table
+                                    // of names: a literal has none)
+closure_now: ?*Closure;             // compile_function: the literal it
+                                    // compiles (null: a named function)
+
+// compile_closure: fn(x: i64) -> i64 { ... }, a value (the current token
+// is its fn) -> e: the closure's address, of type fn(i64) -> i64.
+fn compile_closure(e: *Expr) {
+    if kernel_part {
+        tok_error("a part of the kernel has no fn literals (no heap to put their closures in)");
+    }
+    if const_mode {
+        tok_error(err_not_constant);
+    }
+    if closures_count >= MAX_CLOSURES {
+        tok_error("too many fn literals in this program (128 at most)");
+    }
+    line: i64 = tok.line;
+    k: i64 = closures_count;
+    closures_count += 1;
+    c: *Closure = &closures[k];
+    g: *Global = &closure_globals[k];
+    g.regs_count = 0;
+    g.same = 0;
+    g.instance = 0;
+    c.global = g;
+    c.file = lex_file;
+    lex_save(&c.at);
+    c.count = 0;
+    c.bound = bound;
+    g.kind = Sym.function;
+    g.name = closure_name(line);
+    g.value = -1;
+    g.file = lex_file;
+    g.line = line;
+    g.used = true;                          // (Its code is kept: 83.)
+
+    lex_next();                             // (fn)
+    expect(T_LPAREN, "expected ( after fn: fn(x: i64) -> i64 { ... }");
+    params: [MAX_PARAMS][]const u8;         // Its parameters: their names
+    count: i64 = 0;                         // and types.
+    while tok.kind != T_RPAREN {
+        if count >= MAX_PARAMS {
+            tok_error("too many parameters: 16 at most (use a structure)");
+        }
+        if tok.kind != T_NAME {
+            tok_error("expected a parameter: name: type");
+        }
+        params[count] = tok.text;
+        lex_next();
+        expect(T_COLON, "expected a parameter: name: type");
+        type: i64 = parse_type();
+        no_array_here(type);
+        g.ptypes[count] = type;
+        count += 1;
+        if tok.kind != T_COMMA {
+            break;
+        }
+        lex_next();
+    }
+    expect(T_RPAREN, "expected ) after the parameters");
+    g.params = count;
+    g.results = skip_results(g.rtypes[..]);
+    g.never = results_never;
+    if param_words(g) > MAX_REGS || result_words(g) > MAX_REGS {
+        tok_error("a fn literal takes and gives 8 registers' worth at most");
+    }
+
+    if tok.kind != T_LBRACE {               // The body: skipped, noting the
+        tok_error("expected { and the fn literal's body");  // locals it
+    }                                       // uses.
+    depth: i64 = 0;
+    prev: i64 = 0;
+    size: i64 = 8;                          // (The code's address first.)
+    while true {
+        if tok.kind == T_EOF {
+            tok_error("the file ends inside a fn literal: a } is missing");
+        }
+        if tok.kind == T_LBRACE {
+            depth += 1;
+        } else if tok.kind == T_RBRACE {
+            depth -= 1;
+            if depth == 0 {
+                break;
+            }
+        } else if tok.kind == T_NAME && prev != T_DOT && tok.in_file == 0
+                && !in_names(params[..count], tok.text)
+                && !in_names(c.names[..c.count], tok.text) {
+            l: ?*Local = find_local(tok.text);
+            if l != null {                  // One of ours: a capture.
+                kind: TypeKind = type_kind(l.type);
+                if kind == TypeKind.array || kind == TypeKind.structure {
+                    tok_error("a fn literal can't use an array or a structure around it: use a pointer to it");
+                }
+                if c.count >= MAX_CAPTURES {
+                    tok_error("a fn literal uses 12 locals around it at most");
+                }
+                c.names[c.count] = tok.text;
+                c.types[c.count] = l.type;
+                c.offsets[c.count] = size;
+                size += type_words(l.type) * 8;
+                c.count += 1;
+            }
+        }
+        prev = tok.kind;
+        lex_next();
+    }
+    lex_next();                             // (})
+
+    f: ?*Global = find_global("alloc");     // The closure, on the heap.
+    if f == null || f.kind != Sym.function {
+        tok_error("a fn literal needs std's alloc, for its closure: import \"std\"");
+    }
+    tmp_save();
+    emit_li(A0, size);
+    emit_call(f as *Global, false);
+    call_site(line);
+    tmp_restore();
+    emit_mv(T0, A0);
+    emit_call(g, true);                     // a1 = its cell's address
+    emit_i(LD, A1, A1, 0);                  // (patched: resolve_calls)
+    emit_s(SD, A1, T0, 0);
+    for i: i64 in 0..c.count {              // Its captures, copied in.
+        l: *Local = find_local(c.names[i]) as *Local;
+        _ = var_access(l, null, Access.load, 0);
+        access_at(c.types[i], A0, T0, c.offsets[i], Access.store);
+    }
+    emit_mv(A0, T0);
+    set_expr(e, sig_type(g), false, 0, Place.value);
+}
+
+// emit_call: a call to g (jal ra, g), or, address: a1 = g's cell (auipc,
+// addi). Patched by resolve_calls, once g's code has its place.
+fn emit_call(g: *Global, address: bool) {
+    if calls_count >= MAX_CALLS {
+        tok_error("too many calls in this program (16384 at most)");
+    }
+    c: *Call = &calls[calls_count];
+    calls_count += 1;
+    c.at = code_pos;
+    c.function = g;
+    c.address = address;
+    if address {
+        emit_u(AUIPC, A1, 0);
+        emit_i(ADDI, A1, A1, 0);
+    } else {
+        emit_j(JAL, RA, 0);
+    }
+}
+
+fn in_names(names: [][]const u8, name: []const u8) -> bool {
+    for n: []const u8 in names {
+        if equal(n, name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// closure_name: a literal's name, for its errors and the debugger: the
+// function it's in, and its line: "main.fn@12".
+fn closure_name(line: i64) -> []const u8 {
+    outer: []const u8 = cur_func.name;
+    text: []u8 = alloc(outer.len + 24);
+    n: i64 = 0;
+    for b: u8 in outer {
+        text[n] = b;
+        n += 1;
+    }
+    for b: u8 in ".fn@" {
+        text[n] = b;
+        n += 1;
+    }
+    digits: [20]u8;
+    d: i64 = 0;
+    v: i64 = line;
+    while v > 0 || d == 0 {
+        digits[d] = (v % 10 + '0') as u8;
+        v /= 10;
+        d += 1;
+    }
+    while d > 0 {
+        d -= 1;
+        text[n] = digits[d];
+        n += 1;
+    }
+    return text[..n];
+}
+
+// compile_closure_body: a fn literal's code, now (compile_instances). The
+// first pass hasn't seen it as a function: its locals' registers are chosen
+// here (as decl_function does), then it's compiled like one.
+fn compile_closure_body(c: *Closure) {
+    g: *Global = c.global;
+    lex_select(c.file);
+    lex_restore(&c.at);
+    bound = c.bound;
+    lex_next();                             // (fn)
+    lex_next();                             // (()
+    scan_count = 0;
+    while tok.kind != T_RPAREN {            // Its parameters and captures:
+        i: i64 = scan_add(tok.text);        // locals that may go in
+        lex_next();                         // registers.
+        lex_next();                         // (:)
+        type: i64 = parse_type();
+        scan_closure_local(i, type);
+        if tok.kind == T_COMMA {
+            lex_next();
+        }
+    }
+    lex_next();                             // ())
+    for k: i64 in 0..c.count {
+        scan_closure_local(scan_add(c.names[k]), c.types[k]);
+    }
+    results: [MAX_PARAMS]i64;
+    _ = skip_results(results[..]);
+    g.regs_count = 0;
+    scan_body();
+    choose_registers(g);
+    lex_restore(&c.at);                     // Back to its fn: compiled.
+    compiling = g;
+    closure_now = c;
+    if body_start(c.file) {
+        compile_function_twice();
+        body_end();
+    }
+    closure_now = null;
+    compiling = null;
+    bound.count = 0;
+}
+
+fn scan_closure_local(i: i64, type: i64) {
+    if i < 0 {
+        return;
+    }
+    scan_words[i] = type_words(type);
+    if is_struct(type) {
+        scan_words[i] = 0;
+    }
+    scan_float_mark(i, is_float(type));
 }

@@ -1,0 +1,4 @@
+closure_struct.hob:8:43: error: a fn literal can't use an array or a structure around it: use a pointer to it
+    f: fn() -> i64 = fn() -> i64 { return p.x; };
+                                          ^
+[exited with code 1]

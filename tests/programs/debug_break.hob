@@ -59,7 +59,7 @@ fn main(args: []u8) -> i64 {
     pid: i64 = spawn("debug_break child", STDIN, STDOUT);
     _ = stopped(pid);
     at: fn(i64) -> i64 = target;
-    address: i64 = at as i64;
+    address: i64 = *((at as i64) as *i64);  // (its cell: step 209)
     word: i64 = 0;
     show("read: ", debug_read(pid, address & ~7, &word));
     shift: i64 = (address & 7) * 8;
@@ -90,7 +90,8 @@ fn main(args: []u8) -> i64 {
     _ = stopped(pid);
     _ = debug_regs(pid, &regs);
     bad: fn() -> i64 = crasher;
-    if regs.pc >= bad as i64 && regs.pc < bad as i64 + 64 {
+    code: i64 = *((bad as i64) as *i64);    // (its cell: step 209)
+    if regs.pc >= code && regs.pc < code + 64 {
         print("pc: in crasher\n");
     }
     _ = debug_continue(pid);
