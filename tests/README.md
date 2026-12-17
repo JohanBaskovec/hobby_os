@@ -1003,6 +1003,13 @@ the other read, but neither removed, moved, nor a folder made in her
 home, nor chmod on hers; his own home his; root reads anything and
 chmods anyone's; chmod's usage.
 
+Step 208 ([docs/208-logins.md](../docs/208-logins.md)): `tests/net.py`:
+adduser ada at the console; over TCP, a name asked first; a wrong
+password refused without saying which was wrong; the right one gives her
+shell, in her home: whoami, pwd, her files, what's open to all read, the
+root folder not changed; root with the machine's password may anything,
+and with /users gone, the password only again.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

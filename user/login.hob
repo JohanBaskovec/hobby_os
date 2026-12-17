@@ -1,44 +1,103 @@
-// login: ask for the password, then start a shell.
+// login: who's there? Then a shell that's theirs.
 //
 // remote (remote.hob) starts it for each connection, with the connection
-// as its standard input and outputs. The password is the first line of
-// /password. Three tries, a second apart: guessing takes time. Then sh,
-// which gets our input and outputs: the connection. (docs/46-remote.md)
+// as its standard input and outputs. Three tries, a second apart:
+// guessing takes time. Then sh, which gets our input and outputs: the
+// connection. (docs/46-remote.md)
+//
+// Since step 208, a user of /users (users.hob) logs in with their name
+// and password, and gets a shell that's theirs: set_user, then sh, in
+// their home. Root's password is the machine's, /password's first line:
+//
+//     Welcome to hobby_os!
+//     Login: ada
+//     Password:
+//     Welcome, ada.
+//     Type exit to leave.
+//     sh>
+//
+// While nobody in /users has a password, there's no name to ask: the
+// password is /password's, and the shell is root's, as before.
+// (docs/208-logins.md)
 import "std";
+import "users";
 
 fn main(args: []u8) -> i64 {
     input: Input;
     _ = open_input(&input, "login", "");
     print("Welcome to hobby_os!\n");
+    users: []u8 = read_users();
+    named: bool = anyone_with_password(users);
     for tries: i64 in 0..3 {
-        print("Password: ");
-        line: [128]u8;
-        n: i64 = read_line(&input, line[..]);
-        if n <= 0 {
-            return 1;                   // Gone.
+        who: []const u8 = "root";
+        name: [64]u8;
+        if named {
+            print("Login: ");
+            got: i64 = read_line(&input, name[..]);
+            if got <= 0 {
+                return 1;               // Gone.
+            }
+            who = first_line(name[0..got]);
         }
-        password: []u8, err: i64 = read_file("/password");
-        if err < 0 || first_line(password).len == 0 {
-            print("No password is set here: nobody can log in.\n");
+        print("Password: ");
+        typed: [128]u8;
+        n: i64 = read_secret(&input, typed[..]);
+        if n < 0 {
             return 1;
         }
-        if equal(first_line(line[0..n]), first_line(password)) {
-            print("Type exit to leave.\n");
-            pid: i64 = spawn("sh", STDIN, STDOUT);
-            if pid < 0 {
-                print("login: sh: ");
-                print(error_text(pid));
-                print("\n");
+        uid: i64 = NOBODY;
+        if equal(who, "root") {
+            machine: []u8, err: i64 = read_file("/password");
+            if err < 0 || first_line(machine).len == 0 {
+                print("No password is set here: nobody can log in.\n");
                 return 1;
             }
-            _ = wait(pid);
-            print("Bye.\n");
-            return 0;
+            if equal(typed[0..n], first_line(machine)) {
+                uid = ROOT;
+            }
+        } else if password_works(users, who, typed[0..n]) {
+            hash: []const u8 = "";
+            uid, hash = find_user(users, who);
+        }
+        if uid != NOBODY {
+            return shell_of(who, uid, named);
         }
         sleep(1000);
-        print("Wrong password.\n");
+        if named {
+            print("Wrong name or password.\n");
+        } else {
+            print("Wrong password.\n");
+        }
     }
     return 1;
+}
+
+// shell_of: become user uid (who), then a shell -> when it's over, 0.
+fn shell_of(who: []const u8, uid: i64, named: bool) -> i64 {
+    if uid != ROOT {
+        _ = set_user(uid);              // No way back: we're theirs now.
+        home: [64]u8;
+        b: Builder = builder(home[..]);
+        b.add("/home/");
+        b.add(who);
+        _ = chdir(b.text());            // (If there's none, where we are.)
+    }
+    if named {
+        print("Welcome, ");
+        print(who);
+        print(".\n");
+    }
+    print("Type exit to leave.\n");
+    pid: i64 = spawn("sh", STDIN, STDOUT);
+    if pid < 0 {
+        print("login: sh: ");
+        print(error_text(pid));
+        print("\n");
+        return 1;
+    }
+    _ = wait(pid);
+    print("Bye.\n");
+    return 0;
 }
 
 // first_line: text up to its first "\n" (and a "\r" before it).

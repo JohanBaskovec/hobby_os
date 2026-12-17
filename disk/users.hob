@@ -131,6 +131,20 @@ fn hash_password(name: []const u8, password: []const u8, out: []u8) -> []const u
     return out[0..16];
 }
 
+// anyone_with_password: can anyone in /users log in (step 208)?
+fn anyone_with_password(data: []const u8) -> bool {
+    rest: []const u8 = data;
+    while rest.len > 0 {
+        line: []const u8 = "";
+        line, rest = _next_line(rest);
+        who: []const u8, uid: i64, hash: []const u8 = _fields(line);
+        if uid >= 0 && hash.len == 16 {
+            return true;
+        }
+    }
+    return false;
+}
+
 // password_works: is password name's? ("!": none is.)
 fn password_works(data: []const u8, name: []const u8, password: []const u8) -> bool {
     uid: i64, hash: []const u8 = find_user(data, name);
@@ -254,6 +268,7 @@ test "password_works" {
     expect(password_works(b.text(), "ada", "secret"));
     expect(!password_works(b.text(), "ada", "guess"));
     expect(!password_works(b.text(), "root", "!") && !password_works(b.text(), "eve", ""));
+    expect(anyone_with_password(b.text()) && !anyone_with_password("root:0:!\n"));
 }
 
 test "names" {

@@ -313,6 +313,7 @@ Each step has a lesson in `docs/`:
 | 205 | Users: a number in each process (0, root), inherited by what it starts; user() and set_user() (only root may: no way back up); /users, a name, a number and a salted, slow hash of the password (users.hob); whoami, adduser, su | [docs/205-users.md](docs/205-users.md) |
 | 206 | Owners: a byte of each folder entry, unused until now (0, root, on older disks): a new file or folder is its maker's, a file written again or moved keeps its owner; ls -l shows it; chown NAME PATH... (root only); adduser gives a user her home | [docs/206-owners.md](docs/206-owners.md) |
 | 207 | Permissions: two bits above a file's type, what others (not its owner, not root) may not do: read it, change it (a folder: list it, change the names in it); 0 on older disks, open to all; fs_may checks them in fs.s; chmod -r\|-w\|+r\|+w PATH... (its owner or root); ls -l shows rw, r-, -w or --; a new home is r- | [docs/207-permissions.md](docs/207-permissions.md) |
+| 208 | Remote logins as a user: with anyone in /users, login asks a name and a password (users.hob's hash), the same answer for a wrong name or a wrong one; the shell it starts is that user's, in her home; root logs in with the machine's /password; nobody in /users: the password only, as before | [docs/208-logins.md](docs/208-logins.md) |
 
 The code keeps growing. To see it exactly as a lesson describes it, check out
 that step's commit (`git checkout main` to come back):
@@ -867,11 +868,11 @@ assembled.
   - [x] 202. patch
   - [x] 203. Find and Replace in the Editor
   - [x] 204. Changed lines in the Editor's margin
-- [ ] 205-208. Users and permissions
+- [x] 205-208. Users and permissions
   - [x] 205. Users
   - [x] 206. Owners
   - [x] 207. Permissions
-  - [ ] 208. Remote logins as a user
+  - [x] 208. Remote logins as a user
 - [ ] 209-212. Hob, further
   - [ ] 209. Closures
   - [ ] 210. Interfaces

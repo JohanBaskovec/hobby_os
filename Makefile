@@ -230,7 +230,8 @@ $(BUILD)/user/host $(BUILD)/user/get $(BUILD)/user/nc $(BUILD)/user/udp: disk/dn
 $(BUILD)/user/get: disk/http.hob
 $(BUILD)/user/sort $(BUILD)/user/find $(BUILD)/user/du: disk/order.hob
 $(BUILD)/user/diff $(BUILD)/user/patch: disk/compare.hob
-$(BUILD)/user/whoami $(BUILD)/user/adduser $(BUILD)/user/su $(BUILD)/user/ls $(BUILD)/user/chown: disk/users.hob
+$(BUILD)/user/whoami $(BUILD)/user/adduser $(BUILD)/user/su $(BUILD)/user/ls $(BUILD)/user/chown \
+    $(BUILD)/user/login: disk/users.hob
 
 # A program in assembly: boot hobby_os, assemble it there with asm, which
 # writes the program, at 0x40000000, as user/user.ld describes it (GNU's

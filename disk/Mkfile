@@ -187,7 +187,7 @@ ps: ps.hob std.hob
 remote: remote.hob std.hob
     hobc remote.hob
 
-login: login.hob std.hob
+login: login.hob std.hob users.hob
     hobc login.hob
 
 burn: burn.hob std.hob

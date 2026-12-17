@@ -52,7 +52,7 @@ from machine import Machine, MKFS                 # tools/machine.py
 HELLO_TXT = os.path.join(ROOT, "disk", "hello.txt")
 INDEX_HTML = os.path.join(ROOT, "disk", "index.html")
 PROGRAMS = [os.path.join(ROOT, "build", "user", p)
-            for p in ("host", "udp", "get", "serve", "remote", "login", "sh", "ps", "spin",
+            for p in ("host", "udp", "get", "serve", "remote", "login", "sh", "ps", "spin", "adduser", "whoami", "pwd", "echo", "rm",
                       "cat", "wc", "nc", "chat", "dhcp")]
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16       # TCP's flags
 OUR_MAC = bytes.fromhex("525400123456")         # QEMU's card, by default
@@ -894,12 +894,73 @@ def user_remote(m, port):
           out == "Wrong password.\nPassword: Wrong password.\nPassword: Wrong password.\n", out)
     three.close()
 
+    # Step 208: logging in as a user of /users, with a name.
+    start = len(m.out)
+    m.send("adduser ada\r")
+    time.sleep(0.5)
+    m.send("secret\r")
+    time.sleep(0.3)
+    m.send("secret\r")
+    out = m.wait_prompt(start)
+    check("adduser ada, at the console", b"ada is user 1, at home in /home/ada" in out, repr(out))
+    four = socket.create_connection(("127.0.0.1", port), timeout=10)
+    out = receive(four, b"Login: ")
+    check("login: someone in /users: a name first", out == "Welcome to hobby_os!\nLogin: ", out)
+    four.sendall(b"ada\n")
+    receive(four, b"Password: ")
+    four.sendall(b"guess\n")
+    out = receive(four, b"Login: ")
+    check("...a wrong password: again, not saying which was wrong",
+          out == "Wrong name or password.\nLogin: ", out)
+    four.sendall(b"ada\n")
+    receive(four, b"Password: ")
+    four.sendall(b"secret\r\n")
+    out = receive(four, b"sh:/home/ada> ")
+    check("...the right one: her shell, in her home",
+          out == "Welcome, ada.\nType exit to leave.\nsh:/home/ada> ", out)
+    for line, expected, name in [
+            ("whoami", "ada\n", "whoami: ada"),
+            ("pwd", "/home/ada\n", "in her home"),
+            ("echo hers > notes.txt; cat notes.txt", "hers\n", "her files"),
+            ("cat /hello.txt | wc", "1 lines, 10 words, 67 bytes\n", "she reads what's open to all"),
+            ("rm /password", "rm: /password: not allowed\n[exited with code 1]\n",
+             "but she can't change the root folder")]:
+        four.sendall(line.encode() + b"\n")
+        out = receive(four, b"sh:/home/ada> ")
+        check(f"login as ada: {line}: {name}", out == expected + "sh:/home/ada> ", out)
+    four.sendall(b"exit\n")
+    out = receive(four, b"Bye.\n") + receive(four, b"never")
+    check("...exit: Bye", out == "Bye.\n", out)
+    four.close()
+
+    five = socket.create_connection(("127.0.0.1", port), timeout=10)
+    receive(five, b"Login: ")
+    five.sendall(b"root\nopen sesame\n")
+    out = receive(five, b"sh> ")
+    check("login: root, with the machine's password",
+          out == "Password: Welcome, root.\nType exit to leave.\nsh> ", out)
+    five.sendall(b"whoami\n")
+    out = receive(five, b"sh> ")
+    check("...root's shell", out == "root\nsh> ", out)
+    five.sendall(b"rm /home/ada/notes.txt /home/ada /users\n")
+    out = receive(five, b"sh> ")
+    check("...root may anything (no more users)", out == "sh> ", out)
+    five.sendall(b"exit\n")
+    receive(five, b"never")
+    five.close()
+
+    six = socket.create_connection(("127.0.0.1", port), timeout=10)
+    out = receive(six, b"Password: ")
+    check("login: nobody in /users: the password only, as before",
+          out == "Welcome to hobby_os!\nPassword: ", out)
+    six.close()
+
     if server:
         m.command("kill " + server.group(1))
         m.expect(rb"exited with code 255\]\r\n")
     out = m.command("cat remote.txt")
     check("remote: a line per connection", re.fullmatch(
-        r"Waiting for logins on port 23\n(remote: a connection: login, pid \d+\n){3}", out or ""),
+        r"Waiting for logins on port 23\n(remote: a connection: login, pid \d+\n){6}", out or ""),
         out)
 
 
