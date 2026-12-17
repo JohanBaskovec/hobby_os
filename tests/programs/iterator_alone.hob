@@ -1,0 +1,26 @@
+// An iterator with no interface in the program (step 212): its next is
+// only called by the for, never by name, and must still be kept.
+import "std";
+
+struct Upto {
+    at: i64,
+    end: i64,
+}
+
+fn Upto.next(u: *Upto) -> (i64, bool) {
+    if u.at >= u.end {
+        return 0, false;
+    }
+    u.at += 1;
+    return u.at, true;
+}
+
+fn main() -> i64 {
+    u: Upto = Upto { at: 0, end: 3 };
+    for i: i64 in &u {
+        print_int(i);
+        print(" ");
+    }
+    print("\n");
+    return 0;
+}

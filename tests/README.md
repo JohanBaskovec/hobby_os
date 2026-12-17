@@ -1034,6 +1034,11 @@ counts, an interface, break and continue, lines and words of a text;
 `tests/programs/field_like_file.hob`: a field named std, in a program
 that imports std.
 
+Step 212 ([docs/212-sort.md](../docs/212-sort.md)): `tests/shell.py`'s
+sort tests, unchanged, pass on the new sort;
+`tests/programs/iterator_alone.hob`: an iterator with no interface in
+the program, its next called only by the for.
+
 `disk/order.hob`'s tests (step 80, [docs/80-sort.md](../docs/80-sort.md))
 run as `words`' do, expected in `programs/disk_order.expect`: its generic
 merge sort on numbers, strings and structures (stable), nothing and one

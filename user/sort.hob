@@ -19,8 +19,10 @@
 // Step 38 wrote it with a merge sort of its own, for lines only. Step 80
 // wrote it again with order.hob's sort, which sorts anything (generics,
 // step 78), called as order.sort (namespaces, step 76). Step 90: -k.
-// Step 187: its bytes and its lines in std's List, which grows.
-// (docs/80-sort.md, docs/90-uniq.md, docs/187-list.md)
+// Step 187: its bytes and its lines in std's List, which grows. Step 212:
+// the order is a closure, made from the options (no globals for them),
+// and the lines come from an iterator.
+// (docs/80-sort.md, docs/90-uniq.md, docs/187-list.md, docs/212-sort.md)
 import "std";
 import "order";
 
@@ -33,15 +35,11 @@ struct Line {
     number: f64,                        // the number the key starts with
 }                                       // (-n)
 
-// The order, chosen by main. before can't be told them as arguments:
-// order.sort calls it with two lines, nothing else. (Without a value:
-// false and 0 at the start, and no data in the file, step 88.)
-reverse: bool;                          // -r
-numeric: bool;                          // -n
-field: i64;                             // -k: 1 for the first word; 0: none
-
 fn main(args: []u8) -> i64 {
     check: bool = false;
+    reverse: bool = false;              // -r
+    numeric: bool = false;              // -n
+    field: i64 = 0;                     // -k: 1 for the first word; 0: none
     rest: []const u8 = args;
     while rest.len > 0 && rest[0] == '-' {
         word: []const u8, after: []const u8 = split_word(rest);
@@ -54,14 +52,13 @@ fn main(args: []u8) -> i64 {
         } else if equal(word, "-k") {   // -k 2
             text: []const u8 = "";
             text, after = split_word(after);
-            if !set_field(text) {
-                return usage();
-            }
+            field = field_number(text);
         } else if word.len > 2 && equal(word[0..2], "-k") {     // -k2
-            if !set_field(word[2..]) {
-                return usage();
-            }
+            field = field_number(word[2..]);
         } else {
+            return usage();
+        }
+        if field < 0 {
             return usage();
         }
         rest = after;
@@ -73,7 +70,24 @@ fn main(args: []u8) -> i64 {
     data: List[u8];
     read_all(&data, input.fd);
     lines: List[Line];
-    split_lines(data.all(), &lines);
+    each: Lines = lines_of(data.all());     // (An iterator: step 211.)
+    for text: []const u8 in &each {
+        k: []const u8 = key(text, field);
+        lines.push(Line { text: text, key: k, number: number(k) });
+    }
+
+    // The order: a function made from the options (closures, step 209).
+    before: fn(Line, Line) -> bool = fn(a: Line, b: Line) -> bool {
+        return text_before(a.key, b.key);
+    };
+    if numeric {
+        before = fn(a: Line, b: Line) -> bool { return a.number < b.number; };
+    }
+    if reverse {
+        forward: fn(Line, Line) -> bool = before;
+        before = fn(a: Line, b: Line) -> bool { return forward(b, a); };
+    }
+
     if check {
         if order.is_sorted(lines.all(), before) {
             return 0;
@@ -94,34 +108,23 @@ fn usage() -> i64 {
     return 2;
 }
 
-// set_field: -k's number, 1 or more.
-fn set_field(text: []const u8) -> bool {
+// field_number: -k's number, 1 or more (-1: not one).
+fn field_number(text: []const u8) -> i64 {
     n: i64, ok: bool = parse_int(text);
     if !ok || n < 1 {
-        return false;
+        return -1;
     }
-    field = n;
-    return true;
+    return n;
 }
 
-// before: must a come before b?
-fn before(a: Line, b: Line) -> bool {
-    if reverse {
-        return comes_first(b, a);
-    }
-    return comes_first(a, b);
-}
-
-fn comes_first(a: Line, b: Line) -> bool {
-    if numeric {
-        return a.number < b.number;
-    }
-    for i: i64 in 0..min(a.key.len, b.key.len) {
-        if a.key[i] != b.key[i] {
-            return a.key[i] < b.key[i];
+// text_before: must a come before b, by their bytes?
+fn text_before(a: []const u8, b: []const u8) -> bool {
+    for i: i64 in 0..min(a.len, b.len) {
+        if a[i] != b[i] {
+            return a[i] < b[i];
         }
     }
-    return a.key.len < b.key.len;
+    return a.len < b.len;
 }
 
 // read_all: everything fd gives, at the end of data. (The List grows:
@@ -137,28 +140,10 @@ fn read_all(data: *List[u8], fd: i64) {
     }
 }
 
-// split_lines: data's lines (a last one may have no "\n"), at the end of
-// lines.
-fn split_lines(data: []const u8, lines: *List[Line]) {
-    from: i64 = 0;
-    for i: i64 in 0..data.len {
-        if data[i] == '\n' || i == data.len - 1 {
-            end: i64 = i;
-            if data[i] != '\n' {
-                end = i + 1;
-            }
-            text: []const u8 = data[from..end];
-            k: []const u8 = key(text);
-            lines.push(Line { text: text, key: k, number: number(k) });
-            from = i + 1;
-        }
-    }
-}
-
 // key: what's compared of a line: all of it, or (-k) the end of it,
 // from its field'th word on. Words are separated by spaces (or tabs).
 // Too few: nothing, "" (which comes first).
-fn key(text: []const u8) -> []const u8 {
+fn key(text: []const u8, field: i64) -> []const u8 {
     if field == 0 {
         return text;
     }

@@ -1725,6 +1725,9 @@ fn scan_body() {
         if kind == T_FN {                   // A fn literal, maybe: alloc
             use_add("alloc", false);        // makes its closure (step 209).
         }
+        if kind == T_IN {                   // for x in it: it may be an
+            use_add("next", true);          // iterator, whose next it
+        }                                   // calls (step 211).
         if kind == T_NAME {                 // A name it uses (step 83):
             use_add(tok.text, prev == T_DOT);   // a function's, maybe.
             if tok.in_file != 0 {           // (io.x: or a local io's method:
